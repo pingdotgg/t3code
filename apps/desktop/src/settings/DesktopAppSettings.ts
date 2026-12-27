@@ -1,6 +1,7 @@
 import {
   DesktopServerExposureModeSchema,
   ServerUpdateMirrorUrl,
+  type DesktopPopoutWindowKind,
   type DesktopServerExposureMode,
 } from "@t3tools/contracts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -24,12 +25,23 @@ import {
   type LinuxPasswordStorePreference,
 } from "../linuxSecretStorage.ts";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
+import {
+  DEFAULT_POPOUT_WINDOW_STATE,
+  DesktopPopoutWindowStateDocument,
+  normalizePopoutWindowState,
+  toPopoutWindowStateDocument,
+  updatePopoutWindowState,
+  type DesktopPopoutWindowState,
+  type DesktopPopoutWindowStatePatch,
+} from "./DesktopPopoutWindowSettings.ts";
 
 export interface DesktopSettings {
   readonly localEnvironmentEnabled: boolean;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
   readonly mainWindowBounds: DesktopWindowBounds | null;
   readonly mainWindowMaximized: boolean;
+  readonly rightPanelWindow: DesktopPopoutWindowState;
+  readonly terminalDrawerWindow: DesktopPopoutWindowState;
   readonly serverExposureMode: DesktopServerExposureMode;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
@@ -70,6 +82,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
   mainWindowBounds: null,
   mainWindowMaximized: false,
+  rightPanelWindow: DEFAULT_POPOUT_WINDOW_STATE,
+  terminalDrawerWindow: DEFAULT_POPOUT_WINDOW_STATE,
   serverExposureMode: "local-only",
   tailscaleServeEnabled: false,
   tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
@@ -96,6 +110,8 @@ const DesktopSettingsDocument = Schema.Struct({
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
   mainWindowBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsDocument)),
   mainWindowMaximized: optionalReadableKey(Schema.Boolean),
+  rightPanelWindow: optionalReadableKey(DesktopPopoutWindowStateDocument),
+  terminalDrawerWindow: optionalReadableKey(DesktopPopoutWindowStateDocument),
   serverExposureMode: optionalReadableKey(DesktopServerExposureModeSchema),
   tailscaleServeEnabled: optionalReadableKey(Schema.Boolean),
   tailscaleServePort: optionalReadableKey(Schema.Number),
@@ -155,6 +171,10 @@ export class DesktopAppSettings extends Context.Service<
       bounds: DesktopWindowBounds,
       isMaximized: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setPopoutWindowState: (
+      kind: DesktopPopoutWindowKind,
+      patch: DesktopPopoutWindowStatePatch,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setServerExposureMode: (
       mode: DesktopServerExposureMode,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -212,6 +232,8 @@ function normalizeDesktopSettingsDocument(parsed: DesktopSettingsDocument): Desk
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
+    rightPanelWindow: normalizePopoutWindowState(parsed.rightPanelWindow),
+    terminalDrawerWindow: normalizePopoutWindowState(parsed.terminalDrawerWindow),
     serverExposureMode:
       parsed.serverExposureMode === "network-accessible" ? "network-accessible" : "local-only",
     tailscaleServeEnabled: parsed.tailscaleServeEnabled === true,
@@ -229,41 +251,28 @@ function toDesktopSettingsDocument(
 ): DesktopSettingsDocument {
   const document: Mutable<DesktopSettingsDocument> = {};
 
-  if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled) {
+  if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled)
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
-  }
-
-  if (settings.linuxPasswordStore !== defaults.linuxPasswordStore) {
+  if (settings.linuxPasswordStore !== defaults.linuxPasswordStore)
     document.linuxPasswordStore = settings.linuxPasswordStore;
-  }
-  if (settings.mainWindowBounds !== null) {
-    document.mainWindowBounds = settings.mainWindowBounds;
-  }
-  if (settings.mainWindowMaximized) {
-    document.mainWindowMaximized = true;
-  }
-  if (settings.serverExposureMode !== defaults.serverExposureMode) {
+  if (settings.mainWindowBounds !== null) document.mainWindowBounds = settings.mainWindowBounds;
+  if (settings.mainWindowMaximized) document.mainWindowMaximized = true;
+  const rightPanelDoc = toPopoutWindowStateDocument(settings.rightPanelWindow);
+  if (rightPanelDoc) document.rightPanelWindow = rightPanelDoc;
+  const terminalDrawerDoc = toPopoutWindowStateDocument(settings.terminalDrawerWindow);
+  if (terminalDrawerDoc) document.terminalDrawerWindow = terminalDrawerDoc;
+  if (settings.serverExposureMode !== defaults.serverExposureMode)
     document.serverExposureMode = settings.serverExposureMode;
-  }
-  if (settings.tailscaleServeEnabled !== defaults.tailscaleServeEnabled) {
+  if (settings.tailscaleServeEnabled !== defaults.tailscaleServeEnabled)
     document.tailscaleServeEnabled = settings.tailscaleServeEnabled;
-  }
-  if (settings.tailscaleServePort !== defaults.tailscaleServePort) {
+  if (settings.tailscaleServePort !== defaults.tailscaleServePort)
     document.tailscaleServePort = settings.tailscaleServePort;
-  }
-  if (settings.updateMirrorUrl !== defaults.updateMirrorUrl) {
+  if (settings.updateMirrorUrl !== defaults.updateMirrorUrl)
     document.updateMirrorUrl = settings.updateMirrorUrl;
-  }
-  if (settings.wslBackendEnabled !== defaults.wslBackendEnabled) {
+  if (settings.wslBackendEnabled !== defaults.wslBackendEnabled)
     document.wslBackendEnabled = settings.wslBackendEnabled;
-  }
-  if (settings.wslDistro !== defaults.wslDistro) {
-    document.wslDistro = settings.wslDistro;
-  }
-  if (settings.wslOnly !== defaults.wslOnly) {
-    document.wslOnly = settings.wslOnly;
-  }
-
+  if (settings.wslDistro !== defaults.wslDistro) document.wslDistro = settings.wslDistro;
+  if (settings.wslOnly !== defaults.wslOnly) document.wslOnly = settings.wslOnly;
   return document;
 }
 
@@ -273,10 +282,17 @@ function setServerExposureMode(
 ): DesktopSettings {
   return settings.serverExposureMode === requestedMode
     ? settings
-    : {
-        ...settings,
-        serverExposureMode: requestedMode,
-      };
+    : { ...settings, serverExposureMode: requestedMode };
+}
+
+function setPopoutWindowState(
+  settings: DesktopSettings,
+  kind: DesktopPopoutWindowKind,
+  patch: DesktopPopoutWindowStatePatch,
+): DesktopSettings {
+  const field = kind === "right-panel" ? "rightPanelWindow" : "terminalDrawerWindow";
+  const next = updatePopoutWindowState(settings[field], patch);
+  return next === settings[field] ? settings : { ...settings, [field]: next };
 }
 
 function setMainWindowBounds(
@@ -288,11 +304,7 @@ function setMainWindowBounds(
     desktopWindowBoundsEquivalence(settings.mainWindowBounds, bounds) &&
     settings.mainWindowMaximized === isMaximized
     ? settings
-    : {
-        ...settings,
-        mainWindowBounds: bounds,
-        mainWindowMaximized: isMaximized,
-      };
+    : { ...settings, mainWindowBounds: bounds, mainWindowMaximized: isMaximized };
 }
 
 function setTailscaleServe(
@@ -305,11 +317,7 @@ function setTailscaleServe(
   });
   return settings.tailscaleServeEnabled === input.enabled && settings.tailscaleServePort === port
     ? settings
-    : {
-        ...settings,
-        tailscaleServeEnabled: input.enabled,
-        tailscaleServePort: port,
-      };
+    : { ...settings, tailscaleServeEnabled: input.enabled, tailscaleServePort: port };
 }
 
 function setUpdateMirrorUrl(
@@ -319,38 +327,22 @@ function setUpdateMirrorUrl(
   const normalized = requestedMirrorUrl?.trim() || null;
   return settings.updateMirrorUrl === normalized
     ? settings
-    : {
-        ...settings,
-        updateMirrorUrl: normalized,
-      };
+    : { ...settings, updateMirrorUrl: normalized };
 }
 
 function setWslBackendEnabled(settings: DesktopSettings, enabled: boolean): DesktopSettings {
   return settings.wslBackendEnabled === enabled
     ? settings
-    : {
-        ...settings,
-        wslBackendEnabled: enabled,
-      };
+    : { ...settings, wslBackendEnabled: enabled };
 }
 
 function setWslDistro(settings: DesktopSettings, distro: string | null): DesktopSettings {
   const normalized = normalizeWslDistro(distro);
-  return settings.wslDistro === normalized
-    ? settings
-    : {
-        ...settings,
-        wslDistro: normalized,
-      };
+  return settings.wslDistro === normalized ? settings : { ...settings, wslDistro: normalized };
 }
 
 function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSettings {
-  return settings.wslOnly === enabled
-    ? settings
-    : {
-        ...settings,
-        wslOnly: enabled,
-      };
+  return settings.wslOnly === enabled ? settings : { ...settings, wslOnly: enabled };
 }
 
 function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean): DesktopSettings {
@@ -534,6 +526,15 @@ export const make = Effect.gen(function* () {
         return yield* persist((settings) => setMainWindowBounds(settings, bounds, isMaximized));
       },
     ),
+    setPopoutWindowState: Effect.fn("desktop.settings.setPopoutWindowState")(
+      function* (kind, patch) {
+        yield* Effect.annotateCurrentSpan({
+          kind,
+          ...(patch.open === undefined ? {} : { open: patch.open }),
+        });
+        return yield* persist((settings) => setPopoutWindowState(settings, kind, patch));
+      },
+    ),
     setServerExposureMode: Effect.fn("desktop.settings.setServerExposureMode")(function* (mode) {
       yield* Effect.annotateCurrentSpan({ mode });
 
@@ -590,13 +591,7 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
       const update = (f: (settings: DesktopSettings) => DesktopSettings) =>
         SynchronizedRef.modify(settingsRef, (settings) => {
           const nextSettings = f(settings);
-          return [
-            {
-              settings: nextSettings,
-              changed: nextSettings !== settings,
-            },
-            nextSettings,
-          ] as const;
+          return [settingsChange(nextSettings, nextSettings !== settings), nextSettings] as const;
         });
 
       return DesktopAppSettings.of({
@@ -605,6 +600,11 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
           function (bounds, isMaximized) {
             return update((settings) => setMainWindowBounds(settings, bounds, isMaximized));
+          },
+        ),
+        setPopoutWindowState: Effect.fn("DesktopAppSettings.setPopoutWindowState")(
+          function (kind, patch) {
+            return update((settings) => setPopoutWindowState(settings, kind, patch));
           },
         ),
         setServerExposureMode: Effect.fn("DesktopAppSettings.setServerExposureMode")(

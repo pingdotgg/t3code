@@ -87,6 +87,14 @@ function createPositionAnchor(anchor: HTMLElement) {
   };
 }
 
+function isDomNode(value: EventTarget | null): value is Node {
+  return value !== null && typeof value === "object" && "nodeType" in value;
+}
+
+function isDomHtmlElement(value: EventTarget | null): value is HTMLElement {
+  return isDomNode(value) && value.nodeType === 1 && "style" in value;
+}
+
 const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
 
 /**
@@ -114,9 +122,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const findHoveredAncestor = (
     relatedTarget: EventTarget | null,
   ): [HTMLElement, HoveredTrigger] | null => {
-    let node: Node | null = relatedTarget instanceof Node ? relatedTarget : null;
+    let node: Node | null = isDomNode(relatedTarget) ? relatedTarget : null;
     while (node) {
-      if (node instanceof HTMLElement) {
+      if (isDomHtmlElement(node)) {
         const entry = hovered.current.get(node);
         if (entry) return [node, entry];
       }
@@ -259,7 +267,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
               const next = event.relatedTarget;
-              if (next instanceof Node && state.anchor.contains(next)) return;
+              if (isDomNode(next) && state.anchor.contains(next)) return;
               api.hide(state.anchor);
             }}
           >
@@ -339,7 +347,7 @@ export function useSharedTooltip(
     // Keyboard focus shows it at once, as Base UI does.
     onFocus: (event) => {
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
-      const focused = event.target instanceof Element ? event.target : event.currentTarget;
+      const focused = isDomHtmlElement(event.target) ? event.target : event.currentTarget;
       if (enabled && focused.matches(":focus-visible")) {
         anchorRef.current = event.currentTarget;
         api.show(event.currentTarget, content, true);

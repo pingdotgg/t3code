@@ -109,8 +109,9 @@ import {
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
+import { DeviceTabTooltip } from "~/components/device/DeviceTabTooltip";
+import { PopoutTriggerButton } from "~/popout/PopoutWindowChrome";
 import { useTheme } from "~/hooks/useTheme";
-import { useDeviceState } from "~/state/device";
 import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import {
   newestPullRequestSummary,
@@ -133,6 +134,15 @@ import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { usePortalContainer } from "~/components/ui/portal-container";
+import {
+  isDomElement,
+  LAUNCHER_SHORTCUT_BLOCKING_LAYERS,
+  previewTabIdOf,
+  tabAudioState,
+  tabScrollViewport,
+  type TabAudioState,
+} from "./RightPanelTabs.logic";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -149,6 +159,7 @@ export interface RightPanelTabsProps {
   defaultWidth?: number;
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
+  onPopOut?: (() => void) | undefined;
   selectionScope?: string | null;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
@@ -223,20 +234,6 @@ const SURFACE_DISABLED_REASONS = {
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
-// Closed keepMounted popups must stop blocking shortcuts once their exit transition ends.
-const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
-  "dialog-popup",
-  "alert-dialog-popup",
-  "command-dialog-popup",
-  "menu-popup",
-  "select-popup",
-  "popover-popup",
-  "combobox-popup",
-  "autocomplete-popup",
-]
-  .map((slot) => `[data-slot="${slot}"]:is([data-open],[data-ending-style])`)
-  .join(",");
-
 const SURFACE_UNAVAILABLE_HINTS = {
   browser: msg("Only available in the desktop app."),
   terminal: msg("Available when a project is open."),
@@ -263,18 +260,6 @@ type TabContextMenuAction =
 const TAB_SCROLL_EDGE_TOLERANCE = 1;
 const TAB_DRAG_MODIFIERS = [restrictToHorizontalAxis, restrictToFirstScrollableAncestor];
 
-function tabScrollViewport(root: HTMLDivElement | null): HTMLDivElement | null {
-  return root?.querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]') ?? null;
-}
-
-function previewTabIdOf(
-  surface: RightPanelSurface,
-  sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
-): string | null {
-  if (surface.kind !== "preview" || !surface.resourceId) return null;
-  return sessions[surface.resourceId]?.tabId ?? null;
-}
-
 /**
  * Stays disabled until desktop overlay state arrives: a server session id can
  * resolve while the preview manager's createTab is still in flight, and muting
@@ -292,13 +277,6 @@ function tabMuteMenuItem(
     label: muted ? resolve(msg("Unmute tab")) : resolve(msg("Mute tab")),
     disabled: input.overlay === null || !input.canResolveRuntimeTabId,
   };
-}
-
-type TabAudioState = "none" | "audible" | "muted";
-
-function tabAudioState(overlay: DesktopPreviewOverlay | null): TabAudioState {
-  if (!overlay?.audible) return "none";
-  return overlay.audioMuted ? "muted" : "audible";
 }
 
 type SurfaceShortcutEvent = Pick<
@@ -381,6 +359,9 @@ function RightPanelEmptyState(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const portalContainer = usePortalContainer();
+  const ownerDoc = portalContainer?.ownerDocument ?? document;
+  const ownerWin = ownerDoc.defaultView ?? window;
   const [highlight, setHighlight] = useState(-1);
 
   const actions = [
@@ -468,9 +449,9 @@ function RightPanelEmptyState(props: {
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     const action = surfaceShortcutActionForKey(availableActions, event);
     if (!action) return;
-    if (document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
+    if (ownerDoc.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
     const target = event.composedPath()[0] ?? event.target;
-    if (target instanceof Element && surfaceShortcutTargetsTypingContext(target)) return;
+    if (isDomElement(target) && surfaceShortcutTargetsTypingContext(target)) return;
     event.preventDefault();
     event.stopPropagation();
     action.onClick();
@@ -478,9 +459,9 @@ function RightPanelEmptyState(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for surface shortcuts while the menu is mounted
   useEffect(() => {
     const handler = (event: KeyboardEvent) => handleShortcut(event);
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
-  }, []);
+    ownerWin.addEventListener("keydown", handler, true);
+    return () => ownerWin.removeEventListener("keydown", handler, true);
+  }, [ownerWin]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1386,8 +1367,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const addSurfaceShortcutLabel = shortcutLabelForCommand(props.keybindings, "rightPanel.new", {
     context: { rightPanelOpen: true, terminalFocus: false },
   });
+  const portalContainer = usePortalContainer();
+  const ownerDoc = portalContainer?.ownerDocument ?? document;
   const addSurfaceMenuBlocked = () =>
-    !addSurfaceMenuOpen && document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
+    !addSurfaceMenuOpen && ownerDoc.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
     if (
@@ -1413,13 +1396,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
     if (props.open === false || !canAddSurface) return;
-    document.addEventListener("keydown", onNewSurfaceKeyDown, true);
+    ownerDoc.addEventListener("keydown", onNewSurfaceKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction(onMenuAction);
     return () => {
-      document.removeEventListener("keydown", onNewSurfaceKeyDown, true);
+      ownerDoc.removeEventListener("keydown", onNewSurfaceKeyDown, true);
       unsubscribe?.();
     };
-  }, [props.open, canAddSurface]);
+  }, [props.open, canAddSurface, ownerDoc]);
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
@@ -1869,6 +1852,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             />
           </div>
         ) : null}
+        {props.mode !== "embedded" && props.onPopOut ? (
+          <PopoutTriggerButton
+            kind="right-panel"
+            shortcutLabel={shortcutLabelForCommand(props.keybindings, "rightPanel.togglePopout", {
+              context: { isDesktop: true, isWeb: false },
+            })}
+            onPopOut={props.onPopOut}
+          />
+        ) : null}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
@@ -1908,30 +1900,5 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         )}
       </div>
     </PreviewPanelShell>
-  );
-}
-
-function DeviceTabTooltip(props: {
-  surface: Extract<RightPanelSurface, { kind: "device" }>;
-  environmentId: EnvironmentId | null;
-  title: string;
-}) {
-  const gt = useGT();
-  const target = props.surface.target;
-  const { state } = useDeviceState(target ? props.environmentId : null);
-  const device = target
-    ? state.devices.find((entry) => entry.hostId === target.hostId && entry.id === target.deviceId)
-    : undefined;
-  const host = target ? state.hosts.find((entry) => entry.id === target.hostId) : undefined;
-  return (
-    <div className="flex flex-col gap-0.5">
-      <span>{props.title}</span>
-      {target ? (
-        <span className="text-muted-foreground">
-          {host?.label ?? gt("Device host")} ·{" "}
-          {device?.version ?? (target.platform === "ios" ? "iOS" : "Android")}
-        </span>
-      ) : null}
-    </div>
   );
 }

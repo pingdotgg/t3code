@@ -9,10 +9,11 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
-import { lazy, memo, Suspense, useEffect } from "react";
+import { lazy, memo, Suspense, useEffect, useEffectEvent } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { preloadChunk, trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
+import { cycleThreadTerminal } from "../lib/cycleThreadTerminal";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { focusActiveDrawerTerminal, focusTerminal } from "../lib/terminalFocus";
 import { cn } from "~/lib/utils";
@@ -24,6 +25,13 @@ import {
 import { useProject, useThreadWorkspace } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
+import { shortcutLabelForCommand } from "../keybindings";
+import {
+  openPopoutWindow,
+  registerChildWindowCommandHandler,
+  type ChildWindowCommandHandler,
+} from "../popout/popoutWindows";
+import { PopoutTriggerButton } from "../popout/PopoutWindowChrome";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
@@ -49,6 +57,7 @@ interface TerminalLaunchLocationWithEnv {
 }
 
 interface PersistentThreadTerminalDrawerProps {
+  mode?: "drawer" | "popout";
   threadRef: { environmentId: EnvironmentId; threadId: ThreadId };
   threadId: ThreadId;
   active: boolean;
@@ -63,6 +72,7 @@ interface PersistentThreadTerminalDrawerProps {
 }
 
 export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDrawer({
+  mode = "drawer",
   threadRef,
   threadId,
   active,
@@ -89,7 +99,8 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const terminalUiState = useTerminalUiStateStore((state) =>
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
-  const visible = active && terminalUiState.terminalOpen;
+  const isPopout = mode === "popout";
+  const visible = isPopout || (active && terminalUiState.terminalOpen);
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadId);
   const knownTerminalSessions = metadata?.sessions;
   const snapshotId = metadata?.snapshotId;
@@ -202,8 +213,90 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     onAddTerminalContext(selection);
   };
 
-  if (!project || (!terminalUiState.terminalOpen && !active) || !cwd) {
+  const handlePopoutCommand = useEffectEvent<ChildWindowCommandHandler>((command, event) => {
+    if (command === "terminal.previous")
+      return cycleThreadTerminal(threadRef, "drawer", "previous");
+    if (command === "terminal.next") return cycleThreadTerminal(threadRef, "drawer", "next");
+    if (!canOperateTerminal) return false;
+    if (command === "terminal.new") {
+      if (!event.repeat) createNewTerminal();
+      return true;
+    }
+    if (command === "terminal.split") {
+      if (!event.repeat) splitTerminal();
+      return true;
+    }
+    if (command === "terminal.splitVertical") {
+      if (!event.repeat) splitTerminalVertical();
+      return true;
+    }
+    if (command === "terminal.close") {
+      if (!terminalUiState.activeTerminalId) return false;
+      if (!event.repeat) closeTerminal(terminalUiState.activeTerminalId);
+      return true;
+    }
+    return false;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes terminal split/new/close/cycle shortcuts dispatched inside the standalone terminal window
+  useEffect(() => {
+    if (!isPopout) return;
+    return registerChildWindowCommandHandler("terminal-drawer", (command, event) =>
+      handlePopoutCommand(command, event),
+    );
+  }, [isPopout]);
+
+  if (!project || (!isPopout && !terminalUiState.terminalOpen && !active) || !cwd) {
     return null;
+  }
+
+  const popoutShortcutLabel = isPopout
+    ? null
+    : shortcutLabelForCommand(keybindings, "terminal.togglePopout", {
+        context: { isDesktop: true, isWeb: false },
+      });
+  const popoutControl = isPopout ? null : (
+    <PopoutTriggerButton
+      kind="terminal-drawer"
+      compact
+      shortcutLabel={popoutShortcutLabel}
+      onPopOut={() => openPopoutWindow("terminal-drawer", threadRef)}
+    />
+  );
+
+  if (isPopout) {
+    return (
+      <Suspense fallback={null}>
+        <ThreadTerminalDrawer
+          mode="popout"
+          threadRef={threadRef}
+          threadId={threadId}
+          cwd={cwd}
+          worktreePath={effectiveWorktreePath}
+          runtimeEnv={runtimeEnv}
+          visible
+          height={terminalUiState.terminalHeight}
+          terminalIds={canOperateTerminal ? terminalUiState.terminalIds : serverOrderedTerminalIds}
+          activeTerminalId={terminalUiState.activeTerminalId}
+          terminalGroups={terminalUiState.terminalGroups}
+          activeTerminalGroupId={terminalUiState.activeTerminalGroupId}
+          onSplitTerminal={splitTerminal}
+          onSplitTerminalVertical={splitTerminalVertical}
+          onNewTerminal={createNewTerminal}
+          splitShortcutLabel={splitShortcutLabel}
+          splitVerticalShortcutLabel={splitVerticalShortcutLabel}
+          newShortcutLabel={newShortcutLabel}
+          closeShortcutLabel={closeShortcutLabel}
+          keybindings={keybindings}
+          onActiveTerminalChange={activateTerminal}
+          onCloseTerminal={closeTerminal}
+          onHeightChange={setTerminalHeight}
+          onAddTerminalContext={handleAddTerminalContext}
+          terminalLabelsById={terminalLabelsById}
+          terminalLaunchLocationsById={terminalLaunchLocationsById}
+        />
+      </Suspense>
+    );
   }
 
   return (
@@ -219,6 +312,8 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
       >
         <div className="min-h-0 overflow-clip">
           <ThreadTerminalDrawer
+            mode="drawer"
+            popoutControl={popoutControl}
             threadRef={threadRef}
             threadId={threadId}
             cwd={cwd}

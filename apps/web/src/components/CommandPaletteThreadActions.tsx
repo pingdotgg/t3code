@@ -1,4 +1,7 @@
 import type { ContextMenuItem, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useGT } from "gt-react";
 import {
   ArchiveIcon,
   CheckIcon,
@@ -16,11 +19,16 @@ import {
   PinIcon,
   PinOffIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   TimerIcon,
   Trash2Icon,
 } from "lucide-react";
 
+import { toastManager } from "./ui/toast";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
+import { serverEnvironment } from "../state/server";
+import { threadEnvironment } from "../state/threads";
+import { useAtomCommand } from "../state/use-atom-command";
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,
@@ -108,4 +116,47 @@ export function useCommandPaletteThreadActions(input: {
   };
 
   return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+}
+
+export function useRestartAgentSessionPaletteAction(input: {
+  readonly activeThread: EnvironmentThreadShell | null;
+  readonly projectWorkspaceRoot: string | null;
+}): CommandPaletteActionItem | null {
+  const { activeThread, projectWorkspaceRoot } = input;
+  const gt = useGT();
+  const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, { reportFailure: false });
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  if (!activeThread) return null;
+  const thread = activeThread;
+  return {
+    kind: "action",
+    value: "action:restart-agent-session",
+    searchTerms: ["restart", "reset", "reload", "agent", "session", "skills", "plugins", "mcp"],
+    title: gt("Restart agent session"),
+    icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      const { environmentId } = thread;
+      if (thread.runtime !== null) {
+        const stopped = await stopThreadSession({ environmentId, input: { threadId: thread.id } });
+        if (stopped._tag === "Failure") throw squashAtomCommandFailure(stopped);
+      }
+      toastManager.add({
+        type: "success",
+        title: gt("Agent session will restart"),
+        description: gt("Your next message restarts the agent. This conversation is kept."),
+      });
+      if (!projectWorkspaceRoot) return;
+      const refreshed = await refreshProviders({
+        environmentId,
+        input: {
+          instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+          cwd: thread.worktreePath ?? projectWorkspaceRoot,
+          fresh: true,
+        },
+      });
+      if (refreshed._tag === "Failure") throw squashAtomCommandFailure(refreshed);
+    },
+  };
 }

@@ -1,7 +1,12 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import {
+  acquireBrowserSurface,
+  acquireBrowserSurfaceActivity,
+  useBrowserSurfaceStore,
+} from "./browserSurfaceStore";
+import { PopoutBrowserCanvas } from "./PopoutBrowserCanvas";
 import { observeResize } from "../lib/observeResize";
 
 export function BrowserSurfaceSlot(props: {
@@ -28,17 +33,23 @@ export function BrowserSurfaceSlot(props: {
   const presentationRef = useRef({ visible, cornerRadius, zIndex });
   const updateRef = useRef<(() => void) | null>(null);
   const [lifted, setLifted] = useState<{ zIndex: number; container: Element } | null>(null);
+  const [hostedInChildWindow, setHostedInChildWindow] = useState(false);
   const liftedRect = useBrowserSurfaceStore((state) =>
     lifted === null ? null : (state.byTabId[tabId]?.rect ?? null),
   );
 
   // The lease lives as long as this element for one tab, so the ref callback owns it.
   const attachSurface = (element: HTMLDivElement) => {
-    let lease = acquireBrowserSurface(tabId, fitSourceContent);
+    const doc = element.ownerDocument;
+    const win = doc.defaultView ?? window;
+    const inChildWindow = doc !== document;
+    setHostedInChildWindow(inChildWindow);
+    const releaseActivity = inChildWindow ? acquireBrowserSurfaceActivity(tabId) : undefined;
+    let lease = acquireBrowserSurface(tabId, fitSourceContent, inChildWindow);
     // The webview lives in a fixed layer outside the slot, so a sheet's stacking context would cover
     // it. Lift it above the sheet, and its overlays with it, since they cannot leave the sheet's context.
-    const sheet = element.closest('[data-slot="sheet-viewport"]');
-    const minZIndex = sheet ? Number(getComputedStyle(sheet).zIndex) + 1 || 0 : 0;
+    const sheet = inChildWindow ? null : element.closest('[data-slot="sheet-viewport"]');
+    const minZIndex = sheet ? Number(win.getComputedStyle(sheet).zIndex) + 1 || 0 : 0;
     if (sheet?.parentElement && minZIndex > 0) {
       setLifted({ zIndex: minZIndex, container: sheet.parentElement });
     }
@@ -59,7 +70,7 @@ export function BrowserSurfaceSlot(props: {
       );
       if (presentation.visible && !presented) {
         lease.release();
-        lease = acquireBrowserSurface(tabId, fitSourceContent);
+        lease = acquireBrowserSurface(tabId, fitSourceContent, inChildWindow);
         lease.present(
           {
             x: Math.round(rect.x),
@@ -80,18 +91,19 @@ export function BrowserSurfaceSlot(props: {
     const panel = element.closest('[data-preview-panel-mode="inline"]');
     if (panel) observed.push(panel);
     // Sidebar width changes move the slot without changing its size or column offset.
-    observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
+    observed.push(...doc.querySelectorAll('[data-slot="sidebar-gap"]'));
     const stopObserving = observeResize(observed, update);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    win.addEventListener("resize", update);
+    win.addEventListener("scroll", update, true);
     // A sheet slides in with a transform, which moves the slot without resizing anything.
     sheet?.addEventListener("transitionend", update);
     return () => {
       stopObserving();
       sheet?.removeEventListener("transitionend", update);
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      win.removeEventListener("resize", update);
+      win.removeEventListener("scroll", update, true);
       if (updateRef.current === update) updateRef.current = null;
+      releaseActivity?.();
       lease.release();
     };
   };
@@ -110,7 +122,9 @@ export function BrowserSurfaceSlot(props: {
 
   return (
     <>
-      <div ref={attachSurface} className={className} data-browser-surface-slot={tabId} />
+      <div ref={attachSurface} className={className} data-browser-surface-slot={tabId}>
+        {hostedInChildWindow ? <PopoutBrowserCanvas tabId={tabId} visible={visible} /> : null}
+      </div>
       {lifted === null
         ? children
         : liftedRect && visible

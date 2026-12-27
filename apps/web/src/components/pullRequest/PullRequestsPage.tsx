@@ -15,7 +15,6 @@ import type { PullRequestSpeedActionResult } from "~/components/pullRequest/Pull
 import { usePullRequestCloseBatch } from "~/components/pullRequest/usePullRequestActions";
 import { SidebarPointerSensor } from "~/components/Sidebar.pointer";
 import { resolveSidebarSweepKeys } from "~/components/Sidebar.logic";
-import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import type {
   EnvironmentId,
@@ -33,7 +32,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
-import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   collectPullRequestListFacets,
@@ -70,7 +69,6 @@ import { PULL_REQUEST_SAVED_VIEWS, pullRequestSavedViewPatch } from "./pullReque
 import { environmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 import {
-  PullRequestFiltersMenu,
   PullRequestSearchInput,
   pullRequestHostLabel,
   pullRequestProjectKey,
@@ -83,7 +81,7 @@ import {
   SORT_OPTIONS,
   STATE_TABS,
 } from "./pullRequestListOptions";
-import { PullRequestsColumn } from "./PullRequestsColumn";
+import { PullRequestFiltersMenuInSidebarOrder, PullRequestsColumn } from "./PullRequestsColumn";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
@@ -99,9 +97,8 @@ import { PullRequestListGhost } from "./PullRequestGhosts";
 import { type PullRequestRowTarget } from "./PullRequestRow";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { RightPanelTabs, type RightPanelTabsHandle } from "../RightPanelTabs";
-import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
@@ -112,6 +109,8 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { copyActiveReference } from "~/lib/copyThreadReference";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
+import { focusPopoutWindow } from "~/popout/popoutWindows";
+import { useSharedListPanelShortcuts, useSharedListPopout } from "~/popout/useSharedListPopout";
 import {
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanelSurface,
@@ -121,7 +120,6 @@ import {
   type PullRequestSurface,
   type RightPanelSurface,
 } from "~/rightPanelStore";
-import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import {
   pullRequestEnvironment,
   withObservedMergeability,
@@ -234,6 +232,8 @@ export function PullRequestsPage() {
     projectsKnown,
   } = usePullRequestScope(search, hostReads);
   const rightPanelRef = capableEnvironments.length === 0 ? null : PULL_REQUESTS_PANEL_REF;
+  const { isRightPanelPoppedOut, onPopOutRightPanel, toggleRightPanelPopout } =
+    useSharedListPopout(rightPanelRef);
   const readActiveCopyTarget = useActiveCopyReferenceReader({
     panelRef: rightPanelRef,
     thread: null,
@@ -241,6 +241,7 @@ export function PullRequestsPage() {
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
   );
+  const inlineRightPanelOpen = rightPanelState.isOpen && !isRightPanelPoppedOut;
   const selectedRightPanelSurface = useRightPanelStore((state) =>
     selectSelectedRightPanelSurface(state.byThreadKey, rightPanelRef),
   );
@@ -254,7 +255,7 @@ export function PullRequestsPage() {
     surfaces: rightPanelState.surfaces,
   };
   const rightPanelPresence = usePanelPresence(
-    rightPanelState.isOpen && selectedPullRequestSurface !== null,
+    inlineRightPanelOpen && selectedPullRequestSurface !== null,
     rightPanelPresenceValue,
     panelAnimationsActive,
     rightPanelRef?.threadId ?? null,
@@ -1141,15 +1142,15 @@ export function PullRequestsPage() {
   const rightPanelAvailable = selectedPullRequestSurface !== null;
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const [maximized, setMaximized] = useState(false);
-  const rightPanelMaximized = rightPanelState.isOpen && maximized;
-  if (!rightPanelState.isOpen && maximized) setMaximized(false);
+  const rightPanelMaximized = inlineRightPanelOpen && maximized;
+  if (!inlineRightPanelOpen && maximized) setMaximized(false);
   const toggleRightPanelMaximized = () => {
-    if (rightPanelState.isOpen) {
+    if (inlineRightPanelOpen) {
       setMaximized((value) => !value);
       return;
     }
     // A closed panel opens straight into maximized.
-    if (!rightPanelAvailable) return;
+    if (!rightPanelAvailable || isRightPanelPoppedOut) return;
     toggleRightPanel();
     setMaximized(true);
   };
@@ -1198,6 +1199,10 @@ export function PullRequestsPage() {
 
   const toggleRightPanel = () => {
     if (rightPanelRef === null) return;
+    if (isRightPanelPoppedOut) {
+      focusPopoutWindow("right-panel");
+      return;
+    }
     if (rightPanelState.isOpen) {
       useRightPanelStore.getState().close(rightPanelRef);
       updateSearch(clearedSelection);
@@ -1291,7 +1296,7 @@ export function PullRequestsPage() {
       threadPanelShortcutLabel={null}
       onToggleThreadPanel={() => undefined}
       rightPanelAvailable={rightPanelAvailable}
-      rightPanelOpen={rightPanelState.isOpen}
+      rightPanelOpen={inlineRightPanelOpen || isRightPanelPoppedOut}
       rightPanelShortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggle")}
       rightPanelUnavailableLabel={gt("Select a pull request first")}
       onToggleTerminal={() => undefined}
@@ -1306,7 +1311,7 @@ export function PullRequestsPage() {
       )}
       data-workspace-titlebar-controls
     >
-      {rightPanelState.isOpen ? (
+      {inlineRightPanelOpen ? (
         <RightPanelMaximizeControl
           maximized={rightPanelMaximized}
           onToggle={toggleRightPanelMaximized}
@@ -1532,7 +1537,7 @@ export function PullRequestsPage() {
         aria-hidden
         className={cn(
           "shrink-0",
-          rightPanelState.isOpen ? "-ml-3 w-0" : "w-7 sm:w-5",
+          inlineRightPanelOpen ? "-ml-3 w-0" : "w-7 sm:w-5",
           panelAnimationsActive && "transition-[width,margin] ease-out",
         )}
         style={
@@ -1556,12 +1561,20 @@ export function PullRequestsPage() {
           openPanelControls
         )
       ) : null,
-    rightPanelOpen: rightPanelState.isOpen,
+    rightPanelOpen: inlineRightPanelOpen,
     maximizedAway: rightPanelMaximized,
     listBody,
     scrollRef,
   };
 
+  const syncActiveSurfaceInUrl = () => {
+    if (rightPanelRef === null) return;
+    const next = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      rightPanelRef,
+    );
+    selectSurfaceInUrl(next?.kind === "pull-request" ? next : null);
+  };
   const activateSurface = (surface: PullRequestSurface) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().activateSurface(rightPanelRef, surface.id);
@@ -1571,13 +1584,9 @@ export function PullRequestsPage() {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeSurfaces(
       rightPanelRef,
-      surfaces.map((surface) => surface.id),
+      surfaces.map((s) => s.id),
     );
-    const next = selectActiveRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
-      rightPanelRef,
-    );
-    selectSurfaceInUrl(next?.kind === "pull-request" ? next : null);
+    syncActiveSurfaceInUrl();
   };
   const closeOtherSurfaces = (surface: PullRequestSurface) => {
     if (rightPanelRef === null) return;
@@ -1587,11 +1596,7 @@ export function PullRequestsPage() {
   const closeSurfacesToRight = (surface: PullRequestSurface) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeSurfacesToRight(rightPanelRef, surface.id);
-    const next = selectActiveRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
-      rightPanelRef,
-    );
-    selectSurfaceInUrl(next?.kind === "pull-request" ? next : null);
+    syncActiveSurfaceInUrl();
   };
   const closeAllSurfaces = () => {
     if (rightPanelRef === null) return;
@@ -1599,48 +1604,28 @@ export function PullRequestsPage() {
     selectSurfaceInUrl(null);
   };
 
-  const copyPullRequestFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    const target = readActiveCopyTarget();
-    if (target === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
-  });
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
-  const closeActiveSurfaceFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (activePullRequestSurface === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat && !rightPanelTabsRef.current?.closeSelectedTabs())
-      closeSurfaces([activePullRequestSurface]);
+  useSharedListPanelShortcuts({
+    keybindings,
+    getShortcutContext,
+    canCloseActive: inlineRightPanelOpen && activePullRequestSurface !== null,
+    canTogglePanel: rightPanelAvailable || isRightPanelPoppedOut,
+    canToggleMaximized: rightPanelState.isOpen || rightPanelAvailable,
+    onCloseActive: () => {
+      if (activePullRequestSurface && !rightPanelTabsRef.current?.closeSelectedTabs()) {
+        closeSurfaces([activePullRequestSurface]);
+      }
+    },
+    onTogglePanel: toggleRightPanel,
+    onTogglePopout: toggleRightPanelPopout,
+    onToggleMaximized: toggleRightPanelMaximized,
+    onCopyReference: (repeat) => {
+      const target = readActiveCopyTarget();
+      if (target === null) return false;
+      if (!repeat) void copyActiveReference(target, { notifySuccess: true });
+      return true;
+    },
   });
-  const toggleRightPanelFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!rightPanelAvailable) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat) toggleRightPanel();
-  });
-  const toggleRightPanelMaximizedFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!rightPanelState.isOpen && !rightPanelAvailable) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat) toggleRightPanelMaximized();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for the right panel and copy-reference shortcuts
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isCommandPaletteOpen()) return;
-      const command = resolveShortcutCommand(event, keybindings, {
-        context: getShortcutContext(),
-      });
-      if (command === "rightPanel.close") closeActiveSurfaceFromShortcut(event);
-      if (command === "rightPanel.toggle") toggleRightPanelFromShortcut(event);
-      if (command === "rightPanel.toggleMaximized") toggleRightPanelMaximizedFromShortcut(event);
-      if (command === "thread.copyReference") copyPullRequestFromShortcut(event);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [keybindings]);
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -1652,7 +1637,8 @@ export function PullRequestsPage() {
           <RightPanelTabs
             ref={rightPanelTabsRef}
             mode="inline"
-            open={rightPanelState.isOpen}
+            open={inlineRightPanelOpen}
+            onPopOut={onPopOutRightPanel}
             maximized={rightPanelMaximized}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
@@ -1780,12 +1766,4 @@ export function PullRequestsPage() {
       </div>
     </SidebarInset>
   );
-}
-
-function PullRequestFiltersMenuInSidebarOrder(
-  props: ComponentProps<typeof PullRequestFiltersMenu>,
-) {
-  const sidebarProjectGroups = useSidebarProjectGroups();
-  const projects = sortProjectsByGroupOrder(props.projects, sidebarProjectGroups);
-  return <PullRequestFiltersMenu {...props} projects={projects} />;
 }

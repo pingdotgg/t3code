@@ -15,6 +15,7 @@ export interface BrowserSurfacePresentation {
   readonly fittedSourceContent: BrowserSurfaceContentPresentation | null;
   readonly fitSourceContent: boolean;
   readonly cornerRadius: number;
+  readonly hostedInChildWindow?: boolean;
   readonly updatedAt: number;
   readonly owner: symbol | null;
 }
@@ -33,7 +34,12 @@ interface BrowserSurfaceStoreState {
   readonly activityByTabId: Record<string, number>;
   readonly byTabId: Record<string, BrowserSurfacePresentation>;
   readonly acquireActivity: (tabId: string) => () => void;
-  readonly claim: (tabId: string, owner: symbol, fitSourceContent: boolean) => void;
+  readonly claim: (
+    tabId: string,
+    owner: symbol,
+    fitSourceContent: boolean,
+    hostedInChildWindow?: boolean,
+  ) => void;
   readonly present: (
     tabId: string,
     owner: symbol,
@@ -94,10 +100,11 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
       });
     };
   },
-  claim: (tabId, owner, fitSourceContent) =>
+  claim: (tabId, owner, fitSourceContent, hostedInChildWindow = false) =>
     set((state) => {
       const current = state.byTabId[tabId];
-      if (current?.owner === owner) return state;
+      if (current?.owner === owner && Boolean(current.hostedInChildWindow) === hostedInChildWindow)
+        return state;
       return {
         byTabId: {
           ...state.byTabId,
@@ -109,6 +116,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
             fittedSourceContent: fitSourceContent ? (current?.content ?? null) : null,
             fitSourceContent,
             cornerRadius: current?.cornerRadius ?? 0,
+            hostedInChildWindow,
             updatedAt: Date.now(),
             owner,
           },
@@ -196,6 +204,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
             visible: false,
             fittedSourceContent: null,
             fitSourceContent: false,
+            hostedInChildWindow: false,
             updatedAt: Date.now(),
             owner: null,
           },
@@ -210,10 +219,11 @@ export const acquireBrowserSurfaceActivity = (tabId: string): (() => void) =>
 export function acquireBrowserSurface(
   tabId: string,
   fitSourceContent = false,
+  hostedInChildWindow = false,
 ): BrowserSurfaceLease {
   const owner = Symbol(`browser-surface:${tabId}`);
   let released = false;
-  useBrowserSurfaceStore.getState().claim(tabId, owner, fitSourceContent);
+  useBrowserSurfaceStore.getState().claim(tabId, owner, fitSourceContent, hostedInChildWindow);
 
   return {
     present: (rect, visible, cornerRadius = 0, zIndex = 30) => {

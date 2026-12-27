@@ -61,11 +61,13 @@ import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDeta
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
 import {
-  PullRequestFilterOptionIcon,
   pullRequestProjectKey,
   PullRequestSearchInput,
   type PullRequestFilterOption,
 } from "~/components/pullRequest/PullRequestListFilters";
+import { IssueFilterMenu } from "./IssueFilterMenu";
+import { focusPopoutWindow } from "~/popout/popoutWindows";
+import { useSharedListPopout } from "~/popout/useSharedListPopout";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
@@ -89,7 +91,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -408,9 +409,12 @@ export function IssuesPage() {
 
   // One shared panel for the page, with a fixed sentinel ref, as the pull-request page does.
   const rightPanelRef = capableEnvironments.length === 0 ? null : ISSUES_PANEL_REF;
+  const { isRightPanelPoppedOut, onPopOutRightPanel, toggleRightPanelPopout } =
+    useSharedListPopout(rightPanelRef);
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
   );
+  const inlineRightPanelOpen = rightPanelState.isOpen && !isRightPanelPoppedOut;
   const selectedSurface = useRightPanelStore((state) =>
     selectSelectedRightPanelSurface(state.byThreadKey, rightPanelRef),
   );
@@ -421,7 +425,7 @@ export function IssuesPage() {
   const { active: panelAnimationsActive, durationMs } = usePanelAnimationSettings();
   const presenceValue = { activeSurface: panelSurface, surfaces: rightPanelState.surfaces };
   const presence = usePanelPresence(
-    rightPanelState.isOpen && panelSurface !== null,
+    inlineRightPanelOpen && panelSurface !== null,
     presenceValue,
     panelAnimationsActive,
     rightPanelRef?.threadId ?? null,
@@ -519,6 +523,10 @@ export function IssuesPage() {
   };
   const toggleRightPanel = () => {
     if (rightPanelRef === null) return;
+    if (isRightPanelPoppedOut) {
+      focusPopoutWindow("right-panel");
+      return;
+    }
     if (rightPanelState.isOpen) {
       useRightPanelStore.getState().close(rightPanelRef);
       updateSearch(clearedSelection);
@@ -550,7 +558,13 @@ export function IssuesPage() {
       if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
       return;
     }
-    if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
+    if (command === "rightPanel.togglePopout") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) toggleRightPanelPopout();
+      return;
+    }
+    if (command === "rightPanel.close" && !inlineRightPanelOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     event.preventDefault();
     event.stopPropagation();
@@ -751,7 +765,7 @@ export function IssuesPage() {
         <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
           <WorkspacePageHeader
             electron={isElectron}
-            reserveNativeControls={!rightPanelState.isOpen}
+            reserveNativeControls={!inlineRightPanelOpen}
             className="relative bg-background"
           >
             <WorkspaceBreadcrumb ariaLabel={gt("Issues breadcrumb")}>
@@ -777,7 +791,7 @@ export function IssuesPage() {
                 threadPanelShortcutLabel={null}
                 onToggleThreadPanel={() => undefined}
                 rightPanelAvailable={panelSurface !== null}
-                rightPanelOpen={rightPanelState.isOpen}
+                rightPanelOpen={inlineRightPanelOpen || isRightPanelPoppedOut}
                 rightPanelShortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggle")}
                 rightPanelUnavailableLabel={gt("Select an issue first")}
                 onToggleTerminal={() => undefined}
@@ -847,7 +861,7 @@ export function IssuesPage() {
                   }
                 />
                 {hostOptions.length > 1 ? (
-                  <FilterMenu
+                  <IssueFilterMenu
                     label={gt("Filter by tracker")}
                     value={search.host ?? ""}
                     options={hostOptions}
@@ -876,7 +890,8 @@ export function IssuesPage() {
           <RightPanelTabs
             ref={rightPanelTabsRef}
             mode="inline"
-            open={rightPanelState.isOpen}
+            open={inlineRightPanelOpen}
+            onPopOut={onPopOutRightPanel}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:issue-panel-width"
@@ -983,44 +998,5 @@ export function IssuesPage() {
         ) : null}
       </div>
     </SidebarInset>
-  );
-}
-
-function FilterMenu<Value extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: Value;
-  options: ReadonlyArray<PullRequestFilterOption<Value>>;
-  onChange: (value: Value) => void;
-}) {
-  const current = options.find((option) => option.value === value) ?? options[0];
-  if (!current) return null;
-  return (
-    <Menu>
-      <MenuTrigger aria-label={`${label}: ${current.label}`} render={<Button variant="outline" />}>
-        <PullRequestFilterOptionIcon option={current} />
-        <span className="truncate">{current.label}</span>
-      </MenuTrigger>
-      <MenuPopup align="start">
-        <MenuRadioGroup value={value} onValueChange={(next) => onChange(next as Value)}>
-          {options.map((option) => (
-            <MenuRadioItem
-              key={option.value}
-              value={option.value}
-              disabled={option.unavailable !== undefined}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <PullRequestFilterOptionIcon option={option} />
-                <span className="min-w-0 flex-1 truncate">{option.label}</span>
-              </span>
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-      </MenuPopup>
-    </Menu>
   );
 }

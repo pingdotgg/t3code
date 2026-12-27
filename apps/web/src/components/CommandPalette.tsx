@@ -74,7 +74,6 @@ import {
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
-  RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
   PinIcon,
@@ -129,7 +128,6 @@ import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesys
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
-import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -262,7 +260,11 @@ import {
   remoteProjectSourceIcon,
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
-import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
+import {
+  useCommandPaletteThreadActions,
+  useRestartAgentSessionPaletteAction,
+} from "./CommandPaletteThreadActions";
+import { useCommandPalettePopoutActions } from "../popout/useCommandPalettePopoutActions";
 import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
@@ -530,12 +532,6 @@ function OpenCommandPaletteDialog(props: {
     reportDefect: false,
   });
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
-    reportFailure: false,
-  });
-  const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, {
-    reportFailure: false,
-  });
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
@@ -900,6 +896,21 @@ function OpenCommandPaletteDialog(props: {
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
     projectCwd: currentProjectCwd,
+  });
+  const restartAgentSessionAction = useRestartAgentSessionPaletteAction({
+    activeThread,
+    projectWorkspaceRoot: activeThread
+      ? (projectByKey.get(`${activeThread.environmentId}:${activeThread.projectId}`)
+          ?.workspaceRoot ?? null)
+      : null,
+  });
+  const popoutActionItems = useCommandPalettePopoutActions({
+    panelRef: referencePanelRef,
+    threadRef: activeThread
+      ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+      : paletteRouteTarget?.kind === "draft" && activeDraftThread?.threadId
+        ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
+        : null,
   });
   const currentProjectCwdForBrowse =
     browseEnvironmentId && currentProjectEnvironmentId === browseEnvironmentId
@@ -1738,43 +1749,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null) {
-    const thread = activeThread;
-    actionItems.push({
-      kind: "action",
-      value: "action:restart-agent-session",
-      searchTerms: ["restart", "reset", "reload", "agent", "session", "skills", "plugins", "mcp"],
-      title: gt("Restart agent session"),
-      icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        const { environmentId } = thread;
-        if (thread.runtime !== null) {
-          const stopped = await stopThreadSession({
-            environmentId,
-            input: { threadId: thread.id },
-          });
-          if (stopped._tag === "Failure") throw squashAtomCommandFailure(stopped);
-        }
-        toastManager.add({
-          type: "success",
-          title: gt("Agent session will restart"),
-          description: gt("Your next message restarts the agent. This conversation is kept."),
-        });
-        const project = projectByKey.get(`${environmentId}:${thread.projectId}`);
-        if (!project) return;
-        const refreshed = await refreshProviders({
-          environmentId,
-          input: {
-            instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
-            cwd: thread.worktreePath ?? project.workspaceRoot,
-            fresh: true,
-          },
-        });
-        if (refreshed._tag === "Failure") throw squashAtomCommandFailure(refreshed);
-      },
-    });
+  if (restartAgentSessionAction !== null) {
+    actionItems.push(restartAgentSessionAction);
   }
-
+  actionItems.push(...popoutActionItems);
   actionItems.push(...currentThreadActionItems);
 
   actionItems.push({

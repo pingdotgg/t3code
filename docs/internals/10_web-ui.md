@@ -76,31 +76,44 @@ compiles every file and fails on any skip. Async handlers rarely need `try`: an
 atom command settles into a result, so cleanup can follow the `await`. `useStableCallback` still
 marks handlers that leave a large component, as described above.
 
-## Git history windows
+## Desktop child windows
 
-The Desktop history document is a same-origin, sandboxed window without a preload or Node access.
-Its React portal belongs to the main renderer, so it shares the existing environment connection
-and permission checks. Keep popup containers in the tool document; a portal defaulting to the main
-document puts menus in the wrong window. Closing the tool removes the portal and cancels its Fetch.
+Desktop tool and pop-out windows (`/git-history.html`, `/right-panel.html`, `/terminal-drawer.html`)
+are same-origin, sandboxed `BrowserWindow`s (`outlivesOpener: false`) without a preload script,
+`<webview>` tag, or Node access. Their React trees portal from the main renderer, sharing the
+existing environment connections, atom registry, Zustand stores, and permission checks without
+adding child windows to `DesktopIpc`'s main-window sender check.
 
 ```mermaid
 flowchart LR
-  Main[Main renderer] -->|React portal| Window[Git history window]
-  Main -->|React portal| Review[Diff review window]
-  Main <-->|Scoped RPC| Server[Selected environment]
-  Server -->|Bounded Git commands| Repository[Repository]
+  Main["Main renderer"] -->|React portal| History["Git history & diff review"]
+  Main -->|React portal| RightPanel["Popped-out right panel"]
+  Main -->|React portal| Terminal["Popped-out terminal drawer"]
+  RightPanel <-->|JPEG stream + input IPC| Guest["Main-window webview guest"]
+  Main <-->|Scoped RPC| Server["Selected environment"]
 ```
 
-The main renderer opens both windows against the same static document. Each environment and
-checkout can have one history window and one review window. The review holds the selected commit
-and comparison parent until the user expands another diff.
-
-The popup allowlist admits only the static history document on the app's origin. Its initial
-navigation must be allowed; subsequent navigation to another URL is blocked. Do not admit
-`about:blank`, which inherits the opener's Electron web preferences, or add history windows to the
-main window's IPC trust check.
-
-Moving Pierre's elements into another document drops their constructed core stylesheet. The
-history viewer restores the package's core CSS in the shadow root after rendering, keeping its
-original cascade layers. Its browser test checks computed layout and explicit light/dark themes. History reads disable Git's lazy fetching. Explicit Fetch uses a
-remote-tracking refspec so custom repository fetch mappings cannot move local branches.
+- **Popup allowlist & navigation lock**: `matchChildToolWindow` admits only the static HTML hosts
+  on the app's origin with their exact frame names (`git-history-*`, `popout-right-panel`,
+  `popout-terminal-drawer`). Initial load is permitted; subsequent navigations, redirects,
+  secondary window opens, and `about:blank` are denied.
+- **Child-document isolation**: Wrap child-window portals in `PortalContainerProvider` with the
+  child document's `body` and a local `SharedTooltipProvider` so Base UI menus, popovers, selects,
+  dialogs, and tooltips stay in the window that opened them. Sync root theme classes/styles and
+  stylesheets via `MutationObserver`, load Ghostty's `Symbols Nerd Font Mono` into `childDoc.fonts`,
+  and resolve terminal theme/listeners against `mount.ownerDocument`.
+- **Pierre shadow-root CSS**: Moving Pierre's elements into another document drops their
+  constructed core stylesheet; `StyledDiffCodeView` and the history viewer prepend `wrapCoreCSS()`
+  into the shadow root on cross-document mount/update.
+- **Built-in Browser in popped-out panels**: `<ElectronBrowserHost>` keeps `<HostedBrowserWebview>`
+  mounted behind the main window at the popped-out slot's dimensions (`hostedInChildWindow: true`)
+  while `PopoutBrowserMirror` streams changed guest frames to `PopoutBrowserCanvas` and forwards
+  pointer, wheel, keyboard, and clipboard inputs—preserving guest page state across pop-out and
+  dock-back without reloading.
+- **Bounds & display fallback**: `DesktopAppSettings` persists bounds, maximized state, and open
+  intent across app quits and updater restarts (`×` close resets to inline). On startup, if a saved
+  external display is disconnected, `PopoutWindows` falls back to inline mode instead of spawning
+  off-screen.
+- **Git history specifics**: Each environment and checkout can have one history window and one
+  review window. History reads disable Git's lazy fetching; explicit Fetch uses a remote-tracking
+  refspec so custom repository fetch mappings cannot move local branches.

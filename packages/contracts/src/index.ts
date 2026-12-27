@@ -12,6 +12,7 @@ export * from "./relay/host.ts";
 export * from "./agentVelaConnect.ts";
 export * from "./desktopBootstrap.ts";
 export * from "./desktopBrowser.ts";
+export * from "./desktopPopout.ts";
 export * from "./desktopAppActivation.ts";
 export * from "./remoteAccess.ts";
 export * from "./ipc.ts";

@@ -9,6 +9,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import type { TerminalContextSelection } from "../../lib/terminalContext";
 import { usePanelAnimationSettings, usePanelPresence } from "../../panelAnimations";
+import { selectPoppedOutThreadKey, usePopoutStore } from "../../popout/popoutStore";
 import { useThreadRefs } from "../../state/entities";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import {
@@ -56,8 +57,13 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   );
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
+  const poppedOutTerminalKey = usePopoutStore((state) =>
+    selectPoppedOutThreadKey(state, "terminal-drawer"),
+  );
   const activeTerminalDrawerPresence = usePanelPresence(
-    Boolean(activeThreadKey && props.activeTerminalOpen),
+    Boolean(
+      activeThreadKey && props.activeTerminalOpen && activeThreadKey !== poppedOutTerminalKey,
+    ),
     true,
     panelAnimationsActive,
     activeThreadKey,
@@ -66,12 +72,15 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   const [mountedTerminalThreadKeys, setMountedTerminalThreadKeys] = useState<string[]>([]);
   const existingOpenTerminalThreadKeys = (() => {
     const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
-    return openTerminalThreadKeys.filter((nextThreadKey) => existingThreadKeys.has(nextThreadKey));
+    return openTerminalThreadKeys.filter(
+      (nextThreadKey) =>
+        existingThreadKeys.has(nextThreadKey) && nextThreadKey !== poppedOutTerminalKey,
+    );
   })();
   const reconciledMountedTerminalThreadKeys = reconcileMountedTerminalThreadIds({
-    currentThreadIds: mountedTerminalThreadKeys,
+    currentThreadIds: mountedTerminalThreadKeys.filter((key) => key !== poppedOutTerminalKey),
     openThreadIds: existingOpenTerminalThreadKeys,
-    activeThreadId: activeThreadKey,
+    activeThreadId: activeThreadKey === poppedOutTerminalKey ? null : activeThreadKey,
     activeThreadTerminalOpen: activeTerminalDrawerPresence.present,
     maxHiddenThreadCount: MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
   });

@@ -22,13 +22,16 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { usePortalContainer } from "./portal-container";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
 const DialogOpenerContext = createContext<HTMLElement | null>(null);
 
 function captureDialogOpener(doc: Document | undefined): HTMLElement | null {
   const active = doc?.activeElement;
-  return active instanceof HTMLElement && active !== doc?.body ? active : null;
+  return active != null && active.nodeType === 1 && "focus" in active && active !== doc?.body
+    ? (active as HTMLElement)
+    : null;
 }
 
 function RetainedWhileClosed({ open, children }: { open: boolean; children: ReactNode }) {
@@ -50,7 +53,9 @@ function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolea
 }
 
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
-  const ownerDoc = typeof document !== "undefined" ? document : undefined;
+  const portalContainer = usePortalContainer();
+  const ownerDoc =
+    portalContainer?.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
   const isOpen = props.open === true;
   const [prevOpen, setPrevOpen] = useState(isOpen);
   // Capture before commit so child autoFocus doesn't overwrite Base UI's return-focus target.
@@ -136,6 +141,7 @@ function DialogPopup({
   bottomStickOnMobile = true,
   variant = "default",
   mediaControlsPlacement = "outside",
+  container,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
@@ -143,8 +149,10 @@ function DialogPopup({
   bottomStickOnMobile?: boolean;
   variant?: "default" | "media";
   mediaControlsPlacement?: "inside" | "outside";
+  container?: DialogPrimitive.Portal.Props["container"];
 }) {
   const gt = useGT();
+  const inheritedContainer = usePortalContainer();
   const opener = use(DialogOpenerContext);
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
   const fallbackFinalFocus: DialogPrimitive.Popup.Props["finalFocus"] = () => {
@@ -191,7 +199,7 @@ function DialogPopup({
   // macOS has no CSS window-controls overlay, so use the platform titlebar height.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   return (
-    <DialogPortal>
+    <DialogPortal container={container ?? inheritedContainer}>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
       <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
       <DialogViewport

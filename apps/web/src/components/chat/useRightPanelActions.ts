@@ -44,6 +44,8 @@ import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDet
 import { readLoadedDeviceState } from "../../state/device";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { openDeviceSetupDialog } from "./ChatOverlayHosts";
+import { selectIsPoppedOutForRef, usePopoutStore } from "../../popout/popoutStore";
+import { focusPopoutWindow, togglePopoutWindow } from "../../popout/popoutWindows";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
@@ -264,6 +266,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
   const toggleRightPanel = () => {
     if (!activeThreadRef) return;
+    if (selectIsPoppedOutForRef(usePopoutStore.getState(), "right-panel", activeThreadRef)) {
+      focusPopoutWindow("right-panel");
+      return;
+    }
     if (rightPanelOpen) {
       closePreviewPanel();
       return;
@@ -272,6 +278,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     focusActivePanelTerminal(activeThreadRef);
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
+  const toggleRightPanelPopout = () => {
+    if (!activeThreadRef || !activeProject) return false;
+    togglePopoutWindow("right-panel", activeThreadRef);
+  };
+  const toggleRightPanelPopoutStable = useStableCallback(toggleRightPanelPopout);
   const toggleThreadPanel = () => {
     if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
@@ -348,6 +359,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
 
   const shortcuts = {
     "rightPanel.toggle": () => toggleRightPanel(),
+    "rightPanel.togglePopout": ({ event }) => {
+      if (!event.repeat) return toggleRightPanelPopout();
+    },
     "rightPanel.toggleMaximized": ({ event }) => {
       if (!event.repeat) toggleRightPanelMaximized();
     },
@@ -374,6 +388,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
+    toggleRightPanelPopoutStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
   };

@@ -27,112 +27,26 @@ import {
   type GhosttyCellRange,
   type GhosttyCellMetrics,
 } from "./renderer";
-import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
-import { isMonospaceFamily } from "../../appearanceFonts";
+import {
+  ensureTerminalSymbolsFont,
+  loadTerminalFontFamily,
+  terminalFontFamily,
+  terminalFontSize,
+  type GhosttyTerminalFont,
+} from "./fonts";
 import { observeResize } from "../../lib/observeResize";
 import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
 import { subscribeI18n } from "../../i18n/runtime";
 
-const DEFAULT_TERMINAL_FONT_SIZE = 12;
-const MIN_TERMINAL_FONT_SIZE = 6;
-const MAX_TERMINAL_FONT_SIZE = 32;
-const TERMINAL_GLYPH_FALLBACKS =
-  '"Symbols Nerd Font Mono", "Symbols Nerd Font", "JetBrainsMono Nerd Font", ' +
-  '"JetBrainsMono NF", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", ' +
-  '"CaskaydiaCove Nerd Font", "PowerlineSymbols", monospace';
-// The platform's own monospace faces; concrete names only, because an
-// unknown keyword (like ui-monospace) makes canvas font shorthand parsing
-// reject the whole string.
-const DEFAULT_TERMINAL_FONT_FAMILY =
-  '"SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", ' + TERMINAL_GLYPH_FALLBACKS;
+export { ensureTerminalSymbolsFont, type GhosttyTerminalFont };
+
 const CONTENT_PADDING = 4;
 const MIN_SCROLLBAR_THUMB_HEIGHT = 18;
 const CURSOR_BLINK_INTERVAL_MS = 500;
 const TERMINAL_LINK_HOVER_DELAY_MS = 250;
 /** End an unterminated synchronized update instead of freezing the last frame. */
 const SYNCHRONIZED_OUTPUT_RENDER_TIMEOUT_MS = 500;
-const TERMINAL_FONT_LOAD_TEXT = "iMW0@# .";
-const TERMINAL_FONT_LOAD_VARIANTS = [
-  "normal 400",
-  "normal 700",
-  "italic 400",
-  "italic 700",
-] as const;
-
-export interface GhosttyTerminalFont {
-  readonly family?: string;
-  readonly size?: number;
-}
-
-let symbolsFontLoad: Promise<void> | null = null;
-
-function ensureTerminalSymbolsFont(): Promise<void> {
-  if (symbolsFontLoad !== null) return symbolsFontLoad;
-  symbolsFontLoad = (async () => {
-    try {
-      const face = new FontFace("Symbols Nerd Font Mono", `url(${symbolsFontUrl})`);
-      document.fonts.add(await face.load());
-    } catch {}
-  })();
-  return symbolsFontLoad;
-}
-
-function quoteTerminalFontFamilies(list: string): string {
-  return list
-    .split(",")
-    .map((name) => {
-      const bare = name.trim();
-      if (bare.length === 0) return "";
-      if (/^(['"]).*\1$/.test(bare)) return bare;
-      if (/^[a-zA-Z][a-zA-Z0-9-]*$/.test(bare)) return bare;
-      return `"${bare.replaceAll('"', "")}"`;
-    })
-    .filter((name) => name.length > 0)
-    .join(", ");
-}
-
-function uncheckedTerminalFontFamily(family?: string): string {
-  const custom = family === undefined ? "" : quoteTerminalFontFamilies(family);
-  return custom.length === 0
-    ? DEFAULT_TERMINAL_FONT_FAMILY
-    : `${custom}, ${TERMINAL_GLYPH_FALLBACKS}`;
-}
-
-function terminalFontFamily(family?: string): string {
-  // Quote non-ident names ("3270 Nerd Font", "M+ 1m"): an unquoted one makes
-  // the whole canvas font string invalid and the assignment silently no-ops.
-  const custom = family === undefined ? "" : quoteTerminalFontFamilies(family);
-  if (custom.length === 0) return DEFAULT_TERMINAL_FONT_FAMILY;
-  if (!isMonospaceFamily(custom)) return DEFAULT_TERMINAL_FONT_FAMILY;
-  return uncheckedTerminalFontFamily(custom);
-}
-
-async function loadTerminalFontFamily(
-  family: string | undefined,
-  size: number,
-  environment?: {
-    readonly load: (font: string, text: string) => Promise<unknown>;
-    readonly resolve: (family: string | undefined) => string;
-  },
-): Promise<string> {
-  const candidate = uncheckedTerminalFontFamily(family);
-  const load =
-    environment?.load ?? ((font: string, text: string) => document.fonts.load(font, text));
-  try {
-    await Promise.all(
-      TERMINAL_FONT_LOAD_VARIANTS.map((variant) =>
-        load(`${variant} ${size}px ${candidate}`, TERMINAL_FONT_LOAD_TEXT),
-      ),
-    );
-  } catch {}
-  return (environment?.resolve ?? terminalFontFamily)(family);
-}
-
-function terminalFontSize(size?: number): number {
-  if (size === undefined || !Number.isFinite(size)) return DEFAULT_TERMINAL_FONT_SIZE;
-  return Math.max(MIN_TERMINAL_FONT_SIZE, Math.min(MAX_TERMINAL_FONT_SIZE, Math.round(size)));
-}
 
 function shouldBlinkTerminalCursor(state: {
   readonly focused: boolean;
@@ -714,9 +628,15 @@ export class GhosttyTerminalSurface {
   private mouseAnyEventTracking = false;
   private dprMedia: MediaQueryList | null = null;
   // Watch reduced motion changes to restart blink cycles that have no remaining timer.
-  private readonly reducedMotionMedia = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  private readonly reducedMotionMedia: MediaQueryList | undefined;
   private inputLeft = -1;
   private inputTop = -1;
+  private get doc(): Document {
+    return this.mount.ownerDocument ?? document;
+  }
+  private get win(): Window {
+    return this.doc.defaultView ?? window;
+  }
 
   private constructor(
     mount: HTMLElement,
@@ -732,6 +652,7 @@ export class GhosttyTerminalSurface {
     private readonly stopObservingI18n: () => void,
   ) {
     this.mount = mount;
+    this.reducedMotionMedia = this.win.matchMedia?.("(prefers-reduced-motion: reduce)");
     this.canvas = canvas;
     this.input = input;
     this.scrollbar = scrollbar;
@@ -748,10 +669,10 @@ export class GhosttyTerminalSurface {
     this.fontSize = terminalFontSize(options.font?.size);
     this.installEvents();
     // The input is mounted before the core loads, so focus can land before the listeners.
-    this.focused = document.activeElement === input;
+    this.focused = this.doc.activeElement === input;
     this.watchDevicePixelRatio();
     this.reducedMotionMedia?.addEventListener("change", this.onReducedMotionChange);
-    document.fonts.addEventListener("loadingdone", this.onFontsLoaded);
+    this.doc.fonts.addEventListener("loadingdone", this.onFontsLoaded);
     this.stopObservingResize = observeResize(mount, () => this.fit());
   }
 
@@ -759,12 +680,13 @@ export class GhosttyTerminalSurface {
     mount: HTMLElement,
     options: GhosttyTerminalSurfaceOptions,
   ): Promise<GhosttyTerminalSurface> {
-    const canvas = document.createElement("canvas");
+    const doc = mount.ownerDocument ?? document;
+    const canvas = doc.createElement("canvas");
     canvas.className = "block size-full cursor-text";
     canvas.style.touchAction = "pan-x pinch-zoom";
     canvas.setAttribute("aria-hidden", "true");
 
-    const input = document.createElement("textarea");
+    const input = doc.createElement("textarea");
     input.className = "t3-ghostty-input";
     input.autocapitalize = "off";
     input.autocomplete = "off";
@@ -774,14 +696,14 @@ export class GhosttyTerminalSurface {
       "position:absolute;left:4px;top:4px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;pointer-events:none;" +
       "field-sizing:content;overflow:hidden;outline:none;";
 
-    const scrollbar = document.createElement("div");
+    const scrollbar = doc.createElement("div");
     scrollbar.className =
       "group absolute top-1 right-px bottom-1 z-1 w-[var(--app-scrollbar-width)] cursor-default touch-none";
     scrollbar.setAttribute("role", "scrollbar");
     scrollbar.setAttribute("aria-orientation", "vertical");
     scrollbar.tabIndex = 0;
     scrollbar.hidden = true;
-    const scrollbarThumb = document.createElement("div");
+    const scrollbarThumb = doc.createElement("div");
     scrollbarThumb.className =
       "absolute inset-x-px top-0 rounded-[3px] bg-[var(--app-scrollbar-thumb)] transition-[background-color] duration-[120ms] ease-[ease-out] group-hover:bg-[var(--app-scrollbar-thumb-hover)] group-focus-visible:bg-[var(--app-scrollbar-thumb-hover)]";
     scrollbar.append(scrollbarThumb);
@@ -801,9 +723,14 @@ export class GhosttyTerminalSurface {
       const fontSize = terminalFontSize(options.font?.size);
       try {
         // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
-        await ensureTerminalSymbolsFont();
+        await ensureTerminalSymbolsFont(doc);
       } catch {}
-      const fontFamily = await loadTerminalFontFamily(options.font?.family, fontSize);
+      const fontFamily = await loadTerminalFontFamily(
+        options.font?.family,
+        fontSize,
+        undefined,
+        doc,
+      );
       const metrics = measureGhosttyCell(context, fontSize, fontFamily);
       const grid = terminalGridSize(
         mount.clientWidth,
@@ -911,7 +838,7 @@ export class GhosttyTerminalSurface {
     // Commit fields with loaded metrics; the epoch makes the newest overlapping call win.
     const epoch = ++this.fontEpoch;
     this.pendingFontEpoch = epoch;
-    const fontFamily = await loadTerminalFontFamily(font.family, fontSize);
+    const fontFamily = await loadTerminalFontFamily(font.family, fontSize, undefined, this.doc);
     if (this.disposed || epoch !== this.fontEpoch) return;
     this.pendingFontEpoch = null;
     this.fontFamily = fontFamily;
@@ -977,7 +904,7 @@ export class GhosttyTerminalSurface {
       return false;
     }
     this.hasSize = true;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = this.win.devicePixelRatio || 1;
     const pixelWidth = Math.max(1, Math.round(width * ratio));
     const pixelHeight = Math.max(1, Math.round(height * ratio));
     let shouldRender = false;
@@ -1243,7 +1170,7 @@ export class GhosttyTerminalSurface {
     this.clearHoveredLink();
     this.stopObservingResize();
     this.stopObservingI18n();
-    document.fonts.removeEventListener("loadingdone", this.onFontsLoaded);
+    this.doc.fonts.removeEventListener("loadingdone", this.onFontsLoaded);
     this.dprMedia?.removeEventListener("change", this.onDevicePixelRatioChange);
     this.dprMedia = null;
     this.reducedMotionMedia?.removeEventListener("change", this.onReducedMotionChange);
@@ -1326,7 +1253,7 @@ export class GhosttyTerminalSurface {
       this.primeCopy(selection);
       if (event.shiftKey || event.key.toLowerCase() === "insert") {
         event.preventDefault();
-        document.execCommand("copy");
+        this.doc.execCommand("copy");
       } else {
         // Clear after plain non-mac Ctrl+C so the next press sends SIGINT.
         this.clearSelectionAfterCopy = !event.shiftKey && !isMacPlatform(navigator.platform);
@@ -1469,7 +1396,7 @@ export class GhosttyTerminalSurface {
   private watchDevicePixelRatio(): void {
     this.dprMedia?.removeEventListener("change", this.onDevicePixelRatioChange);
     // Resolution queries track only their initial ratio; re-arm after every change.
-    this.dprMedia = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    this.dprMedia = this.win.matchMedia(`(resolution: ${this.win.devicePixelRatio}dppx)`);
     this.dprMedia.addEventListener("change", this.onDevicePixelRatioChange);
   }
 
@@ -1754,7 +1681,7 @@ export class GhosttyTerminalSurface {
     this.selectionPointer = { x: event.clientX, y: event.clientY };
     const bounds = this.canvas.getBoundingClientRect();
     const top = Math.max(bounds.top, 0) + CONTENT_PADDING;
-    const bottom = Math.min(bounds.bottom, window.innerHeight) - CONTENT_PADDING;
+    const bottom = Math.min(bounds.bottom, this.win.innerHeight) - CONTENT_PADDING;
     const autoscrollRows = terminalSelectionAutoscrollRows(event.clientY, top, bottom);
     this.setSelectionAutoscroll(autoscrollRows);
     const cell = this.cellAt(event.clientX, event.clientY);
@@ -2113,8 +2040,9 @@ export class GhosttyTerminalSurface {
     this.input.addEventListener("keydown", this.onKeyDown);
     this.input.addEventListener("keyup", this.onKeyUp);
     // App shortcuts stop propagation at window, so observe the same capture target.
-    window.addEventListener("keyup", this.onWindowKeyUp, { capture: true });
-    window.addEventListener("keydown", this.onWindowKeyDown, { capture: true });
+    const win = this.win;
+    win.addEventListener("keyup", this.onWindowKeyUp, { capture: true });
+    win.addEventListener("keydown", this.onWindowKeyDown, { capture: true });
     this.input.addEventListener("focus", this.onFocus);
     this.input.addEventListener("blur", this.onBlur);
     this.input.addEventListener("input", this.onInput);
@@ -2138,15 +2066,16 @@ export class GhosttyTerminalSurface {
     this.scrollbar.addEventListener("pointerup", this.onScrollbarPointerUp);
     this.scrollbar.addEventListener("pointercancel", this.onScrollbarPointerUp);
     this.scrollbar.addEventListener("keydown", this.onScrollbarKeyDown);
-    window.addEventListener("pointerup", this.onWindowPointerRelease);
-    window.addEventListener("pointercancel", this.onWindowPointerRelease);
+    win.addEventListener("pointerup", this.onWindowPointerRelease);
+    win.addEventListener("pointercancel", this.onWindowPointerRelease);
   }
 
   private removeEvents(): void {
+    const win = this.win;
     this.input.removeEventListener("keydown", this.onKeyDown);
     this.input.removeEventListener("keyup", this.onKeyUp);
-    window.removeEventListener("keyup", this.onWindowKeyUp, { capture: true });
-    window.removeEventListener("keydown", this.onWindowKeyDown, { capture: true });
+    win.removeEventListener("keyup", this.onWindowKeyUp, { capture: true });
+    win.removeEventListener("keydown", this.onWindowKeyDown, { capture: true });
     this.input.removeEventListener("focus", this.onFocus);
     this.input.removeEventListener("blur", this.onBlur);
     this.input.removeEventListener("input", this.onInput);
@@ -2170,8 +2099,8 @@ export class GhosttyTerminalSurface {
     this.scrollbar.removeEventListener("pointerup", this.onScrollbarPointerUp);
     this.scrollbar.removeEventListener("pointercancel", this.onScrollbarPointerUp);
     this.scrollbar.removeEventListener("keydown", this.onScrollbarKeyDown);
-    window.removeEventListener("pointerup", this.onWindowPointerRelease);
-    window.removeEventListener("pointercancel", this.onWindowPointerRelease);
+    win.removeEventListener("pointerup", this.onWindowPointerRelease);
+    win.removeEventListener("pointercancel", this.onWindowPointerRelease);
   }
 
   private scrollViewport(deltaRows: number): void {

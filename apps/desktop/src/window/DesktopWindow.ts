@@ -1,4 +1,10 @@
-import { installGitHistoryWindows } from "./GitHistoryWindow.ts";
+import {
+  makePopoutWindowsController,
+  normalBoundsOnWindowDisplay,
+  readDisplayBoundsOrEmpty,
+  windowFitsWithinDisplay,
+  type DisplayBounds,
+} from "./PopoutWindows.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -15,6 +21,9 @@ import { msg } from "gt-i18n";
 
 import {
   type DatabaseMigrationProgress,
+  type DesktopPopoutFocusTarget,
+  type DesktopPopoutWindowKind,
+  type DesktopPopoutWindowsStartupState,
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
@@ -157,6 +166,12 @@ export class DesktopWindow extends Context.Service<
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
+    readonly consumePopoutStartupState: Effect.Effect<DesktopPopoutWindowsStartupState>;
+    readonly setPopoutWindowOpen: (
+      kind: DesktopPopoutWindowKind,
+      open: boolean,
+    ) => Effect.Effect<void>;
+    readonly focusPopoutOrMainWindow: (target: DesktopPopoutFocusTarget) => Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/window/DesktopWindow") {}
 
@@ -177,76 +192,6 @@ function getIconOption(
 
 function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
   return shouldUseDarkColors ? "#000000" : "#ffffff";
-}
-
-type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
-
-// A window snapped to a display edge can be reported 1px past that edge.
-const SAVED_BOUNDS_EDGE_TOLERANCE_PX = 1;
-
-function windowFitsWithinDisplay(
-  windowBounds: DesktopAppSettings.DesktopWindowBounds,
-  displayBounds: DisplayBounds,
-): boolean {
-  const tolerance = SAVED_BOUNDS_EDGE_TOLERANCE_PX;
-  return (
-    windowBounds.x >= displayBounds.x - tolerance &&
-    windowBounds.y >= displayBounds.y - tolerance &&
-    windowBounds.x + windowBounds.width <= displayBounds.x + displayBounds.width + tolerance &&
-    windowBounds.y + windowBounds.height <= displayBounds.y + displayBounds.height + tolerance
-  );
-}
-
-function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
-  const width = Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x);
-  const height = Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y);
-  return width > 0 && height > 0 ? width * height : 0;
-}
-
-function displayMatching(
-  bounds: DisplayBounds,
-  displays: readonly DisplayBounds[],
-): DisplayBounds | undefined {
-  let match: DisplayBounds | undefined;
-  let matchArea = 0;
-  for (const display of displays) {
-    const area = overlapArea(bounds, display);
-    if (area > matchArea) {
-      match = display;
-      matchArea = area;
-    }
-  }
-  return match;
-}
-
-// Normal bounds of a maximized window can sit on, or straddle into, another display than the window.
-function normalBoundsOnWindowDisplay(
-  normalBounds: DisplayBounds,
-  windowBounds: DisplayBounds,
-  displays: readonly DisplayBounds[],
-): DisplayBounds {
-  const target = displayMatching(windowBounds, displays);
-  if (target === undefined || windowFitsWithinDisplay(normalBounds, target)) {
-    return normalBounds;
-  }
-  const source = displayMatching(normalBounds, displays) ?? target;
-  const width = Math.min(normalBounds.width, target.width);
-  const height = Math.min(normalBounds.height, target.height);
-  const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-  return {
-    x: clamp(target.x + normalBounds.x - source.x, target.x, target.x + target.width - width),
-    y: clamp(target.y + normalBounds.y - source.y, target.y, target.y + target.height - height),
-    width,
-    height,
-  };
-}
-
-function readDisplayBoundsOrEmpty(): readonly DisplayBounds[] {
-  try {
-    return Electron.screen.getAllDisplays().map((display) => display.bounds);
-  } catch {
-    return [];
-  }
 }
 
 function windowBoundsEqual(
@@ -420,6 +365,7 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  const runSync = Effect.runSyncWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -427,6 +373,14 @@ export const make = Effect.gen(function* () {
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
+  let cachedDesktopSettings = DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
+  let latestDarkColors = false;
+  const popoutController = yield* makePopoutWindowsController({
+    desktopSettings,
+    readDisplays: readDisplayBoundsOrEmpty,
+    getCachedSettings: () => cachedDesktopSettings,
+    logWarning: logWindowWarning,
+  });
 
   const dismissConnectingSplash = Effect.gen(function* () {
     const splash = yield* Ref.getAndSet(splashWindowRef, Option.none());
@@ -471,6 +425,9 @@ export const make = Effect.gen(function* () {
     const iconOption = getIconOption(iconPaths, environment.platform);
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
+    cachedDesktopSettings = persistedSettings;
+    latestDarkColors = shouldUseDarkColors;
+    let mainWindowClosing = false;
     const persistedBounds = persistedSettings.mainWindowBounds;
     const displayBoundsResult = yield* Effect.sync(() => {
       try {
@@ -797,10 +754,20 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
-    installGitHistoryWindows(window, applicationUrl, (url) => {
-      if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
-      }
+    popoutController.installForOwner({
+      owner: window,
+      applicationUrl,
+      iconOption,
+      getBackgroundColor: () => getInitialWindowBackgroundColor(latestDarkColors),
+      openExternal: (url) => {
+        if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
+          void runPromise(electronShell.openExternal(url));
+        }
+      },
+      installContextMenu: (childWindow, childContents) =>
+        installContextMenu(childWindow, childContents),
+      isOwnerClosingOrQuitting: () => mainWindowClosing || runSync(Ref.get(desktopState.quitting)),
+      normalBoundsOnDisplay: normalBoundsOnWindowDisplay,
     });
     // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
     // when nothing answers. External links are opened through ElectronShell only.
@@ -935,7 +902,8 @@ export const make = Effect.gen(function* () {
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
     window.on("close", () => {
-      runFork(flushBoundsPersist);
+      mainWindowClosing = true;
+      runFork(Effect.all([flushBoundsPersist, popoutController.flushAllBounds], { discard: true }));
     });
 
     if (environment.platform === "darwin") {
@@ -1328,8 +1296,26 @@ export const make = Effect.gen(function* () {
     handleBackendNotReady: Ref.set(backendReadyRef, false).pipe(
       Effect.withSpan("desktop.window.handleBackendNotReady"),
     ),
-    flushMainWindowBounds: Effect.suspend(() => flushMainWindowBounds).pipe(
-      Effect.withSpan("desktop.window.flushMainWindowBounds"),
+    flushMainWindowBounds: Effect.suspend(() =>
+      Effect.all([flushMainWindowBounds, popoutController.flushAllBounds], { discard: true }),
+    ).pipe(Effect.withSpan("desktop.window.flushMainWindowBounds")),
+    consumePopoutStartupState: popoutController.consumeStartupState.pipe(
+      Effect.tap(() =>
+        Effect.map(desktopSettings.get, (next) => {
+          cachedDesktopSettings = next;
+        }),
+      ),
+    ),
+    setPopoutWindowOpen: Effect.fn("DesktopWindow.setPopoutWindowOpen")(function* (kind, open) {
+      yield* popoutController.setWindowOpen(kind, open);
+      cachedDesktopSettings = yield* desktopSettings.get;
+    }),
+    focusPopoutOrMainWindow: Effect.fn("DesktopWindow.focusPopoutOrMainWindow")((target) =>
+      popoutController.focusWindow(
+        target,
+        revealMain,
+        Effect.map(electronWindow.main, Option.getOrNull),
+      ),
     ),
     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {
       yield* Effect.annotateCurrentSpan({ action });
@@ -1364,6 +1350,7 @@ export const make = Effect.gen(function* () {
     }),
     syncAppearance: Effect.gen(function* () {
       const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+      latestDarkColors = shouldUseDarkColors;
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
         syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
       );

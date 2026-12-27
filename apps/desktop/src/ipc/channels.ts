@@ -156,3 +156,10 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+
+export const POPOUT_CONSUME_STARTUP_STATE_CHANNEL = "desktop:popout-consume-startup-state";
+export const POPOUT_SET_OPEN_CHANNEL = "desktop:popout-set-open";
+export const POPOUT_FOCUS_WINDOW_CHANNEL = "desktop:popout-focus-window";
+export const POPOUT_BROWSER_SET_STREAM_CHANNEL = "desktop:popout-browser-set-stream";
+export const POPOUT_BROWSER_SEND_INPUT_CHANNEL = "desktop:popout-browser-send-input";
+export const POPOUT_BROWSER_FRAME_CHANNEL = "desktop:popout-browser-frame";

@@ -106,6 +106,12 @@ function layerDesktopWindow(
     zoomMain: () => Effect.void,
     runMainContentsCommand: () => Effect.void,
     syncAppearance: Effect.void,
+    consumePopoutStartupState: Effect.succeed({
+      rightPanel: "none",
+      terminalDrawer: "none",
+    } as const),
+    setPopoutWindowOpen: () => Effect.void,
+    focusPopoutOrMainWindow: () => Effect.succeed(false),
   });
 }
 

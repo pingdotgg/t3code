@@ -4,6 +4,7 @@ import { ChevronsUpDownIcon, XIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { usePortalContainer } from "./portal-container";
 
 const Autocomplete = AutocompletePrimitive.Root;
 
@@ -89,8 +90,9 @@ function AutocompletePopup({
   side?: AutocompletePrimitive.Positioner.Props["side"];
   anchor?: AutocompletePrimitive.Positioner.Props["anchor"];
 }) {
+  const inheritedContainer = usePortalContainer();
   return (
-    <AutocompletePrimitive.Portal>
+    <AutocompletePrimitive.Portal container={inheritedContainer}>
       <AutocompletePrimitive.Positioner
         align={align}
         alignOffset={alignOffset}

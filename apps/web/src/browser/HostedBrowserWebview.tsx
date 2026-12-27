@@ -99,6 +99,7 @@ export function HostedBrowserWebview(props: {
         cornerRadius: current?.cornerRadius ?? 0,
         fitSourceContent: current?.fitSourceContent ?? false,
         fittedSourceContent: current?.fittedSourceContent ?? null,
+        hostedInChildWindow: current?.hostedInChildWindow ?? false,
         rect: resolveBrowserSurfacePanelRect(state.byTabId, runtimeTabId),
         visible: current?.visible ?? false,
         zIndex: current?.zIndex ?? 30,
@@ -144,8 +145,11 @@ export function HostedBrowserWebview(props: {
 
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
-  const active = presentation.visible && presentation.rect !== null;
-  const shown = active || pictureInPicture;
+  const childWindowActive =
+    presentation.hostedInChildWindow && presentation.visible && presentation.rect !== null;
+  const active =
+    !presentation.hostedInChildWindow && presentation.visible && presentation.rect !== null;
+  const shown = active || childWindowActive || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);
@@ -254,7 +258,9 @@ export function HostedBrowserWebview(props: {
   });
   // Build from primitives on each side of the resize hook to keep both objects cached.
   const containerSize =
-    active && lastRect ? lastRect : { width: hiddenWidth, height: hiddenHeight };
+    (active || childWindowActive) && lastRect
+      ? lastRect
+      : { width: hiddenWidth, height: hiddenHeight };
   const deviceToolbarVisible = active && viewport._tag !== "fill" && !presentation.fitSourceContent;
   const {
     activeDrag,
@@ -364,15 +370,15 @@ export function HostedBrowserWebview(props: {
     else void previewBridge?.goForward(runtimeTabId);
   };
 
-  const renderingActive = active || backgroundActivity || pictureInPicture || recordingActive;
+  const renderingActive =
+    active || childWindowActive || backgroundActivity || pictureInPicture || recordingActive;
+  const parkedSize =
+    childWindowActive && lastRect
+      ? { width: lastRect.width, height: lastRect.height }
+      : { width: hiddenWidth, height: hiddenHeight };
   // Electron clips a guest's native surface at the window edge, so a hidden guest draws scaled to fit.
   const fitScale =
-    active && lastRect
-      ? 1
-      : resolveHiddenBrowserViewportFitScale(
-          { width: hiddenWidth, height: hiddenHeight },
-          windowSize,
-        );
+    active && lastRect ? 1 : resolveHiddenBrowserViewportFitScale(parkedSize, windowSize);
   const viewportScale = layout.viewportScale * fitScale;
   const viewportTransform = resolveBrowserViewportTransform(viewportScale, fullDetail);
   const wrapperStyle = resolveHostedBrowserWebviewWrapperStyle({
@@ -381,7 +387,7 @@ export function HostedBrowserWebview(props: {
     cornerRadius: presentation.cornerRadius,
     zIndex: presentation.zIndex,
     rect: lastRect,
-    hiddenSize: { width: hiddenWidth, height: hiddenHeight },
+    hiddenSize: parkedSize,
   });
 
   return (

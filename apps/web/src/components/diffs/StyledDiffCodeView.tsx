@@ -7,11 +7,27 @@ import {
   type UncontrolledCodeViewProps,
 } from "@pierre/diffs/react";
 /* oxlint-enable eslint/no-restricted-imports */
+import { wrapCoreCSS } from "@pierre/diffs";
 import { useGT } from "gt-react";
 import type { Ref } from "react";
 
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+
+const CROSS_DOCUMENT_PIERRE_CORE_CSS = wrapCoreCSS();
+
+function restoreCrossDocumentPierreCoreCss(
+  node: HTMLElement,
+  phase: "mount" | "update" | "unmount",
+) {
+  if (phase === "unmount" || node.ownerDocument === document) return;
+  const shadow = node.shadowRoot;
+  if (!shadow || shadow.querySelector("[data-pierre-core],[data-history-core]")) return;
+  const style = node.ownerDocument.createElement("style");
+  style.dataset.pierreCore = "";
+  style.textContent = CROSS_DOCUMENT_PIERRE_CORE_CSS;
+  shadow.prepend(style);
+}
 
 export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 /* A 1fr track's automatic minimum grows with the currently mounted lines. In split
@@ -256,6 +272,18 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
         }
         options={{
           ...options,
+          onPostRender: (node, instance, phase, complete) => {
+            restoreCrossDocumentPierreCoreCss(node, phase);
+            const postRender = options?.onPostRender as
+              | ((
+                  target: HTMLElement,
+                  rendered: typeof instance,
+                  currentPhase: typeof phase,
+                  done: typeof complete,
+                ) => void)
+              | undefined;
+            postRender?.(node, instance, phase, complete);
+          },
           unsafeCSS: unsafeCSSExtra
             ? `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}\n${unsafeCSSExtra}`
             : `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}`,

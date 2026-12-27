@@ -69,7 +69,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
   { key: "mod+j", command: "terminal.toggle" },
+  { key: "mod+alt+j", command: "terminal.togglePopout", when: "isDesktop" },
   { key: "mod+alt+b", command: "rightPanel.toggle" },
+  { key: "mod+alt+shift+b", command: "rightPanel.togglePopout", when: "isDesktop" },
   { key: "mod+alt+e", command: "rightPanel.toggleMaximized" },
   { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
   { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
@@ -565,12 +567,7 @@ export function mergeWithDefaultKeybindings(
     (binding) => !overriddenCommands.has(binding.command),
   );
   const merged = [...retainedDefaults, ...custom];
-
-  if (merged.length <= MAX_KEYBINDINGS_COUNT) {
-    return merged;
-  }
-
-  return merged.slice(-MAX_KEYBINDINGS_COUNT);
+  return merged.length <= MAX_KEYBINDINGS_COUNT ? merged : merged.slice(-MAX_KEYBINDINGS_COUNT);
 }
 
 /**

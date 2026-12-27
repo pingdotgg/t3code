@@ -216,24 +216,17 @@ function layerPool(
         options.onErrorBox
           ? Layer.mock(ElectronApp.ElectronApp, { quit: Effect.void })
           : ElectronApp.layer,
-        Layer.succeed(DesktopWindow.DesktopWindow, {
-          createMain: Effect.die("unexpected window create"),
-          ensureMain: Effect.die("unexpected window ensure"),
-          revealOrCreateMain: Effect.die("unexpected window reveal"),
-          activate: Effect.die("unexpected window activate"),
-          createMainIfBackendReady: Effect.die("unexpected window create"),
+        Layer.mock(DesktopWindow.DesktopWindow, {
           showConnectingSplash: Effect.void,
           handleBackendReady: () => options.onReady ?? Effect.void,
           handleBackendNotReady: Effect.void,
           flushMainWindowBounds: Effect.void,
           prepareCaptureReveal: Effect.void,
-          dispatchMenuAction: () => Effect.die("unexpected menu action"),
           dispatchSnapShotEvent: () => Effect.void,
-          zoomMain: () => Effect.die("unexpected zoom"),
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
           syncAppearance: Effect.void,
-        } satisfies DesktopWindow.DesktopWindow["Service"]),
+        }),
       ),
     ),
   );

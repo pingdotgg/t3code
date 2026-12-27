@@ -6,17 +6,44 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 
 export type TerminalFocusOwner = "drawer" | "right-panel";
 
-export function getTerminalFocusOwner(): TerminalFocusOwner | null {
-  const activeElement = document.activeElement;
-  if (!(activeElement instanceof HTMLElement)) return null;
-  if (!activeElement.isConnected) return null;
+function isDomElement(value: unknown): value is Element {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "nodeType" in value &&
+    (value as Node).nodeType === 1
+  );
+}
+
+function terminalFocusOwnerInDocument(doc: Document): TerminalFocusOwner | null {
+  const activeElement = doc.activeElement;
+  if (!isDomElement(activeElement) || !activeElement.isConnected) return null;
   const owner = activeElement.closest<HTMLElement>("[data-terminal-owner]")?.dataset.terminalOwner;
-  if (owner === "drawer" || owner === "right-panel") return owner;
+  return owner === "drawer" || owner === "right-panel" ? owner : null;
+}
+
+export function getTerminalFocusOwner(doc?: Document): TerminalFocusOwner | null {
+  if (doc) return terminalFocusOwnerInDocument(doc);
+  const childDocs = new Set<Document>();
+  for (const target of focusTargets) {
+    const ownerDoc = target.element?.ownerDocument;
+    if (ownerDoc && ownerDoc !== document) childDocs.add(ownerDoc);
+  }
+  const candidates = [document, ...childDocs];
+  for (const candidate of candidates) {
+    if (candidates.length > 1 && !candidate.hasFocus()) continue;
+    const owner = terminalFocusOwnerInDocument(candidate);
+    if (owner) return owner;
+  }
+  for (const candidate of candidates) {
+    const owner = terminalFocusOwnerInDocument(candidate);
+    if (owner) return owner;
+  }
   return null;
 }
 
-export function isTerminalFocused(): boolean {
-  return getTerminalFocusOwner() !== null;
+export function isTerminalFocused(doc?: Document): boolean {
+  return getTerminalFocusOwner(doc) !== null;
 }
 
 export function subscribeToTerminalFocusChanges(listener: () => void): () => void {
@@ -176,12 +203,12 @@ export function restoreFocusOnThreadEnter(
   };
   const onPointerDown = (event: Event) => {
     if (pendingFocus?.threadKey !== threadKey) return;
-    if (typeof Element === "undefined" || !(event.target instanceof Element)) return;
+    if (!isDomElement(event.target)) return;
     if (!isTerminalElement(event.target)) pendingFocus = null;
   };
   const onKeyDown = (event: Event) => {
     if (pendingFocus?.threadKey !== threadKey) return;
-    if (typeof Element === "undefined" || !(event.target instanceof Element)) return;
+    if (!isDomElement(event.target)) return;
     const key = "key" in event && typeof event.key === "string" ? event.key : "";
     if (key === "Shift" || key === "Control" || key === "Alt" || key === "Meta") return;
     if (
@@ -290,5 +317,5 @@ export function focusTerminalViewport(input: {
   if (!input.canOperate || !input.visible) return false;
   input.mount.focus({ preventScroll: true });
   input.surface?.focus();
-  return input.mount.contains(document.activeElement);
+  return input.mount.contains(input.mount.ownerDocument.activeElement);
 }
