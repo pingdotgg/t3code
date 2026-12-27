@@ -3124,6 +3124,52 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("shares one launch lookup across running children adopted together, then polls", () =>
+    Effect.gen(function* () {
+      const children = ["call_a", "call_b"];
+      const reads = yield* Queue.unbounded<string>();
+      let batches = 0;
+      const reader =
+        (source: string): NonNullable<AcpAdapterFlavor["readSubagentTranscript"]> =>
+        ({ nativeTaskId }) =>
+          Queue.offer(reads, `${source}:${nativeTaskId}`).pipe(Effect.as({ entries: [] }));
+      const agy = yield* openAgyHarness({
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () =>
+            Effect.succeed(
+              children.map((id) => ({
+                nativeTaskId: id,
+                childSessionId: `session-${id}`,
+                title: id,
+                prompt: "Work",
+                parked: false,
+              })),
+            ),
+          subagentsOutlivingPrompt: () =>
+            Effect.succeed({ atWork: children, parked: [], ended: [] }),
+          readSubagentTranscript: reader("single"),
+          makeSubagentTranscriptBatch: () => {
+            const batch = `batch-${++batches}`;
+            return (input) => reader(batch)(input);
+          },
+        },
+      });
+      yield* agy.thread.startTurn("work");
+      const first = yield* Queue.takeN(reads, 2);
+      const batch = first[0]!.split(":")[0];
+      assert.match(batch!, /^batch-/);
+      assert.sameMembers(
+        first,
+        children.map((id) => `${batch}:${id}`),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.sameMembers(
+        yield* Queue.takeN(reads, 2),
+        children.map((id) => `single:${id}`),
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect(
     "releases a post-settle held turn when a reactivated swarm worker parks without another root update",
     () =>
