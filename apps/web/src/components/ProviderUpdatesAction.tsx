@@ -158,7 +158,14 @@ export function ProviderUpdatesAction() {
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
   if (machines.length === 0 && !isPending) {
-    return null;
+    return uncheckedNote === null ? null : (
+      <SharedTooltipTrigger
+        render={
+          <span className="min-w-0 truncate text-xs text-muted-foreground">{uncheckedNote}</span>
+        }
+        label={uncheckedNote}
+      />
+    );
   }
 
   const handleUpdate = async () => {
