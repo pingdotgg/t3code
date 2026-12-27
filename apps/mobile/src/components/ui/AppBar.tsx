@@ -201,7 +201,7 @@ export function AppBar(props: AppBarProps) {
           props.title,
           props.subtitle ?? "",
           props.titleMenu.paneWidth,
-          actions.length + visibleMenus.length,
+          actions.length + visibleMenus.length + Number(Boolean(props.pinnedAction)),
         )
       : props;
   return (
@@ -321,10 +321,12 @@ export function AppBar(props: AppBarProps) {
       ) : null}
       {actions.length ||
       visibleMenus.length ||
+      props.pinnedAction ||
       props.trailing ||
       props.confirm ||
       closeInspector ? (
         <Toolbar placement="right">
+          {props.pinnedAction ? <Toolbar.Custom>{props.pinnedAction}</Toolbar.Custom> : null}
           {actions.map(({ loading, ...action }) =>
             loading ? (
               <Toolbar.Custom key={action.accessibilityLabel}>

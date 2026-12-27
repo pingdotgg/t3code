@@ -68,6 +68,7 @@ export function subagentStatusLabel(
 ): string {
   switch (status) {
     case "pending":
+      return resolve(msg({ context: "agent status" })`Queued`);
     case "running":
       return resolve(msg({ context: "agent status" })`Working`);
     case "waiting":

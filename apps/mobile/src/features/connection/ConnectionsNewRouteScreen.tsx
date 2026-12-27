@@ -745,7 +745,7 @@ function TailscaleActions(props: {
           className="px-4 text-sm leading-normal text-foreground-muted"
         >
           {check === "reachable"
-            ? gt`${{ product: "T3 Code" }} answered at this address.`
+            ? gt`${{ product: "AK Code" }} answered at this address.`
             : gt`Couldn’t verify this computer. Check the address and ${{ product: "Tailscale" }} on both devices.`}
         </Text>
       ) : null}

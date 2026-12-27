@@ -31,9 +31,22 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects } from "../../state/entities";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  threadAgentCounts,
+  threadAgentLabel,
+  threadAgentStatus,
+} from "@t3tools/client-runtime/thread-subagents-summary";
+import { Button } from "../ui/button";
+import {
+  useDescendantSubagentShells,
+  useSubagentChildShellsComplete,
+  useHiddenThreadKeys,
+  useReopenedRemoteTasks,
+  useProjects,
+} from "../../state/entities";
 import { useProjectIconFallbacks } from "../../state/projects";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -58,6 +71,8 @@ interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
+  onOpenAgents?: (() => void) | undefined;
+  agentCountHint?: number;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
@@ -90,6 +105,8 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
+  onOpenAgents,
+  agentCountHint = 0,
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
@@ -186,7 +203,7 @@ export const ChatHeader = memo(function ChatHeader({
       stopObserving();
     };
   }, [
-    // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes resize the breadcrumb text without resizing the list.
     activeProjectName,
     activeThreadTitle,
     originTitle,
@@ -486,7 +503,74 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {onOpenAgents ? (
+        <ThreadAgentsButton
+          threadRef={activeThreadRef}
+          onOpen={onOpenAgents}
+          runningHint={agentCountHint}
+        />
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );
 });
+
+function ThreadAgentsButton({
+  threadRef,
+  onOpen,
+  runningHint,
+}: {
+  threadRef: ScopedThreadRef;
+  onOpen: () => void;
+  runningHint: number;
+}) {
+  const m = useMessages();
+  const hiddenKeys = useHiddenThreadKeys();
+  const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
+  const shells = useDescendantSubagentShells(threadRef);
+  const childShellsComplete = useSubagentChildShellsComplete(threadRef);
+  const reopenedRemoteTaskIds = useReopenedRemoteTasks(threadRef);
+  const counts = threadAgentCounts(
+    {
+      currentThreadId: threadRef.threadId,
+      projection,
+      shells,
+      childShellsComplete,
+      reopenedRemoteTaskIds,
+      isThreadHidden: (threadId) =>
+        hiddenKeys.has(threadKey({ environmentId: threadRef.environmentId, threadId })),
+    },
+    runningHint,
+  );
+  if (!counts) return null;
+  const label = threadAgentLabel(counts, m);
+  const status = threadAgentStatus(counts, m);
+  return (
+    <div className="shrink-0 [-webkit-app-region:no-drag]">
+      <SharedTooltipTrigger
+        render={
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={onOpen}
+            aria-label={`${label} · ${status}`}
+          />
+        }
+        label={status}
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "size-1.5 rounded-full",
+            counts.waitingCount
+              ? "bg-warning"
+              : counts.runningCount
+                ? "bg-info"
+                : "bg-muted-foreground",
+          )}
+        />
+        {label}
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
