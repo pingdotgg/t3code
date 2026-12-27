@@ -839,7 +839,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ],
         [
           "comma-hidden",
-          "---\nname: comma-hidden\nuser-invocable: false\nglobs: ,a # any\nmetadata:\n  paths:\n    - ,b\n---\n",
+          "---\nname: comma-hidden\nuser-invocable: false\nglobs: ,a\n  ,c # any\nmetadata:\n  paths:\n    - ,b\n---\n",
           undefined,
           false,
         ],
@@ -872,6 +872,12 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           "---\nname: multiline-hint\ndescription: |\n  Line one\n  Line two\nargument-hint: [filename] [format]\n---\n",
           "Line one\nLine two",
           undefined,
+        ],
+        [
+          "quoted-comma-hidden",
+          '---\nname: quoted-comma-hidden\ndescription: "Pick a mode:\n  option: ,a\n  or another"\nuser-invocable: false\nargument-hint: [filename] [format]\n---\n',
+          "Pick a mode: option: ,a or another",
+          false,
         ],
         [
           "repeated-hidden",

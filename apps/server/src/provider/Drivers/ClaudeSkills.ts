@@ -16,7 +16,11 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
 import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
-import { quoteColonPlainScalars, quoteSpecialValues } from "./skillFrontmatter.ts";
+import {
+  quoteColonPlainScalars,
+  quoteLeadingCommas,
+  quoteSpecialValues,
+} from "./skillFrontmatter.ts";
 
 type ClaudeSkillScope = "user" | "project";
 
@@ -63,10 +67,17 @@ function parseSkillFrontmatter(
     try {
       parsed = parse(repaired);
     } catch {
+      const quoted = quoteSpecialValues(repaired);
       try {
-        parsed = parse(quoteSpecialValues(repaired));
+        parsed = parse(quoted);
       } catch {
-        return {};
+        const commasQuoted = quoteLeadingCommas(quoted);
+        if (commasQuoted === quoted) return {};
+        try {
+          parsed = parse(commasQuoted);
+        } catch {
+          return {};
+        }
       }
     }
   }
