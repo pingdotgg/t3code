@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,7 @@ import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
+import { type ThreadSnoozeShell, threadWokeAt } from "./threadSettled.ts";
 import { selectThreadShell } from "./threadShell.ts";
 import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
@@ -47,6 +49,38 @@ interface VisitedShell {
    * when later than `updatedAt`) so leaving clears Woke cleanly.
    */
   readonly wokeAt?: string | null | undefined;
+}
+
+/**
+ * A shell with the wake it currently shows. A scheduled wake can take effect without a newer server
+ * update, so this rebuilds when one does and the tracker can clear Back at once.
+ */
+export function createWakeAwareShellAtom<Shell extends VisitedShell & ThreadSnoozeShell>(
+  threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<Shell | null>,
+) {
+  const family = Atom.family((key: string) => {
+    const shellAtom = threadShellAtom(parseThreadKey(key));
+    return Atom.make((get) => {
+      const shell = get(shellAtom);
+      if (shell === null) return null;
+      // oxlint-disable-next-line effecttsgo/global-date -- Atom reads run outside an Effect runtime
+      const nowMs = Date.now();
+      const wokeAt = threadWokeAt(shell, {
+        now: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+      });
+      const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
+      if (wokeAt === null && wakeAtMs > nowMs) {
+        // oxlint-disable-next-line effecttsgo/global-timers -- Atom reads run outside an Effect runtime
+        const timer = setTimeout(
+          () => get.refreshSelf(),
+          Math.min(wakeAtMs - nowMs + 50, 2_147_483_647),
+        );
+        get.addFinalizer(() => clearTimeout(timer));
+      }
+      return { ...shell, wokeAt };
+    }).pipe(Atom.withLabel(`thread-visit-shell:${key}`));
+  });
+  return (ref: ScopedThreadRef) => family(threadKey(ref));
 }
 
 export interface ThreadVisitTrackerOptions {

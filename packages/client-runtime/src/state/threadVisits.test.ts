@@ -28,6 +28,7 @@ import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts
 import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
   createThreadVisitTracker,
+  createWakeAwareShellAtom,
   layer,
   ThreadViewing,
   ThreadVisits,
@@ -525,5 +526,32 @@ it("bypasses throttling for unvisited wakes even when wokeAt equals updatedAt, a
     t.update({ updatedAt: at(15), wokeAt: at(20) });
     expect(t.visits).toEqual([]);
     expect(t.localVisits).toEqual([at(10), at(15), at(20)]);
+  }
+});
+
+it("reports a scheduled wake when it takes effect, without a shell update", () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+  const registry = AtomRegistry.make();
+  try {
+    const ref = { environmentId, threadId: ThreadId.make("thread-scheduled-wake") };
+    const shellAtom = Atom.make({
+      environmentId,
+      id: ref.threadId,
+      updatedAt: at(0),
+      latestRun: null,
+      session: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      snoozedAt: at(0),
+      snoozedUntil: at(30),
+    });
+    const wakeAware = createWakeAwareShellAtom(() => shellAtom)(ref);
+    registry.mount(wakeAware);
+    expect(registry.get(wakeAware)?.wokeAt).toBeNull();
+    vi.advanceTimersByTime(31_000);
+    expect(registry.get(wakeAware)?.wokeAt).toBe(at(30));
+  } finally {
+    registry.dispose();
+    vi.useRealTimers();
   }
 });

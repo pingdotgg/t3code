@@ -565,10 +565,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projectTitle =
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
-  // Showing the thread counts as viewing it, before its live shell arrives too.
-  useAtomMount(threadVisitTracker(threadRef));
-
   const focused = useIsFocused();
+  // Showing the thread counts as viewing it, before its live shell arrives too. Under another
+  // screen it stays mounted, but a result that lands there has not been seen.
+  useAtomMount(threadVisitTracker(focused ? threadRef : null));
+
   const shellRun = shell?.latestRun ?? null;
   useEffect(() => {
     if (focused && inspectorPreview === undefined) reviewPrompt.threadShown(shellRun);
