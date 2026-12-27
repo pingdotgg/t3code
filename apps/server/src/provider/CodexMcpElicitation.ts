@@ -43,6 +43,9 @@ const CodexMcpToolApprovalMetadata = Schema.Struct({
   persist: Schema.Array(Schema.String),
 });
 const isCodexMcpToolApprovalMetadata = Schema.is(CodexMcpToolApprovalMetadata);
+const McpTitledChoices = Schema.Array(
+  Schema.Struct({ const: Schema.String, title: Schema.optionalKey(NullableMcpElicitationString) }),
+);
 const McpElicitationFormField = Schema.Struct({
   type: Schema.optionalKey(NullableMcpElicitationString),
   title: Schema.optionalKey(NullableMcpElicitationString),
@@ -50,16 +53,8 @@ const McpElicitationFormField = Schema.Struct({
   default: Schema.optionalKey(Schema.Json),
   enum: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   enumNames: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
-  oneOf: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Array(
-        Schema.Struct({
-          const: Schema.String,
-          title: Schema.optionalKey(NullableMcpElicitationString),
-        }),
-      ),
-    ),
-  ),
+  oneOf: Schema.optionalKey(Schema.NullOr(McpTitledChoices)),
+  items: Schema.optionalKey(Schema.Struct({ anyOf: Schema.optionalKey(McpTitledChoices) })),
 });
 const McpElicitationForm = Schema.Struct({
   properties: Schema.optionalKey(Schema.Record(Schema.String, McpElicitationFormField)),
@@ -110,13 +105,14 @@ function mcpElicitationFormFields(payload: McpElicitationResponseInput) {
 }
 
 function mcpElicitationFieldOptions(field: typeof McpElicitationFormField.Type) {
-  if (field.oneOf) {
-    return field.oneOf.map((option) => ({ value: option.const, label: option.title }));
-  }
-  return (field.enum ?? []).map((value, index) => ({
+  const choice = (value: string, label?: string | null) => ({
     value,
-    label: field.enumNames?.[index],
-  }));
+    label,
+    decision: choiceDecision(value, label),
+  });
+  return field.oneOf
+    ? field.oneOf.map((option) => choice(option.const, option.title))
+    : (field.enum ?? []).map((value, index) => choice(value, field.enumNames?.[index]));
 }
 
 function isMcpElicitationPersistenceField(
@@ -168,10 +164,9 @@ export function describeMcpElicitation(
   };
   const form = mcpElicitationFormFields(payload);
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
-    for (const option of mcpElicitationFieldOptions(field)) {
-      const decision = mcpElicitationPersistenceDecision(option.value);
-      if (decision && !isRefusingChoice(option.value)) {
-        addGrant(decision, option.label);
+    for (const { decision, label } of mcpElicitationFieldOptions(field)) {
+      if (decision === "acceptForSession" || decision === "acceptAlways") {
+        addGrant(decision, label);
       }
     }
     if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
@@ -179,21 +174,23 @@ export function describeMcpElicitation(
     }
   }
 
-  const persistentOption = (decision: McpElicitationPersistenceDecision) => {
+  const options: ProviderApprovalOption[] = [
+    { decision: "cancel", label: "Cancel" },
+    { decision: "decline", label: "Decline" },
+  ];
+  for (const decision of ["acceptForSession", "acceptAlways"] as const) {
     const labels = persistenceOptions.get(decision);
-    if (!labels || toMcpElicitationResponse(payload, decision).action !== "accept") return [];
-    return [{ decision, label: [...labels].join(" + ") || defaultPersistenceLabels[decision] }];
-  };
-  return {
-    appName,
-    options: [
-      { decision: "cancel", label: "Cancel" },
-      { decision: "decline", label: "Decline" },
-      ...persistentOption("acceptForSession"),
-      ...persistentOption("acceptAlways"),
-      { decision: "accept", label: "Approve" },
-    ],
-  };
+    if (labels && toMcpElicitationResponse(payload, decision).action === "accept") {
+      options.push({
+        decision,
+        label: [...labels].join(" + ") || defaultPersistenceLabels[decision],
+      });
+    }
+  }
+  if (toMcpElicitationResponse(payload, "accept").action === "accept") {
+    options.push({ decision: "accept", label: "Approve" });
+  }
+  return { appName, options };
 }
 
 export function persistableCodexMcpTool(
@@ -313,6 +310,36 @@ function isRefusingChoice(value: string): boolean {
     .some((word) => NEGATED_CHOICE_WORDS.has(word));
 }
 
+function choiceDecision(
+  value: string,
+  label?: string | null,
+): ProviderApprovalDecision | undefined {
+  if (isRefusingChoice(value) || isRefusingChoice(label ?? "")) return "decline";
+  const scope = mcpElicitationPersistenceDecision(value);
+  const labelled = mcpElicitationPersistenceDecision(label ?? "");
+  const persistent = scope ?? labelled;
+  if (persistent) {
+    const words = choiceWords(`${value} ${label ?? ""}`);
+    if ((scope && labelled && scope !== labelled) || /\b(once|this time)\b/.test(words.join(" "))) {
+      return "cancel";
+    }
+    // "session_only" can be an ordinary cookie setting. Require a bare scope or a grant.
+    const bareScope = /^(session|always|permanent|forever|persistent)$/i;
+    if (
+      bareScope.test(value.trim()) ||
+      bareScope.test(label?.trim() ?? "") ||
+      words.some((word) => APPROVING_CHOICE_WORDS.has(word))
+    ) {
+      return persistent;
+    }
+  }
+  return /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
+    value.trim(),
+  )
+    ? "accept"
+    : undefined;
+}
+
 function isApprovingSessionChoice(value: string): boolean {
   if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
   const words = choiceWords(value);
@@ -339,9 +366,9 @@ export function toMcpElicitationResponse(
     return { action: decision };
   }
 
-  // T3 cannot answer these itself. `decline` reads as the user's refusal, and Codex's browser
-  // plugin saves it as a thread-wide site denial; `cancel` leaves no saved decision.
-  if (payload.mode === "url") {
+  // Cancel URL and unreadable forms. Codex's browser plugin saves a decline as a site denial.
+  const form = mcpElicitationFormFields(payload);
+  if (!form) {
     return { action: "cancel" };
   }
 
@@ -351,52 +378,51 @@ export function toMcpElicitationResponse(
       : decision === "acceptAlways"
         ? "always"
         : undefined;
-  const form = mcpElicitationFormFields(payload);
   const content: Record<string, Schema.Json> = {};
 
-  for (const [key, field] of Object.entries(form?.properties ?? {})) {
+  for (const [key, field] of Object.entries(form.properties ?? {})) {
     const options = mcpElicitationFieldOptions(field);
-    const matchingOptions = options.filter((option) =>
-      persist
-        ? mcpElicitationPersistenceDecision(option.value) === decision &&
-          !isRefusingChoice(option.value)
-        : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
-            option.value.trim(),
-          ) && mcpElicitationPersistenceDecision(option.value) === null,
-    );
-    // One card decision cannot identify which of a field's persistence scopes was chosen.
-    if (persist && matchingOptions.length > 1) return { action: "cancel" };
+    const matchingOptions = options.filter((option) => option.decision === decision);
+    // One button cannot identify which of several matching grants the user meant.
+    if (matchingOptions.length > 1) return { action: "cancel" };
     if (matchingOptions[0]) {
       content[key] = matchingOptions[0].value;
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       content[key] = decision === "acceptAlways";
     } else if (field.default !== undefined && field.default !== null) {
-      // A persistent choice must match the button above, even when the server preselects it.
-      if (typeof field.default === "string" && mcpElicitationPersistenceDecision(field.default)) {
+      // A default must never select a different grant or silently approve a multi-select.
+      if (options.some((option) => option.value === field.default && option.decision)) {
         return { action: "cancel" };
+      }
+      if (Array.isArray(field.default)) {
+        for (const value of field.default) {
+          const label = field.items?.anyOf?.find((item) => item.const === value)?.title;
+          if (typeof value === "string" && choiceDecision(value, label))
+            return { action: "cancel" };
+        }
       }
       content[key] = field.default;
     }
   }
 
-  if (form?.required?.some((key) => !Object.hasOwn(content, key))) {
+  if (form.required?.some((key) => !Object.hasOwn(content, key))) {
     return { action: "cancel" };
   }
 
   return {
     action: "accept",
     ...(persist ? { _meta: { persist } } : {}),
-    ...(form ? { content } : {}),
+    content,
   };
 }
 
 export function mcpElicitationRequiresConfirmation(payload: McpElicitationResponseInput): boolean {
   const { content } = toMcpElicitationResponse(payload, "accept");
   if (typeof content !== "object" || content === null) return false;
-  const properties = mcpElicitationFormFields(payload)?.properties;
-  if (!properties) return false;
+  const form = mcpElicitationFormFields(payload);
+  if (!form) return false;
   // On an empty form the answer is the action itself. Codex marks its own tool approvals.
-  const fields = Object.entries(properties);
+  const fields = Object.entries(form.properties ?? {});
   if (fields.length === 0) return !isCodexMcpToolApproval(payload._meta);
   const answers = new Map(Object.entries(content));
   return fields.some(([key, field]) => {
@@ -404,7 +430,7 @@ export function mcpElicitationRequiresConfirmation(payload: McpElicitationRespon
     return (
       typeof answer === "string" &&
       !isRefusingChoice(answer) &&
-      mcpElicitationFieldOptions(field).some((option) => isRefusingChoice(option.value))
+      mcpElicitationFieldOptions(field).some((option) => option.decision === "decline")
     );
   });
 }

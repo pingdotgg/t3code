@@ -164,6 +164,74 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
+  it("uses the grant's label and value together and rejects conflicting scopes", () => {
+    const form = (value: string, label = "Always allow this tool") => ({
+      ...request,
+      _meta: {},
+      requestedSchema: {
+        type: "object" as const,
+        properties: {
+          approval: {
+            type: "string" as const,
+            enum: [value, "DENY"],
+            enumNames: [label, "Deny"],
+            default: value,
+          },
+        },
+        required: ["approval"],
+      },
+    });
+    const labelled = form("ALLOW_TOOL");
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(labelled, "accept"), { action: "cancel" });
+    NodeAssert.deepStrictEqual(describeMcpElicitation(labelled).options.slice(2), [
+      { decision: "acceptAlways", label: "Always allow this tool" },
+    ]);
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(labelled, "acceptAlways").content, {
+      approval: "ALLOW_TOOL",
+    });
+    NodeAssert.deepStrictEqual(
+      toMcpElicitationResponse(form("ALLOW_TOOL", "Always for this tool"), "accept"),
+      { action: "cancel" },
+    );
+    for (const value of ["allow_for_session", "allow_this_time"]) {
+      NodeAssert.deepStrictEqual(describeMcpElicitation(form(value)).options.slice(2), []);
+    }
+  });
+
+  it("keeps ordinary defaults without offering to remember them", () => {
+    const properties = {
+      notes: { type: "string", default: "Planning session notes" },
+      cookies: { type: "string", enum: ["session_only", "none"], default: "session_only" },
+      colors: { type: "array", items: { type: "string", enum: ["blue"] }, default: ["blue"] },
+    } as const;
+    const form = {
+      ...request,
+      _meta: {},
+      requestedSchema: { type: "object", properties },
+    } as const;
+    NodeAssert.deepStrictEqual(describeMcpElicitation(form).options.slice(2), [
+      { decision: "accept", label: "Approve" },
+    ]);
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(form, "accept").content, {
+      notes: "Planning session notes",
+      cookies: "session_only",
+      colors: ["blue"],
+    });
+  });
+
+  it("does not grant permissions through multi-select defaults", () => {
+    for (const field of [
+      { items: { type: "string", enum: ["allow_always"] }, default: ["allow_always"] },
+      { items: { anyOf: [{ const: "tool", title: "Always allow this tool" }] }, default: ["tool"] },
+    ]) {
+      const form = {
+        mode: "form",
+        requestedSchema: { type: "object", properties: { grants: { type: "array", ...field } } },
+      };
+      NodeAssert.deepStrictEqual(toMcpElicitationResponse(form, "accept"), { action: "cancel" });
+    }
+  });
+
   it("offers a session grant only for an approving session choice", () => {
     const form = (values: ReadonlyArray<string>) => ({
       mode: "form",
@@ -220,6 +288,12 @@ describe("Codex MCP elicitation approvals", () => {
   it("distinguishes empty server confirmations from Codex tool approvals", () => {
     const empty = { mode: "form", requestedSchema: { type: "object", properties: {} } };
     NodeAssert.equal(mcpElicitationRequiresConfirmation(empty), true);
+    for (const mode of ["openai/form", "openaiForm"]) {
+      NodeAssert.equal(
+        mcpElicitationRequiresConfirmation({ mode, requestedSchema: { type: "object" } }),
+        true,
+      );
+    }
     NodeAssert.equal(
       mcpElicitationRequiresConfirmation({
         ...empty,
