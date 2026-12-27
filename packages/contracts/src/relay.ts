@@ -15,6 +15,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { CabriCodeGrantAccessLevel } from "./cabricodeEnvironment.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import {
   RelayApproveHostRequestPayload,
@@ -936,6 +937,10 @@ export const RelayCloudMintCredentialProofPayload = Schema.Struct({
   deviceId: Schema.optional(TrimmedNonEmptyString),
   nonce: TrimmedNonEmptyString,
   scope: Schema.Array(Schema.Literal("environment:connect")),
+  /** CabriCode: who connects when it is not the link's owner, whom `sub` always names. */
+  actorUserId: Schema.optional(TrimmedNonEmptyString),
+  actorDisplayName: Schema.optional(TrimmedNonEmptyString),
+  grantAccessLevel: Schema.optional(CabriCodeGrantAccessLevel),
 });
 export type RelayCloudMintCredentialProofPayload = typeof RelayCloudMintCredentialProofPayload.Type;
 
@@ -1000,6 +1005,12 @@ export const RelayEnvironmentMintResponseProofPayload = Schema.Struct({
   clientProofKeyThumbprint: TrimmedNonEmptyString,
   requestNonce: TrimmedNonEmptyString,
   credential: TrimmedNonEmptyString,
+  /**
+   * CabriCode: what the credential was narrowed to. A host that predates them ignores the request's
+   * fields and leaves these out, so the cloud must refuse a grantee's credential without them.
+   */
+  actorUserId: Schema.optional(TrimmedNonEmptyString),
+  grantAccessLevel: Schema.optional(CabriCodeGrantAccessLevel),
 });
 export type RelayEnvironmentMintResponseProofPayload =
   typeof RelayEnvironmentMintResponseProofPayload.Type;

@@ -57,6 +57,14 @@ model.
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes
   every token. Guest routes also require T3 Connect to still serve the link's hostname (never rely
   on the request `Host` header alone).
+- **CabriCode grantees are capped below the owner.** Someone the owner shares an environment with
+  gets a session with the subject `cabricode-actor:<userId>`, whose scopes never exceed the ceiling
+  of their access level, whatever they ask for at token exchange. `connect` is `orchestration:read`
+  alone: `filesystem:read` would add every file the server's OS user can read. The host signs the
+  person and level back to the cloud, which refuses the credential otherwise, because a host from
+  before these sessions would have issued the owner's access. The first stage ships only the
+  contracts. Until a host enforces them, a grantee still signs in with the owner's access. See
+  [TRD.md](../../TRD.md).
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
   PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client
   registration so unauthenticated callers cannot grow server state. Users grant read-only access or

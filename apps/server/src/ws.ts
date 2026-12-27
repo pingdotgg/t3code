@@ -3757,6 +3757,8 @@ const layerWsRpc = (
               Effect.map(([local, remote]) => (remote.length === 0 ? local : { ...local, remote })),
             ),
           [WS_METHODS.issuesSubscribeRefreshes]: () => issueSync.refreshes,
+          // shortcut: attributes nothing, replace once the host records who sent each message.
+          [WS_METHODS.cabricodeSubscribeThreadAuthors]: () => Stream.empty,
           [WS_METHODS.issuesCreate]: (input) => issues.create(input),
           [WS_METHODS.issuesComment]: (input) => issues.comment(input),
           [WS_METHODS.issuesUpdate]: (input) => issues.update(input),

@@ -1,4 +1,4 @@
-import { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeAdmin";
+import { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
 import { and, eq, gte, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -16,10 +16,31 @@ import {
   type CabriCodeAuditLogQuery,
   CabriCodeEnvironmentGrantCreateInput,
 } from "./cabricodeAdmin.ts";
-import { CabriCodeAuthError, CabriCodeCloudApi, CabriCodeOrgId } from "./cabricodeCloud.ts";
+import {
+  CabriCodeAuthError,
+  CabriCodeCloudApi,
+  CabriCodeOrgId,
+  CabriCodeSessionAuth,
+  CabriCodeSharedThreadCreateInput,
+  type CabriCodeSharedThreadSummary,
+} from "./cabricodeCloud.ts";
 
 const orgId = CabriCodeOrgId.make("org-1");
 const environmentId = EnvironmentId.make("env-1");
+
+const sharedThread: CabriCodeSharedThreadSummary = {
+  id: "share-1",
+  orgId,
+  environmentId,
+  title: "Fix the build",
+  projectTitle: "App",
+  visibility: "org",
+  createdByUserId: null,
+  createdByName: null,
+  createdAt: "2026-12-27T00:00:00.000Z",
+  expiresAt: null,
+  revokedAt: null,
+};
 
 const endpoints = Object.values(CabriCodeAdminApi.groups).flatMap((group) =>
   Object.values(group.endpoints),
@@ -43,6 +64,8 @@ describe("CabriCodeAdminApi", () => {
   it.effect("carries typed queries, bodies and refusals over HTTP", () => {
     let environmentQuery: CabriCodeAdminEnvironmentQuery | undefined;
     let auditQuery: CabriCodeAuditLogQuery | undefined;
+    let sharedThreadQuery: unknown;
+    let revoked: string | undefined;
     let signedIn = true;
 
     const auth = Layer.succeed(CabriCodeAdminAuth, {
@@ -87,6 +110,17 @@ describe("CabriCodeAdminApi", () => {
           )
           .handle("revoke", () => Effect.void),
       ),
+      HttpApiBuilder.group(CabriCodeAdminApi, "sharedThreadSnapshots", (group) =>
+        group
+          .handle("list", ({ query }) => {
+            sharedThreadQuery = query;
+            return Effect.succeed({ items: [sharedThread], nextCursor: null });
+          })
+          .handle("revoke", ({ params }) => {
+            revoked = params.snapshotId;
+            return Effect.void;
+          }),
+      ),
     );
 
     return Effect.gen(function* () {
@@ -94,6 +128,7 @@ describe("CabriCodeAdminApi", () => {
         "environments",
         "auditLogs",
         "grants",
+        "sharedThreadSnapshots",
       ]);
 
       yield* client.environments.list({ query: { orgId, includeRevoked: true } });
@@ -116,6 +151,12 @@ describe("CabriCodeAdminApi", () => {
         accessLevel: "operate",
       });
 
+      const shared = yield* client.sharedThreadSnapshots.list({ query: { orgId, limit: 10 } });
+      expect(sharedThreadQuery).toEqual({ orgId, limit: 10 });
+      expect(shared.items).toEqual([sharedThread]);
+      yield* client.sharedThreadSnapshots.revoke({ params: { snapshotId: "share-1" } });
+      expect(revoked).toBe("share-1");
+
       signedIn = false;
       const refusal = yield* Effect.flip(client.environments.list({ query: {} }));
       expect(refusal).toMatchObject({ _tag: "CabriCodeAuthError", detail: "Sign in to continue." });
@@ -125,6 +166,32 @@ describe("CabriCodeAdminApi", () => {
       ),
       Effect.scoped,
     );
+  });
+});
+
+describe("shared conversations", () => {
+  const { sharedThreads, sharedThreadReader } = CabriCodeCloudApi.groups;
+
+  it("are published, listed and revoked with a person's session only", () => {
+    for (const endpoint of Object.values(sharedThreads.endpoints)) {
+      expect([...endpoint.middlewares]).toEqual([CabriCodeSessionAuth]);
+    }
+    expect([...sharedThreadReader.endpoints.read.middlewares]).toEqual([]);
+  });
+
+  it("must expire when anyone with the link can read them", () => {
+    const accepts = Schema.is(CabriCodeSharedThreadCreateInput);
+    const input = {
+      environmentId,
+      threadId: "thread-1",
+      title: "Fix the build",
+      projectTitle: "App",
+      content: { version: 1, repository: null, branch: null, items: [{ kind: "user", text: "" }] },
+    };
+    expect(accepts({ ...input, visibility: "org", expiresInDays: null })).toBe(true);
+    expect(accepts({ ...input, visibility: "link", expiresInDays: 7 })).toBe(true);
+    expect(accepts({ ...input, visibility: "link", expiresInDays: null })).toBe(false);
+    expect(accepts({ ...input, visibility: "org", expiresInDays: 365 })).toBe(false);
   });
 });
 

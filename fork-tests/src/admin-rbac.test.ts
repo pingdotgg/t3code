@@ -146,11 +146,16 @@ const SUPERADMIN_ROUTES: Record<string, object | undefined> = {
   "POST /v1/admin/users/:userId/unban": undefined,
   "POST /v1/admin/users/:userId/revoke-sessions": undefined,
 };
+/** Answer 404 until shared conversations have a service. Then they belong in the tables above. */
+const PENDING_ROUTES = [
+  "GET /v1/admin/shared-threads",
+  "DELETE /v1/admin/shared-threads/:snapshotId",
+];
 const ORG_LIST = "GET /v1/admin/orgs";
 const everyRoute = (): ReadonlyArray<readonly [string, object | undefined]> => [
   ...Object.entries(ORG_ROUTES),
   ...Object.entries(SUPERADMIN_ROUTES),
-  ...[...SCOPED_ROUTES, ORG_LIST].map((route) => [route, undefined] as const),
+  ...[...SCOPED_ROUTES, ...PENDING_ROUTES, ORG_LIST].map((route) => [route, undefined] as const),
   ...SCOPED_ROUTES.map((route) => [`${route}?orgId=:orgId`, undefined] as const),
 ];
 
@@ -240,6 +245,7 @@ describe("the admin API", () => {
       ...Object.keys(ORG_ROUTES),
       ...Object.keys(SUPERADMIN_ROUTES),
       ...SCOPED_ROUTES,
+      ...PENDING_ROUTES,
       ORG_LIST,
     ];
     expect(listed.toSorted()).toEqual(declared.toSorted());
@@ -265,11 +271,17 @@ describe("the admin API", () => {
       "a cookie": { cookie: `cabricode.session_token=${root.sessionToken}` },
       "a forged JWT": { authorization: `Bearer ${root.jwt.slice(0, -4)}AAAA` },
     };
+    // Agents hold these credentials, so they must not publish a conversation with them either.
+    const sharing: ReadonlyArray<readonly [string, object | undefined]> = [
+      ["GET /v1/orgs/:orgId/shared-threads", undefined],
+      ["POST /v1/orgs/:orgId/shared-threads", {}],
+      ["DELETE /v1/orgs/:orgId/shared-threads/:grantId", undefined],
+    ];
+    expect(Object.values(await statusesOf(owner.api, sharing, ours))).not.toContain(401);
+    const routes = [...everyRoute(), ...sharing];
     const before = await stateOf(ours);
     for (const [name, headers] of Object.entries(refused)) {
-      expect(await statusesOf(cloud.client(headers), everyRoute(), ours), name).toEqual(
-        all(everyRoute(), 401),
-      );
+      expect(await statusesOf(cloud.client(headers), routes, ours), name).toEqual(all(routes, 401));
     }
     expect(await stateOf(ours)).toEqual(before);
   });

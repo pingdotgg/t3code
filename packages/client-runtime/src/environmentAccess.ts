@@ -21,6 +21,7 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { CABRICODE_ACTOR_SUBJECT_PREFIX } from "@t3tools/contracts/cabricodeEnvironment";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
@@ -197,7 +198,8 @@ export function canRevokeOtherClients(
 }
 
 export const isConnectClientSession = (session: Pick<AccessClientSession, "subject">): boolean =>
-  session.subject === CLOUD_CONNECT_SESSION_SUBJECT;
+  session.subject === CLOUD_CONNECT_SESSION_SUBJECT ||
+  session.subject.startsWith(CABRICODE_ACTOR_SUBJECT_PREFIX);
 
 /**
  * Whether "revoke all others" cuts off T3 Connect devices, which may sign straight back in. While

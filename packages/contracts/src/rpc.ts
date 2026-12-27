@@ -62,6 +62,10 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import {
+  CabriCodeSubscribeThreadAuthorsInput,
+  CabriCodeThreadAuthorsEvent,
+} from "./cabricodeEnvironment.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -793,6 +797,7 @@ export const WS_METHODS = {
   issuesReact: "issues.react",
   issuesLinkedThreads: "issues.linkedThreads",
   issuesSubscribeRefreshes: "issues.subscribeRefreshes",
+  cabricodeSubscribeThreadAuthors: "cabricode.subscribeThreadAuthors",
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
@@ -1687,6 +1692,13 @@ const WsIssuesLinkedThreadsRpc = Rpc.make(WS_METHODS.issuesLinkedThreads, {
 const WsIssuesSubscribeRefreshesRpc = Rpc.make(WS_METHODS.issuesSubscribeRefreshes, {
   payload: Schema.Struct({}),
   success: NonNegativeInt,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsCabriCodeSubscribeThreadAuthorsRpc = Rpc.make(WS_METHODS.cabricodeSubscribeThreadAuthors, {
+  payload: CabriCodeSubscribeThreadAuthorsInput,
+  success: CabriCodeThreadAuthorsEvent,
   error: EnvironmentAuthorizationError,
   stream: true,
 });
@@ -2836,6 +2848,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesCandidatesRpc,
   WsIssuesLinkedThreadsRpc,
   WsIssuesSubscribeRefreshesRpc,
+  WsCabriCodeSubscribeThreadAuthorsRpc,
   WsIssuesCreateRpc,
   WsIssuesCommentRpc,
   WsIssuesUpdateRpc,

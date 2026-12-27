@@ -1,0 +1,436 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "3cddc8cc-0dcd-49a7-bc6e-48b91cc59453",
+  "prevIds": ["17c8a48f-0f8e-40cc-92e0-6429cef43f92"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_shared_thread_snapshots"],
+      "writes": [
+        "s|tbl|public.cabricode_shared_thread_snapshots",
+        "n|tbl|public.cabricode_shared_thread_snapshots",
+        "e|tbl|public.cabricode_shared_thread_snapshots",
+        "n|rel|public.cabricode_shared_thread_snapshots",
+        "n|type|public.cabricode_shared_thread_snapshots",
+        "n|rel|public.cabricode_shared_thread_snapshots_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_shared_thread_snapshots",
+        "cabricode_shared_thread_snapshots_org"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_shared_thread_snapshots_org",
+        "n|idx|public.cabricode_shared_thread_snapshots_org",
+        "e|idx|public.cabricode_shared_thread_snapshots_org",
+        "n|rel|public.cabricode_shared_thread_snapshots_org"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_shared_thread_snapshots",
+        "n|sch|public",
+        "n|col|public.cabricode_shared_thread_snapshots.org_id",
+        "n|col|public.cabricode_shared_thread_snapshots.created_at",
+        "n|col|public.cabricode_shared_thread_snapshots.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_shared_thread_snapshots",
+        "cabricode_shared_thread_snapshots_expires"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_shared_thread_snapshots_expires",
+        "n|idx|public.cabricode_shared_thread_snapshots_expires",
+        "e|idx|public.cabricode_shared_thread_snapshots_expires",
+        "n|rel|public.cabricode_shared_thread_snapshots_expires"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_shared_thread_snapshots",
+        "n|sch|public",
+        "n|col|public.cabricode_shared_thread_snapshots.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_shared_thread_snapshots"],
+      "writes": [
+        "s|fk|public.cabricode_shared_thread_snapshots.cabricode_shared_thread_snapshots_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_shared_thread_snapshots.cabricode_shared_thread_snapshots_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_shared_thread_snapshots.cabricode_shared_thread_snapshots_org_id_organization_id_fkey",
+        "n|con|public.cabricode_shared_thread_snapshots.cabricode_shared_thread_snapshots_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_shared_thread_snapshots",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_shared_thread_snapshots.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_shared_thread_snapshots"],
+      "writes": [
+        "s|fk|public.cabricode_shared_thread_snapshots.cabricode_shared_thread_snapshots_AeR0j4omU6Iy_fkey",
+        "n|fk|public.cabricode_shared_thread_snapshots.cabricode_shared_thread_snapshots_AeR0j4omU6Iy_fkey",
+        "e|fk|public.cabricode_shared_thread_snapshots.cabricode_shared_thread_snapshots_AeR0j4omU6Iy_fkey",
+        "n|con|public.cabricode_shared_thread_snapshots.cabricode_shared_thread_snapshots_AeR0j4omU6Iy_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_shared_thread_snapshots",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_shared_thread_snapshots.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_shared_thread_snapshots",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "environment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "thread_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "title",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "project_title",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "visibility",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "share_token_hash",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "snapshot_json",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "revoked_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "expires_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "cabricode_shared_thread_snapshots_org",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "cabricode_shared_thread_snapshots_expires",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"snapshot_json\" is not null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "cabricode_shared_thread_snapshots_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "cabricode_shared_thread_snapshots_AeR0j4omU6Iy_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "cabricode_shared_thread_snapshots_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_shared_thread_snapshots",
+        "name": "cabricode_shared_thread_snapshots_visibility",
+        "value": "(\"visibility\" = 'org' and \"share_token_hash\" is null) or (\"visibility\" = 'link' and \"share_token_hash\" is not null and \"expires_at\" is not null)",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

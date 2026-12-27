@@ -2,9 +2,9 @@ import type {
   CabriCodeAdminEnvironment,
   CabriCodeEnvironmentGrant,
   CabriCodeEnvironmentGrantCreateInput,
-  CabriCodeGrantAccessLevel,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type { CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
+import type { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 

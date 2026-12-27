@@ -178,6 +178,14 @@ export const layer = HttpApiBuilder.group(
             Effect.tap(() => appendCloudCredentialResponseHeaders),
           ),
         ),
+      )
+      .handle("cabricodeRevokeActor", () =>
+        Effect.fail(
+          // shortcut: no grantee has a session of their own yet, implement it together with them.
+          new EnvironmentHttpForbiddenError({
+            message: "This environment cannot end one person's access yet.",
+          }),
+        ),
       );
   }),
 );

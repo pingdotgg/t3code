@@ -1,5 +1,5 @@
-import type { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeAdmin";
 import type { CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
+import type { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
 
 import type { Tone } from "../components/ui/badge";
 import type { SelectOption } from "../components/ui/select";

@@ -5,6 +5,7 @@ import {
   type CabriCodeInvitationPreview,
   CabriCodeNotFoundError,
   CabriCodePrincipal,
+  CabriCodeSessionAuth,
 } from "@t3tools/contracts/cabricodeCloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -65,6 +66,29 @@ const layerAuth = Layer.effect(
         return yield* httpEffect.pipe(
           Effect.provideService(CabriCodePrincipal, principal),
           Effect.provideService(CredentialHolds, holds),
+        );
+      }),
+    };
+  }),
+);
+
+const layerSessionAuth = Layer.effect(
+  CabriCodeSessionAuth,
+  Effect.gen(function* () {
+    const identity = yield* IdentityProvider.IdentityProvider;
+    return {
+      bearer: Effect.fn("CloudApi.sessionBearer")(function* (httpEffect, { credential }) {
+        const caller = yield* CloudDb.dieOnDatabaseError(
+          identity.verifySessionJwt(Redacted.value(credential).trimStart()),
+        );
+        if (Option.isNone(caller)) {
+          return yield* new CabriCodeAuthError({ detail: "Sign in to continue." });
+        }
+        return yield* httpEffect.pipe(
+          Effect.provideService(CabriCodePrincipal, {
+            userId: caller.value.userId,
+            environment: null,
+          }),
         );
       }),
     };
@@ -233,7 +257,33 @@ const layerIssues = HttpApiBuilder.group(
   }),
 );
 
+// shortcut: shared conversations answer 404 until their service exists, replace both groups then.
+const sharingUnavailable = Effect.fail(
+  new CabriCodeNotFoundError({ detail: "Shared conversations are not available yet." }),
+);
+
+const layerSharedThreads = HttpApiBuilder.group(CabriCodeCloudApi, "sharedThreads", (handlers) =>
+  handlers
+    .handle("create", () => sharingUnavailable)
+    .handle("list", () => sharingUnavailable)
+    .handle("revoke", () => sharingUnavailable),
+);
+
+const layerSharedThreadReader = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "sharedThreadReader",
+  (handlers) => handlers.handle("read", () => sharingUnavailable),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
-  Layer.provide([layerBootstrap, layerInvitations, layerOrgs, layerIssueScopes, layerIssues]),
-  Layer.provide(layerAuth),
+  Layer.provide([
+    layerBootstrap,
+    layerInvitations,
+    layerOrgs,
+    layerIssueScopes,
+    layerIssues,
+    layerSharedThreads,
+    layerSharedThreadReader,
+  ]),
+  Layer.provide([layerAuth, layerSessionAuth]),
 );
