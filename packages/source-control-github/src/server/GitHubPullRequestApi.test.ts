@@ -58,6 +58,13 @@ const pullRequestRule = (...allowedMergeMethods: string[]) => ({
   type: "PULL_REQUEST",
   parameters: { __typename: "PullRequestParameters", allowedMergeMethods },
 });
+const requiredChecksRule = (...names: string[]) => ({
+  type: "REQUIRED_STATUS_CHECKS",
+  parameters: {
+    __typename: "RequiredStatusChecksParameters",
+    requiredStatusChecks: names.map((context) => ({ context })),
+  },
+});
 const branchRules = (nodes: ReadonlyArray<unknown>) => ({
   nodes,
   pageInfo: { hasNextPage: false, endCursor: null },
@@ -1074,7 +1081,17 @@ layer("GitHubPullRequestApi.layer", (it) => {
         updatedAt: "2026-08-24T12:34:56.000Z",
         mergedAt: null,
         closedAt: null,
-        commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+        baseRef: {
+          rules: null,
+          refUpdateRule: { requiresLinearHistory: false, requiredStatusCheckContexts: ["build"] },
+        },
+        statusCheckRollup: {
+          state: "SUCCESS",
+          contexts: {
+            nodes: [{ __typename: "StatusContext", context: number === 7 ? "build" : "lint" }],
+            pageInfo: lastPage,
+          },
+        },
         stack: number === 7 ? { number: 3, size: 2, baseRefName: "main" } : null,
         stackEntry: number === 7 ? { position: 1 } : null,
       });
@@ -1129,6 +1146,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
       );
       assert.strictEqual(eight?.headBranch, "feat/8");
+      assert.strictEqual(eight?.checksState, "pending");
       assert.deepStrictEqual(
         [seven?.stack, eight?.stack],
         [{ number: 3, size: 2, base: "main", position: 1 }, null],
@@ -1266,7 +1284,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       updatedAt: "2026-08-24T12:34:56.000Z",
                       mergedAt: null,
                       closedAt: null,
-                      commits: { nodes: [] },
+                      statusCheckRollup: null,
+                      baseRef: null,
                       stack: null,
                       stackEntry: null,
                     },
@@ -3582,6 +3601,55 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("keeps missing required matrix jobs pending across detail and checks refreshes", () =>
+    Effect.gen(function* () {
+      const shards = ["Test Server 1", "Test Server 2", "Test Server 3"];
+      const nodes = [
+        checkRun({ name: "Test", conclusion: "SUCCESS", isRequired: true }),
+        checkRun({ name: "Test Server ${{ matrix.shard }}", conclusion: "SKIPPED" }),
+      ];
+      const answer = coreResponse({
+        baseRef: {
+          compare: null,
+          refUpdateRule: {
+            requiresLinearHistory: false,
+            requiredStatusCheckContexts: ["Test", "Test Server 1", "Test Server 2"],
+          },
+          rules: branchRules([requiredChecksRule("Test Server 2", "Test Server 3")]),
+        },
+        commits: {
+          nodes: [
+            {
+              commit: {
+                statusCheckRollup: {
+                  state: "SUCCESS",
+                  contexts: { nodes, pageInfo: lastPage },
+                },
+              },
+            },
+          ],
+        },
+      });
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.checksState).toBe("pending");
+      expect(detail.checks.filter((check) => check.status === "pending")).toEqual(
+        shards.map((name) => expect.objectContaining({ name, required: true, url: null })),
+      );
+      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(refresh?.checks).toEqual(detail.checks);
+
+      nodes.push(
+        ...shards.map((name) => checkRun({ name, conclusion: "SUCCESS", isRequired: true })),
+      );
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const reported = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(reported?.checks.filter((check) => check.status === "pending")).toEqual([]);
+      expect(reported?.checks).toHaveLength(nodes.length);
+    }),
+  );
+
   it.effect("intersects merge methods from all rules on the PR's base branch", () =>
     Effect.gen(function* () {
       const response = coreResponse({
@@ -3597,7 +3665,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
       response.data.repository.squashMergeAllowed = true;
       route(...detailRoutes(response), [
         "PullRequestBaseMergeRules",
-        branchMergeRules(branchRules([pullRequestRule("SQUASH", "REBASE")])),
+        branchMergeRules(
+          branchRules([pullRequestRule("SQUASH", "REBASE"), requiredChecksRule("build")]),
+        ),
       ]);
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const detail = yield* cli.getPullRequestDetail(pullRequestInput);
@@ -3605,6 +3675,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ref: `refs/heads/${detail.baseBranch}`,
         after: "next",
       });
+      expect(detail.checks).toMatchObject([{ name: "build", status: "pending", required: true }]);
       expect(detail.viewerAccess.mergeCapabilities).toEqual({
         merge: false,
         squash: true,
@@ -3705,6 +3776,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
     (refused) =>
       Effect.gen(function* () {
         const answer = coreResponse({
+          baseRef: {
+            compare: null,
+            rules: null,
+            refUpdateRule: {
+              requiresLinearHistory: false,
+              requiredStatusCheckContexts: ["last", "missing"],
+            },
+          },
           commits: {
             nodes: [
               {
@@ -3742,10 +3821,17 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(detail.reviewRequestLogins).toEqual([]);
         expect(detail.reviewRequestTeams).toEqual([]);
         expect(detail.hasTeamReviewRequest).toBe(false);
-        expect(detail.checks.map((check) => check.name).sort()).toEqual(["first", "last"]);
+        expect(detail.checks.map((check) => check.name).sort()).toEqual([
+          "first",
+          "last",
+          "missing",
+        ]);
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
-        expect(variablesOf("CheckContexts").map((v) => v["after"])).toEqual([null, "c1"]);
+        expect(variablesOf("query PullRequestCheckContexts").map((v) => v["after"])).toEqual([
+          null,
+          "c1",
+        ]);
         const reviewers = refused ? [100, 0] : [100];
         expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual(
           reviewers,

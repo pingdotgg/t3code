@@ -96,9 +96,10 @@ fragment RepositoryMergeMethods on Repository {
   rebaseMergeAllowed
 }
 
-fragment PullRequestLinearHistory on Ref {
+fragment PullRequestRefUpdateRule on Ref {
   refUpdateRule {
     requiresLinearHistory
+    requiredStatusCheckContexts
   }
 }
 
@@ -268,7 +269,7 @@ query PullRequestCore(
         rules(first: 100) @include(if: $branchRules) {
           ...PullRequestMergeRules
         }
-        ...PullRequestLinearHistory @include(if: $branchRules)
+        ...PullRequestRefUpdateRule @include(if: $branchRules)
       }
     }
   }
@@ -294,7 +295,7 @@ query PullRequestOverview(
       rules(first: 100) {
         ...PullRequestMergeRules
       }
-      ...PullRequestLinearHistory
+      ...PullRequestRefUpdateRule
     }
     pullRequest(number: $number) {
       ...PullRequestOverviewFields
@@ -308,7 +309,7 @@ query PullRequestOverview(
         rules(first: 100) {
           ...PullRequestMergeRules
         }
-        ...PullRequestLinearHistory
+        ...PullRequestRefUpdateRule
       }
     }
   }
@@ -397,6 +398,11 @@ fragment PullRequestMergeRules on RepositoryRuleConnection {
       ... on PullRequestParameters {
         allowedMergeMethods
       }
+      ... on RequiredStatusChecksParameters {
+        requiredStatusChecks {
+          context
+        }
+      }
     }
   }
   pageInfo {
@@ -409,7 +415,7 @@ query PullRequestBaseMergeRules($owner: String!, $name: String!, $ref: String!, 
   repository(owner: $owner, name: $name) {
     ...RepositoryMergeMethods
     ref(qualifiedName: $ref) {
-      ...PullRequestLinearHistory
+      ...PullRequestRefUpdateRule
       rules(first: 100, after: $after) {
         ...PullRequestMergeRules
       }
@@ -428,43 +434,69 @@ query PullRequestCheckContexts(
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      state
-      headRefOid
-      headRefName
-      headRepositoryOwner {
-        login
+      ...HeadChecks
+    }
+  }
+}
+
+# The standalone refresh has no parallel overview carrying the base branch's rules.
+query PullRequestChecks(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $required: Boolean!
+  $after: String
+  $workflowRuns: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...HeadChecks
+      baseRef {
+        ...PullRequestRefUpdateRule
+        rules(first: 100) {
+          ...PullRequestMergeRules
+        }
       }
-      isCrossRepository
-      commits(last: 1) {
-        nodes {
-          commit {
-            # A run has no check runs until its jobs start, so the rollup can lack it. 15368 is GitHub
-            # Actions on github.com; unfiltered, other apps' suites can triple the time of this read.
-            checkSuites(first: 100, filterBy: { appId: 15368 }) @include(if: $workflowRuns) {
-              totalCount
-              nodes {
-                status
-                conclusion
-                workflowRun {
-                  id
-                  url
-                  workflow {
-                    name
-                  }
-                }
+    }
+  }
+}
+
+fragment HeadChecks on PullRequest {
+  state
+  headRefOid
+  headRefName
+  headRepositoryOwner {
+    login
+  }
+  isCrossRepository
+  commits(last: 1) {
+    nodes {
+      commit {
+        # A run has no check runs until its jobs start, so the rollup can lack it. 15368 is GitHub
+        # Actions on github.com; unfiltered, other apps' suites can triple the time of this read.
+        checkSuites(first: 100, filterBy: { appId: 15368 }) @include(if: $workflowRuns) {
+          totalCount
+          nodes {
+            status
+            conclusion
+            workflowRun {
+              id
+              url
+              workflow {
+                name
               }
             }
-            statusCheckRollup {
-              state
-              contexts(first: 100, after: $after) {
-                nodes {
-                  ...CheckContext
-                }
-                pageInfo {
-                  hasNextPage
-                  endCursor
-                }
-              }
+          }
+        }
+        statusCheckRollup {
+          state
+          contexts(first: 100, after: $after) {
+            nodes {
+              ...CheckContext
+            }
+            pageInfo {
+              hasNextPage
+              endCursor
             }
           }
         }
@@ -1047,7 +1079,7 @@ query PullRequestActionState(
         rules(first: 100) @include(if: $branchRules) {
           ...PullRequestMergeRules
         }
-        ...PullRequestLinearHistory @include(if: $branchRules)
+        ...PullRequestRefUpdateRule @include(if: $branchRules)
       }
     }
   }

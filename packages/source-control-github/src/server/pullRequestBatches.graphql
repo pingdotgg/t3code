@@ -24,6 +24,9 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
       name
     }
   }
+}
+
+fragment PullRequestCommitRollup on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
@@ -60,6 +63,7 @@ query PullRequestSummary($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
+      ...PullRequestCommitRollup
     }
   }
 }
@@ -68,6 +72,7 @@ query PullRequestSummaryLegacy($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFieldsBase
+      ...PullRequestCommitRollup
       latestReviews(first: 20) {
         nodes {
           state
@@ -90,6 +95,28 @@ query PullRequestSummaryWithStacks($owner: String!, $name: String!, $number: Int
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
+      baseRef {
+        ...PullRequestRefUpdateRule
+        rules(first: 100) {
+          ...PullRequestMergeRules
+        }
+      }
+      statusCheckRollup {
+        state
+        contexts(first: 100) {
+          nodes {
+            ... on CheckRun {
+              name
+            }
+            ... on StatusContext {
+              context
+            }
+          }
+          pageInfo {
+            hasNextPage
+          }
+        }
+      }
       stack {
         number
         size
