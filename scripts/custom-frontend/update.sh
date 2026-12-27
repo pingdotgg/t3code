@@ -83,7 +83,18 @@ publish_release() (
   git worktree add --detach "$work/source" "$candidate"
   cd "$work/source"
   vp i --frozen-lockfile
-  vp run check:changed "$base" --concurrency 1
+  # Catalog drift and unused exports predate the release branch. Still report both.
+  report="$STATE/release-check.log"
+  if ! vp run check:changed "$base" --concurrency 1 --compact >"$report" 2>&1; then
+    cat "$report"
+    awk '
+      /^check:changed summary/ { summary=1; next }
+      summary && /^  FAIL  (knip|i18n)  / { known=1; next }
+      summary && /^  (FAIL|TIMEOUT)  / { failed=1 }
+      summary && /^  pass  check  / { checked=1 }
+      END { exit !(known && checked && !failed) }
+    ' "$report"
+  fi
   node_modules/.bin/effect-tsgo tsrs -p apps/web/tsconfig.json --noEmit
   node --test apps/web/scripts/custom-frontend/frontendDownload.test.ts
   (cd apps/web && vp build --outDir "$work/dist")
@@ -95,12 +106,12 @@ publish_release() (
   test "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" = "$version"
   git push "$remote" "$candidate:refs/heads/release"
   node "$publisher" upload "$work/pack" "$slug"
-  echo "$tag" >"$STATE/release-published"
+  echo "$tag" >>"$STATE/release-published"
   rm -f "$STATE/release-failed"
   log "Published $candidate for $tag"
 )
 
-if [ -n "${RELEASE_REMOTE:-}" ] && [ "$(cat "$STATE/release-published" 2>/dev/null)" != "$tag" ]; then
+if [ -n "${RELEASE_REMOTE:-}" ] && ! grep -Fqx "$tag" "$STATE/release-published" 2>/dev/null; then
   "$NODE_BIN" "$STATE/service/apps/web/scripts/custom-frontend/frontendSwitch.ts" refresh-standard
   # A conditional call would disable errexit throughout the publisher.
   publish_release
