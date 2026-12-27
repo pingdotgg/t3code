@@ -483,14 +483,12 @@ export function hubPoolExhausted(
   const usable = accounts.filter(
     ({ driver, usageLimits }) =>
       now - Date.parse(usageLimits.checkedAt) > HUB_READING_MAX_AGE_MS ||
-      !exhaustedUsageWindow({ ...provider, driver, usageLimits }, now, model),
+      !exhaustedUsageWindow({ ...provider, driver, usageLimits }, now, model)?.resetsAt,
   );
-  return (
-    // Model lists are only searched once some account is spent.
-    usable.length < accounts.length &&
-    !usable.some(hubRoutes(hubs, provider.driver, model)) &&
-    hubPoolResetAt(hubs, provider.driver, model, now) !== null
-  );
+  // Model lists are only searched once some account is spent.
+  if (usable.length === accounts.length) return false;
+  const routes = hubRoutes(hubs, provider.driver, model);
+  return accounts.some(routes) && !usable.some(routes);
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{

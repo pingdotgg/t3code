@@ -254,12 +254,23 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                     checkedAt,
                     windows: [
                       {
-                        id: "primary",
+                        id: hubDriver === "codex" ? "primary" : "five_hour",
                         kind: "session" as const,
                         label: "Session",
                         usedPercent,
                         resetsAt: "1970-01-08T00:00:00Z",
                       },
+                      // Claude reports its spend cap without a reset; plan windows decide.
+                      ...(hubDriver === "claudeAgent"
+                        ? [
+                            {
+                              id: "monthly_spend",
+                              kind: "monthly" as const,
+                              label: "Monthly spend",
+                              usedPercent: 100,
+                            },
+                          ]
+                        : []),
                     ],
                   },
                 })),
