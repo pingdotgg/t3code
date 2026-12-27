@@ -13346,20 +13346,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             yield* replacePendingBackgroundTasks(input.nativeThreadId, nextTasks);
             const movedForSteer = input.activeContext?.movedForSteer;
-            const awaitedTaskIds = nextTasks.flatMap((task) =>
-              task.nativeItemId !== undefined &&
-              movedForSteer?.has(task.nativeItemId) === true &&
-              !current.has(task.taskId)
-                ? [task.taskId]
-                : [],
+            yield* addTaskIdsToNativeThreadSet(
+              awaitedBackgroundTasksByNativeThread,
+              input.nativeThreadId,
+              nextTasks.flatMap((task) =>
+                task.nativeItemId !== undefined &&
+                movedForSteer?.has(task.nativeItemId) === true &&
+                !current.has(task.taskId)
+                  ? [task.taskId]
+                  : [],
+              ),
             );
-            if (awaitedTaskIds.length > 0) {
-              yield* addTaskIdsToNativeThreadSet(
-                awaitedBackgroundTasksByNativeThread,
-                input.nativeThreadId,
-                awaitedTaskIds,
-              );
-            }
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_started") {
             if (!isClaudeNonSubagentTask(message)) {
