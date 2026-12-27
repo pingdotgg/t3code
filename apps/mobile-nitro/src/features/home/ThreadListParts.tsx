@@ -357,7 +357,7 @@ export function ThreadGroupHeader(props: {
       ) : null}
       <ContextMenu
         items={contextMenuItems}
-        resetKey={heading.group.id}
+        resetKey={heading.key}
         onSelect={handleMenuAction}
         layout={GROUP_TITLE_LAYOUT}
       >
@@ -418,7 +418,7 @@ export function ThreadGroupHeader(props: {
       <View layout={GROUP_OVERFLOW_LAYOUT}>
         <Icon name="ellipsis" size={14} color={mutedColor} />
         <MenuOverlay
-          key={heading.group.id}
+          key={heading.key}
           items={overflowMenuItems}
           onSelect={handleMenuAction}
           accessibilityTitle={m(msg`Group actions for ${{ name: heading.group.name }}`)}
