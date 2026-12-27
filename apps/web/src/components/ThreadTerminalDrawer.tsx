@@ -2158,7 +2158,8 @@ export default function ThreadTerminalDrawer({
       {resizeHandle}
 
       {hasSingleTerminal && (
-        <div className="relative mt-1.5 flex shrink-0 flex-col flex-wrap items-center gap-x-0.5 divide-y divide-border/70 border-l border-border/70 any-pointer-coarse:mt-4">
+        // Vertical writing mode, not flex-col: Firefox does not widen a wrapped flex column, so it clips buttons in short drawers.
+        <div className="relative mt-1.5 flex shrink-0 flex-wrap items-center gap-y-0.5 divide-y divide-border/70 border-l border-border/70 [writing-mode:vertical-lr] any-pointer-coarse:mt-4">
           <TerminalActionButton
             tooltipSide="left"
             disabled={!canOperateTerminal}
