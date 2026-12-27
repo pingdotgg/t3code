@@ -3373,8 +3373,12 @@ export const layer = Layer.effect(
               Effect.andThen(refundRejectionSlot, Ref.update(webhookRateWindows, refund)),
             ),
           );
-          // Coalesced requests retain their validation slot to bound writes to an open window.
-          if (admitted !== "coalesced" && admitted !== "coalesced_unlogged")
+          // Coalesced and oversized requests take no run slot, so the validation slot bounds their writes.
+          if (
+            admitted !== "coalesced" &&
+            admitted !== "coalesced_unlogged" &&
+            admitted !== "prompt_too_long"
+          )
             yield* refundRejectionSlot;
           if (admitted === "not_found") return yield* notFound;
           if (
