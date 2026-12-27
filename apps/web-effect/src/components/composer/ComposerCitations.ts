@@ -196,6 +196,8 @@ const commentEditor = (
             : Tooltip.Trigger(h, {
                 key: "tooltip-citation-save",
                 label: m(msg`Save to composer (${{ shortcut: SAVE_SHORTCUT }})`),
+                // Above, it would cover the comment: Save can open under the pointer that clicked Cite.
+                side: "bottom",
                 render: (trigger) =>
                   trigger(
                     Button(h, {
@@ -216,6 +218,7 @@ const commentEditor = (
             Tooltip.Trigger(h, {
               key: "tooltip-citation-send",
               label: m(msg`Save and send (${{ shortcut: sendShortcut() }})`),
+              side: "bottom",
               render: (trigger) =>
                 trigger(
                   Button(h, {
