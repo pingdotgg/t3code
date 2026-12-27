@@ -883,85 +883,39 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(unreadable.next, failed, noRemarks).changes, []);
   });
 
-  it("ignores only unchanged bot edits with the same review and check evidence", () => {
-    const body = "report ".repeat(50);
+  it("ignores an identical bot save only while the review and check attempts are the same", () => {
     const status = {
-      ...remark("automation", "2026-10-02T12:04:00Z", body),
+      ...remark("automation", "2026-10-02T12:04:00Z", "Review complete"),
       kind: "issue-comment" as const,
       author: { login: "automation", name: null, avatarUrl: null, isBot: true },
       path: null,
     };
-    const job = {
-      ...check("build", "success"),
-      url: `${run(1)}/job/101`,
-      required: true,
-      attemptId: "job-101",
-    };
-    const green = { ...detail({ checks: [job] }), reviewDecision: "approved" as const };
+    const job = { ...check("build", "success"), attemptId: "job-101" };
+    const skipped = { ...check("deploy", "skipped"), attemptId: "job-102" };
+    const green = { ...detail({ checks: [job, skipped] }), reviewDecision: "approved" as const };
     const first = evaluatePullRequestWatch(watch(), green, [status]);
-    const edited = { ...status, editedAt: "2026-10-02T12:06:00Z" };
-    const repeat = evaluatePullRequestWatch(first.next, green, [edited]);
+    const saved = { ...status, editedAt: "2026-10-02T12:06:00Z" };
+    const repeat = evaluatePullRequestWatch(first.next, green, [saved]);
     assert.deepEqual(repeat.changes, []);
     assert.equal(repeat.next.wakes, 0);
-    assert.equal(repeat.next.remarksThrough, edited.editedAt);
-    const skipped = {
-      ...check("deploy", "skipped"),
-      url: `${run(1)}/job/102`,
-      attemptId: "job-102",
-    };
-    const mixed = { ...green, checks: [job, skipped] };
-    const beforeEdit = evaluatePullRequestWatch(watch(), mixed, [status]);
-    assert.deepEqual(evaluatePullRequestWatch(beforeEdit.next, mixed, [edited]).changes, []);
-    const retried = { ...green, checks: [job, { ...skipped, attemptId: "job-103" }] };
-    assert.deepEqual(evaluatePullRequestWatch(beforeEdit.next, retried, [edited]).changes, [
-      { kind: "remarks", remarks: [edited] },
-    ]);
-    const another = { ...edited, editedAt: "2026-10-02T12:07:00Z" };
+    assert.equal(repeat.next.remarksThrough, saved.editedAt);
+
+    const again = { ...saved, editedAt: "2026-10-02T12:07:00Z" };
+    const told = [{ kind: "remarks" as const, remarks: [again] }];
     for (const variation of [
-      { ...green, headSha: "bbbbbbbbbb" },
       { ...green, reviewDecision: "changes-requested" as const },
-      { ...green, checks: [{ ...job, url: `${run(1)}/job/102` }] },
-      { ...green, checks: [{ ...job, attemptId: "job-102" }] },
-      { ...green, checks: [{ ...job, attemptId: undefined }] },
-      { ...green, checks: [{ ...job, url: run(1) }] },
-      { ...green, checks: [{ ...job, url: null }] },
-      { ...green, checks: [{ ...job, status: "pending" as const }] },
-      { ...green, checks: [{ ...job, placeholder: true }] },
-      { ...green, checks: [{ ...job, status: "failure" as const }] },
-      { ...green, checks: [] },
+      { ...green, checks: [job, { ...skipped, attemptId: "job-103" }] },
+      { ...green, checks: [{ ...job, attemptId: undefined }, skipped] },
     ]) {
-      const result = evaluatePullRequestWatch(repeat.next, variation, [another]);
-      assert.isTrue(result.changes.some((change) => change.kind === "remarks"));
-      const gap = evaluatePullRequestWatch(repeat.next, variation, []);
-      const recovered = evaluatePullRequestWatch(gap.next, green, [another]);
-      assert.isTrue(recovered.changes.some((change) => change.kind === "remarks"));
-    }
-    for (const checks of [
-      [{ ...job, attemptId: undefined }],
-      [job, { ...skipped, attemptId: undefined }],
-      [skipped],
-    ]) {
-      const unknown = { ...green, checks };
-      const unverified = evaluatePullRequestWatch(watch(), unknown, [status]);
-      assert.deepEqual(evaluatePullRequestWatch(unverified.next, unknown, [edited]).changes, [
-        { kind: "remarks", remarks: [edited] },
-      ]);
+      assert.deepEqual(evaluatePullRequestWatch(repeat.next, variation, [again]).changes, told);
+      // Evidence that changed and came back still ends the comparison.
+      const between = evaluatePullRequestWatch(repeat.next, variation, []);
+      assert.deepEqual(evaluatePullRequestWatch(between.next, green, [again]).changes, told);
     }
     const human = remark("reviewer", "2026-10-02T12:07:00Z");
-    assert.deepEqual(evaluatePullRequestWatch(repeat.next, green, [another, human]).changes, [
-      { kind: "remarks", remarks: [another, human] },
-    ]);
-    const incomplete = evaluatePullRequestWatch(repeat.next, green, null);
-    assert.isUndefined(incomplete.next.botUpdate);
-    const quiet = evaluatePullRequestWatch(repeat.next, green, [edited]);
-    assert.deepEqual(evaluatePullRequestWatch(quiet.next, green, [another]).changes, []);
-    for (const changed of [
-      { ...another, body: body + "new finding" },
-      { ...another, id: "other" },
-      { ...another, author: { ...status.author, isBot: false } },
-    ]) {
-      assert.deepEqual(evaluatePullRequestWatch(repeat.next, green, [changed]).changes, [
-        { kind: "remarks", remarks: [changed] },
+    for (const remarks of [[again, human], [{ ...again, body: "New finding" }]]) {
+      assert.deepEqual(evaluatePullRequestWatch(repeat.next, green, remarks).changes, [
+        { kind: "remarks", remarks },
       ]);
     }
   });

@@ -419,8 +419,8 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  // A run URL can stay the same across retries. Even skipped jobs need an
-  // attempt ID, and a set of skips alone provides no evidence of success.
+  // A bot can save the same comment again after a new review, so an identical save is quiet only
+  // when every check is provably the same attempt as before.
   const bot = fresh.length === 1 ? fresh[0] : undefined;
   let botUpdate: ThreadPullRequestWatch["botUpdate"];
   if (
