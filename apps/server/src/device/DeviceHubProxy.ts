@@ -6,6 +6,7 @@ import { DeviceId, DeviceKeyboardLayout } from "@t3tools/contracts/device";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -69,6 +70,8 @@ const DROPPED_REQUEST_HEADERS = new Set([
   // The client's HTTPS hop makes the hub reject our loopback Origin over T3 Connect.
   "x-forwarded-proto",
 ]);
+
+const decodeDeviceId = Schema.decodeUnknownOption(DeviceId);
 
 const isWebSocketUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
   request.headers.upgrade?.toLowerCase() === "websocket";
@@ -244,10 +247,14 @@ const handler = Effect.gen(function* () {
       headers: { "cache-control": "no-store, no-transform" },
     });
   }
-  if (deviceParam && hubPath === "/keyboard-layout") {
+  if (hubPath === "/keyboard-layout") {
+    const deviceId = decodeDeviceId(deviceParam);
+    if (Option.isNone(deviceId)) {
+      return HttpServerResponse.text("Bad Request", { status: 400 });
+    }
     const keyboard = yield* devices.keyboardLayout({
       hostId: ready.hostId,
-      deviceId: DeviceId.make(deviceParam),
+      deviceId: deviceId.value,
     });
     return yield* HttpServerResponse.schemaJson(DeviceKeyboardLayout)(keyboard);
   }

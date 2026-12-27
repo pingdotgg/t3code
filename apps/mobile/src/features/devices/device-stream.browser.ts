@@ -192,6 +192,7 @@ export function start(configuration: DeviceStreamConfiguration) {
     if (client.sendKey(event, "press")) event.preventDefault();
   });
   frame.addEventListener("keyup", (event) => client.sendKey(event, "up"));
+  frame.addEventListener("blur", client.releaseKeys);
   window.addEventListener("pagehide", stop, { once: true });
   post({ type: "input", connected: false });
   client.start();

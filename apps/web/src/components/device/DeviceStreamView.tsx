@@ -354,6 +354,10 @@ export function DeviceStreamView(props: {
           if (event.target === event.currentTarget)
             textFieldRef.current?.focus({ focusVisible: false });
         }}
+        onBlur={(event) => {
+          if (event.relatedTarget === null || event.relatedTarget !== textFieldRef.current)
+            client?.releaseKeys();
+        }}
         onKeyDown={(event) => {
           if (!isDeviceKeyEvent(event) || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;

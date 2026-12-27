@@ -69,20 +69,3 @@ export function createKeyboardLayout({ levels, deadKeys }: DeviceKeyboardKeys) {
     isDeadKey: (key: LayoutKey) => deadPositions.has(`${key.usage} ${key.shift} ${key.option}`),
   };
 }
-
-export const US_KEYBOARD_LAYOUT = createKeyboardLayout({
-  levels: [
-    "abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./§",
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}|:"~<>?±',
-    "å∫ç∂ ƒ©˙ ∆˚¬µ øπœ®ß† √∑≈¥Ω¡™£¢∞§¶•ªº–≠“‘«…æ ≤≥÷§",
-    // oxlint-disable-next-line t3code/no-em-dash-copy -- A character table, not copy.
-    "ÅıÇÎ´Ï˝ÓˆÔ ÒÂ˜Ø∏Œ‰Íˇ¨◊„˛Á¸⁄€‹›ﬁﬂ‡°·‚—±”’»ÚÆ`¯˘¿±",
-  ],
-  deadKeys: {
-    100: " ´aáAÁeéEÉiíIÍoóOÓuúUÚ",
-    104: " ˆaâAÂeêEÊiîIÎoôOÔuûUÛ",
-    109: " ˜aãAÃnñNÑoõOÕ",
-    116: " ¨aäAÄeëEËiïIÏoöOÖuüUÜyÿYŸ",
-    139: " `aàAÀeèEÈiìIÌoòOÒuùUÙ",
-  },
-});

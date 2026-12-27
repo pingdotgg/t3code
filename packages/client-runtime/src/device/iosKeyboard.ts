@@ -1,3 +1,4 @@
+import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
 import type { KeyboardLayout, LayoutKey } from "./keyboardLayout.ts";
 
 const CONTROL = 0xe0;
@@ -14,7 +15,9 @@ const isAltGraph = (event: KeyboardEvent) => event.getModifierState("AltGraph");
 /** Whether the modifiers make a shortcut. AltGr, which can report Ctrl, and Option type text. */
 export const isKeyChord = (event: KeyboardEvent) =>
   !isAltGraph(event) &&
-  (event.ctrlKey || event.metaKey || (event.altKey && /^[a-z0-9]$/i.test(event.key)));
+  (event.ctrlKey ||
+    event.metaKey ||
+    (event.altKey && !isMacPlatform(navigator.platform) && /^[a-z0-9]$/i.test(event.key)));
 
 const heldModifierFlags = (event: KeyboardEvent) =>
   [
@@ -32,12 +35,16 @@ const characterKeys = (
 ): ReadonlyArray<LayoutKey> => {
   // The keypad types the same digits everywhere, but its decimal key is a comma on some layouts.
   if (event.code.startsWith("Numpad") && character !== ",") return [];
+  // Shift+Space scrolls up, so Space keeps its modifiers.
+  if (event.code === "Space" && character === " ") return [];
   if (!isKeyChord(event)) return layout.keysFor(character);
   // Shortcuts name digits by position: AZERTY reports Ctrl+1 as Ctrl+"&".
   if (event.code.startsWith("Digit")) return [];
   const isLetter = /^[a-z]$/i.test(character);
   const keys = layout.keysFor(isLetter ? character.toLowerCase() : character);
-  return keys.filter((key) => isLetter || (!key.option && key.shift === event.shiftKey));
+  const [key] = keys;
+  if (!key || keys.length > 1) return [];
+  return isLetter || (!key.option && key.shift === event.shiftKey) ? keys : [];
 };
 
 /** Turns browser key events into the HID key presses of the simulator's hardware keyboard. */
@@ -130,6 +137,13 @@ export function createIosKeyboard(
         const flags = new Map<number, boolean>(heldModifierFlags(event));
         if (!flags.get(left)) held.delete(other);
       } else pressed.delete(event.code);
+      releaseUnpressed();
+      setModifiers(held);
+    },
+    /** Releases every key, for when the panel stops getting key events. */
+    releaseAll: () => {
+      pressed.clear();
+      held.clear();
       releaseUnpressed();
       setModifiers(held);
     },

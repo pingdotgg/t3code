@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import { createIosKeyboard, isKeyChord, isModifierUsage } from "./iosKeyboard.ts";
-import { createKeyboardLayout, type KeyboardLayout, US_KEYBOARD_LAYOUT } from "./keyboardLayout.ts";
+import { createKeyboardLayout, type KeyboardLayout } from "./keyboardLayout.ts";
 import { DeviceKeyboardLayout, type DevicePlatform } from "@t3tools/contracts/device";
 import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
 import { mSource, msg } from "gt-i18n";
@@ -330,6 +330,8 @@ export interface DeviceStreamClient {
   readonly sendKey: (event: KeyboardEvent, phase: "down" | "press" | "up") => boolean;
   /** For browsers that report a dead key's accent as text input instead of `keypress`. */
   readonly sendAccentedText: (text: string) => void;
+  /** Releases held keys. Call it when focus leaves the device, since their keyup goes elsewhere. */
+  readonly releaseKeys: () => void;
   /** Android only: iOS input is HID key codes, which cannot carry arbitrary text. */
   readonly sendText: (text: string) => void;
   readonly pressButton: (button: DeviceHardwareButton) => void;
@@ -448,11 +450,11 @@ export function createDeviceStreamClient(
   let decodedVideoGeneration: number | null = null;
   let iosInputAdmitted = false;
   let iosInputUnavailable = false;
-  // Null when the simulator's layout is one whose keys are not known. US is what iOS starts with.
-  let iosKeyboardLayout: KeyboardLayout | null = US_KEYBOARD_LAYOUT;
-  let deadKeyPending = false;
+  // Null when the simulator's layout is not known, so keys go by position.
+  let iosKeyboardLayout: KeyboardLayout | null = null;
+  let deadKey: KeyboardEvent | null = null;
   let accentedKey: KeyboardEvent | null = null;
-  let simulatorAddsAccent = false;
+  let deadKeyBefore: KeyboardEvent | null = null;
   let timestamp = 0;
   let awaitingKeyframe = true;
   let screen: DeviceScreenSize | null = null;
@@ -1207,17 +1209,18 @@ export function createDeviceStreamClient(
       );
       const read = decodeKeyboardLayout(await response.json());
       if (generation !== session || Option.isNone(read)) return;
-      const { layout, keys } = read.value;
-      if (keys) iosKeyboardLayout = createKeyboardLayout(keys);
-      else iosKeyboardLayout = layout === null ? US_KEYBOARD_LAYOUT : null;
+      iosKeyboardLayout = read.value && createKeyboardLayout(read.value);
     } catch {}
   };
 
   const connectIosInput = async () => {
     if (stopped) return;
     const session = generation;
-    if (platform === "ios") void readIosKeyboardLayout();
-    if (!serveSimOnly) await primeIosHelper(session);
+    // Keys typed before the layout is known could come out as other characters.
+    await Promise.all([
+      platform === "ios" ? readIosKeyboardLayout() : undefined,
+      serveSimOnly ? undefined : primeIosHelper(session),
+    ]);
     if (stopped || generation !== session) return;
     const ws = new WebSocket(wsUrl(`/helper/ws?device=${device}`));
     let opened = false;
@@ -1473,29 +1476,33 @@ export function createDeviceStreamClient(
     inputOpen,
   );
 
-  // On a Mac, a dead key the simulator has in the same place can add the accent itself.
-  const isSimulatorDeadKey = (event: KeyboardEvent, usage: number | null) =>
-    event.key === "Dead" &&
-    usage !== null &&
-    platform === "ios" &&
-    isMacPlatform(navigator.platform) &&
-    iosKeyboardLayout?.isDeadKey({ usage, shift: event.shiftKey, option: event.altKey }) === true;
-
   // After a dead key, `keydown` can still name the bare letter. Only the typed text has the accent.
   const waitsForAccent = (event: KeyboardEvent, usage: number | null) => {
     if (isModifierUsage(usage)) return false;
     accentedKey = null;
-    if (event.key === "Dead" && !isSimulatorDeadKey(event, usage)) {
+    deadKeyBefore = deadKey;
+    deadKey = event.key === "Dead" ? event : null;
+    if (deadKey) {
       // A second dead key can type the first one's accent by itself.
-      if (deadKeyPending) accentedKey = event;
-      deadKeyPending = true;
+      if (deadKeyBefore) accentedKey = event;
       return true;
     }
-    if (!deadKeyPending) return false;
-    deadKeyPending = false;
-    if ([...event.key].length !== 1 || isKeyChord(event)) return false;
+    if (!deadKeyBefore || [...event.key].length !== 1 || isKeyChord(event)) return false;
     accentedKey = event;
     return true;
+  };
+
+  // A Mac browser can leave the accent out of the typed text. A dead key the simulator has in the
+  // same place then adds it there.
+  const tapSimulatorDeadKey = (character: string) => {
+    const event = deadKeyBefore;
+    deadKeyBefore = null;
+    if (!event || platform !== "ios" || !isMacPlatform(navigator.platform)) return;
+    const usage = hidUsageForCode(event.code);
+    const key = usage !== null && { usage, shift: event.shiftKey, option: event.altKey };
+    if (!key || !/^[a-z ]$/i.test(character) || !iosKeyboardLayout?.isDeadKey(key)) return;
+    iosKeyboard.keyDown(event, usage, event.key, null);
+    iosKeyboard.keyUp(event, usage);
   };
 
   const sendKeyDown = (event: KeyboardEvent, character: string) => {
@@ -1504,9 +1511,7 @@ export function createDeviceStreamClient(
       return;
     }
     const usage = hidUsageForCode(event.code);
-    const typed = simulatorAddsAccent ? character.normalize("NFD").charAt(0) : character;
-    if (!isModifierUsage(usage)) simulatorAddsAccent = isSimulatorDeadKey(event, usage);
-    iosKeyboard.keyDown(event, usage, typed, platform === "ios" ? iosKeyboardLayout : null);
+    iosKeyboard.keyDown(event, usage, character, platform === "ios" ? iosKeyboardLayout : null);
   };
 
   const sendAndroidKey = (event: KeyboardEvent, character: string) => {
@@ -1585,13 +1590,17 @@ export function createDeviceStreamClient(
       }
       const sendsCharacters = !avcc || (platform === "ios" && iosKeyboardLayout !== null);
       if (phase === "down" && sendsCharacters && waitsForAccent(event, usage)) return false;
-      if (phase === "press" && event.code !== accentedKey?.code) return false;
+      if (phase === "press") {
+        if (event.code !== accentedKey?.code) return false;
+        tapSimulatorDeadKey(event.key);
+      }
       sendKeyDown(event, event.key);
       return true;
     },
     sendAccentedText: (text) => {
       if (accentedKey) for (const character of text) sendKeyDown(accentedKey, character);
     },
+    releaseKeys: iosKeyboard.releaseAll,
     sendText: (text) => {
       if (avcc) return;
       let chunk = "";

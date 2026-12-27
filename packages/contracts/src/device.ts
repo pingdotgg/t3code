@@ -423,13 +423,8 @@ export const DeviceKeyboardKeys = Schema.Struct({
 });
 export type DeviceKeyboardKeys = typeof DeviceKeyboardKeys.Type;
 
-/** An iOS simulator's hardware keyboard layout. */
-export const DeviceKeyboardLayout = Schema.Struct({
-  /** Null when the host cannot tell. */
-  layout: Schema.NullOr(Schema.String),
-  /** Null when the layout's keys are not known. */
-  keys: Schema.NullOr(DeviceKeyboardKeys),
-});
+/** An iOS simulator's hardware keyboard layout. Null when it, or its keys, are not known. */
+export const DeviceKeyboardLayout = Schema.NullOr(DeviceKeyboardKeys);
 export type DeviceKeyboardLayout = typeof DeviceKeyboardLayout.Type;
 
 export const DeviceForegroundApp = Schema.Struct({

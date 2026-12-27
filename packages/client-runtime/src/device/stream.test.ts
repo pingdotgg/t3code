@@ -148,6 +148,13 @@ describe("native device stream transport", () => {
   );
 });
 
+const US_KEYS: DeviceKeyboardKeys = {
+  levels: [
+    "abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./§",
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}|:"~<>?±',
+  ],
+  deadKeys: { 104: " ˆeêEÊ" },
+};
 const FRENCH_KEYS: DeviceKeyboardKeys = {
   levels: [
     "qbcdefghijkl,noparstuvzxyw&é\"'(§è!çà)- $ mù<;:=@",
@@ -159,7 +166,7 @@ const FRENCH_KEYS: DeviceKeyboardKeys = {
 describe("iOS key protocol", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const connectKeyboard = async (layout: string | null, keys: DeviceKeyboardKeys | null = null) => {
+  const connectKeyboard = async (keys: DeviceKeyboardKeys | null) => {
     const packets: Uint8Array[] = [];
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
@@ -181,7 +188,7 @@ describe("iOS key protocol", () => {
     vi.stubGlobal("WebSocket", Socket);
     vi.stubGlobal("fetch", async (url: string) =>
       url.startsWith("https://device.test/keyboard-layout?device=keypad-device")
-        ? Response.json({ layout, keys })
+        ? Response.json(keys)
         : new Response("frame"),
     );
     const client = createDeviceStreamClient(
@@ -253,7 +260,7 @@ describe("iOS key protocol", () => {
   };
 
   it("sends the keypad and named keys by position", async () => {
-    const { client, tap } = await connectKeyboard(null);
+    const { client, tap } = await connectKeyboard(US_KEYS);
     try {
       for (const [code, character, usage] of [
         ["NumpadDivide", "/", "54"],
@@ -284,7 +291,7 @@ describe("iOS key protocol", () => {
   });
 
   it("types another layout's characters on US keys", async () => {
-    const { client, key, tap, readPackets, setInputAvailable } = await connectKeyboard(null);
+    const { client, key, tap, readPackets, setInputAvailable } = await connectKeyboard(US_KEYS);
     try {
       expect(tap("KeyQ", "a")).toEqual(["+4", "-4"]);
 
@@ -306,6 +313,7 @@ describe("iOS key protocol", () => {
       key("down", "ShiftRight", "Shift", ["Shift"]);
       expect(key("up", "ShiftLeft", "Shift", ["Shift"])).toEqual(["-e1"]);
       expect(tap("KeyQ", "A", ["Shift"])).toEqual(["+4", "-4"]);
+      expect(tap("Space", " ", ["Shift"])).toEqual(["+2c", "-2c"]);
       expect(key("up", "ShiftRight", "Shift")).toEqual(["-e5"]);
 
       // Windows reports AltGr as Ctrl and Alt too.
@@ -332,18 +340,26 @@ describe("iOS key protocol", () => {
       expect(tap("KeyW", "z")).toEqual([]);
       setInputAvailable(true);
       expect(readPackets()).toEqual(["-e1", "-4"]);
+
+      key("down", "ShiftLeft", "Shift", ["Shift"]);
+      expect(key("down", "KeyQ", "A", ["Shift"])).toEqual(["+4"]);
+      client.releaseKeys();
+      expect(readPackets()).toEqual(["+4", "-4", "-e1"]);
     } finally {
       client.stop();
     }
   });
 
   it("types on the keys of the simulator's own layout", async () => {
-    const { client, key, tap, readPackets } = await connectKeyboard("French", FRENCH_KEYS);
+    const { client, key, tap, readPackets } = await connectKeyboard(FRENCH_KEYS);
     try {
-      await vi.waitFor(() => expect(tap("KeyA", "a")).toEqual(["+14", "-14"]));
+      expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
       expect(tap("Digit1", "1")).toEqual(["+e1", "+1e", "-1e", "-e1"]);
       expect(tap("KeyE", "\u00e9")).toEqual(["+1f", "-1f"]);
       expect(tap("KeyE", "\u00ea")).toEqual(["+2f", "-2f", "+8", "-8"]);
+      key("down", "ControlLeft", "Control", ["Control"]);
+      expect(tap("Semicolon", "\u00ea", ["Control"])).toEqual(["+33", "-33"]);
+      expect(key("up", "ControlLeft", "Control")).toEqual(["-e0"]);
 
       vi.stubGlobal("navigator", { platform: "Linux x86_64" });
       expect(tap("BracketLeft", "Dead")).toEqual([]);
@@ -353,18 +369,30 @@ describe("iOS key protocol", () => {
       expect(key("up", "KeyB", "b")).toEqual(["-5"]);
 
       vi.stubGlobal("navigator", { platform: "MacIntel" });
-      expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
-      expect(tap("KeyE", "\u00ea")).toEqual(["+8", "-8"]);
-      expect(tap("KeyE", "e")).toEqual(["+8", "-8"]);
+      for (const typed of ["\u00ea", "e"]) {
+        expect(tap("BracketLeft", "Dead")).toEqual([]);
+        expect(key("down", "KeyE", "e")).toEqual([]);
+        expect(key("press", "KeyE", typed)).toEqual([
+          "+2f",
+          "-2f",
+          "+8",
+          ...(typed === "e" ? [] : ["-8"]),
+        ]);
+        key("up", "KeyE", "e");
+      }
+      tap("BracketLeft", "Dead");
+      expect(tap("Backspace", "Backspace")).toEqual(["+2a", "-2a"]);
+      key("down", "AltLeft", "Alt", ["Alt"]);
+      expect(key("down", "KeyA", "a", ["Alt"])).toEqual(["-e2", "+14"]);
     } finally {
       client.stop();
     }
   });
 
   it("keeps key positions for a simulator whose layout is not known", async () => {
-    const { client, key, tap } = await connectKeyboard("Klingon");
+    const { client, key, tap } = await connectKeyboard(null);
     try {
-      await vi.waitFor(() => expect(tap("KeyQ", "a")).toEqual(["+14", "-14"]));
+      expect(tap("KeyQ", "a")).toEqual(["+14", "-14"]);
       expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
       expect(key("down", "KeyE", "e")).toEqual(["+8"]);
     } finally {
