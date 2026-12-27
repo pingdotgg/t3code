@@ -40,8 +40,6 @@ export interface StoryProviderConfig {
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
-  /** Whether the native conversation kept a stopped turn, asked when the next turn starts. */
-  readonly nativeTurnKept?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: true;
   readonly rollbackKeepsBackgroundWork?: true;
   /** Commands the provider has when a turn starts, read as OpenCode reads its live list. */
@@ -194,9 +192,6 @@ export const make = (input: {
         }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
-        ...(input.config.nativeTurnKept === undefined
-          ? {}
-          : { nativeTurnKept: () => input.config.nativeTurnKept! }),
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }

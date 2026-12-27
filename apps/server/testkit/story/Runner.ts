@@ -458,7 +458,7 @@ const run = Effect.fn("Story.run")(function* (
         return yield* settle;
       }
       case "Perform": {
-        yield* step.effect;
+        yield* step.effect.pipe(Effect.provideService(Quiescence.Quiescence, quiescence.tracker));
         return yield* settle;
       }
       case "Reconcile": {

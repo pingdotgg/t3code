@@ -124,7 +124,10 @@ const withSharedWorkspaceLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
 
-/** Keeps other turn starts, terminal opens and local Git changes out until `start` ends or runs `releaseCheckout`. */
+/**
+ * Keeps other turn starts, terminal opens and local Git changes out until `start` ends or runs
+ * `releaseCheckout`.
+ */
 export type WithExclusiveCheckout = <A, E, R>(
   start: (releaseCheckout: Effect.Effect<void>) => Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E, R>;

@@ -11,7 +11,11 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { withGitActionLease, withGitCheckoutLease } from "../src/workspace/workspaceLease.ts";
+import {
+  withGitActionLease,
+  withGitCheckoutLease,
+  withWorkspaceLease,
+} from "../src/workspace/workspaceLease.ts";
 import { Provider, Story, type StoryOptions, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -288,7 +292,7 @@ describe("Spec: Provider turn startup", () => {
         }),
     });
 
-  it.effect("opens sessions in one checkout together, once each baseline is safe from Git", () =>
+  it.effect("opens sessions in one checkout together, safe from Git and cleanup", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-baseline-" });
@@ -336,13 +340,26 @@ describe("Spec: Provider turn startup", () => {
         ),
         // The first session is still opening.
         Story.call(Provider.openSession, { threadId: second }),
+        Story.perform(
+          "cleanup waits for both sessions",
+          Effect.gen(function* () {
+            yield* withWorkspaceLease(
+              cwd,
+              Effect.sync(() => void events.push("cleanup")),
+            ).pipe(Effect.forkScoped({ startImmediately: true }));
+            yield* withGitActionLease(cwd, () => Effect.void);
+          }),
+        ),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(first, "First request"),
         Story.projection(first, () => {
           assert.sameMembers(events, [first, "pull", second]);
         }),
         Story.succeed(Provider.openSession),
-        Story.turnStarts(first, "First request"),
-        Story.succeed(Provider.openSession),
         Story.turnStarts(second, "Second request"),
+        Story.projection(second, () => {
+          assert.equal(events.at(-1), "cleanup");
+        }),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -356,22 +373,9 @@ describe("Spec: Provider turn startup", () => {
       const pulling = yield* Deferred.make<void>();
       const finishPull = yield* Deferred.make<void>();
       const events: string[] = [];
-      // Asked after the start gave the checkout up and before it starts again.
-      const pullThenForgetTurn = Effect.gen(function* () {
-        const { waiting } = yield* Quiescence.Quiescence;
-        yield* withGitCheckoutLease(
-          cwd,
-          Deferred.succeed(pulling, undefined).pipe(
-            Effect.andThen(waiting(Deferred.await(finishPull))),
-            Effect.andThen(Effect.sync(() => void events.push("pulled"))),
-          ),
-        ).pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(pulling);
-        return false;
-      });
       yield* Story.make({
         name: "cut-turn-shared-checkout",
-        providers: { codex: { ...processPerThread, nativeTurnKept: pullThenForgetTurn } },
+        providers: { codex: { ...processPerThread, scriptNativeTurnKept: true } },
         wrapProjectionStore: recordStarts(events),
       })(
         Story.when(Thread.create(cut, { worktreePath: cwd })),
@@ -385,6 +389,23 @@ describe("Spec: Provider turn startup", () => {
         Story.when(Thread.send(opening, "Other request")),
         Story.call(Provider.openSession, { threadId: opening }),
         Story.when(Thread.send(cut, "Continue")),
+        Story.call(Provider.nativeTurnKept, { threadId: cut }),
+        // The start gave the checkout up, so the pull runs before it starts again.
+        Story.perform(
+          "a pull begins",
+          Effect.gen(function* () {
+            const { waiting } = yield* Quiescence.Quiescence;
+            yield* withGitCheckoutLease(
+              cwd,
+              Deferred.succeed(pulling, undefined).pipe(
+                Effect.andThen(waiting(Deferred.await(finishPull))),
+                Effect.andThen(Effect.sync(() => void events.push("pulled"))),
+              ),
+            ).pipe(Effect.forkScoped({ startImmediately: true }));
+            yield* Deferred.await(pulling);
+          }),
+        ),
+        Story.succeed(Provider.nativeTurnKept, false),
         Story.perform("the pull finishes", Effect.asVoid(Deferred.succeed(finishPull, undefined))),
         Story.projection(cut, ({ providerTurns }) => {
           assert.isTrue(providerTurns[0]?.promptDropped);

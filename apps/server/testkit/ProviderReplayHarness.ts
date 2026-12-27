@@ -8,7 +8,6 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/
 import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Function from "effect/Function";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -427,7 +426,7 @@ export function layerWithRegistry<Error>(
         CheckpointStore.CheckpointStore,
         Effect.map(
           CheckpointStore.CheckpointStore,
-          options.wrapCheckpointStore ?? Function.identity,
+          (store) => options.wrapCheckpointStore?.(store) ?? store,
         ),
       ).pipe(
         Layer.provide(CheckpointStore.layer),
