@@ -38,19 +38,43 @@ export const EMPTY_V2_ITEM_SUPPORT: V2ItemSupport = Object.freeze({
   contextTransfer: null,
 });
 
+/** Only a settled provider reply can show a model in the timeline. */
+export function isSettledReplyTurn(turn: ProviderTurn): boolean {
+  return (
+    turn.status !== "pending" &&
+    turn.status !== "running" &&
+    turn.contextDeferred !== true &&
+    turn.turnTokenUsage?.localCommand !== true
+  );
+}
+
 const previousTurnIndexes = new WeakMap<
   Projection["providerTurns"],
   {
     readonly runs: Projection["runs"];
     readonly attempts: Projection["attempts"];
+    readonly visibleTurnItems: Projection["visibleTurnItems"];
     readonly previous: ReadonlyMap<ProviderTurn, ProviderTurn>;
   }
 >();
 
 /** Every visible reply asks, so the history is walked once per change and shared between them. */
-function previousReportedTurns({ runs, attempts, providerTurns }: Projection) {
+function previousReportedTurns({ runs, attempts, providerTurns, visibleTurnItems }: Projection) {
   const cached = previousTurnIndexes.get(providerTurns);
-  if (cached?.runs === runs && cached.attempts === attempts) return cached.previous;
+  if (
+    cached?.runs === runs &&
+    cached.attempts === attempts &&
+    cached.visibleTurnItems === visibleTurnItems
+  ) {
+    return cached.previous;
+  }
+  // A tool-only attempt can report a model without leaving a reply in the timeline.
+  const replies = new Set<ProviderTurn["id"]>();
+  for (const { item } of visibleTurnItems) {
+    if (item.type === "assistant_message" && !item.streaming && item.providerTurnId !== null) {
+      replies.add(item.providerTurnId);
+    }
+  }
   const runById = new Map(runs.map((run) => [run.id, run]));
   const byAttempt = new Map(
     runs.flatMap((run) =>
@@ -77,7 +101,14 @@ function previousReportedTurns({ runs, attempts, providerTurns }: Projection) {
   }
   const reported = providerTurns
     .flatMap((turn) => {
-      if (turn.model === undefined || turn.runAttemptId === null) return [];
+      if (
+        turn.model === undefined ||
+        turn.runAttemptId === null ||
+        !replies.has(turn.id) ||
+        !isSettledReplyTurn(turn)
+      ) {
+        return [];
+      }
       const owner = byAttempt.get(turn.runAttemptId);
       return owner === undefined || owner.run.status === "rolled_back" ? [] : [{ turn, owner }];
     })
@@ -94,7 +125,7 @@ function previousReportedTurns({ runs, attempts, providerTurns }: Projection) {
     if (earlier !== undefined) previous.set(turn, earlier);
     latest.set(owner.provider, turn);
   }
-  previousTurnIndexes.set(providerTurns, { runs, attempts, previous });
+  previousTurnIndexes.set(providerTurns, { runs, attempts, visibleTurnItems, previous });
   return previous;
 }
 

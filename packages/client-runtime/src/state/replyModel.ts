@@ -3,7 +3,7 @@ import { differingExecutedModel, formatModelSlugName } from "@t3tools/shared/mod
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import type { V2ItemSupport } from "./itemSupport.ts";
+import { isSettledReplyTurn, type V2ItemSupport } from "./itemSupport.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { formatSelectedEffort, REASONING_EFFORT_OPTION_IDS } from "./threadExecution.ts";
 
@@ -30,14 +30,7 @@ export function resolveReplyModel(
   resolve: M = mSource,
 ): ReplyModel | null {
   const { run, providerTurn: turn, previousReportedTurn: previous } = support;
-  if (
-    run === null ||
-    turn === null ||
-    turn.status === "pending" ||
-    turn.status === "running" ||
-    turn.contextDeferred === true ||
-    turn.turnTokenUsage?.localCommand === true
-  ) {
+  if (run === null || turn === null || !isSettledReplyTurn(turn)) {
     return null;
   }
 
