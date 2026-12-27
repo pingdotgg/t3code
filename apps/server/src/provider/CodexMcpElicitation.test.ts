@@ -178,13 +178,25 @@ describe("Codex MCP elicitation approvals", () => {
     ]);
   });
 
-  it("preserves one-time approval when the label warns about remembering or undoing it", () => {
+  it("preserves one-time approval when a label describes the action or limits its scope", () => {
     for (const field of [
       {
         enum: ["ALLOW_ONCE", "ALLOW_ALWAYS", "DENY"],
         enumNames: ["Allow once, do not remember", "Always allow", "Deny"],
       },
       { enum: ["approve", "1"], enumNames: ["Approve (cannot be undone)", "Deny"] },
+      ...[
+        "Allow once (not saved)",
+        "Allow once, don't save this choice",
+        "Approve (can't be reversed)",
+        "Approve and stop the server",
+        "Approve and cancel the subscription",
+        "Allow once (not permanent)",
+        "Just once, not forever",
+      ].map((label) => ({
+        enum: ["approve", "allow_always", "deny"],
+        enumNames: [label, "Always allow", "Deny"],
+      })),
     ]) {
       const form = {
         ...request,
@@ -195,7 +207,7 @@ describe("Codex MCP elicitation approvals", () => {
           required: ["approval"],
         },
       } as const;
-      NodeAssert.equal(mcpElicitationRequiresConfirmation(form), true);
+      NodeAssert.equal(mcpElicitationRequiresConfirmation(form), true, field.enumNames[0]);
       NodeAssert.ok(
         describeMcpElicitation(form).options.some((option) => option.decision === "accept"),
       );
@@ -238,10 +250,22 @@ describe("Codex MCP elicitation approvals", () => {
     for (const value of ["allow_for_session", "allow_this_time"]) {
       NodeAssert.deepStrictEqual(describeMcpElicitation(form(value)).options.slice(2), []);
     }
-    NodeAssert.deepStrictEqual(
-      describeMcpElicitation(form("approve", "Do not approve")).options.slice(2),
-      [],
-    );
+    for (const label of [
+      "Do not approve",
+      "Approve? No",
+      "Approve? Do not approve",
+      "Allow once per session",
+      "Allow once this session, not permanent",
+      "Allow once, then always allow",
+      "Allow once, not permanent. Deny",
+      "Not permanent",
+    ]) {
+      NodeAssert.deepStrictEqual(
+        describeMcpElicitation(form("approve", label)).options.slice(2),
+        [],
+        label,
+      );
+    }
   });
 
   it("keeps ordinary defaults without offering to remember them", () => {

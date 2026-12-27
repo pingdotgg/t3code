@@ -310,6 +310,29 @@ function isRefusingChoice(value: string): boolean {
     .some((word) => NEGATED_CHOICE_WORDS.has(word));
 }
 
+// An affirmative label can describe a destructive action or warn that it cannot be undone.
+// Keep explicit refusals, including a second answer such as "Approve? No".
+function isOneTimeLabel(label: string): boolean {
+  const words = choiceWords(label);
+  const text = words.join(" ");
+  if (mcpElicitationPersistenceDecision(label)) {
+    return /^(?:(?:accept|allow|approve|yes) )?(?:just |only )?(?:once|this time) (?:not|never) (?:always|permanent(?:ly)?|forever|persistent)$/.test(
+      text,
+    );
+  }
+  if (words[0] !== "once" && !APPROVING_CHOICE_WORDS.has(words[0] ?? "")) return false;
+  return words.every((word, index) => {
+    if (!NEGATED_CHOICE_WORDS.has(word)) return true;
+    const next = words[index + 1];
+    if (!next) return false;
+    if (word === "stop" || word === "cancel") return words[index - 1] === "and";
+    return (
+      ["not", "dont", "never", "cannot", "cant"].includes(word) &&
+      (!APPROVING_CHOICE_WORDS.has(next) || next === "remember")
+    );
+  });
+}
+
 function choiceDecision(
   value: string,
   label?: string | null,
@@ -321,15 +344,10 @@ function choiceDecision(
   const scope = mcpElicitationPersistenceDecision(value);
   const labelled = mcpElicitationPersistenceDecision(label ?? "");
   const persistent = scope ?? labelled;
-  // These warnings qualify a one-time grant without refusing the action itself.
-  const actionLabel =
-    once && !persistent
-      ? (label ?? "").replace(
-          /\b(?:(?:do not|don['’]?t|never) remember|(?:cannot|can not|can['’]?t) be undone)\b/gi,
-          "",
-        )
-      : (label ?? "");
-  if (isRefusingChoice(value) || isRefusingChoice(actionLabel)) return "decline";
+  if (isRefusingChoice(value)) return "decline";
+  if (label && isRefusingChoice(label)) {
+    return once && isOneTimeLabel(label) ? "accept" : "decline";
+  }
   if (persistent) {
     const words = choiceWords(`${value} ${label ?? ""}`);
     if ((scope && labelled && scope !== labelled) || /\b(once|this time)\b/.test(words.join(" "))) {
