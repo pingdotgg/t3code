@@ -1091,7 +1091,7 @@ const countHeadReads = Effect.gen(function* () {
   return { driver, headReads };
 });
 
-it.effect("reads ordinary current branches for ref lists and reviews without starting Git", () =>
+it.effect("reads ordinary current branches without starting Git", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -1118,6 +1118,8 @@ it.effect("reads ordinary current branches for ref lists and reviews without sta
       ]);
       yield* git(linked, ["switch", "-c", "linked-next"]);
       assert.deepStrictEqual(current(yield* driver.listRefs({ cwd: linked })), ["linked-next"]);
+      assert.strictEqual(yield* driver.readCurrentBranch(cwd), "feature/a");
+      assert.strictEqual(yield* driver.readCurrentBranch(linked), "linked-next");
 
       assert.strictEqual(
         headReads.count,
@@ -1168,6 +1170,7 @@ it.effect("asks Git for the current branch only when HEAD does not name it direc
           state.name,
         );
         assert.strictEqual(headReads.count, state.reads, state.name);
+        assert.strictEqual(yield* driver.readCurrentBranch(state.cwd), expected, state.name);
       }
 
       // A repository created later between the cached root and a subdirectory owns the subdirectory.

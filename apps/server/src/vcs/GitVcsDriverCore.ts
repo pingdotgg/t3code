@@ -3419,11 +3419,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const branch = yield* readCurrentBranchFromMetadata(cwd, repository);
     return branch !== undefined ? branch : yield* readCurrentBranch(operation, cwd);
   });
-  const readCurrentBranchFromCachedLayout = Effect.fnUntraced(function* (cwd: string) {
+  // Null means HEAD is not on a branch; a failed read is an error, never null.
+  const readCheckedOutBranch = Effect.fnUntraced(function* (operation: string, cwd: string) {
     const repository = yield* resolveCheckoutRepositoryPaths(cwd).pipe(
       Effect.catchTags({ GitCommandError: () => Effect.succeed(null) }),
     );
-    return repository === null ? undefined : yield* readCurrentBranchFromMetadata(cwd, repository);
+    const branch =
+      repository === null ? undefined : yield* readCurrentBranchFromMetadata(cwd, repository);
+    if (branch !== undefined) return branch;
+    const args = ["symbolic-ref", "--quiet", "HEAD"];
+    const result = yield* executeGit(operation, cwd, args, {
+      timeoutMs: 5_000,
+      allowNonZeroExit: true,
+    });
+    if (result.exitCode === 0) return branchNameFromHeadRef(result.stdout);
+    if (result.exitCode === 1) return null;
+    return yield* new GitCommandError({
+      ...gitCommandContext({ operation, cwd, args }),
+      detail: "Failed to read the checked-out branch.",
+      ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+      stdoutLength: result.stdout.length,
+      stderrLength: result.stderr.length,
+    });
   });
 
   const resolveReviewRepository = Effect.fn("resolveReviewRepository")(function* (
@@ -3632,29 +3649,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const visibleRefs = includeRootRefs
         ? result.stdout
         : filterPrivateCheckpointRefs(result.stdout);
-      const repository = yield* resolveCheckoutRepositoryPaths(cwd);
-      if (repository === null) return null;
-      const headBranch = yield* readCurrentBranchFromMetadata(cwd, repository);
-      let symbolicHeadStdout: string;
-      if (headBranch !== undefined) {
-        symbolicHeadStdout = `refs/heads/${headBranch}\n`;
-      } else {
-        const symbolicHead = yield* executeGit(
-          "GitVcsDriver.readBranchPickerRefs",
-          cwd,
-          ["symbolic-ref", "--quiet", "HEAD"],
-          { allowNonZeroExit: true },
-        );
-        // Exit 1 means detached HEAD; other failures require a full status read.
-        if (symbolicHead.exitCode !== 0 && symbolicHead.exitCode !== 1) return null;
-        symbolicHeadStdout = symbolicHead.stdout;
-      }
+      const branch = yield* readCheckedOutBranch("GitVcsDriver.readBranchPickerRefs", cwd);
       // Deepening a shallow clone changes ancestry without moving refs.
-      const shallowPath = path.join(repository.gitCommonDir, "shallow");
+      const gitCommonDir = yield* resolveGitCommonDir(cwd);
+      const shallowPath = path.join(gitCommonDir, "shallow");
       const shallow = (yield* fileSystem.exists(shallowPath))
         ? yield* fileSystem.readFileString(shallowPath)
         : "";
-      return `${visibleRefs}\0${symbolicHeadStdout}\0${shallow}`;
+      return `${visibleRefs}\0${branch ?? ""}\0${shallow}`;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -12659,32 +12661,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   return GitVcsDriver.GitVcsDriver.of({
     execute,
     status,
-    readCurrentBranch: Effect.fnUntraced(function* (cwd, options) {
-      const branch = yield* readCurrentBranchFromCachedLayout(cwd);
-      if (branch !== undefined) return branch;
-      if (!options?.failOnError) {
-        return yield* readCurrentBranch("GitVcsDriver.readCurrentBranch", cwd);
-      }
-      const result = yield* executeGit(
-        "GitWorkflowService.currentBranch",
-        cwd,
-        ["symbolic-ref", "--quiet", "HEAD"],
-        { allowNonZeroExit: true, timeoutMs: 5_000 },
-      );
-      if (result.exitCode === 0) {
-        return trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null;
-      }
-      if (result.exitCode === 1) return null;
-      return yield* new GitCommandError({
-        operation: "GitWorkflowService.currentBranch",
-        command: "git symbolic-ref",
-        cwd,
-        argumentCount: 3,
-        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
-        stdoutLength: result.stdout.length,
-        stderrLength: result.stderr.length,
-        detail: "Failed to read the checked-out branch.",
-      });
+    readCurrentBranch: Effect.fnUntraced(function* (cwd) {
+      return yield* readCheckedOutBranch("GitVcsDriver.readCurrentBranch", cwd);
     }),
     statusDetails,
     readNonDefaultBranch,
