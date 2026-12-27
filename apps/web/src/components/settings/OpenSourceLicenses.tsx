@@ -209,15 +209,18 @@ function LicenseHeaderAction({
         <InputGroupAddon>
           <SearchIcon aria-hidden className="size-3" />
         </InputGroupAddon>
+        {/* Native search inputs clear on Escape even during IME composition. */}
         <InputGroupInput
           aria-label={gt`Search open-source licenses`}
           autoFocus
+          enterKeyHint="search"
           onBlur={() => {
             if (query.length === 0) onSearchOpenChange(false);
           }}
           onChange={(event) => onQueryChange(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
+            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+              return;
             event.preventDefault();
             event.stopPropagation();
             // Unmounting the focused input lets the dialog move focus to a control whose
@@ -227,8 +230,9 @@ function LicenseHeaderAction({
             onSearchOpenChange(false);
           }}
           placeholder={gt`Search licenses`}
+          role="searchbox"
           size="sm"
-          type="search"
+          type="text"
           value={query}
         />
       </InputGroup>
