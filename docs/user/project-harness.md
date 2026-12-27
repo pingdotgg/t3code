@@ -39,6 +39,12 @@ Closing the view ends the session, then T3 Code assembles and stores its packet 
 
 On a pull request's **Packet** tab, **Play this** opens the claim from the commit recorded in the packet, even if the pull request has moved on. T3 Code reuses a checkout of that commit when available. Otherwise it checks out the recorded commit separately so the pull request branch stays where it is. Mark a moment during the session to include new evidence when you stop.
 
+## Free up space after playing
+
+Idle checkouts use no harness slots. By default, T3 Code removes eligible worktrees one day after settlement. To change the delay, go to **Settings → Worktrees → Cleanup → Delete settled worktrees**. Choose **0** for the next cleanup. An active session or harness command keeps its checkout until a later cleanup.
+
+With the default [file protection](./project-settings.md#storage-cleanup), cleanup keeps worktrees with uncommitted changes. Removing a worktree discards ignored files such as builds and saved worlds, along with raw session recordings. The branch, thread history and stored review packets remain. If the project folder declares the harness, **Play this branch** on the thread restores the checkout from its branch. The first build may take longer.
+
 ## Run a playtest
 
 **Run playtest** asks the thread's agent to start a hidden, recorded session, play the change's claims, mark what it sees and stop the session, which stores the packet.
@@ -77,7 +83,7 @@ Every verb gets these:
 - `T3CODE_PROJECT_ROOT` and `T3CODE_WORKTREE_PATH`: the project folder and the checkout to play.
 - `T3CODE_CACHE_PATH`: one folder per project on this machine, shared by its checkouts, for installed tools and downloads: the project's **Harness cache folder** when one is set. Checkouts share it, so key anything built there by what it was built from.
 - `T3CODE_OUTPUT_PATH`: one folder per checkout, outside the checkout, where results go. T3 Code deletes it when the worktree is removed.
-- `T3CODE_SLOT`: a number from 0 to 99, unique among the project's live checkouts, for the app's own ports.
+- `T3CODE_SLOT` is a number from 0 to 99 for the app's ports. Each checkout gets its own number while a harness session or command is active in that project. Overlapping commands in the same checkout share it. Once they all finish, the number is available again and can change on the next run.
 
 `session run`, `mark`, and an agent's own commands during a session also get:
 

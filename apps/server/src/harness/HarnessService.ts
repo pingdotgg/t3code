@@ -44,17 +44,23 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import {
+  isLeftoverWorktreeFolder,
+  ThreadWorktreeRestore,
+} from "../workspace/restoreMissingWorktree.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as CheckoutRemovalHooks from "../workspace/CheckoutRemovalHooks.ts";
 import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
 import type { ProjectCommands, ProjectCommandsNow } from "../workspace/TaskFolders.ts";
@@ -106,6 +112,7 @@ export class HarnessService extends Context.Service<
       input: HarnessDescribeInput,
     ) => Effect.Effect<HarnessDescription, HarnessError>;
     readonly snapshot: Effect.Effect<HarnessSnapshot>;
+    readonly activeCheckouts: Effect.Effect<ReadonlyArray<string>>;
     /** The snapshot now, then again after every change. */
     readonly changes: Stream.Stream<HarnessSnapshot>;
     readonly start: (input: {
@@ -120,7 +127,7 @@ export class HarnessService extends Context.Service<
       readonly record?: boolean | undefined;
       readonly projectCommands: ProjectCommandsNow;
       /** Answers at once with a starting session; the snapshot carries it from there. */
-    }) => Effect.Effect<HarnessSession, HarnessError>;
+    }) => Effect.Effect<HarnessSession, HarnessError, ThreadWorktreeRestore>;
     readonly stop: (input: {
       readonly sessionId: HarnessSessionId;
     }) => Effect.Effect<HarnessSession, HarnessError>;
@@ -292,6 +299,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
   const approvals = yield* LayoutCommandApprovals.LayoutCommandApprovals;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const processes = yield* ProcessRunner.ProcessRunner;
@@ -307,7 +315,7 @@ const make = Effect.gen(function* () {
   const claimed = new Set<string>();
   const setups = new Map<ProjectId, HarnessSetupState>();
   const checkoutLocks = yield* KeyedLock.make<string>();
-  const slotLock = yield* Semaphore.make(1);
+  const reservations = new Set<{ projectId: ProjectId; checkout: string; slot: number }>();
   const snapshotRef = yield* SubscriptionRef.make<HarnessSnapshot>({ sessions: [], setups: [] });
 
   const currentSnapshot = (): HarnessSnapshot => ({
@@ -317,8 +325,6 @@ const make = Effect.gen(function* () {
   const publish = Effect.suspend(() => SubscriptionRef.set(snapshotRef, currentSnapshot()));
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
-  const exists = (target: string) =>
-    fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
   const realPath = (target: string) =>
     fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
   const harnessRoot = path.join(config.stateDir, "harness");
@@ -412,54 +418,59 @@ const make = Effect.gen(function* () {
     return { projectId: input.projectId, projectRoot, checkout, executable } as CheckoutContext;
   });
 
-  const assignSlot = Effect.fn("HarnessService.assignSlot")(function* (
-    projectId: ProjectId,
-    checkout: string,
-  ) {
-    return yield* slotLock
-      .withPermits(1)(
-        Effect.gen(function* () {
-          const rows = yield* sql<{ readonly worktreePath: string; readonly slot: number }>`
-          SELECT worktree_path AS "worktreePath", slot
-          FROM harness_checkouts WHERE project_id = ${projectId}
-        `;
-          const own = rows.find((row) => row.worktreePath === checkout);
-          if (own !== undefined) return own.slot;
+  // Each concurrent use holds its own reservation. Overlapping verbs on one checkout
+  // share the port, even if the session ends before the last verb finishes.
+  // Cleanup makes its final check under the same lease. Only hold it to register the
+  // reservation so other verbs and the thread can still use the checkout during play.
+  const reserveSlot = ({ projectId, checkout }: CheckoutContext) =>
+    withWorkspaceLease(
+      checkout,
+      Effect.acquireRelease(
+        Effect.suspend(() => {
           const used = new Set<number>();
-          for (const row of rows) {
-            // A checkout that is gone frees its slot, unless a session there is still ending.
-            if (!live.has(row.worktreePath) && !(yield* exists(row.worktreePath))) {
-              yield* sql`DELETE FROM harness_checkouts WHERE worktree_path = ${row.worktreePath}`;
-            } else {
-              used.add(row.slot);
-            }
-          }
           let slot = 0;
+          for (const active of reservations) {
+            if (active.projectId !== projectId) continue;
+            if (active.checkout === checkout) {
+              slot = active.slot;
+              break;
+            }
+            used.add(active.slot);
+          }
           while (used.has(slot)) slot += 1;
           if (slot >= HARNESS_SLOT_COUNT) {
-            return yield* new HarnessError({
-              reason: "slots-exhausted",
-              detail: `All ${HARNESS_SLOT_COUNT} harness slots of this project are taken by live checkouts.`,
-            });
+            return Effect.fail(
+              new HarnessError({
+                reason: "slots-exhausted",
+                detail: `All ${HARNESS_SLOT_COUNT} harness slots for this project are in use. Stop a session or wait for a harness command to finish.`,
+              }),
+            );
           }
-          const assignedAt = yield* nowIso;
-          yield* sql`
-          INSERT INTO harness_checkouts (worktree_path, project_id, slot, session_id, assigned_at)
-          VALUES (${checkout}, ${projectId}, ${slot}, NULL, ${assignedAt})
-          ON CONFLICT (worktree_path) DO UPDATE SET
-            project_id = excluded.project_id, slot = excluded.slot, session_id = NULL,
-            assigned_at = excluded.assigned_at
-        `;
-          return slot;
+          const reservation = { projectId, checkout, slot };
+          reservations.add(reservation);
+          return Effect.succeed(reservation);
         }),
-      )
-      .pipe(
-        Effect.catchTags({
-          SqlError: () =>
-            Effect.fail(unavailable("Could not read or record the checkout's harness slot.")),
-        }),
-      );
-  });
+        (reservation) => Effect.sync(() => reservations.delete(reservation)),
+      ),
+    ).pipe(Effect.map(({ slot }) => slot));
+
+  // Startup can fail before the background task exists. On success the task owns
+  // startup's resources until it exits, even after the caller disconnects.
+  const publishAndRun = <A, R>(
+    start: Effect.Effect<{ result: A; run: Effect.Effect<void> }, HarnessError, Scope.Scope | R>,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const { result, run } = yield* restore(start).pipe(
+          Scope.provide(scope),
+          Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+        );
+        yield* publish;
+        yield* run.pipe(Scope.use(scope), Effect.forkIn(serviceScope));
+        return result;
+      }),
+    );
 
   const envFor = Effect.fnUntraced(function* (context: CheckoutContext, slot: number) {
     const cachePath = yield* cachePathFor(context.projectId);
@@ -898,7 +909,38 @@ const make = Effect.gen(function* () {
     input: Parameters<HarnessService["Service"]["start"]>[0],
     context: CheckoutContext,
   ) {
-    const slot = yield* assignSlot(context.projectId, context.checkout);
+    const slot = yield* reserveSlot(context);
+    if (
+      input.threadId !== undefined &&
+      input.worktreePath !== undefined &&
+      (!(yield* fileSystem
+        .exists(context.checkout)
+        .pipe(Effect.mapError(() => unavailable("Could not check the branch's worktree.")))) ||
+        (yield* isLeftoverWorktreeFolder(fileSystem, path, context.checkout)))
+    ) {
+      const thread = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.mapError(() => unavailable("Could not read the thread's worktree.")));
+      if (
+        thread === null ||
+        thread.projectId !== context.projectId ||
+        thread.worktreePath !== context.checkout ||
+        thread.branch === null
+      ) {
+        return yield* unavailable("The thread no longer has this worktree.");
+      }
+      const worktrees = yield* ThreadWorktreeRestore;
+      yield* worktrees
+        .restore(thread, "fail")
+        .pipe(Effect.mapError((error) => unavailable(error.message)));
+      if (
+        !(yield* fileSystem
+          .exists(path.join(context.checkout, ".git"))
+          .pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        return yield* unavailable("Could not restore the thread's worktree.");
+      }
+    }
     const id = HarnessSessionId.make(yield* random.uuidV4());
     const net = input.net ?? (input.by === "person" ? "direct" : "isolated");
     const record = input.record ?? net === "isolated";
@@ -978,10 +1020,8 @@ const make = Effect.gen(function* () {
       ended: yield* Deferred.make<void>(),
     };
     live.set(context.checkout, entry);
-    yield* publish;
-    yield* runSession(entry, record).pipe(Effect.forkIn(serviceScope));
-    return entry.session;
-  });
+    return { result: entry.session, run: runSession(entry, record) };
+  }, publishAndRun);
 
   const stopEntry = (entry: LiveSession) =>
     Deferred.succeed(entry.stopRequested, undefined).pipe(
@@ -1004,33 +1044,34 @@ const make = Effect.gen(function* () {
     return counted;
   });
 
-  const mark: HarnessService["Service"]["mark"] = Effect.fn("HarnessService.mark")(
-    function* (input) {
-      const entry = yield* requireEntry(input.sessionId);
-      if (entry.session.phase !== "running") {
-        return yield* new HarnessError({
-          reason: "session-not-found",
-          detail: "The session is not running, so there is nothing to mark.",
-        });
-      }
-      yield* runVerb({
-        context: entry.context,
-        env: entry.env,
-        args: [
-          "mark",
-          ...(input.lastSeconds === undefined ? [] : ["--last", String(input.lastSeconds)]),
-          "--",
-          input.note,
-        ],
-        timeout: VERB_TIMEOUTS.mark,
-        schema: HarnessMarkOutput,
+  const mark: HarnessService["Service"]["mark"] = Effect.fn("HarnessService.mark")(function* (
+    input,
+  ) {
+    const entry = yield* requireEntry(input.sessionId);
+    if (entry.session.phase !== "running") {
+      return yield* new HarnessError({
+        reason: "session-not-found",
+        detail: "The session is not running, so there is nothing to mark.",
       });
-      const before = entry.session.markCount;
-      // A harness that keeps its marks elsewhere still gets this one counted.
-      if (Option.isNone(yield* noteUse(entry))) yield* update(entry, { markCount: before + 1 });
-      return entry.session;
-    },
-  );
+    }
+    yield* reserveSlot(entry.context);
+    yield* runVerb({
+      context: entry.context,
+      env: entry.env,
+      args: [
+        "mark",
+        ...(input.lastSeconds === undefined ? [] : ["--last", String(input.lastSeconds)]),
+        "--",
+        input.note,
+      ],
+      timeout: VERB_TIMEOUTS.mark,
+      schema: HarnessMarkOutput,
+    });
+    const before = entry.session.markCount;
+    // A harness that keeps its marks elsewhere still gets this one counted.
+    if (Option.isNone(yield* noteUse(entry))) yield* update(entry, { markCount: before + 1 });
+    return entry.session;
+  }, Effect.scoped);
 
   const touch: HarnessService["Service"]["touch"] = (sessionId) =>
     Effect.suspend(() => {
@@ -1092,77 +1133,79 @@ const make = Effect.gen(function* () {
       });
     });
 
-  const doctor: HarnessService["Service"]["doctor"] = Effect.fn("HarnessService.doctor")(
-    function* (input) {
-      const context = yield* clear(input);
-      const output = yield* runVerb({
-        context,
-        env: yield* envFor(context, yield* assignSlot(context.projectId, context.checkout)),
-        args: ["doctor", "--json"],
-        timeout: VERB_TIMEOUTS.doctor,
-        schema: HarnessDoctorOutput,
-        acceptExitCodes: [1],
-      });
-      const rows: ReadonlyArray<HarnessDoctorRow> = Array.isArray(output)
-        ? output
-        : "rows" in output
-          ? (output as { readonly rows: ReadonlyArray<HarnessDoctorRow> }).rows
-          : (output as { readonly dependencies: ReadonlyArray<HarnessDoctorRow> }).dependencies;
-      const all = [...(yield* screens.doctor), ...rows];
-      return { rows: all, ready: all.every(isHarnessDoctorRowReady) };
-    },
-  );
+  const doctor: HarnessService["Service"]["doctor"] = Effect.fn("HarnessService.doctor")(function* (
+    input,
+  ) {
+    const context = yield* clear(input);
+    const output = yield* runVerb({
+      context,
+      env: yield* envFor(context, yield* reserveSlot(context)),
+      args: ["doctor", "--json"],
+      timeout: VERB_TIMEOUTS.doctor,
+      schema: HarnessDoctorOutput,
+      acceptExitCodes: [1],
+    });
+    const rows: ReadonlyArray<HarnessDoctorRow> = Array.isArray(output)
+      ? output
+      : "rows" in output
+        ? (output as { readonly rows: ReadonlyArray<HarnessDoctorRow> }).rows
+        : (output as { readonly dependencies: ReadonlyArray<HarnessDoctorRow> }).dependencies;
+    const all = [...(yield* screens.doctor), ...rows];
+    return { rows: all, ready: all.every(isHarnessDoctorRowReady) };
+  }, Effect.scoped);
 
   const setup: HarnessService["Service"]["setup"] = Effect.fn("HarnessService.setup")(
     function* (input) {
       const context = yield* clear(input);
       const running = setups.get(context.projectId);
       if (running?.phase === "running") return running;
-      const env = yield* envFor(context, yield* assignSlot(context.projectId, context.checkout));
-      const state: HarnessSetupState = {
-        projectId: context.projectId,
-        phase: "running",
-        startedAt: yield* nowIso,
-        endedAt: null,
-        error: null,
-      };
-      setups.set(context.projectId, state);
-      yield* publish;
-      const settle = Effect.fn("HarnessService.settleSetup")(function* (error: string | null) {
-        setups.set(context.projectId, {
-          ...state,
-          phase: error === null ? "succeeded" : "failed",
-          endedAt: yield* nowIso,
-          error,
-        });
-        yield* publish;
-      });
-      yield* screens.setup.pipe(
-        Effect.andThen(
-          runVerb({
-            context,
-            env,
-            args: ["setup"],
-            timeout: VERB_TIMEOUTS.setup,
-            schema: Schema.Unknown,
-          }),
-        ),
-        Effect.matchEffect({
-          onSuccess: () => settle(null),
-          onFailure: (error) => settle(error.detail),
-        }),
-        Effect.onInterrupt(() => settle("The setup was interrupted.")),
-        Effect.forkIn(serviceScope),
-      );
-      return state;
+      return yield* startSetup(context);
     },
   );
+
+  const startSetup = Effect.fnUntraced(function* (context: CheckoutContext) {
+    const env = yield* envFor(context, yield* reserveSlot(context));
+    const state: HarnessSetupState = {
+      projectId: context.projectId,
+      phase: "running",
+      startedAt: yield* nowIso,
+      endedAt: null,
+      error: null,
+    };
+    setups.set(context.projectId, state);
+    const settle = Effect.fn("HarnessService.settleSetup")(function* (error: string | null) {
+      setups.set(context.projectId, {
+        ...state,
+        phase: error === null ? "succeeded" : "failed",
+        endedAt: yield* nowIso,
+        error,
+      });
+      yield* publish;
+    });
+    const run = screens.setup.pipe(
+      Effect.andThen(
+        runVerb({
+          context,
+          env,
+          args: ["setup"],
+          timeout: VERB_TIMEOUTS.setup,
+          schema: Schema.Unknown,
+        }),
+      ),
+      Effect.matchEffect({
+        onSuccess: () => settle(null),
+        onFailure: (error) => settle(error.detail),
+      }),
+      Effect.onInterrupt(() => settle("The setup was interrupted.")),
+    );
+    return { result: state, run };
+  }, publishAndRun);
 
   const prepareNow = Effect.fn("HarnessService.prepare")(function* (
     input: Parameters<HarnessService["Service"]["prepareInBackground"]>[0],
   ) {
     const context = yield* clear(input);
-    const env = yield* envFor(context, yield* assignSlot(context.projectId, context.checkout));
+    const env = yield* envFor(context, yield* reserveSlot(context));
     yield* checkoutLocks.withLock(
       context.checkout,
       runVerb({
@@ -1173,7 +1216,7 @@ const make = Effect.gen(function* () {
         schema: Schema.Unknown,
       }),
     );
-  });
+  }, Effect.scoped);
   const prepareInBackground: HarnessService["Service"]["prepareInBackground"] = (input) =>
     prepareNow(input).pipe(
       Effect.catchTags({
@@ -1187,33 +1230,33 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
     );
 
-  const packet: HarnessService["Service"]["packet"] = Effect.fn("HarnessService.packet")(
-    function* (input) {
-      const context = yield* clear(input);
-      const env = yield* envFor(context, yield* assignSlot(context.projectId, context.checkout));
-      const output = yield* checkoutLocks.withLock(
-        context.checkout,
-        runVerb({
-          context,
-          env,
-          args: ["packet"],
-          timeout: VERB_TIMEOUTS.packet,
-          schema: HarnessPacketOutput,
-        }),
-      );
-      const named = output.packet ?? output.directory ?? output.path ?? null;
-      const outputPath = env.T3CODE_OUTPUT_PATH;
-      // The harness may name packet.json itself rather than its folder.
-      const resolved =
-        named === null
-          ? path.join(outputPath, "packet")
-          : path.resolve(
-              context.checkout,
-              named.endsWith("packet.json") ? path.dirname(named) : named,
-            );
-      return { directory: resolved };
-    },
-  );
+  const packet: HarnessService["Service"]["packet"] = Effect.fn("HarnessService.packet")(function* (
+    input,
+  ) {
+    const context = yield* clear(input);
+    const env = yield* envFor(context, yield* reserveSlot(context));
+    const output = yield* checkoutLocks.withLock(
+      context.checkout,
+      runVerb({
+        context,
+        env,
+        args: ["packet"],
+        timeout: VERB_TIMEOUTS.packet,
+        schema: HarnessPacketOutput,
+      }),
+    );
+    const named = output.packet ?? output.directory ?? output.path ?? null;
+    const outputPath = env.T3CODE_OUTPUT_PATH;
+    // The harness may name packet.json itself rather than its folder.
+    const resolved =
+      named === null
+        ? path.join(outputPath, "packet")
+        : path.resolve(
+            context.checkout,
+            named.endsWith("packet.json") ? path.dirname(named) : named,
+          );
+    return { directory: resolved };
+  }, Effect.scoped);
 
   const commandEnv: HarnessService["Service"]["commandEnv"] = (sessionId) =>
     Effect.sync(() => {
@@ -1277,11 +1320,6 @@ const make = Effect.gen(function* () {
       live.delete(checkout);
       yield* publish;
     }
-    yield* sql`DELETE FROM harness_checkouts WHERE worktree_path = ${checkout}`.pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("could not free the checkout's harness slot", { cause }),
-      ),
-    );
     const outputPath = yield* outputPathFor(checkout);
     yield* fileSystem.remove(outputPath, { recursive: true, force: true }).pipe(Effect.ignoreCause);
   });
@@ -1293,6 +1331,9 @@ const make = Effect.gen(function* () {
   return HarnessService.of({
     describe,
     snapshot: Effect.sync(currentSnapshot),
+    activeCheckouts: Effect.sync(() => [
+      ...new Set(Array.from(reservations, (entry) => entry.checkout)),
+    ]),
     changes: SubscriptionRef.changes(snapshotRef),
     start,
     stop,
@@ -1323,6 +1364,7 @@ export const layerLive = layer.pipe(
       LayoutCommandApprovals.layer,
       ManagedPolicy.layer,
       ProjectStore.layer,
+      ProjectionStore.layer,
       ProcessRunner.layer,
       HarnessScreen.layer.pipe(Layer.provide(ProcessRunner.layer)),
     ),

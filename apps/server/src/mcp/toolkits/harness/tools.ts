@@ -15,6 +15,7 @@ import * as HarnessService from "../../../harness/HarnessService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ReviewPacketService from "../../../review/ReviewPacketService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import { ThreadWorktreeRestore } from "../../../workspace/restoreMissingWorktree.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -25,6 +26,7 @@ const shared = {
     ThreadManagementService.ThreadManagementService,
     ServerSettings.ServerSettingsService,
     HarnessService.HarnessService,
+    ThreadWorktreeRestore,
     ReviewPacketService.ReviewPacketService,
   ],
 };

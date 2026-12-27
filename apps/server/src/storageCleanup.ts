@@ -43,6 +43,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
 import * as ServerConfig from "./config.ts";
+import * as HarnessService from "./harness/HarnessService.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -328,6 +329,7 @@ export class StorageCleanup extends Context.Service<
 
 const make = Effect.gen(function* () {
   const beforeCheckoutRemoved = yield* CheckoutRemovalHooks.beforeRemoveFrom;
+  const harness = yield* HarnessService.HarnessService;
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -1530,6 +1532,9 @@ const make = Effect.gen(function* () {
           );
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
+          for (const checkout of yield* harness.activeCheckouts) {
+            if (yield* occupies(guardedPaths, checkout)) return "harness is running";
+          }
           if (deleted) {
             if (
               !resolveWorktreeCleanup(yield* settingsService.getSettings, thread.projectId)

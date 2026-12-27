@@ -125,7 +125,7 @@ describe("serverSettings helpers", () => {
       }).storageCleanup,
     ).toEqual({
       worktreeAfterDays: null,
-      worktreeSettledAfterDays: null,
+      worktreeSettledAfterDays: 1,
       worktreeOnMerge: true,
       worktreeOnDelete: false,
       worktreeUnchanged: false,

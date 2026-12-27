@@ -69,7 +69,7 @@ T3 Code sends basic product usage events (provider, model, token totals—no pro
 
 ## Worktrees are eating my disk. How do I clean them up?
 
-Enable automatic cleanup or run **Delete now** in **Settings → Worktrees → Cleanup**. See [Storage cleanup](./project-settings.md#storage-cleanup).
+T3 Code removes eligible worktrees one day after settlement by default. Change the delay or run **Delete now** in **Settings → Worktrees → Cleanup**. See [Storage cleanup](./project-settings.md#storage-cleanup).
 
 ## Is there voice input?
 

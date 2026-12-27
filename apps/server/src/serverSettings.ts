@@ -447,6 +447,7 @@ function decodeSettingsFile(
           ...managed.defaults,
           continueThreadsAfterServerUpdate: false,
           usageHistoryRetentionDays: "unlimited",
+          storageCleanup: { ...managed.defaults.storageCleanup, worktreeSettledAfterDays: null },
           requireConnectDeviceApproval: true,
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,

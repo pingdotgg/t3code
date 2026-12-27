@@ -47,6 +47,7 @@ import { IssueService } from "../issue/IssueService.ts";
 import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewGuideService.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { HarnessService } from "../harness/HarnessService.ts";
+import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { ReviewCommentService } from "../review/ReviewCommentService.ts";
 import { ReviewPacketService } from "../review/ReviewPacketService.ts";
 import { ReviewQueueService } from "../review/ReviewQueueService.ts";
@@ -99,6 +100,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(RemoteDelegation)({}),
   Layer.mock(ReviewCommentService)({}),
   Layer.mock(ReviewPacketService)({ mediaPath: () => "" }),
+  Layer.mock(ThreadWorktreeRestore)({}),
   Layer.mock(HarnessService)({}),
   Layer.mock(ReviewQueueService)({}),
   Layer.mock(ScheduledTaskService)({}),

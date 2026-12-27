@@ -38,9 +38,15 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
 
 class WorktreeRecreateNoBaseError extends Schema.TaggedError<WorktreeRecreateNoBaseError>()(
   "WorktreeRecreateNoBaseError",
-  { worktreePath: Schema.String, branch: Schema.String },
+  {
+    worktreePath: Schema.String,
+    branch: Schema.String,
+    missingBranch: Schema.optionalKey(Schema.Boolean),
+  },
 ) {
   override get message(): string {
+    if (this.missingBranch)
+      return `Could not find branch '${this.branch}' locally or in the remote-tracking branches.`;
     return `Could not recreate branch '${this.branch}' at ${this.worktreePath}: the project workspace has no commit to start it from.`;
   }
 }
@@ -48,10 +54,38 @@ class WorktreeRecreateNoBaseError extends Schema.TaggedError<WorktreeRecreateNoB
 // `git worktree remove` skips pnpm junctions on Windows, leaving these behind without a checkout.
 const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
 
+// Only folders holding nothing but leftovers are cleared, never user files.
+export const isLeftoverWorktreeFolder = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  worktreePath: string,
+) =>
+  fileSystem.exists(path.join(worktreePath, ".git")).pipe(
+    Effect.flatMap((hasGit) =>
+      hasGit
+        ? Effect.succeed(false)
+        : fileSystem.readDirectory(worktreePath).pipe(
+            Effect.flatMap((entries) =>
+              Effect.forEach(entries, (entry) =>
+                LEFTOVER_WORKTREE_ENTRIES.has(entry)
+                  ? fileSystem
+                      .stat(path.join(worktreePath, entry))
+                      .pipe(Effect.map((info) => info.type === "Directory"))
+                  : Effect.succeed(false),
+              ),
+            ),
+            Effect.map((leftovers) => leftovers.every(Boolean)),
+          ),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+
 export interface RecreatedWorktree {
   readonly project: Project;
   readonly worktreePath: string;
 }
+
+type MissingBranchPolicy = "recreate" | "fail";
 
 interface WorktreeThread {
   readonly id: ThreadId;
@@ -90,27 +124,6 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
 
-  // Only folders holding nothing but leftovers are cleared, never user files.
-  const isLeftoverFolder = (worktreePath: string) =>
-    fileSystem.exists(path.join(worktreePath, ".git")).pipe(
-      Effect.flatMap((hasGit) =>
-        hasGit
-          ? Effect.succeed(false)
-          : fileSystem.readDirectory(worktreePath).pipe(
-              Effect.flatMap((entries) =>
-                Effect.forEach(entries, (entry) =>
-                  LEFTOVER_WORKTREE_ENTRIES.has(entry)
-                    ? fileSystem
-                        .stat(path.join(worktreePath, entry))
-                        .pipe(Effect.map((info) => info.type === "Directory"))
-                    : Effect.succeed(false),
-                ),
-              ),
-              Effect.map((leftovers) => leftovers.every(Boolean)),
-            ),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
   // `git worktree add` refuses a non-empty target but accepts an empty one. Keep the folder
   // itself: Windows cannot remove a folder that is still a terminal's or provider's cwd.
   const clearLeftovers = (worktreePath: string) =>
@@ -158,6 +171,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     readonly cwd: string;
     readonly worktreePath: string;
     readonly branch: string;
+    readonly missingBranch: MissingBranchPolicy;
   }) {
     const { cwd, worktreePath, branch } = input;
     yield* gitWorkflow.pruneWorktrees({ cwd });
@@ -180,6 +194,9 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       });
       return;
     }
+    if (input.missingBranch === "fail") {
+      return yield* new WorktreeRecreateNoBaseError({ worktreePath, branch, missingBranch: true });
+    }
     const base = yield* resolveRecreateBase(cwd, remoteName);
     if (base === null) {
       return yield* new WorktreeRecreateNoBaseError({ worktreePath, branch });
@@ -193,7 +210,10 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     });
   });
 
-  return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
+  return Effect.fn("restoreMissingWorktree")(function* (
+    thread: WorktreeThread,
+    missingBranch: MissingBranchPolicy = "recreate",
+  ) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
@@ -211,7 +231,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
               worktreePath: checkout.worktreePath,
               branch,
             }).pipe(
-              Effect.andThen(isLeftoverFolder(checkout.worktreePath)),
+              Effect.andThen(isLeftoverWorktreeFolder(fileSystem, path, checkout.worktreePath)),
               Effect.flatMap((leftover) =>
                 leftover ? clearLeftovers(checkout.worktreePath) : Effect.void,
               ),
@@ -220,6 +240,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
                   cwd: checkout.repositoryPath,
                   worktreePath: checkout.worktreePath,
                   branch,
+                  missingBranch,
                 }),
               ),
             ),
@@ -233,7 +254,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         );
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
-    const leftover = exists && (yield* isLeftoverFolder(worktreePath));
+    const leftover = exists && (yield* isLeftoverWorktreeFolder(fileSystem, path, worktreePath));
     if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
@@ -246,7 +267,14 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       branch,
     });
     yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
-      Effect.andThen(recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch })),
+      Effect.andThen(
+        recreateMissingWorktree({
+          cwd: project.workspaceRoot,
+          worktreePath,
+          branch,
+          missingBranch,
+        }),
+      ),
       Effect.mapError((cause) =>
         cause._tag === "WorktreeRecreateNoBaseError"
           ? cause
@@ -262,6 +290,7 @@ export class ThreadWorktreeRestore extends Context.Service<
   {
     readonly restore: (
       thread: WorktreeThread,
+      missingBranch?: MissingBranchPolicy,
     ) => Effect.Effect<void, WorktreeRecreateError | WorktreeRecreateNoBaseError>;
     /** A checkout this service recreated for the thread whose setup has not run yet. */
     readonly takeRecreated: (threadId: ThreadId) => Effect.Effect<RecreatedWorktree | undefined>;
@@ -277,10 +306,14 @@ export const layerThreadWorktreeRestore = Layer.effect(
     // Sends restore before dispatch, so turn start finds the checkout present and runs setup from here.
     const recreated = new Map<ThreadId, RecreatedWorktree>();
     return {
-      restore: Effect.fn("ThreadWorktreeRestore.restore")(function* (thread: WorktreeThread) {
+      restore: Effect.fn("ThreadWorktreeRestore.restore")(function* (
+        thread: WorktreeThread,
+        missingBranch?: MissingBranchPolicy,
+      ) {
+        const recover = restore(thread, missingBranch);
         const result = yield* thread.worktreePath === null
-          ? restore(thread)
-          : withWorkspaceLease(path.resolve(thread.worktreePath), restore(thread));
+          ? recover
+          : withWorkspaceLease(path.resolve(thread.worktreePath), recover);
         if (result !== undefined) recreated.set(thread.id, result);
       }),
       takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* (

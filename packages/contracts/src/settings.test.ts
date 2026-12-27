@@ -56,11 +56,11 @@ it("drops theme defaults from a client's settings patch", () => {
 });
 
 describe("storage cleanup settings", () => {
-  it("keeps cleanup disabled for existing installations", () => {
+  it("defaults to cleaning up settled worktrees after a day without enabling other rules", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
     expect(decodeServerSettings({}).storageCleanup).toEqual({
       worktreeAfterDays: null,
-      worktreeSettledAfterDays: null,
+      worktreeSettledAfterDays: 1,
       worktreeOnMerge: false,
       worktreeOnDelete: false,
       worktreeUnchanged: false,
@@ -68,6 +68,17 @@ describe("storage cleanup settings", () => {
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
     });
+  });
+
+  it("keeps an explicit opt-out and applies the default to sparse settings", () => {
+    expect(
+      decodeServerSettings({ storageCleanup: { logsAfterDays: 30 } }).storageCleanup
+        .worktreeSettledAfterDays,
+    ).toBe(1);
+    expect(
+      decodeServerSettings({ storageCleanup: { worktreeSettledAfterDays: null } }).storageCleanup
+        .worktreeSettledAfterDays,
+    ).toBeNull();
   });
 
   it("accepts partial custom patches but requires complete stored project rules", () => {

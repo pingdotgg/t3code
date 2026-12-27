@@ -208,7 +208,10 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
+import {
+  makePrepareTerminalLaunch,
+  ThreadWorktreeRestore,
+} from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -1534,6 +1537,7 @@ export const layerWsRpc = (
       const reviewPackets = yield* ReviewPacketService.ReviewPacketService;
       const reviewComments = yield* ReviewCommentService.ReviewCommentService;
       const harness = yield* HarnessService.HarnessService;
+      const worktreeRestore = yield* ThreadWorktreeRestore;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
       const deviceHostContext =
@@ -3504,7 +3508,10 @@ export const layerWsRpc = (
         [WS_METHODS.reviewCommentsSendTarget]: (input) => reviewComments.sendTarget(input),
         [WS_METHODS.harnessDescribe]: (input) => harness.describe(input),
         [WS_METHODS.harnessSubscribe]: () => harness.changes,
-        [WS_METHODS.harnessStart]: (input) => harness.start({ ...input, projectCommands }),
+        [WS_METHODS.harnessStart]: (input) =>
+          harness
+            .start({ ...input, projectCommands })
+            .pipe(Effect.provideService(ThreadWorktreeRestore, worktreeRestore)),
         // The packet is collected after the answer; the session's snapshot carries its outcome.
         [WS_METHODS.harnessStop]: (input) =>
           harness
