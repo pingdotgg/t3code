@@ -431,6 +431,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
         yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
         yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+        // Git skips a stray file among registrations; reading them from disk leaves it to Git.
+        yield* writeTextFile(cwd, ".git/worktrees/.DS_Store");
 
         const result = yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 }).pipe(
           Effect.provide(workspaceEntriesLayer),
@@ -483,6 +485,16 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           ".worktrees/x/src/only.ts",
           ".worktrees/xyz/src/only.ts",
         ]);
+
+        // Git lists linked checkouts by path, whatever order their registrations sit in.
+        const first = searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 1 }).pipe(
+          Effect.map((result) => result.entries.map((entry) => entry.path)),
+        );
+        expect(yield* first).toEqual([".worktrees/x/src/only.ts"]);
+        yield* git(cwd, ["worktree", "move", ".worktrees/x", ".worktrees/swap"]);
+        yield* git(cwd, ["worktree", "move", ".worktrees/xyz", ".worktrees/x"]);
+        yield* git(cwd, ["worktree", "move", ".worktrees/swap", ".worktrees/xyz"]);
+        expect(yield* first).toEqual([".worktrees/x/src/only.ts"]);
       }),
     );
 
@@ -550,6 +562,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             Effect.provide(workspaceEntriesLayer),
           );
         const cwd = yield* makeTempDir({ git: true });
+        // Relative registration links always ask Git.
+        yield* git(cwd, ["config", "worktree.useRelativePaths", "false"]);
         yield* writeTextFile(cwd, ".gitignore", ".worktrees/\nwt/\n");
         yield* git(cwd, ["add", "."]);
         yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
@@ -560,7 +574,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
         yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
         expect(yield* search(cwd)).toEqual([{ path: ".worktrees/x/src/only.ts", kind: "file" }]);
-        expect(listedIn).toEqual([cwd]);
+        expect(listedIn).toEqual([]);
 
         // Git skips an inner `.git` without HEAD and objects and finds the parent repository.
         const inner = (yield* Path.Path).join(cwd, "sub");
@@ -569,7 +583,110 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["worktree", "add", "sub/wt"]);
         yield* writeTextFile(inner, "wt/src/only.ts");
         expect(yield* search(inner)).toEqual([{ path: "wt/src/only.ts", kind: "file" }]);
-        expect(listedIn).toEqual([cwd, inner]);
+        expect(listedIn).toEqual([inner]);
+      }),
+    );
+
+    it.effect("lists worktrees only while one may sit inside the workspace", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        let listings = 0;
+        const wrappedVcsProcess = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              // Count only the first `-z` call; pre-2.36 Git retries without it.
+              if (input.operation === "WorkspaceEntries.listWorktrees" && input.args.includes("-z"))
+                listings++;
+              return vcsProcess.run(input);
+            },
+          }),
+        );
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(wrappedVcsProcess),
+        );
+        const services = yield* Layer.build(workspaceEntriesLayer);
+        const search = (cwd: string, query = "src/only.ts") =>
+          searchWorkspaceEntries({ cwd, query, limit: 10, kind: "file" }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path)),
+            Effect.provide(services),
+          );
+        const cwd = yield* fileSystem.realPath(yield* makeTempDir({ git: true }));
+        const outside = yield* fileSystem.realPath(yield* makeTempDir());
+        yield* git(cwd, ["config", "worktree.useRelativePaths", "false"]);
+        yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
+        yield* writeTextFile(cwd, "src/app.ts");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+        yield* git(cwd, ["worktree", "add", path.join(outside, "a")]);
+        yield* git(cwd, ["worktree", "add", "--detach", path.join(outside, "b")]);
+        const linked = path.join(outside, "a");
+        // Case folding would reorder these two, which matters only once both hold a match.
+        yield* git(cwd, ["worktree", "add", "--detach", ".worktrees/Z"]);
+        yield* git(cwd, ["worktree", "add", "--detach", ".worktrees/alpha"]);
+
+        for (const query of ["src/a", "src/ap", "src/app", "src/app.t"]) {
+          expect(yield* search(cwd, query)).toEqual(["src/app.ts"]);
+          expect(yield* search(linked, query)).toEqual(["src/app.ts"]);
+        }
+        expect(listings, "redundant git worktree listings").toBe(0);
+        yield* writeTextFile(cwd, ".worktrees/Z/src/new.ts");
+        yield* writeTextFile(cwd, ".worktrees/alpha/src/new.ts");
+        // Git's order depends on core.ignorecase.
+        const gitOrder = (yield* git(cwd, ["worktree", "list", "--porcelain"]))
+          .split("\n")
+          .filter((line) => line.startsWith(`worktree ${cwd}/.worktrees/`))
+          .map((line) => `${path.relative(cwd, line.slice("worktree ".length))}/src/new.ts`);
+        expect(gitOrder).toHaveLength(2);
+        expect(yield* search(cwd, "src/new.ts")).toEqual(gitOrder);
+        expect(listings).toBe(1);
+
+        // A checkout added or moved inside either workspace is found on the next search.
+        yield* git(linked, ["worktree", "add", path.join(cwd, ".worktrees/x")]);
+        yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+        expect(yield* search(cwd)).toEqual([".worktrees/x/src/only.ts"]);
+        yield* git(cwd, [
+          "worktree",
+          "move",
+          path.join(cwd, ".worktrees/x"),
+          path.join(outside, "x"),
+        ]);
+        expect(yield* search(cwd)).toEqual([]);
+        expect(yield* search(linked)).toEqual([]);
+        yield* fileSystem.makeDirectory(path.join(linked, ".worktrees"));
+        yield* git(cwd, [
+          "worktree",
+          "move",
+          path.join(outside, "x"),
+          path.join(linked, ".worktrees/x"),
+        ]);
+        expect(yield* search(linked)).toEqual([".worktrees/x/src/only.ts"]);
+        // Without its `.git` the checkout is prunable unless locked, and Git skips prunable ones.
+        const nested = path.join(linked, ".worktrees/x");
+        yield* fileSystem.rename(path.join(nested, ".git"), path.join(nested, "git"));
+        expect(yield* search(linked)).toEqual([]);
+        yield* git(cwd, ["worktree", "lock", nested]);
+        expect(yield* search(linked)).toEqual([".worktrees/x/src/only.ts"]);
+        yield* git(cwd, ["worktree", "unlock", nested]);
+        yield* fileSystem.rename(path.join(nested, "git"), path.join(nested, ".git"));
+        expect(listings).toBe(1);
+
+        // A layout Git reads differently, here a relative registration, asks Git every time.
+        yield* git(cwd, ["worktree", "remove", "--force", path.join(linked, ".worktrees/x")]);
+        yield* fileSystem.writeFileString(
+          path.join(cwd, ".git/worktrees/b/gitdir"),
+          `${path.relative(path.join(cwd, ".git/worktrees/b"), path.join(outside, "b"))}/.git\n`,
+        );
+        expect(yield* search(cwd)).toEqual([]);
+        expect(yield* search(linked)).toEqual([]);
+        expect(listings).toBe(3);
       }),
     );
 
