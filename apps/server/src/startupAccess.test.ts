@@ -102,7 +102,7 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
   ).toBe("http://192.168.10.20:3773");
 });
 
-it("pairs over a NIC's LAN address ahead of a /32 VPN tunnel, and keeps every other first pick", () => {
+it("pairs over a NIC's LAN address ahead of a Windows VPN tunnel, and keeps every other first pick", () => {
   // Node reports no MAC for a tunnel; `ipv4` builds one.
   const nic = (address: string, mac = "60:45:bd:19:55:e6"): NodeOS.NetworkInterfaceInfo => ({
     ...ipv4(address),
@@ -118,6 +118,11 @@ it("pairs over a NIC's LAN address ahead of a /32 VPN tunnel, and keeps every ot
     [NodeJS.Platform, Record<string, NodeOS.NetworkInterfaceInfo[]>, string]
   > = [
     ["win32", { ProtonVPN: [vpn], Ethernet: [nic("192.168.178.22")] }, "192.168.178.22"],
+    [
+      "win32",
+      { NordLynx: [ipv4("10.5.0.2")], Ethernet: [nic("192.168.178.22")] },
+      "192.168.178.22",
+    ],
     ["win32", { ProtonVPN: [vpn], Tailscale: [slash32(ipv4("100.111.91.102"))] }, "10.2.0.2"],
     [
       "win32",
@@ -129,6 +134,7 @@ it("pairs over a NIC's LAN address ahead of a /32 VPN tunnel, and keeps every ot
     ],
     ["win32", { OfficeVPN: [vpn], "Ethernet 2": [nic("169.254.12.34")] }, "10.2.0.2"],
     ["linux", { tun7: [vpn], wg0: [ipv4("10.8.0.1")] }, "10.2.0.2"],
+    ["linux", { wg0: [vpn], incusbr0: [nic("10.76.1.1", "00:16:3e:aa:bb:cc")] }, "10.2.0.2"],
     ["linux", { tun7: [vpn], "br-test": [nic("10.99.0.1")] }, "10.2.0.2"],
     ["linux", { tun7: [vpn], docker0: [nic("172.17.0.1")] }, "10.2.0.2"],
     ["linux", { ens4: [cloudNic], incusbr0: [nic("10.76.1.1")] }, "10.128.0.2"],

@@ -98,17 +98,11 @@ export const isBenchmarkingAddressHost = (host: string): boolean => {
   return parts !== null && parts[0] === 198 && parts[1]! >= 18 && parts[1]! <= 19;
 };
 
-/** What Node reports for an interface with no link-layer address, such as a VPN tunnel. */
-export const NO_LINK_LAYER_MAC = "00:00:00:00:00:00";
-
 /**
- * A /32 address on an interface with no link-layer address: a VPN tunnel under any name, such as
- * Windows' `ProtonVPN`, which no LAN peer reaches. A cloud NIC can carry a /32 too, but has a MAC.
+ * What Node reports for an interface with no link-layer address: a VPN tunnel under any name,
+ * such as Windows' `ProtonVPN`, which no LAN peer reaches.
  */
-export const isTunnelInterfaceAddress = (entry: {
-  readonly netmask?: string | undefined;
-  readonly mac?: string | undefined;
-}): boolean => entry.netmask === "255.255.255.255" && entry.mac === NO_LINK_LAYER_MAC;
+export const NO_LINK_LAYER_MAC = "00:00:00:00:00:00";
 
 export const isPrivateNetworkHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);

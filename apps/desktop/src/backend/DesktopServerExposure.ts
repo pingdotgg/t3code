@@ -2,11 +2,7 @@ import {
   createAdvertisedEndpoint,
   type CreateAdvertisedEndpointInput,
 } from "@t3tools/shared/advertisedEndpoint";
-import {
-  isBenchmarkingAddressHost,
-  isTunnelInterfaceAddress,
-  NO_LINK_LAYER_MAC,
-} from "@t3tools/shared/hostClassification";
+import { isBenchmarkingAddressHost, NO_LINK_LAYER_MAC } from "@t3tools/shared/hostClassification";
 import {
   DesktopServerExposureModeSchema,
   type DesktopServerExposureMode,
@@ -122,7 +118,7 @@ const resolveLanAdvertisedHost = (
     lanAddresses[0];
   // Windows can list a VPN tunnel ahead of Ethernet under a name the list above does not know.
   const lan =
-    preferred && isTunnelInterfaceAddress(preferred.entry)
+    preferred?.entry.mac === NO_LINK_LAYER_MAC
       ? lanAddresses.find(
           ({ name, entry }) =>
             entry.mac !== NO_LINK_LAYER_MAC &&

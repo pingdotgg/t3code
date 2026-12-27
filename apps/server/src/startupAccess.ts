@@ -6,7 +6,6 @@ import * as NodeOS from "node:os";
 import {
   formatHostForUrl,
   isBenchmarkingAddressHost,
-  isTunnelInterfaceAddress,
   NO_LINK_LAYER_MAC,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
@@ -195,14 +194,16 @@ const resolveHeadlessConnectionHost = (
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
   if (externalIpv4) {
-    // Windows can list a VPN tunnel ahead of Ethernet. A tailnet address stays as picked.
+    // Windows can list a VPN tunnel ahead of Ethernet. A tailnet address stays as picked. Elsewhere
+    // an adapter with a MAC can be a container bridge under any name, so the pick stands.
     const lanIpv4 =
-      isTunnelInterfaceAddress(externalIpv4) &&
+      platform === "win32" &&
+      externalIpv4.mac === NO_LINK_LAYER_MAC &&
       isPrivateNetworkAddress(externalIpv4.address) &&
       !isSharedAddressSpaceHost(externalIpv4.address)
         ? Object.entries(interfaces)
             .flatMap(([name, entries]) =>
-              isVirtualInterface(name, platform) || name.startsWith("br-") ? [] : (entries ?? []),
+              isVirtualInterface(name, platform) ? [] : (entries ?? []),
             )
             .find(
               (entry) =>
@@ -212,7 +213,7 @@ const resolveHeadlessConnectionHost = (
                 isPrivateNetworkAddress(entry.address) &&
                 !isSharedAddressSpaceHost(entry.address) &&
                 !isBenchmarkingAddressHost(entry.address) &&
-                !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
+                !WINDOWS_HOST_ADAPTER_MAC.test(entry.mac),
             )
         : undefined;
     return (lanIpv4 ?? externalIpv4).address;
