@@ -589,6 +589,19 @@ describe("iOS key protocol", () => {
       expect(readPackets()).toEqual(["-28", "-e1"]);
       await expectPackets(["-28", "-e1", "+e1", "+14", "-14", "-e1"]);
 
+      // The same while Enter still waits, so it goes down with its release already waiting.
+      openApp(pid);
+      key("down", "Enter", "Enter");
+      key("down", "KeyA", "a");
+      key("up", "Enter", "Enter");
+      expect(key("up", "KeyA", "a")).toEqual([]);
+      await expectPackets(["+28", "-28", "+14", "-14"]);
+      openApp(pid);
+      key("down", "Enter", "Enter", ["Shift"]);
+      expect(key("down", "KeyA", "A", ["Shift"])).toEqual([]);
+      client.releaseKeys();
+      await expectPackets(["+e1", "+28", "-28", "-e1", "+e1", "+14", "-14", "-e1"]);
+
       // iOS saves a keyboard picked just before the first key only once it gets a character.
       setKeys(US_KEYS);
       openApp(newerApp);

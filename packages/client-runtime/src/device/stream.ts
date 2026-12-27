@@ -475,7 +475,7 @@ export function createDeviceStreamClient(
   let iosKeyboardRequest: AbortController | null = null;
   // Typing waits here while its layout is looked up. Input that comes after it waits too, so text
   // does not end up in a field the user taps next.
-  type Input = { run: () => void; kind: "typing" | "touch" | "other"; at: number };
+  type Input = { run: () => void; kind: "typing" | "touch" | "release" | "other"; at: number };
   const waitingInput: Array<Input> = [];
   let lastInput = { kind: "other", at: -Infinity, ranAt: -Infinity };
   let inputTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1606,6 +1606,9 @@ export function createDeviceStreamClient(
       const [next] = waitingInput;
       if (!next) return;
       if (next.kind === "typing" && iosAppMayHaveChanged && inputOpen()) {
+        // iOS repeats a key that stays down, so no release waits for the lookup. Each one also runs
+        // again in its turn, for a press that still waits.
+        for (const { kind, run } of waitingInput) if (kind === "release") run();
         void findIosKeyboardLayout();
         return;
       }
@@ -1622,7 +1625,8 @@ export function createDeviceStreamClient(
       }
       waitingInput.shift();
       // A key's release does not count, so the pause runs from when the key went down.
-      if (next.kind !== "other") lastInput = { kind: next.kind, at: next.at, ranAt: now };
+      if (next.kind === "typing" || next.kind === "touch")
+        lastInput = { kind: next.kind, at: next.at, ranAt: now };
       next.run();
       now = performance.now();
     }
@@ -1806,10 +1810,12 @@ export function createDeviceStreamClient(
       if (phase === "up") {
         if (!avcc) return true;
         const release = () => iosKeyboard.keyUp(event, usage);
-        // iOS repeats a key that stays down, so a release does not wait for a layout lookup. It
-        // still runs in order too, for a press that waits. A modifier can belong to a waiting tap.
-        if (!isModifierUsage(usage)) release();
-        runInOrder(release);
+        // A modifier can belong to a waiting tap, so only other keys go up early.
+        if (isModifierUsage(usage)) runInOrder(release);
+        else {
+          release();
+          runInOrder(release, "release");
+        }
         return true;
       }
       if (phase === "press") {
@@ -1854,11 +1860,9 @@ export function createDeviceStreamClient(
       if (isMacPlatform(navigator.platform)) deadKey = null;
       // Once now for the keys that are down, and once in order for the ones that wait.
       iosKeyboard.releaseAll();
-      runInOrder(() => {
-        iosKeyboard.releaseAll();
-        // The user can start another app from outside the panel.
-        forgetIosApp();
-      });
+      runInOrder(iosKeyboard.releaseAll, "release");
+      // The user can start another app from outside the panel.
+      runInOrder(forgetIosApp);
     },
     sendText,
     pressButton: (pressed) => {
