@@ -143,6 +143,8 @@ function hexToRgb(value: string): VsCodeRgb {
 
 // Highlights token types and the TextMate scopes that stand for them, tried in order.
 // An unmatched subtype such as `keyword.import` inherits its parent's style.
+// Two stay broad because their token covers more than one scope: `variable.special` is also
+// `self` and `super`, and `text.literal` is also the body of an unlabelled code fence.
 const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["comment", "comment"],
   ["string", "string.quoted"],
@@ -159,7 +161,7 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["type", "entity.name.type", "entity.name.class", "support.type"],
   ["variable", "variable.other.readwrite", "variable"],
   ["variable.parameter", "variable.parameter"],
-  ["variable.special", "variable.language.this"],
+  ["variable.special", "variable.language"],
   ["property", "variable.other.property", "support.type.property-name"],
   ["selector.class", "entity.other.attribute-name.class.css"],
   ["selector.id", "entity.other.attribute-name.id.css"],
@@ -173,7 +175,7 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["emphasis.strong", "markup.bold.markdown"],
   ["link_text", "string.other.link.title.markdown"],
   ["link_uri", "markup.underline.link.markdown"],
-  ["text.literal", "markup.inline.raw.string.markdown"],
+  ["text.literal", "markup.inline.raw"],
   ["diff.plus", "markup.inserted.diff"],
   ["diff.minus", "markup.deleted.diff"],
 ];
