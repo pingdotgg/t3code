@@ -2,8 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   appendTerminalOutput,
+  BufferedTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
   normalizeTerminalOutput,
+  TERMINAL_OUTPUT_TAIL_CHARS,
   TERMINAL_PALETTES,
   terminalOutputPlainText,
   terminalOutputSpans,
@@ -47,7 +49,12 @@ describe("appendTerminalOutput", () => {
     ["cursor movement between rows", "a: 10%\n\u001b[1A\u001b[2Ka: 90%\n", "a: 10%\na: 90%\n"],
   ])("shows a %s the same however it is split into chunks", (_name, input, expected) => {
     expect(feed([input]).text).toBe(expected);
-    expect(feed([...input]).text).toBe(expected);
+    const characters = [...input];
+    const buffered = new BufferedTerminalOutput();
+    for (const character of characters) buffered.append(character);
+    const streamed = feed(characters);
+    expect(streamed.text).toBe(expected);
+    expect(buffered.read()).toEqual(streamed);
     for (let cut = 1; cut < input.length; cut += 1) {
       expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(expected);
     }
@@ -87,6 +94,10 @@ describe("appendTerminalOutput", () => {
     const cropped = feed(["\u001b[31m!xxxxxxxx"], 8);
     expect(cropped).toMatchObject({ text: "\u001b[0;31mxxxxxxxx", truncated: true });
     expect(appendTerminalOutput(cropped, "\r\u001b[Kok", 8).truncated).toBe(true);
+    const chunks = ["\u001b[31m!\n\n".padEnd(TERMINAL_OUTPUT_TAIL_CHARS, "x"), "a", "b"];
+    const buffered = new BufferedTerminalOutput();
+    for (const chunk of chunks) buffered.append(chunk);
+    expect(buffered.read()).toEqual(feed(chunks));
     expect(feed(["\u001b[31mxxxxxxxx"], 8).truncated).toBe(false);
     for (let max = 1; max < 20; max += 1) {
       expect(

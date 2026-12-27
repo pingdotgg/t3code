@@ -6,10 +6,8 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
-  appendTerminalOutput,
-  EMPTY_TERMINAL_OUTPUT,
+  BufferedTerminalOutput,
   normalizeTerminalOutput,
-  type TerminalOutputState,
   TERMINAL_OUTPUT_TAIL_CHARS,
 } from "@t3tools/shared/terminalOutput";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
@@ -119,14 +117,32 @@ export const make = Effect.gen(function* () {
   const observeRead = yield* HistoryReads.HistoryReads;
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const tails = new Map<string, TerminalOutputState>();
-  const finished = new Map<string, TerminalOutputState>();
+  const tails = new Map<string, BufferedTerminalOutput>();
+  const finished = new Map<string, BufferedTerminalOutput>();
   const subscribers = new Map<string, Set<Subscriber>>();
 
-  const wakeAll = (key: string, chunk: string, replace = false) =>
-    Effect.forEach(
-      subscribers.get(key) ?? [],
-      (subscriber) => {
+  const onEvict = (oldest: string) => {
+    // Eviction invalidates viewers' state; resync on their next frame.
+    for (const subscriber of subscribers.get(oldest) ?? []) {
+      subscriber.needsReplace = true;
+      subscriber.pendingAppend = "";
+    }
+  };
+
+  const append: CommandOutputHubShape["append"] = (input) =>
+    Effect.sync(() => {
+      if (input.chunk.length === 0 && !input.replace) return;
+      const key = commandKey(input);
+      const previous = tails.get(key);
+      const recover = !input.replace && previous === undefined ? input.snapshot : undefined;
+      const replace = input.replace === true || recover !== undefined;
+      const chunk = recover === undefined ? input.chunk : recover();
+      const tail = replace || previous === undefined ? new BufferedTerminalOutput() : previous;
+      tail.append(chunk);
+      setBounded(tails, key, tail, MAX_LIVE_COMMANDS, onEvict);
+      const viewers = subscribers.get(key);
+      if (viewers === undefined) return;
+      for (const subscriber of viewers) {
         if (replace) {
           subscriber.needsReplace = true;
           subscriber.overflowed = false;
@@ -139,31 +155,8 @@ export const make = Effect.gen(function* () {
             subscriber.pendingAppend = "";
           }
         }
-        return Queue.offer(subscriber.wake, undefined);
-      },
-      { discard: true },
-    );
-
-  const append: CommandOutputHubShape["append"] = (input) =>
-    Effect.suspend(() => {
-      if (input.chunk.length === 0 && !input.replace) return Effect.void;
-      const key = commandKey(input);
-      const previous = tails.get(key);
-      const recover = !input.replace && previous === undefined ? input.snapshot : undefined;
-      const replace = input.replace === true || recover !== undefined;
-      const chunk = recover === undefined ? input.chunk : recover();
-      const tail = appendTerminalOutput(
-        replace ? EMPTY_TERMINAL_OUTPUT : (previous ?? EMPTY_TERMINAL_OUTPUT),
-        chunk,
-      );
-      setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
-        // Eviction invalidates viewers' state; resync on their next frame.
-        for (const subscriber of subscribers.get(oldest) ?? []) {
-          subscriber.needsReplace = true;
-          subscriber.pendingAppend = "";
-        }
-      });
-      return wakeAll(key, chunk, replace);
+        Queue.offerUnsafe(subscriber.wake, undefined);
+      }
     });
 
   const finish: CommandOutputHubShape["finish"] = (target) =>
@@ -179,7 +172,7 @@ export const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const key = commandKey(target);
-        const wake = yield* Queue.sliding<void>(1);
+        const wake = yield* Queue.dropping<void>(1);
         const subscriber: Subscriber = {
           pendingAppend: "",
           needsReplace: true,
@@ -272,24 +265,26 @@ export const make = Effect.gen(function* () {
           }
           lastFrameAt = yield* Clock.currentTimeMillis;
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
-          const tail = tails.get(key) ?? finished.get(key);
+          const entry = tails.get(key) ?? finished.get(key);
           if (settled !== undefined) {
             const output =
-              settled.output === undefined && tail !== undefined
-                ? { text: tail.text, truncated: tail.truncated }
+              settled.output === undefined && entry !== undefined
+                ? entry.read()
                 : persistedCommandOutput(commandItemOutput(settled));
             if (settledAtSubscribe) {
               observeRead?.("command", [{ ...settled, output: output.text }]);
             }
             return {
               kind: "replace",
-              ...output,
+              text: output.text,
+              truncated: output.truncated,
               ...(settled.savedOutputPath !== undefined
                 ? { savedOutputPath: settled.savedOutputPath }
                 : {}),
               running: false,
             };
           }
+          const tail = entry?.read();
           if (subscriber.needsReplace || tail === undefined) {
             if (subscriber.overflowed) throttle = COMMAND_OUTPUT_REPLACE_INTERVAL_MS;
             subscriber.needsReplace = false;
@@ -334,7 +329,7 @@ export const make = Effect.gen(function* () {
       }
       const key = commandKey({ threadId: item.threadId, itemId: item.id });
       const tail = tails.get(key) ?? finished.get(key);
-      return tail === undefined ? item : { ...item, output: tail.text };
+      return tail === undefined ? item : { ...item, output: tail.read().text };
     });
 
   return CommandOutputHub.of({ append, finish, subscribe, withLiveOutput });
