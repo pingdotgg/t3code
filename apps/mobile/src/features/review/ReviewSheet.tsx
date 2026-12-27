@@ -142,6 +142,8 @@ function ReviewHeader(
                       ),
                       {
                         ...sectionAction(props.sectionMenu.latestTurn, gt`Latest turn`),
+                        // Android finds the tapped item by id, and the newest turn has its own row.
+                        id: `section:${LATEST_TURN_SECTION_ID}`,
                         selected: props.sectionMenu.latestTurn !== null && props.followsLatestTurn,
                         onPress: () => props.onSelectSection(LATEST_TURN_SECTION_ID),
                       },
@@ -684,6 +686,15 @@ export function ReviewSheet(props: ReviewSheetProps) {
       key === null || repositoryScopeId === null ? null : { sectionId: repositoryScopeId, key },
     );
   };
+  const handleSelectSection = (sectionId: string) => {
+    const nextSectionId =
+      sectionId === LATEST_TURN_SECTION_ID ? sectionMenu.latestTurn?.id : sectionId;
+    // Latest turn and the newest turn's own row show the same diff, so the filter stays.
+    if (selectedRepository !== null && nextSectionId === selectedSection?.id) {
+      setRepositorySelection({ sectionId, key: selectedRepository.key });
+    }
+    selectSection(sectionId);
+  };
   const handleSelectFile = async (fileId: string | null) => {
     loadVisibleFile(fileId, true);
     commentSelection.clearSelection();
@@ -867,7 +878,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         onSelectRepository={handleSelectRepository}
         fileFilter={fileFilter}
         onRefresh={handlePullToRefresh}
-        onSelectSection={selectSection}
+        onSelectSection={handleSelectSection}
         onReturnToThread={handleReturnToThread}
       />
 

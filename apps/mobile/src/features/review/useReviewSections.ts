@@ -256,7 +256,7 @@ export function useReviewSections(input: {
     reviewSections,
     selectedSection,
     followsLatestTurn: reviewFollowsLatestTurn(
-      cachedSections,
+      selectedSectionId,
       reviewCache.selectedSectionId,
       defaultSection,
     ),

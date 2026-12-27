@@ -313,6 +313,7 @@ export default function DiffPanel({
   const [baseRefQuery, setBaseRefQuery] = useState("");
   const [baseRefPickerOpen, setBaseRefPickerOpen] = useState(false);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const [draftCommentSectionId, setDraftCommentSectionId] = useState<string | null>(null);
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
@@ -468,20 +469,28 @@ export default function DiffPanel({
       (turnDiffsOnly &&
         storedDiffSelection.kind !== "turn" &&
         storedDiffSelection.kind !== "tool-call"));
-  const diffSelection: DiffPanelSelection = followsLatestTurn
-    ? {
-        kind: "turn",
-        turnId: latestTurn.runId,
-        filePath: null,
-        revealRequestId: 0,
-        ...(storedDiffSelection.kind === "latest-turn" &&
-        storedDiffSelection.repository !== undefined
-          ? { repository: storedDiffSelection.repository }
-          : {}),
-      }
-    : storedDiffSelection.kind === "latest-turn"
-      ? { kind: "branch", baseRef: rememberedBaseRef }
-      : storedDiffSelection;
+  // An unsaved comment belongs to the diff it was started on, so that turn stays until it is done.
+  const draftCommentTurn =
+    followsLatestTurn && draftCommentSectionId !== null
+      ? orderedTurnDiffSummaries.find((turn) => `turn:${turn.runId}` === draftCommentSectionId)
+      : undefined;
+  const followedTurn = draftCommentTurn ?? latestTurn;
+  const showsLatestTurn = followsLatestTurn && followedTurn === latestTurn;
+  const diffSelection: DiffPanelSelection =
+    followsLatestTurn && followedTurn !== undefined
+      ? {
+          kind: "turn",
+          turnId: followedTurn.runId,
+          filePath: null,
+          revealRequestId: 0,
+          ...(storedDiffSelection.kind === "latest-turn" &&
+          storedDiffSelection.repository !== undefined
+            ? { repository: storedDiffSelection.repository }
+            : {}),
+        }
+      : storedDiffSelection.kind === "latest-turn"
+        ? { kind: "branch", baseRef: rememberedBaseRef }
+        : storedDiffSelection;
   const toolCallSelection = diffSelection.kind === "tool-call" ? diffSelection : null;
   // Turn and git diffs name files from the repository root; a tool call's diff names them as
   // its provider recorded them, absolute or relative to the workspace.
@@ -739,7 +748,7 @@ export default function DiffPanel({
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
-      : followsLatestTurn
+      : showsLatestTurn
         ? gt`Latest turn`
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
@@ -1317,7 +1326,7 @@ export default function DiffPanel({
     ? ""
     : selectedRunId === null
       ? selectedCommitValue || selectedGitScope
-      : followsLatestTurn
+      : showsLatestTurn
         ? "latest"
         : selectedTurnValue;
   const selectRepository = (key: string) => {
@@ -1346,6 +1355,8 @@ export default function DiffPanel({
           );
       }
     } else if (value === "latest") {
+      // Picked while a draft holds an older turn, it moves on; a draft on the newest turn stays.
+      if (draftCommentSectionId !== `turn:${latestTurn?.runId}`) setDraftCommentSectionId(null);
       if (panelThreadRef) useDiffPanelStore.getState().selectLatestTurn(panelThreadRef);
       useDiffPanelStore.getState().setDefaultScope("latest-turn");
     } else {
@@ -2148,6 +2159,7 @@ export default function DiffPanel({
                         }
                       : {})}
                     onFileCollapsedChange={setDiffFileCollapsed}
+                    onDraftSectionChange={setDraftCommentSectionId}
                     imagePreviewPath={imagePreviewPath}
                     renderImagePreview={renderImagePreview}
                     renderHeaderPrefix={(fileDiff, fileKey, collapsed) => {

@@ -48,21 +48,22 @@ export function resolveReviewSelectedSectionId(
   storedSectionId: string | null,
   preferred?: ReviewDefaultSection,
 ): string | null {
+  if (storedSectionId === LATEST_TURN_SECTION_ID) {
+    return getDefaultReviewSectionId(sections, "latest-turn");
+  }
   return storedSectionId !== null && sections.some((section) => section.id === storedSectionId)
     ? storedSectionId
-    : getDefaultReviewSectionId(
-        sections,
-        storedSectionId === LATEST_TURN_SECTION_ID ? "latest-turn" : preferred,
-      );
+    : getDefaultReviewSectionId(sections, preferred);
 }
 
+/** `resolvedSectionId` is what `resolveReviewSelectedSectionId` returned for the stored one. */
 export function reviewFollowsLatestTurn(
-  sections: ReadonlyArray<ReviewSection>,
+  resolvedSectionId: string | null,
   storedSectionId: string | null,
   preferred?: ReviewDefaultSection,
 ): boolean {
   return (
     storedSectionId === LATEST_TURN_SECTION_ID ||
-    (preferred === "latest-turn" && !sections.some((section) => section.id === storedSectionId))
+    (preferred === "latest-turn" && resolvedSectionId !== storedSectionId)
   );
 }

@@ -39,9 +39,9 @@ describe("resolveReviewSelectedSectionId", () => {
       "turn:3",
     );
     expect(resolveReviewSelectedSectionId([newerTurn, turn, changes], "turn:2")).toBe("turn:2");
-    expect(reviewFollowsLatestTurn([turn, changes], LATEST_TURN_SECTION_ID)).toBe(true);
-    expect(reviewFollowsLatestTurn([turn, changes], null, "latest-turn")).toBe(true);
-    expect(reviewFollowsLatestTurn([turn, changes], "turn:2", "latest-turn")).toBe(false);
-    expect(reviewFollowsLatestTurn([turn, changes], null, "branch-range")).toBe(false);
+    expect(reviewFollowsLatestTurn("turn:2", LATEST_TURN_SECTION_ID)).toBe(true);
+    expect(reviewFollowsLatestTurn("turn:2", null, "latest-turn")).toBe(true);
+    expect(reviewFollowsLatestTurn("turn:2", "turn:2", "latest-turn")).toBe(false);
+    expect(reviewFollowsLatestTurn("turn:2", null, "branch-range")).toBe(false);
   });
 });

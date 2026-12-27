@@ -187,6 +187,8 @@ interface AnnotatableCodeViewProps {
     collapsed: boolean,
   ) => ReactNode;
   onFileCollapsedChange: (fileKey: string, collapsed: boolean) => void;
+  /** The section whose diff holds an unsaved comment, or null once there is none. */
+  onDraftSectionChange?: (sectionId: string | null) => void;
   /** Git sends no patch for an image, so its row can show the file at this path instead. */
   imagePreviewPath?: (fileDiff: FileDiffMetadata) => string | null;
   renderImagePreview?: (path: string) => ReactNode;
@@ -215,6 +217,7 @@ export function AnnotatableCodeView({
   renderHeaderFilenameSuffix,
   renderHeaderPrefix,
   onFileCollapsedChange,
+  onDraftSectionChange,
   imagePreviewPath,
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
@@ -272,6 +275,13 @@ export function AnnotatableCodeView({
       setSelectedLines({ id: draft.fileKey, range: moved.selection });
     }
   }
+  const hasDraft = draft !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft can also end by its file leaving the diff or by unmounting, which no handler sees
+  useEffect(() => {
+    if (!hasDraft) return;
+    onDraftSectionChange?.(sectionId);
+    return () => onDraftSectionChange?.(null);
+  }, [hasDraft, onDraftSectionChange, sectionId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
   useEffect(() => {
     if (reviewComments.length === 0) return;
