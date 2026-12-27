@@ -116,6 +116,7 @@ it.effect("the last matches stay while the next query runs, and open only once i
       .resolve(
         SearchProjectFiles,
         CommandPaletteMessage.FoundProjectMatches({
+          cwd: "/work/bench",
           query: "helper3",
           results: [match("src/a.ts", 3)],
           truncated: false,

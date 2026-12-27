@@ -444,6 +444,8 @@ export const CommandPaletteModel = Schema.Struct({
   searchOptions: SearchOptions,
   /** The regex toggle is on and the pattern isn't one, so the server searched for it as text. */
   searchInvalidRegex: Schema.Boolean,
+  /** The project folder the open search last saw ("" for none); null until the search shows. */
+  searchRoot: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   features: Schema.NullOr(EnvironmentFeatures),
   /** The thread whose Link pull request dialog is open; it outlives the palette. */
@@ -524,6 +526,7 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   FoundCloneRepository: { remoteUrl: Schema.String, repository: Schema.String },
   FailedCloneLookup: { message: Schema.String },
   FoundProjectMatches: {
+    cwd: Schema.String,
     query: Schema.String,
     results: Schema.Array(
       Schema.Struct({
@@ -540,7 +543,10 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   /** Content search's rows scrolled to the end of what renders. */
   ReachedContentSearchEnd: {},
   /** `scanTimedOut`: the server's first index scan outlasted its timeout, so it's worth a retry. */
+  /** The active project changed while a file or content search shows. */
+  ChangedSearchRoot: { cwd: Schema.String },
   FailedProjectSearch: {
+    cwd: Schema.String,
     query: Schema.String,
     message: Schema.String,
     scanTimedOut: Schema.Boolean,
@@ -988,6 +994,7 @@ export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
           Effect.match({
             onSuccess: ({ matches, truncated, invalidRegex }) =>
               CommandPaletteMessage.FoundProjectMatches({
+                cwd,
                 query,
                 results: matches,
                 truncated,
@@ -995,6 +1002,7 @@ export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
               }),
             onFailure: (error) =>
               CommandPaletteMessage.FailedProjectSearch({
+                cwd,
                 query,
                 message:
                   mode === "contents"
@@ -2058,6 +2066,7 @@ const reset = {
   searchVisible: CONTENT_SEARCH_WINDOW,
   searchOptions: NO_SEARCH_OPTIONS,
   searchInvalidRegex: false,
+  searchRoot: null,
   error: null,
   workspaceFolder: null,
   workspaceFolderPending: false,
@@ -3584,8 +3593,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.model.previewInFront === preview ? $ : $.evolve({ previewInFront: preview }),
     OpenedWithQuery: ($, { query }) =>
       $.evolve({ ...reset, query }).run(HtmlCommand.focus(PaletteInput, () => Component.noop)),
-    FoundProjectMatches: ($, { query, results, truncated, invalidRegex }) =>
-      query === $.model.query
+    // A search of the previous project, still answering, does not show under the new one's heading.
+    FoundProjectMatches: ($, { cwd, query, results, truncated, invalidRegex }) =>
+      query === $.model.query && cwd === paletteSearchRoot($.props)
         ? $.evolve({
             searchResults: results,
             searchQuery: query.trim(),
@@ -3612,13 +3622,31 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       });
       return search.command === null ? step : step.run(search.command);
     },
+    ChangedSearchRoot: ($, { cwd }) => {
+      const seen = $.model.searchRoot;
+      const submenu = $.model.submenu;
+      if (seen === cwd) return $.model;
+      if (seen === null || !isSearchMode(submenu)) return $.evolve({ searchRoot: cwd });
+      const search = searchStep($.props, submenu, $.model.query, $.model.searchOptions);
+      const step = $.evolve({
+        searchRoot: cwd,
+        searchResults: [],
+        searchTruncated: false,
+        searchInvalidRegex: false,
+        activeIndex: 0,
+        activeItem: null,
+        searching: search.searching,
+        error: null,
+      });
+      return search.command === null ? step : step.run(search.command);
+    },
     ReachedContentSearchEnd: ($) =>
       $.evolve({
         searchVisible:
           contentSearchShown($.model.searchVisible, $.model.activeIndex) + CONTENT_SEARCH_WINDOW,
       }),
-    FailedProjectSearch: ($, { query, message, scanTimedOut }) => {
-      if (query !== $.model.query) return $.model;
+    FailedProjectSearch: ($, { cwd, query, message, scanTimedOut }) => {
+      if (query !== $.model.query || cwd !== paletteSearchRoot($.props)) return $.model;
       const step = $.evolve({ error: message, searching: false });
       return scanTimedOut && $.model.submenu === "contents"
         ? step.run(WaitForSearchScan.make({ query }))
@@ -3720,6 +3748,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             CommandPaletteMessage.SettledMessageOrder({ query }),
           ),
         ),
+      ),
+    // apps/web's picker searches the active project, so a switch while it shows searches again.
+    props.open &&
+      isSearchMode(model.submenu) &&
+      Subscription.make("searchRoot", paletteSearchRoot(props) ?? "", (cwd) =>
+        Stream.make(CommandPaletteMessage.ChangedSearchRoot({ cwd })),
       ),
     // Row ages, snooze presets and ranking read the time; it ticks only while the palette shows.
     props.open &&

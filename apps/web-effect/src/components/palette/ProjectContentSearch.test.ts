@@ -150,6 +150,7 @@ it.effect("a timed-out first scan searches again after the wait, for as long as 
       options: NO_OPTIONS,
     });
     const timedOut = CommandPaletteMessage.FailedProjectSearch({
+      cwd: "/work/bench",
       query: "helper",
       message: "Workspace scan timed out.",
       scanTimedOut: true,
