@@ -26,7 +26,7 @@ export function useHandoffProject(
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const { project, choices } = handoffProject({
+  const { project, choices, missing } = handoffProject({
     projects,
     source,
     targetId,
@@ -36,8 +36,7 @@ export function useHandoffProject(
   });
 
   const clone =
-    needsProject &&
-    project === undefined &&
+    missing &&
     source !== null &&
     cloneTargets.some((target) => target.environmentId === targetId) &&
     targetId !== undefined

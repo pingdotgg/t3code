@@ -178,17 +178,19 @@ export function handoffProject(input: {
   const synced = input.projects.filter((project) => project.environmentId === targetId);
   const key = input.source?.repositoryIdentity?.canonicalKey;
   const matches = key && !named ? projectsWithRepository(synced, key) : [];
-  if (matches.length === 1) return { project: matches[0], choices: [], missing: false };
   const choices = named
     ? [...named, ...synced.filter((project) => !named.some(({ id }) => id === project.id))]
     : synced;
-  const project =
+  const chosen =
     picked?.environmentId === targetId
       ? choices.find((choice) => choice.id === picked?.projectId)
       : undefined;
+  const only = matches.length === 1 ? matches[0] : undefined;
+  // The pick stands, and stays in view, when the other matches go away.
+  const project = chosen ?? only;
   return {
     project,
-    choices,
+    choices: only !== undefined && project === only ? [] : choices,
     missing: project === undefined && named === undefined && matches.length === 0,
   };
 }
