@@ -235,15 +235,19 @@ export function useComposerAttachmentIntake(input: {
     const attachmentLimitError = m(
       msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
     );
+    // Where each attachment sat in the selection, by id.
+    const selectionIndexes = new Map<string, number>();
     const fileAttachment = (file: File): ComposerFileAttachment => {
       const mimeType = composerFileAttachmentMimeType(file);
       const attachmentFile =
         file.type === mimeType
           ? file
           : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
+      const id = randomUUID();
+      selectionIndexes.set(id, files.indexOf(file));
       return {
         type: "file",
-        id: randomUUID(),
+        id,
         name: attachmentFile.name.trim() ? attachmentFile.name : "file",
         mimeType,
         sizeBytes: attachmentFile.size,
@@ -350,15 +354,36 @@ export function useComposerAttachmentIntake(input: {
     setThreadError(threadId, error);
     let insertedAny = false;
     let stagedCount = 0;
-    const addFilesToDraft = (
-      files: ComposerFileAttachment[],
-      selection: { start: number; end: number } | undefined,
-      addOptions?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
+    const selectionAddedIds: string[] = [];
+    const storeFiles = (
+      batch: ComposerFileAttachment[],
+      addOptions: { readonly allowDuplicates?: boolean; readonly addition: AttachmentAddition },
     ) => {
-      const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);
-      const storedIds = new Set(addedIds);
-      const storedFiles = files.filter((file) => storedIds.has(file.id));
+      const { addedIds, committedIds } = addComposerFilesToDraft(batch, addOptions);
       stagedCount += committedIds.length;
+      selectionAddedIds.push(...addedIds);
+      const storedIds = new Set(addedIds);
+      return batch.filter((file) => storedIds.has(file.id));
+    };
+    // The rest of the selection is already in the draft, so each file goes ahead of what followed it.
+    const storeLateFiles = (
+      batch: ComposerFileAttachment[],
+      addOptions?: { readonly allowDuplicates: boolean },
+    ) =>
+      batch.flatMap((file) => {
+        const index = selectionIndexes.get(file.id) ?? files.length;
+        const following = selectionAddedIds.filter(
+          (id) => (selectionIndexes.get(id) ?? files.length) > index,
+        );
+        return storeFiles([file], {
+          ...addOptions,
+          addition: { ...addition, later: new Set([...addition.later, ...following]) },
+        });
+      });
+    const insertFileReferences = (
+      storedFiles: ComposerFileAttachment[],
+      selection?: { start: number; end: number },
+    ) => {
       if (storedFiles.length > 0) {
         insertedAny =
           insertAttachmentReferences(
@@ -368,10 +393,10 @@ export function useComposerAttachmentIntake(input: {
             options?.focus,
           ) || insertedAny;
       }
-      return storedFiles;
     };
     if (acceptedFiles.length > 0) {
-      const storedFiles = addFilesToDraft(acceptedFiles, options?.selection, { addition });
+      const storedFiles = storeFiles(acceptedFiles, { addition });
+      insertFileReferences(storedFiles, options?.selection);
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
         toastManager.add({
@@ -420,9 +445,9 @@ export function useComposerAttachmentIntake(input: {
           }
           if (drop) continue;
           // Another paste may have taken the last slot during the read.
-          if (
-            addFilesToDraft([file], undefined, { allowDuplicates: true, addition }).length === 0
-          ) {
+          const storedFiles = storeLateFiles([file], { allowDuplicates: true });
+          insertFileReferences(storedFiles);
+          if (storedFiles.length === 0) {
             setThreadError(threadId, attachmentLimitError);
             storedAll = false;
           }
@@ -467,11 +492,11 @@ export function useComposerAttachmentIntake(input: {
         if (uploads.length > 0 && fallbackResult.draftLeft) {
           // The draft store appends the chips to this draft's own prompt. The editor shows
           // another draft, so nothing is inserted there.
-          stagedCount += addComposerFilesToDraft(uploads).committedIds.length;
+          storeLateFiles(uploads);
         } else if (uploads.length > 0) {
           // The paste-time range is stale once the prompt changed during path conversion.
-          addFilesToDraft(
-            uploads,
+          insertFileReferences(
+            storeLateFiles(uploads),
             insertedAny || promptRef.current !== promptBeforeInsert ? undefined : selection,
           );
         }
