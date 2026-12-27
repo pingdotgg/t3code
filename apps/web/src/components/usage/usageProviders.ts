@@ -1,3 +1,4 @@
+// Adapted from Better T3 by Paolo Auletta (https://github.com/paolo-auletta/better-t3), MIT.
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
@@ -57,6 +58,9 @@ export const PROVIDER_PRESENTATION = {
     driverKind: ProviderDriverKind.make("muse"),
   },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
+
+/** Providers whose logo already carries their chart color. The rest need a swatch to key the chart. */
+export const LOGO_IS_CHART_KEY: ReadonlySet<UsageProviderKind> = new Set(["codex", "claude"]);
 
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
 

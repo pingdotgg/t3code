@@ -1,3 +1,9 @@
+import {
+  createLimitHistoryAtom,
+  evenPaceMark,
+  limitForecastSummary,
+} from "@t3tools/client-runtime/state/limitHistory";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -39,6 +45,8 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
+
+const historyAtom = createLimitHistoryAtom(environmentPresentations.presentationsWithProvidersAtom);
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -236,6 +244,8 @@ function PoolWindowRow({
   const inlineLabels = wide && segmentWidth >= 96;
   const inlineReset = wide && segmentWidth >= 150;
   const inlineName = wide && segmentWidth >= 220;
+  const history = useAtomValue(historyAtom);
+  const forecast = limitForecastSummary(pool, history, now, m, useFormattingLocale());
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
@@ -274,9 +284,7 @@ function PoolWindowRow({
       {description ? <Text className="text-sm text-foreground-muted">{description}</Text> : null}
       {single ? (
         <View className="h-2.5">
-          <PaceGap
-            timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-          >
+          <PaceGap timeLeft={evenPaceMark(single.window, now, showUsed)}>
             <View className="absolute inset-0 overflow-hidden rounded-full bg-subtle">
               <AccountSegment
                 remaining={pool.remainingPercent}
@@ -298,6 +306,7 @@ function PoolWindowRow({
           ) : null}
         </View>
       ) : null}
+      <Text className="text-sm tabular-nums text-foreground-muted">{forecast}</Text>
     </View>
   );
   if (single) {
@@ -311,6 +320,7 @@ function PoolWindowRow({
           quotaLabel,
           timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
           reset,
+          forecast,
           pool.pace && m(PACE_LABEL[pool.pace]),
         ]
           .filter(Boolean)
@@ -359,10 +369,7 @@ function PoolWindowRow({
             onPress={() => openAccount(account)}
             className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
           >
-            <PaceGap
-              timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-              notched
-            >
+            <PaceGap timeLeft={evenPaceMark(window, now, showUsed)} notched>
               <View className="absolute inset-0 rounded-md bg-subtle" />
               <View className="absolute inset-0 overflow-hidden rounded-md">
                 <AccountSegment

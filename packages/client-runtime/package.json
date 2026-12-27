@@ -189,6 +189,8 @@
     "./state/relay": "./src/state/relayDiscovery.ts",
     "./state/review": "./src/state/review.ts",
     "./state/runtime": "./src/state/runtime.ts",
+    "./state/limitHistory": "./src/state/limitHistory.ts",
+    "./state/usageRange": "./src/state/usageRange.ts",
     "./state/usage": "./src/state/usage.ts",
     "./state/usage-selection": "./src/state/usageSelection.ts",
     "./state/usage-progress": "./src/state/usageProgress.ts",

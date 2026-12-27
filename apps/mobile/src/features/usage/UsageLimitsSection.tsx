@@ -1,3 +1,4 @@
+import { evenPaceMark } from "@t3tools/client-runtime/state/limitHistory";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
@@ -15,7 +16,6 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   type ResetCreditChoice,
   paceOf,
-  paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
   resetCountdown,
@@ -67,8 +67,7 @@ function WindowRow(props: {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
-  const timeLeft = paceRemainingPercent(window, now);
-  const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const tick = evenPaceMark(window, now, showUsed);
   const pace = paceOf(window, now);
   const m = useMessages();
   const resetsIn = resetLabels(window, now, m)?.full;

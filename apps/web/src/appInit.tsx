@@ -1,3 +1,4 @@
+import { startLimitHistory } from "./state/limitHistory";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -286,6 +287,7 @@ function startThreadOverlayRetention(router: AppRouter): void {
 export function startAppServices(): AppRouter {
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();
+  startLimitHistory();
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());

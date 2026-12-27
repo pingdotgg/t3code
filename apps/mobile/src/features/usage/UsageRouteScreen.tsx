@@ -1,3 +1,5 @@
+import { usageWindowSelection } from "@t3tools/client-runtime/state/usageRange";
+import { UsageDateRangePicker } from "./UsageDateRangePicker";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -26,7 +28,6 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
-  makeWindow,
 } from "@t3tools/shared/usageFormat";
 import {
   formatUsageContractMismatch,
@@ -162,12 +163,9 @@ function UsageScreen(props: {
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
   const wide = width >= WIDE_WIDTH;
-  const [windowSelection, setWindowSelection] = useState(() => ({
-    days: 30,
-    window: makeWindow(30),
-  }));
+  const [windowSelection, setWindowSelection] = useState(() => usageWindowSelection(30));
   const { days: windowDays, window } = windowSelection;
-  const isPast24Hours = windowDays === 1;
+  const hourly = window?.resolution === "hour";
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
@@ -201,10 +199,10 @@ function UsageScreen(props: {
 
   const days = enumerateDays(window.sinceDay, window.untilDay);
   const chartDays =
-    isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
+    hourly && window.sinceTime !== undefined && window.untilTime !== undefined
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
       : days;
-  const chartTotals: readonly DailyTotals[] = isPast24Hours
+  const chartTotals: readonly DailyTotals[] = hourly
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
         costUsd: hour.costUsd,
@@ -225,15 +223,10 @@ function UsageScreen(props: {
     },
     m,
   );
-  const selectWindow = (days: number) => {
-    setWindowSelection({
-      days,
-      window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
-    });
-  };
+  const selectWindow = (days: number) => setWindowSelection(usageWindowSelection(days));
   const refreshWindow = () => {
     if (refreshingRef.current) return;
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const nextWindow = usageWindowSelection(windowDays ?? window).window;
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
@@ -257,7 +250,7 @@ function UsageScreen(props: {
     metric,
     sinceDay: window.sinceDay,
     untilDay: window.untilDay,
-    isPast24Hours,
+    hourly,
     timeZone: window.timeZone,
   };
 
@@ -359,7 +352,7 @@ function UsageScreen(props: {
                 ) : (
                   <SegmentedControl
                     options={windowOptions}
-                    selected={windowDays}
+                    selected={windowDays ?? 0}
                     onSelect={selectWindow}
                     size="compact"
                     className="flex-1"
@@ -401,11 +394,17 @@ function UsageScreen(props: {
                   {wide ? null : (
                     <SegmentedControl
                       options={windowOptions}
-                      selected={windowDays}
+                      selected={windowDays ?? 0}
                       onSelect={selectWindow}
                       size="compact"
                     />
                   )}
+                  <UsageDateRangePicker
+                    key={windowDays}
+                    range={window}
+                    custom={windowDays === null}
+                    onSelect={(range) => setWindowSelection(usageWindowSelection(range))}
+                  />
                   {hiddenProviders.has("codex") ? null : (
                     <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
                   )}
@@ -466,7 +465,7 @@ function UsageScreen(props: {
                                 height={WIDE_CHART_HEIGHT}
                                 fill
                                 title={
-                                  isPast24Hours
+                                  hourly
                                     ? metric === "cost"
                                       ? gt`Hourly cost`
                                       : gt`Hourly processed tokens`
@@ -482,7 +481,7 @@ function UsageScreen(props: {
                         )}
                         <TotalsSection
                           merged={merged}
-                          isPast24Hours={isPast24Hours}
+                          hourly={hourly}
                           columns={width >= 900 ? 6 : wide ? 3 : 2}
                         />
                         <BreakdownSection merged={merged} metric={metric} wide={wide} />
@@ -557,7 +556,7 @@ function ChartCard(props: {
   readonly metric: UsageChartMetric;
   readonly sinceDay: string;
   readonly untilDay: string;
-  readonly isPast24Hours: boolean;
+  readonly hourly: boolean;
   readonly timeZone: string;
   readonly height: number;
   /** Replaces the summary when it sits beside the chart. */
@@ -605,12 +604,12 @@ function ChartCard(props: {
 
       <View className="flex-row items-center justify-between">
         <Text className="text-xs text-foreground-tertiary">
-          {props.isPast24Hours
+          {props.hourly
             ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
             : usageAxisDayLabel(props.sinceDay, locale)}
         </Text>
         <Text className="text-xs text-foreground-tertiary">
-          {props.isPast24Hours
+          {props.hourly
             ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
             : usageAxisDayLabel(props.untilDay, locale)}
         </Text>
@@ -765,14 +764,14 @@ function UsageRows({
 
 function TotalsSection(props: {
   readonly merged: MergedUsage;
-  readonly isPast24Hours: boolean;
+  readonly hourly: boolean;
   readonly columns: number;
 }) {
   const { merged } = props;
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
+  const activePeriods = (props.hourly ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
   ).length;
   const periodAverage = activePeriods === 0 ? 0 : merged.totalTokens / activePeriods;
@@ -788,7 +787,7 @@ function TotalsSection(props: {
           label={gt`Processed tokens`}
           value={formatTokens(merged.totalTokens, locale)}
           detail={
-            props.isPast24Hours
+            props.hourly
               ? gt`${{ tokens: formatTokens(periodAverage, locale) }} per active hour`
               : gt`${{ tokens: formatTokens(periodAverage, locale) }} per active day`
           }

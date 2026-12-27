@@ -1,3 +1,5 @@
+import { usageWindowSelection } from "@t3tools/client-runtime/state/usageRange";
+import { UsageDateRangePicker } from "./UsageDateRangePicker.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
@@ -13,7 +15,6 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
-  makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
@@ -114,18 +115,17 @@ export function UsageScreen() {
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(18);
   const [view, setView] = useState<UsageView>("limits");
-  const [windowSelection, setWindowSelection] = useState<{
-    readonly days: number;
-    readonly window: ReturnType<typeof makeWindow>;
-  } | null>(null);
+  const [windowSelection, setWindowSelection] = useState<ReturnType<
+    typeof usageWindowSelection
+  > | null>(null);
   const showingLimits = view === "limits";
   const accessPending = useAtomValue(usageAccessPendingAtom);
   const loadsUsage = !showingLimits || accessPending;
   const resolvedWindowSelection =
-    loadsUsage && windowSelection === null ? { days: 30, window: makeWindow(30) } : windowSelection;
-  const windowDays = resolvedWindowSelection?.days ?? 30;
+    loadsUsage && windowSelection === null ? usageWindowSelection(30) : windowSelection;
+  const windowDays = resolvedWindowSelection?.days ?? null;
   const window = resolvedWindowSelection?.window ?? null;
-  const isPast24Hours = windowDays === 1;
+  const hourly = window?.resolution === "hour";
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
@@ -173,17 +173,15 @@ export function UsageScreen() {
 
   const selectView = useCallback((next: UsageView) => {
     if (next !== "limits") {
-      setWindowSelection((current) => current ?? { days: 30, window: makeWindow(30) });
+      setWindowSelection((current) => current ?? usageWindowSelection(30));
     }
     setView(next);
   }, []);
-  const selectWindow = (days: number) =>
-    setWindowSelection({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
+  const selectWindow = (days: number) => setWindowSelection(usageWindowSelection(days));
   const refreshWindow = () => {
-    if (refreshingRef.current) return;
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    if (refreshingRef.current || !window) return;
+    const nextWindow = usageWindowSelection(windowDays ?? window).window;
     if (
-      window === null ||
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
@@ -202,10 +200,10 @@ export function UsageScreen() {
   const chartDays =
     window === null
       ? []
-      : isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
+      : hourly && window.sinceTime !== undefined && window.untilTime !== undefined
         ? enumerateHourStarts(window.sinceTime, window.untilTime)
         : enumerateDays(window.sinceDay, window.untilDay);
-  const chartTotals: readonly DailyTotals[] = isPast24Hours
+  const chartTotals: readonly DailyTotals[] = hourly
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
         costUsd: hour.costUsd,
@@ -359,9 +357,15 @@ export function UsageScreen() {
       <View layout={{ paddingTop: 10, paddingBottom: 12 }}>
         <SegmentedControl
           options={windowOptions}
-          selected={windowDays}
+          selected={windowDays ?? undefined}
           onSelect={selectWindow}
           compact
+        />
+        <UsageDateRangePicker
+          key={windowDays}
+          range={window}
+          custom={windowDays === null}
+          onSelect={(range) => setWindowSelection(usageWindowSelection(range))}
         />
       </View>,
     );
@@ -431,7 +435,7 @@ export function UsageScreen() {
             days={chartDays}
             daily={chartTotals}
             metric={metric}
-            isPast24Hours={isPast24Hours}
+            hourly={hourly}
             sinceDay={window.sinceDay}
             untilDay={window.untilDay}
             timeZone={window.timeZone}
@@ -439,7 +443,7 @@ export function UsageScreen() {
           />,
         ),
       );
-      add("totals", dim(<TotalsSection merged={merged} isPast24Hours={isPast24Hours} />));
+      add("totals", dim(<TotalsSection merged={merged} hourly={hourly} />));
       if (metric === "cost" ? merged.costUsd > 0 : merged.totalTokens > 0) {
         add("breakdown", dim(<BreakdownSection merged={merged} metric={metric} />));
       }
@@ -610,7 +614,7 @@ function ChartCard(props: {
   readonly days: readonly string[];
   readonly daily: readonly DailyTotals[];
   readonly metric: UsageChartMetric;
-  readonly isPast24Hours: boolean;
+  readonly hourly: boolean;
   readonly sinceDay: string;
   readonly untilDay: string;
   readonly timeZone: string;
@@ -622,7 +626,7 @@ function ChartCard(props: {
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const axisLabel = (index: number, day: string) =>
-    props.isPast24Hours
+    props.hourly
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
       : formatDayShort(day, locale);
 
@@ -804,11 +808,11 @@ function MetricCell(props: {
   );
 }
 
-function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24Hours: boolean }) {
+function TotalsSection(props: { readonly merged: MergedUsage; readonly hourly: boolean }) {
   const { merged } = props;
   const m = useMessages();
   const locale = useFormattingLocale();
-  const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
+  const activePeriods = (props.hourly ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
   ).length;
   const periodAverage = activePeriods === 0 ? 0 : merged.totalTokens / activePeriods;
@@ -819,7 +823,7 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
     {
       label: m(msg("Processed tokens")),
       value: formatTokens(merged.totalTokens, locale),
-      detail: props.isPast24Hours
+      detail: props.hourly
         ? m(msg`${{ tokens: formatTokens(periodAverage, locale) }} per active hour`)
         : m(msg`${{ tokens: formatTokens(periodAverage, locale) }} per active day`),
     },

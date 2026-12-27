@@ -1,3 +1,8 @@
+import {
+  createLimitHistoryAtom,
+  evenPaceMark,
+  limitForecastSummary,
+} from "@t3tools/client-runtime/state/limitHistory";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
@@ -8,7 +13,6 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
-  paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
@@ -27,7 +31,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -52,6 +56,8 @@ import {
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh.ts";
+
+const historyAtom = createLimitHistoryAtom(environmentPresentations.presentationsWithProvidersAtom);
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -203,6 +209,8 @@ function PoolWindowRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
+  const history = useAtomValue(historyAtom);
+  const forecast = limitForecastSummary(pool, history, now, m, useFormattingLocale());
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const refill = nextRefill
     ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
@@ -250,7 +258,7 @@ function PoolWindowRow(props: {
           const refillPercent = window.resetsAt
             ? Math.min(100 - remaining, member.refillPercent)
             : 0;
-          const timeLeft = paceRemainingPercent(window, now);
+
           const fill = (
             <>
               {displayed > 0 ? (
@@ -286,10 +294,7 @@ function PoolWindowRow(props: {
                   )}
                 </View>
               ) : null}
-              <PaceTick
-                timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-                notched={!single}
-              />
+              <PaceTick timeLeft={evenPaceMark(window, now, showUsed)} notched={!single} />
             </>
           );
           if (single) {
@@ -338,6 +343,9 @@ function PoolWindowRow(props: {
           ) : null}
         </View>
       ) : null}
+      <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
+        {forecast}
+      </Text>
     </View>
   );
 
