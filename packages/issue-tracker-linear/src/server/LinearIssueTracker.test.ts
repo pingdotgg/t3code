@@ -479,14 +479,16 @@ describe("LinearIssueTracker", () => {
             },
           }),
           T3IssueSummary: ({ id }) =>
-            id === "ENG-404"
-              ? Response.json({ errors: [{ message: "Entity not found: Issue" }] })
-              : {
-                  issue: {
-                    ...issue("OPS-3"),
-                    comments: { nodes: [{ id: "cmt_1" }, { id: "cmt_2" }] },
+            id === "ENG-429"
+              ? new Response(null, { status: 429 })
+              : id === "ENG-404"
+                ? Response.json({ errors: [{ message: "Entity not found: Issue" }] })
+                : {
+                    issue: {
+                      ...issue("OPS-3"),
+                      comments: { nodes: [{ id: "cmt_1" }, { id: "cmt_2" }] },
+                    },
                   },
-                },
           T3IssueAttachments: ({ after }) => {
             expect(after).toBe("a_50");
             return { issue: { attachments: { nodes: pulls(51, 53), pageInfo: LAST_PAGE } } };
@@ -500,7 +502,7 @@ describe("LinearIssueTracker", () => {
         const ref = { ...target, key: "ENG-7" };
         const [link, summaries] = yield* Effect.all([
           api.getIssueLink!(ref),
-          api.getIssueSummaries!({ ...target, keys: ["ENG-7", "ENG-404"] }),
+          api.getIssueSummaries!({ ...target, keys: ["ENG-7", "ENG-404", "ENG-429"] }),
         ]);
         expect(link).toMatchObject({ displayKey: "OPS-3" });
         // Known by the key it was asked for, though the issue has moved to another team.

@@ -513,22 +513,20 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
 
       // One read per key, not a filtered listing: a listing misses archived and moved issues.
       getIssueSummaries: Effect.fn("LinearIssueTracker.getIssueSummaries")(function* (input) {
-        const items = yield* Effect.forEach(
+        const [reads, failures] = yield* Effect.partition(
           input.keys,
-          (key) => {
-            const identifier = parseIdentifier(key);
-            return identifier === null
-              ? Effect.succeed([])
-              : linear.getIssueSummary(identifier, COMMENTS_PAGE).pipe(
-                  Effect.map((read) =>
-                    // A moved issue answers with its new identifier; the caller knows it by `key`.
-                    read === null ? [] : [{ ...toSummary(read.issue, read.commentCount), key }],
-                  ),
-                );
-          },
+          Effect.fnUntraced(function* (key) {
+            const identifier = yield* requireIdentifier("getIssueSummaries", key);
+            const read = yield* linear.getIssueSummary(identifier, COMMENTS_PAGE);
+            // A moved issue answers with its new identifier; the caller knows it by `key`.
+            return read === null ? [] : [{ ...toSummary(read.issue, read.commentCount), key }];
+          }),
           { concurrency: "unbounded" },
         );
-        return items.flat();
+        // One failed read leaves its own issue unknown, not the others.
+        const [failure] = failures;
+        if (failure !== undefined && reads.length === 0) return yield* failure;
+        return reads.flat();
       }),
 
       getIssueLink: Effect.fn("LinearIssueTracker.getIssueLink")(function* (input) {
