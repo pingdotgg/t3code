@@ -1083,7 +1083,8 @@ it.effect(
         providerThreadId,
         restartContinuationOfRunId: later.id,
         outputSchema,
-        output: { value: { built: true }, submittedAt: DateTime.formatIso(now) },
+        status: "running",
+        completedAt: null,
       });
       yield* sink.commitCommand({
         commandId: CommandId.make("continued"),
@@ -1098,7 +1099,7 @@ it.effect(
         },
       });
 
-      const waiter = yield* threads
+      const startWait = threads
         .waitForThread({
           threadId: thread.id,
           projectId: thread.projectId,
@@ -1107,6 +1108,23 @@ it.effect(
           timeoutMs: 1000,
         })
         .pipe(Effect.forkChild);
+      // A workflow step reads an unfinished rerun as a stopped turn, so a timeout names the asked run.
+      const early = yield* startWait;
+      yield* TestClock.adjust(1000);
+      expect(yield* Fiber.join(early)).toMatchObject({ timedOut: true, run: { id: awaiting.id } });
+
+      const waiter = yield* startWait;
+      yield* TestClock.adjust(0);
+      yield* sink.write({
+        events: [
+          runEvent("run:continuation:done", "run.updated", {
+            ...continuation,
+            status: "completed",
+            completedAt: now,
+            output: { value: { built: true }, submittedAt: DateTime.formatIso(now) },
+          }),
+        ],
+      });
       yield* TestClock.adjust(1000);
       const waited = yield* Fiber.join(waiter);
       expect({ timedOut: waited.timedOut, output: waited.run?.output?.value }).toEqual({
