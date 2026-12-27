@@ -2006,12 +2006,19 @@ it.effect.each(["full", "targeted"] as const)(
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
       const nested = path.join(cwd, "nested");
-      yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n");
+      yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n*.log\n");
+      // Tracked but already deleted before the turn, which then writes it again.
+      const deleted = path.join(cwd, "deleted.log");
+      yield* fs.writeFileString(deleted, "committed\n");
+      yield* git(["add", "-f", "deleted.log"]);
+      yield* git(["commit", "-qm", "log"]);
+      yield* fs.remove(deleted);
       yield* fs.makeDirectory(nested);
       yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
       yield* fs.writeFileString(path.join(nested, ".env"), "NESTED\n");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
+      yield* fs.writeFileString(deleted, "turn\n");
       yield* git(["add", "-f", ".env", "added.txt"]);
       if (restore === "full") {
         // Left in place, the turn's own rules would expose the nested file to clean.
@@ -2034,6 +2041,7 @@ it.effect.each(["full", "targeted"] as const)(
       }
       assert.equal(yield* fs.readFileString(path.join(cwd, ".env")), "TOKEN\n");
       assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
+      assert.isFalse(yield* fs.exists(deleted));
       assert.deepStrictEqual(yield* fs.readDirectory(nested), [".env"]);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

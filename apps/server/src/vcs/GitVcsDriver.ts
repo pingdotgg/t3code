@@ -3480,6 +3480,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         prepared?.targetCommitOid ??
         (yield* resolveCheckpointCommit(input.cwd, input.checkpointRef));
 
+      const isCheckpoint = Boolean(commitOid);
       if (!commitOid && input.fallbackToHead === true) {
         commitOid = yield* resolveHeadCommit(input.cwd);
       }
@@ -3635,7 +3636,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // restore deletes indexed files the checkpoint lacks, even an ignored one from before the turn
       // that the turn staged. Untracked, it stays like any ignored file. A new .gitignore must still
       // go, or clean would apply its rules. A failed listing stops the restore before it deletes any.
-      const stagedIgnored: string[] = [];
+      const stagedIgnored = new Set<string>();
       const addedArgs = [
         "-c",
         "core.quotePath=true",
@@ -3660,16 +3661,42 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (added.stdout.length > 0) {
         const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
-          if (ignored.has(line) && !/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.push(line);
+          if (ignored.has(line) && !/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
         });
       }
-      if (stagedIgnored.length > 0) {
+      // A checkpoint's first parent is HEAD at capture. A file only that parent has was tracked but
+      // already deleted, so the turn wrote the one there now. log also accepts a parentless commit.
+      if (stagedIgnored.size > 0 && isCheckpoint) {
+        yield* streamLines(
+          operation,
+          input.cwd,
+          [
+            "-c",
+            "core.quotePath=true",
+            "-c",
+            "diff.relative=false",
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "-1",
+            "--format=",
+            "--first-parent",
+            "-m",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=D",
+            commitOid,
+          ],
+          (line) => stagedIgnored.delete(line),
+        );
+      }
+      if (stagedIgnored.size > 0) {
         const absent = `0 ${"0".repeat(commitOid.length)}`;
         yield* execute({
           operation,
           cwd: input.cwd,
           args: [...longPaths, "update-index", "--index-info"],
-          stdin: stagedIgnored.map((entry) => `${absent}\t${entry}\n`).join(""),
+          stdin: Array.from(stagedIgnored, (entry) => `${absent}\t${entry}\n`).join(""),
           onSpawn,
         });
       }
