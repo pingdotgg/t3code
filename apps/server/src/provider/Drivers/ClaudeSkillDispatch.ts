@@ -1,9 +1,6 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  projectedComposerContextRanges,
-} from "@t3tools/shared/composerContextReferences";
+import { projectedComposerContextRanges } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -21,15 +18,12 @@ const mentionStart = (match: RegExpExecArray) => match.index + (match[1]?.length
 const isWithin = (ranges: ReadonlyArray<{ start: number; end: number }>, offset: number) =>
   ranges.some(({ start, end }) => start <= offset && offset < end);
 
-/** For a message as stored, before projection: a skill named only in a chip's label is data. */
-export function requestNamesClaudeSkill(text: string): boolean {
-  let references: ReturnType<typeof collectComposerContextReferences> | undefined;
-  return text
+/** Whether a projected prompt names any skill, installed or not, outside its attached data. */
+export function requestNamesClaudeSkill(prompt: string): boolean {
+  const attached = projectedComposerContextRanges(prompt);
+  return prompt
     .matchAll(SKILL_MENTION_PATTERN)
-    .some(
-      (match) =>
-        !isWithin((references ??= collectComposerContextReferences(text)), mentionStart(match)),
-    );
+    .some((match) => !isWithin(attached, mentionStart(match)));
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;

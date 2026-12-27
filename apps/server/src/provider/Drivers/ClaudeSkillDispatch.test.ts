@@ -37,9 +37,8 @@ describe("planClaudeSkillDispatch", () => {
         },
       ],
     });
-    const chip = "[log $review here](t3-context://v1/terminal/log)";
-    expect(requestNamesClaudeSkill(`Explain ${chip}`)).toBe(false);
-    expect(requestNamesClaudeSkill(`$unknown ${chip}`)).toBe(true);
+    expect(requestNamesClaudeSkill(`Explain ${log}`)).toBe(false);
+    expect(requestNamesClaudeSkill(`$unknown ${log}`)).toBe(true);
     expect(planClaudeSkillDispatch(`Explain ${log}`, SKILLS)).toBeUndefined();
     expect(planClaudeSkillDispatch(`Please $review ${log}`, SKILLS)).toEqual({
       leadingText: `Please /review ${log}`,
@@ -70,7 +69,8 @@ describe("planClaudeSkillDispatch", () => {
       diff: "+ $implement now",
     };
     expect(plan(comment)).toMatch(/^\/review this\ndiff:\n {2}\+ \$implement now\n/);
-    expect(plan({ ...comment, sectionId: "pull-request:1", diff: "" })).toBeUndefined();
+    expect(plan({ ...comment, diff: "" })).toMatch(/^\/review this\n/);
+    expect(plan({ ...comment, sectionTitle: "PR #1 review", diff: "" })).toBeUndefined();
     expect(
       plan({
         ...base,

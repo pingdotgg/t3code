@@ -595,13 +595,17 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
 // What the user typed inside a record. Pull request chips also fill `comment:`, with other
-// people's words, but only a comment on selected lines has a diff after it.
-const USER_COMMENT: Partial<Record<string, RegExp>> = {
-  "review-comment":
-    />\nfile: .*\nrange: .*\nsection: .*\ncomment:\n((?: {2}[^\n]*\n)+)(?=[^<\s])/dy,
-  "preview-annotation":
+// people's words. Their section starts with `PR #` and, unlike a typed comment, no diff follows.
+const USER_COMMENT = new Map([
+  [
+    "review-comment",
+    />\nfile: .*\nrange: .*\nsection: (?!PR #.*\ncomment:\n(?: {2}[^\n]*\n)+<).*\ncomment:\n((?: {2}[^\n]*\n)+)(?=\S)/dy,
+  ],
+  [
+    "preview-annotation",
     />\npage: .*\nurl: .*\ncomment: ([\s\S]*?)\n(?=targets: |requested visual changes:\n|screenshot: ref=|element \d+:\n|<\/context>)/dy,
-};
+  ],
+]);
 
 /**
  * Attached data in a projected prompt, in offset order, without the comments the user typed.
@@ -631,7 +635,7 @@ export function projectedComposerContextRanges(text: string) {
       if (!referenced.has(entry[2]!)) continue;
       referenced.set(entry[2]!, start);
       linked = true;
-      const pattern = USER_COMMENT[entry[1]!];
+      const pattern = USER_COMMENT.get(entry[1]!);
       if (!pattern) continue;
       pattern.lastIndex = entry.index + entry[0].length;
       const comment = pattern.exec(envelope)?.indices?.[1];
