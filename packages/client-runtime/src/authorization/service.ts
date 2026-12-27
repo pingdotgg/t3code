@@ -322,6 +322,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     },
   );
 
+  const proofError = (detail: string) => () =>
+    new ConnectionBlockedError({ reason: "configuration", ...translatableDetail(detail) });
+
+  const createSocketProof = (proof: Parameters<typeof signer.createProof>[0]) =>
+    signer
+      .createProof(proof)
+      .pipe(
+        Effect.mapError(proofError(msg("Could not create the websocket authorization proof."))),
+      );
+
   const createDpopSocketUrl = Effect.fn("clientRuntime.connection.remote.createDpopSocketUrl")(
     function* (
       token: TokenStore.RemoteDpopAccessToken,
@@ -333,16 +343,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
         accessToken: token.accessToken,
-        createProof: (proof) =>
-          signer.createProof(proof).pipe(
-            Effect.mapError(
-              () =>
-                new ConnectionBlockedError({
-                  reason: "configuration",
-                  ...translatableDetail(msg("Could not create the websocket authorization proof.")),
-                }),
-            ),
-          ),
+        createProof: createSocketProof,
         clientMetadata: presentation.metadata,
         connectionMethod: directEndpoint === undefined ? "relay" : "direct",
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
@@ -628,9 +629,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     return { ...issued, fromCache: selected.fromCache, identity };
   });
 
-  const proofError = (detail: string) => () =>
-    new ConnectionBlockedError({ reason: "configuration", ...translatableDetail(detail) });
-
   // Requests for the same credential share a renewal without waiting on other hosts.
   const directDpopToken = Effect.fn("clientRuntime.connection.remote.directDpopToken")(function* (
     connection: DirectDpopConnection,
@@ -688,12 +686,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     resolveDirectDpopWebSocketConnection({
       wsBaseUrl,
       accessToken,
-      createProof: (proof) =>
-        signer
-          .createProof(proof)
-          .pipe(
-            Effect.mapError(proofError(msg("Could not create the websocket authorization proof."))),
-          ),
+      createProof: createSocketProof,
       clientMetadata: presentation.metadata,
       connectionMethod: "direct",
     });
@@ -735,14 +728,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           wsBaseUrl: input.wsBaseUrl,
           httpBaseUrl: input.httpBaseUrl,
           accessToken: credential.accessToken,
-          createProof: (proof) =>
-            signer
-              .createProof(proof)
-              .pipe(
-                Effect.mapError(
-                  proofError(msg("Could not create the websocket authorization proof.")),
-                ),
-              ),
+          createProof: createSocketProof,
           clientMetadata: presentation.metadata,
           connectionMethod: "direct",
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
