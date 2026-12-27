@@ -126,6 +126,26 @@ describe("GitLab repository keys", () => {
     expect(registry.changeRequestHost({ canonicalKey }, "gitlab")).toBe("gitlab.com");
   });
 
+  it.each([
+    ["the web name", "team/app", "gitlab/team/app", true, false],
+    ["the name saved before", "team/app", "team/app", true, false],
+    ["a name that is also another project's", "gitlab/team/app", "gitlab/team/app", false, true],
+  ])("below /gitlab, finds an SSH checkout by %s", (_, remote, repository, isOwn, isAmbiguous) => {
+    const identity = {
+      canonicalKey: `code.example.com/${remote}`,
+      displayName: `gitlab/${remote}`,
+      serverPath: "gitlab",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: `git@code.example.com:${remote}.git`,
+      },
+    };
+    const link = { host: "code.example.com", repository, number: 7 };
+    expect(definition.isChangeRequestInRepository(identity, link)).toBe(isOwn);
+    expect(definition.isAmbiguousRepository?.(identity, repository)).toBe(isAmbiguous);
+  });
+
   // Threads look their issues up by this name, so changing it hides every link stored with it.
   it.each([
     ["gitlab/Team/App", "gitlab", "code.example.com/gitlab/team/app", "gitlab/Team/App"],

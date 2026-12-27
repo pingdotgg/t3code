@@ -4,16 +4,12 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { pullRequestFallbackEnvironment } from "./pullRequestEnvironmentFallback";
 
-const project = (
-  environmentId: string,
-  id: string,
-  canonicalKey: string,
-  displayName = canonicalKey.slice(canonicalKey.indexOf("/") + 1),
-) =>
+// Without provider metadata, which the wire schema leaves optional.
+const project = (environmentId: string, id: string, canonicalKey: string, identity = {}) =>
   ({
     environmentId,
     id,
-    repositoryIdentity: { canonicalKey, displayName, provider: "unknown" },
+    repositoryIdentity: { canonicalKey, ...identity },
   }) as unknown as EnvironmentProject;
 
 const projects = [
@@ -41,19 +37,21 @@ describe("pullRequestFallbackEnvironment", () => {
         environment("server"),
       ]),
     ).toEqual({ environmentId: "server", projectId: "t3-copy" });
+  });
 
-    // An SSH checkout is named by its server's web address, which its remote does not contain. The
-    // remote of another project can read like that address.
+  // The remote of another project below /gitlab can read like the web name of `team/app`, and a
+  // list saved before SSH checkouts had web names calls it `team/app`.
+  it.each(["gitlab/team/app", "team/app"])("finds an SSH copy below a path by %s", (repository) => {
     const app = (environmentId: string, id = "app", remote = "team/app") =>
-      project(environmentId, id, `code.example.com/${remote}`, `gitlab/${remote}`);
+      project(environmentId, id, `code.example.com/${remote}`, {
+        displayName: `gitlab/${remote}`,
+        serverPath: "gitlab",
+        provider: "gitlab",
+        locator: { remoteUrl: `git@code.example.com:${remote}.git` },
+      });
     expect(
       pullRequestFallbackEnvironment(
-        {
-          environmentId: "laptop",
-          projectId: "app",
-          repository: "gitlab/team/app",
-          host: "code.example.com",
-        },
+        { environmentId: "laptop", projectId: "app", repository, host: "code.example.com" },
         [app("laptop"), app("desktop", "other", "gitlab/team/app"), app("server")],
         [environment("desktop"), environment("server")],
       ),
