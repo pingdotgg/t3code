@@ -1233,7 +1233,7 @@ describe("Antigravity forwarded child tool updates", () => {
 
 describe("makeAntigravityReplyFilter", () => {
   const preamble =
-    "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system.";
+    "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.";
   const block =
     "<SYSTEM_MESSAGE>\n[Message] sender=s/task-1 content=Duration: 20s\n</SYSTEM_MESSAGE>";
   const usage: EffectAcpSchema.SessionUpdate = { sessionUpdate: "usage_update", used: 1, size: 2 };
@@ -1259,16 +1259,42 @@ describe("makeAntigravityReplyFilter", () => {
     ["with its preamble", `Working.\n\n${preamble}\n\n${block}\nDone.`, "Working.\n\n\nDone."],
     ["after a user line", `Working.\nuser\n${preamble}\n\n${block}`, "Working.\n"],
     ["without its preamble", `Working.\n\n${block}`, "Working.\n\n"],
-    ["cut off before it closes", `Working.\n\n${preamble}\n\n<SYSTEM_`, "Working.\n\n"],
+    [
+      "cut off before it closes",
+      `Working.\n\n${preamble}\n\n${block.slice(0, -5)}`,
+      "Working.\n\n",
+    ],
     [
       "quoted in a code fence",
       `Like:\n\`\`\`\n${block}\n\`\`\``,
       `Like:\n\`\`\`\n${block}\n\`\`\``,
     ],
+    ["after a closed fence", `\`\`\`\nx\n\`\`\`\n${block}`, "```\nx\n```\n"],
+    ["after inline code", `\`\`\`x\`\`\`\n${block}`, "```x```\n"],
     ["named inside a sentence", `agy sends ${block}`, `agy sends ${block}`],
     ["whose opening never completes", "Roles:\nuser\nThe following", "Roles:\nuser\nThe following"],
   ])("handles a system message %s, whole or one character at a time", (_label, text, expected) => {
     expect(reply([text])).toBe(expected);
     expect(reply([...text])).toBe(expected);
+  });
+
+  it.each([
+    [
+      "in a fence that holds a shorter fence",
+      `\`\`\`\`markdown\n\`\`\`xml\n${block}\n\`\`\`\n\`\`\`\``,
+    ],
+    ["in a fence that holds another marker", `~~~\n\`\`\`\n${block}\n\`\`\`\n~~~`],
+    ["in a fence that holds a labelled fence", `\`\`\`\n\`\`\`xml\n${block}\n\`\`\``],
+    [
+      "introduction that prose follows",
+      `${preamble}\n\nThat sentence means the user did not send it.`,
+    ],
+    [
+      "first sentence that prose follows",
+      `${preamble.split(" It is")[0]}\n\nCheck the sender field.`,
+    ],
+  ] as const)("keeps a system message %s, whole or one character at a time", (_label, text) => {
+    expect(reply([text])).toBe(text);
+    expect(reply([...text])).toBe(text);
   });
 });

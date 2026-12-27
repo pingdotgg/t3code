@@ -944,14 +944,35 @@ export function makeAntigravityUpdateStepsPlans() {
   };
 }
 
-const SYSTEM_MESSAGE_PREAMBLE =
-  "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
+const SYSTEM_MESSAGE_OPEN = "<SYSTEM_MESSAGE>\n[Message] ";
+const INTRODUCED_SYSTEM_MESSAGE_OPEN = `The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n${SYSTEM_MESSAGE_OPEN}`;
 const SYSTEM_MESSAGE_OPENERS = [
-  SYSTEM_MESSAGE_PREAMBLE,
-  `user\n${SYSTEM_MESSAGE_PREAMBLE}`,
-  "<SYSTEM_MESSAGE>\n[Message] ",
+  SYSTEM_MESSAGE_OPEN,
+  INTRODUCED_SYSTEM_MESSAGE_OPEN,
+  `user\n${INTRODUCED_SYSTEM_MESSAGE_OPEN}`,
 ];
 const SYSTEM_MESSAGE_CLOSE = "</SYSTEM_MESSAGE>";
+
+interface MarkdownFence {
+  readonly indent: number;
+  readonly marker: string;
+}
+
+/** The fence still open after `line`. A shorter or labelled fence inside an open one is content. */
+function markdownFenceAfter(
+  line: string,
+  open: MarkdownFence | undefined,
+): MarkdownFence | undefined {
+  const match = /^([ \t]*)(`{3,}|~{3,})([^\n]*)/.exec(line);
+  if (match === null) return open;
+  const [, { length: indent } = "", marker = "", info = ""] = match;
+  if (open === undefined) {
+    return marker.startsWith("`") && info.includes("`") ? undefined : { indent, marker };
+  }
+  return marker.startsWith(open.marker) && info.trim() === "" && indent <= open.indent + 3
+    ? undefined
+    : open;
+}
 
 /**
  * The model sometimes writes agy's system message envelope itself, with an invented task result.
@@ -961,8 +982,8 @@ function makeModelWrittenSystemMessageFilter() {
   // Text a later chunk decides on: a possible opener, or the end of a block that may be closing.
   let held = "";
   let inBlock = false;
-  let fenced = false;
-  let linePrefix = "";
+  let fence: MarkdownFence | undefined;
+  let line = "";
   return {
     push: (text: string): string => {
       let rest = held + text;
@@ -979,13 +1000,13 @@ function makeModelWrittenSystemMessageFilter() {
           rest = rest.slice(close + SYSTEM_MESSAGE_CLOSE.length);
           continue;
         }
-        if (linePrefix === "" && !fenced) {
-          const line = rest;
-          if (SYSTEM_MESSAGE_OPENERS.some((opener) => line.startsWith(opener))) {
+        if (line === "" && fence === undefined) {
+          const candidate = rest;
+          if (SYSTEM_MESSAGE_OPENERS.some((opener) => candidate.startsWith(opener))) {
             inBlock = true;
             continue;
           }
-          if (SYSTEM_MESSAGE_OPENERS.some((opener) => opener.startsWith(line))) {
+          if (SYSTEM_MESSAGE_OPENERS.some((opener) => opener.startsWith(candidate))) {
             held = rest;
             break;
           }
@@ -994,10 +1015,10 @@ function makeModelWrittenSystemMessageFilter() {
         const segment = newline === -1 ? rest : rest.slice(0, newline + 1);
         kept += segment;
         rest = rest.slice(segment.length);
-        linePrefix = (linePrefix + segment.slice(0, 16)).slice(0, 16);
+        line += segment;
         if (newline !== -1) {
-          if (/^\s*(?:```|~~~)/.test(linePrefix)) fenced = !fenced;
-          linePrefix = "";
+          fence = markdownFenceAfter(line, fence);
+          line = "";
         }
       }
       return kept;
