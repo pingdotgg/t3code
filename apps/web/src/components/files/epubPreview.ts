@@ -122,7 +122,7 @@ const formAttrs = [
 const svgAttrs = (
   "x y x1 x2 y1 y2 cx cy r rx ry dx dy width height viewBox preserveAspectRatio transform d points " +
   "fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset " +
-  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility color font-size " +
+  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility overflow color font-size " +
   "font-family font-weight font-style text-anchor textLength lengthAdjust dominant-baseline letter-spacing word-spacing text-decoration rotate " +
   "gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity clip-path " +
   "clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform startOffset " +
@@ -135,7 +135,7 @@ const svgAttrs = (
 const mathAttrs = (
   "display displaystyle mathvariant mathsize mathcolor mathbackground accent accentunder columnalign " +
   "columnlines columnspacing rowalign rowlines rowspacing rowspan columnspan depth height width " +
-  "linethickness lspace rspace stretchy fence separator symmetric minsize maxsize movablelimits " +
+  "linethickness lspace rspace voffset stretchy fence separator symmetric minsize maxsize movablelimits " +
   "notation scriptlevel largeop form open close separators frame longdivstyle position shift length crossout"
 ).split(" ");
 
@@ -405,10 +405,11 @@ function labelText(node: XmlNode): string {
   const parts = node.children.map(navLabelText);
   // As in the document text, a MathML space only parts a word or number from the next one; beside
   // an operator it is left out, so $a \, + b$ reads a+b.
+  // A math letter such as 𝑥 is two code units, so read the neighbor as a whole character.
   const after: string[] = [];
   for (let index = parts.length - 1, next = ""; index >= 0; index--) {
     after[index] = next;
-    next = parts[index]!.trimStart().slice(0, 1) || next;
+    next = Array.from(parts[index]!.trimStart().slice(0, 2))[0] || next;
   }
   let before = "";
   parts.forEach((part, index) => {
@@ -420,7 +421,7 @@ function labelText(node: XmlNode): string {
       )
         parts[index] = "";
     }
-    before = part.trimEnd().slice(-1) || before;
+    before = Array.from(part.trimEnd().slice(-2)).at(-1) || before;
   });
   return parts.join("");
 }
