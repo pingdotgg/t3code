@@ -109,8 +109,8 @@ export const showFirstFrame = (
 
 /**
  * The media element's own behaviour, which no view state can express: the first frame once the
- * metadata arrives, pausing when the page hides (unless the video itself is fullscreen), and
- * reporting once when the video comes within 200 px of the viewport.
+ * metadata arrives, pausing when the page hides (unless the video is fullscreen or
+ * picture-in-picture), and reporting once when the video comes within 200 px of the viewport.
  */
 export const AttachVideo = Mount.makeStream(
   "AttachVideo",
@@ -122,15 +122,24 @@ export const AttachVideo = Mount.makeStream(
           // In a thread pop-out, the page that hides is the pop-out's.
           const page = video.ownerDocument;
           const pauseWhenHidden = () => {
-            const fullscreen =
+            // Native fullscreen and picture-in-picture show this video while its page is hidden.
+            const shownOutsidePage =
+              page.pictureInPictureElement === video ||
               page.fullscreenElement?.contains(video) === true ||
               ("webkitDisplayingFullscreen" in video && video.webkitDisplayingFullscreen === true);
-            if (page.hidden && !fullscreen) video.pause();
+            if (page.hidden && !shownOutsidePage) video.pause();
+          };
+          // Chromium's "Back to tab" leaves picture-in-picture just before the tab counts as visible.
+          let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+          const pauseIfStillHidden = () => {
+            clearTimeout(leaveTimer);
+            leaveTimer = setTimeout(pauseWhenHidden, 500);
           };
           const firstFrame = () => showFirstFrame(video);
           page.addEventListener("visibilitychange", pauseWhenHidden);
           page.addEventListener("fullscreenchange", pauseWhenHidden);
           video.addEventListener("webkitendfullscreen", pauseWhenHidden);
+          video.addEventListener("leavepictureinpicture", pauseIfStillHidden);
           video.addEventListener("loadedmetadata", firstFrame);
           let observer: IntersectionObserver | null = null;
           if (observe) {
@@ -152,6 +161,8 @@ export const AttachVideo = Mount.makeStream(
             page.removeEventListener("visibilitychange", pauseWhenHidden);
             page.removeEventListener("fullscreenchange", pauseWhenHidden);
             video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
+            video.removeEventListener("leavepictureinpicture", pauseIfStillHidden);
+            clearTimeout(leaveTimer);
             video.removeEventListener("loadedmetadata", firstFrame);
             video.pause();
             // Pausing leaves the download open; the release can run before the patch detaches it.

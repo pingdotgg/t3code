@@ -80,3 +80,48 @@ it.live("cancels the metadata request when the player closes, as apps/web (#5419
     expect(container.querySelector("video")).toBeNull();
   }),
 );
+
+it.live("pauses a picture-in-picture video only once nothing shows it, as apps/web (#66595)", () =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(HidingHost, { src: "/clip.mp4" }, container));
+    const video = yield* Effect.promise(() =>
+      vi.waitFor(() => {
+        const video = container.querySelector("video");
+        expect(video).not.toBeNull();
+        return video as HTMLVideoElement;
+      }),
+    );
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+      () => Effect.sync(() => vi.useRealTimers()),
+    );
+    const pause = vi.spyOn(video, "pause");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const shown = vi.spyOn(document, "pictureInPictureElement", "get").mockReturnValue(video);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        shown.mockRestore();
+        hidden.mockRestore();
+        pause.mockRestore();
+      }),
+    );
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(pause).not.toHaveBeenCalled();
+
+    // "Back to tab": Chromium sends the leave event while the tab still counts as hidden.
+    shown.mockReturnValue(null);
+    video.dispatchEvent(new Event("leavepictureinpicture"));
+    hidden.mockReturnValue(false);
+    vi.runAllTimers();
+    expect(pause).not.toHaveBeenCalled();
+
+    hidden.mockReturnValue(true);
+    video.dispatchEvent(new Event("leavepictureinpicture"));
+    vi.runAllTimers();
+    expect(pause).toHaveBeenCalledOnce();
+  }),
+);
