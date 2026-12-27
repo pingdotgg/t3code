@@ -172,6 +172,27 @@ const seedProjects = (projects: ReadonlyArray<Project>) =>
           },
         }),
       );
+      yield* Effect.forEach(
+        projects.filter((project) => project.archivedAt != null),
+        (project, index) =>
+          store.apply({
+            sequence: projects.length + index + 1,
+            eventId: EventId.make(`archive-project:${project.id}`),
+            aggregateKind: "project",
+            aggregateId: project.id,
+            occurredAt: project.updatedAt,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.meta-updated",
+            payload: {
+              projectId: project.id,
+              archivedAt: project.archivedAt,
+              updatedAt: project.updatedAt,
+            },
+          }),
+      );
     }),
   ).pipe(Layer.provide(ProjectStore.layer));
 
@@ -507,6 +528,31 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
+it.live("picks the only active project there when another clone is archived", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo, origin, forgeUrl } = yield* makeRepos;
+      const oldRepo = path.join(root, "old");
+      yield* git(root, ["clone", "--quiet", origin, oldRepo]);
+      yield* git(oldRepo, ["remote", "set-url", "origin", forgeUrl]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const active = projectAt("project:box", boxRepo);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        active,
+        { ...projectAt("project:old", oldRepo), title: "old", archivedAt: active.updatedAt },
+      ]);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+
+      expect((yield* a.handoff.options(threadId)).options).toMatchObject([
+        { environmentId: box.environmentId, projectId: active.id, reason: null },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("finishes the original thread move after disconnecting during packaging", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -571,6 +617,13 @@ it.live.each([
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
+        yield* a.orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("command:pin:laptop-login"),
+          threadId,
+          orderKey: "gm",
+        });
+        const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -614,6 +667,8 @@ it.live.each([
         // On the box: the thread, its history, its first run with that context.
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
+        expect(pinnedAt).toBeDefined();
+        expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
