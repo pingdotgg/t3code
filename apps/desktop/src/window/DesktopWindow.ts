@@ -971,33 +971,44 @@ export const make = Effect.gen(function* () {
             void runPromise(logWindowWarning("failed to navigate from context menu"));
           });
         };
-        void contents
-          .executeJavaScriptInIsolatedWorld(1002, [
-            {
-              code: "[window.navigation?.canGoBack === true, window.navigation?.canGoForward === true]",
-            },
-          ])
-          .then((state: unknown) => {
-            const history = Array.isArray(state) ? state : [];
-            menuTemplate.unshift(
-              {
-                label: m(msg("Go back")),
-                enabled: history[0] === true,
-                click: () => navigate("back"),
-              },
-              {
-                label: m(msg("Go forward")),
-                enabled: history[1] === true,
-                click: () => navigate("forward"),
-              },
-              { type: "separator" },
+        void runPromise(
+          Effect.gen(function* () {
+            // Keep editing actions available if the renderer cannot answer promptly.
+            const result = yield* Effect.tryPromise({
+              try: () =>
+                contents.executeJavaScriptInIsolatedWorld(1002, [
+                  {
+                    code: "[window.navigation?.canGoBack === true, window.navigation?.canGoForward === true]",
+                  },
+                ]),
+              catch: () => "history-read-failed" as const,
+            }).pipe(
+              Effect.timeoutOption(200),
+              Effect.catch(() =>
+                logWindowWarning("failed to read context-menu navigation history").pipe(
+                  Effect.as(Option.none()),
+                ),
+              ),
             );
+            if (Option.isSome(result)) {
+              const history = Array.isArray(result.value) ? result.value : [];
+              menuTemplate.unshift(
+                {
+                  label: m(msg("Back")),
+                  enabled: history[0] === true,
+                  click: () => navigate("back"),
+                },
+                {
+                  label: m(msg("Forward")),
+                  enabled: history[1] === true,
+                  click: () => navigate("forward"),
+                },
+                { type: "separator" },
+              );
+            }
             showMenu();
-          })
-          .catch(() => {
-            void runPromise(logWindowWarning("failed to read context-menu navigation history"));
-            showMenu();
-          });
+          }),
+        );
       });
       contents.on("did-create-window", (popup) => {
         installContextMenu(popup, popup.webContents, isBrowserContents);
