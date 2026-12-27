@@ -114,4 +114,23 @@ describe("scheduledTaskDefaultModel", () => {
     expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
     expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
   });
+
+  it("keeps a default restored as a custom model before the catalog refreshes", () => {
+    const stale = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: { instanceId: codex, model: "restored" },
+        providerModelPreferences: { [codex]: { hiddenModels: ["restored"], modelOrder: [] } },
+        providerInstances: {
+          [codex]: { driver: "codex", enabled: true, config: { customModels: ["restored"] } },
+        },
+      },
+      providers: [provider(codex, [{ slug: "listed", isDefault: true }])],
+    } as unknown as ServerConfig;
+
+    expect(scheduledTaskDefaultModel(stale, null)).toEqual({
+      instanceId: codex,
+      model: "restored",
+    });
+  });
 });

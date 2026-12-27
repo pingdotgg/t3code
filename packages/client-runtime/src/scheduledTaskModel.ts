@@ -13,6 +13,8 @@ import {
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
 
+import { readInstanceCustomModels } from "./customModelEditor.ts";
+
 export type ScheduledTaskModelSource = ModelListSource;
 
 /**
@@ -37,11 +39,21 @@ export function scheduledTaskDefaultModel(
     if (!provider || !isProviderRunnable(source, projectId, provider)) continue;
     const model = findProviderModel(provider, selection.model);
     if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
-    if (isModelHidden(settings, provider, selection.model)) {
+    const instance = settings.providerInstances[provider.instanceId];
+    // Settings can contain a newly saved custom model before the provider reports it.
+    const savedCustom =
+      !model && instance
+        ? readInstanceCustomModels(instance).find(({ slug }) => slug === selection.model)
+        : undefined;
+    if (!savedCustom && isModelHidden(settings, provider, selection.model)) {
       hiddenDefaultInstanceId ??= provider.instanceId;
       continue;
     }
-    return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
+    return normalizeSelectionOptions(
+      selection,
+      provider.driver,
+      model?.capabilities ?? savedCustom?.capabilities,
+    );
   }
   return firstListedModel(source, projectId, hiddenDefaultInstanceId);
 }
