@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  type DeclinedUsageAgentsState,
   saveUsageAccess,
   type UsageAccessAgent,
   usageAccessAgentKeys,
@@ -26,7 +27,13 @@ import { ProblemRow } from "../settings/components/ProblemRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
-export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
+export function UsageAccessCard({
+  prompts,
+  declinedState: [declined, setDeclined],
+}: {
+  readonly prompts: readonly UsageAccessPrompt[];
+  readonly declinedState: DeclinedUsageAgentsState;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
@@ -34,7 +41,6 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
     reportDefect: false,
   });
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
-  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agents = usageAccessAgents(prompts, providersByEnvironment);

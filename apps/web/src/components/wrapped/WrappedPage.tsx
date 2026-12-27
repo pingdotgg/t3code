@@ -180,6 +180,7 @@ function StartPage({
   const relay = useRelayEnvironmentDiscovery();
   const live = useWrapped();
   const [dismissedPrompts, setDismissedPrompts] = useState<ReadonlySet<string>>(() => new Set());
+  const declinedAgents = useState<ReadonlySet<string>>(() => new Set());
   const [connecting, setConnecting] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
 
   const look = useEffectEvent(() => {
@@ -335,6 +336,7 @@ function StartPage({
       {asksForUsage ? (
         <UsageAccessDialog
           prompts={openPrompts}
+          declinedState={declinedAgents}
           onOpenChange={() =>
             setDismissedPrompts(
               (keys) => new Set([...keys, ...openPrompts.map(usageAccessPromptKey)]),

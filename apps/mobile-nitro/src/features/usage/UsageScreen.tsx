@@ -158,6 +158,7 @@ export function UsageScreen() {
   );
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
 
+  const declinedAgents = useState<ReadonlySet<string>>(() => new Set());
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const progress = showingLimits
@@ -350,7 +351,11 @@ export function UsageScreen() {
   add("view", viewBlock);
 
   if (accessPrompts.length > 0) {
-    add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
+    add(
+      "access",
+      <UsageAccessCard prompts={accessPrompts} declinedState={declinedAgents} />,
+      JSON.stringify([accessPrompts, [...declinedAgents[0]]]),
+    );
   } else if (showingLimits) {
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {

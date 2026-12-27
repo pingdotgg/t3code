@@ -148,6 +148,7 @@ export function WrappedScreen() {
   const connectable = useConnectableMachines(live);
   // The story keeps the report it started with, whatever connects while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
+  const declinedAgents = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     markWrappedOpened();
@@ -190,7 +191,7 @@ export function WrappedScreen() {
               paddingRight: insets.right + 16,
             }}
           >
-            <UsageAccessCard prompts={live.accessPrompts} />
+            <UsageAccessCard prompts={live.accessPrompts} declinedState={declinedAgents} />
           </ScrollViewContent>
         </ScrollView>
       </View>

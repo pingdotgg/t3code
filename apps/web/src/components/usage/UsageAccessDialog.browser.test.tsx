@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -41,18 +42,31 @@ const prompt = (driver: string): UsageAccessPrompt => ({
   driver: ProviderDriverKind.make(driver),
 });
 
+function View({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
+  const declinedState = useState<ReadonlySet<string>>(() => new Set());
+  return (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      {prompts.length > 0 ? (
+        <UsageAccessQuestion prompts={prompts} declinedState={declinedState} />
+      ) : null}
+    </RegistryContext.Provider>
+  );
+}
+
 it("says what each agent's access reads and saves only the agents left on", async () => {
   state.config = Atom.make({ settings: { providerInstances: {} } });
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  await using screen = await render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <UsageAccessQuestion prompts={[prompt("claudeAgent"), prompt("codex")]} />
-    </RegistryContext.Provider>,
-  );
+  const prompts = [prompt("claudeAgent"), prompt("codex")];
+  await using screen = await render(<View prompts={prompts} />);
   await expect.element(screen.getByText("Session history and sign-in")).toBeVisible();
   await expect.element(screen.getByText("Session history", { exact: true })).toBeVisible();
 
   await screen.getByRole("switch", { name: /Codex/ }).click();
+  // The environment disconnects and comes back, which takes the question away in between.
+  await screen.rerender(<View prompts={[]} />);
+  await expect.element(screen.getByRole("switch", { name: /Codex/ })).not.toBeInTheDocument();
+  await screen.rerender(<View prompts={prompts} />);
+  await expect.element(screen.getByRole("switch", { name: /Codex/ })).not.toBeChecked();
   await screen.getByRole("button", { name: "Allow", exact: true }).click();
   await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledTimes(2));
 

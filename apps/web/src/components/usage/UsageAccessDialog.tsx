@@ -1,5 +1,6 @@
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  type DeclinedUsageAgentsState,
   saveUsageAccess,
   type UsageAccessPrompt,
   usageAccessPromptKey as promptKey,
@@ -29,12 +30,15 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
-function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
+function useUsageAccessChoices(
+  prompts: readonly UsageAccessPrompt[],
+  [declined, setDeclined]: DeclinedUsageAgentsState,
+  onAnswered: () => void,
+) {
   const gt = useGT();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
   });
-  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
 
   const toggle = (prompt: UsageAccessPrompt, checked: boolean) =>
@@ -179,10 +183,12 @@ function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices 
 /** The Usage page's own content until every listed agent has an answer. The rest of the app stays usable. */
 export function UsageAccessQuestion({
   prompts,
+  declinedState,
 }: {
   readonly prompts: readonly UsageAccessPrompt[];
+  readonly declinedState: DeclinedUsageAgentsState;
 }) {
-  const choices = useUsageAccessChoices(prompts, () => {});
+  const choices = useUsageAccessChoices(prompts, declinedState, () => {});
   return (
     <section
       aria-labelledby="usage-access-title"
@@ -212,12 +218,18 @@ export function UsageAccessQuestion({
 /** Asks for one agent from outside the Usage page. Closing without an answer asks again next time. */
 export function UsageAccessDialog({
   prompts,
+  declinedState,
   onOpenChange,
 }: {
   readonly prompts: readonly UsageAccessPrompt[];
+  /** Left out where the dialog stays open through a disconnect. */
+  readonly declinedState?: DeclinedUsageAgentsState;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const choices = useUsageAccessChoices(prompts, () => onOpenChange(false));
+  const ownDeclinedState = useState<ReadonlySet<string>>(() => new Set());
+  const choices = useUsageAccessChoices(prompts, declinedState ?? ownDeclinedState, () =>
+    onOpenChange(false),
+  );
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-md">

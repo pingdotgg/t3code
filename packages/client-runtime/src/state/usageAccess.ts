@@ -148,6 +148,16 @@ export interface UsageAccessPrompt {
 export const usageAccessPromptKey = ({ environmentId, instanceId }: UsageAccessPrompt): string =>
   `${environmentId}\0${instanceId}`;
 
+/**
+ * The keys of the agents switched off in an open question, with their setter. The view that asks
+ * holds it, because the question leaves while its environment is disconnected and an agent must not
+ * be switched back on when it returns.
+ */
+export type DeclinedUsageAgentsState = readonly [
+  declined: ReadonlySet<string>,
+  setDeclined: (update: (current: ReadonlySet<string>) => ReadonlySet<string>) => void,
+];
+
 /** One agent to ask about once, for every environment that waits for its answer. */
 export interface UsageAccessAgent {
   readonly key: string;

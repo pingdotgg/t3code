@@ -213,6 +213,7 @@ function UsageScreen(props: {
       }))
     : merged.daily;
 
+  const declinedAgents = useState<ReadonlySet<string>>(() => new Set());
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
@@ -388,7 +389,7 @@ function UsageScreen(props: {
               className="gap-4"
             >
               {accessPrompts.length > 0 ? (
-                <UsageAccessCard prompts={accessPrompts} />
+                <UsageAccessCard prompts={accessPrompts} declinedState={declinedAgents} />
               ) : showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}
