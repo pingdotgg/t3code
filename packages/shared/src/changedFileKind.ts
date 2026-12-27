@@ -62,7 +62,7 @@ const GENERATED_FILES = new Set([
 // Unity writes a `.meta` file beside every asset. Other tools use that suffix for files people edit.
 const UNITY_META_PATH = /(^|\/)(Assets|Packages)\/.+\.meta$/;
 const GENERATED_NAME =
-  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
+  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
 // The schema state Entity Framework and Drizzle Kit write beside each migration, and the dump Rails
 // rewrites after one (`db/queue_schema.rb` for an extra database).
@@ -76,7 +76,9 @@ const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|
 const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$/;
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
-const JS_TEST_FIXTURE = /^test[-_]?fixtures?\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const JS_TEST_SUPPORT = /(?:(?:^|[._-])test[-_]?fixtures?|\.testkit)\.(?:[cm]?[jt]s|[jt]sx)$/i;
+// Without a separator the capital T matters: userTestFixtures.ts, but not contestFixtures.ts.
+const JS_CAMEL_TEST_FIXTURE = /TestFixtures?\.(?:[cm]?[jt]s|[jt]sx)$/;
 // Playwright keeps a test file's snapshots in a folder beside it, such as `home.spec.ts-snapshots/`.
 const PLAYWRIGHT_SNAPSHOT_DIR = /\.(?:test|spec)\.[cm]?[jt]sx?-snapshots$/;
 const MOCK_DIRS = new Set([
@@ -95,7 +97,7 @@ const MOCK_DIRS = new Set([
 
 // `API_SPEC.md` is a specification, `user_spec.rb` is a test.
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|^setupTests\.[cm]?[jt]sx?$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
 const CLASS_TEST_NAME =
@@ -110,17 +112,10 @@ const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
 // Gradle source sets such as `src/androidTest/kotlin`. `src/speedTest/index.ts` can be product code.
 const GRADLE_TEST_PATH =
   /(^|\/)src\/[a-z]\w*Test\/(?:(?:assets|groovy|java|kotlin|res|resources|scala)\/|AndroidManifest\.xml$)/;
-const TEST_DIRS = new Set([
-  "__tests__",
-  "__test__",
-  "cypress",
-  "e2e",
-  "evals",
-  "spec",
-  "specs",
-  "test",
-  "tests",
-]);
+const TEST_DIRS = new Set(["__tests__", "__test__", "cypress", "e2e", "evals", "test", "tests"]);
+// Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
+const SPEC_DIRS = new Set(["spec", "specs"]);
+const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc)$/i;
 
 // .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
 const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
@@ -180,7 +175,8 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     MOCK_NAME.test(name) ||
     DOTNET_SNAPSHOT_NAME.test(name) ||
     MOCK_PREFIX.test(name) ||
-    JS_TEST_FIXTURE.test(name) ||
+    JS_TEST_SUPPORT.test(name) ||
+    JS_CAMEL_TEST_FIXTURE.test(name) ||
     dirs.some((dir) => PLAYWRIGHT_SNAPSHOT_DIR.test(dir)) ||
     inDir(MOCK_DIRS)
   )
@@ -190,6 +186,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
     inDir(TEST_DIRS) ||
+    (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name)) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     GRADLE_TEST_PATH.test(path) ||
     XCODE_TEST_PATH.test(path) ||
