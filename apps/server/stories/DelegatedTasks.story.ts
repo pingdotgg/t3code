@@ -66,6 +66,8 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.turnStarts(parent, /BUILT/),
       Story.emit(Provider.turnCompleted(parent)),
       Story.when(Thread.settle(parent)),
+      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.succeed(Provider.unloadThread),
       Story.when(
         Thread.send(child, "clear the old copies", {
           createdBy: "agent",
