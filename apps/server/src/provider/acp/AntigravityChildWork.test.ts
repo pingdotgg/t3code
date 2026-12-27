@@ -1610,18 +1610,47 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             .join(""),
         );
         expect(yield* childAtWork(profile)).toEqual(AT_WORK);
-        // Once the Worker reports to the coordinator, the coordinator's earlier status is final.
-        yield* write(
-          [CHILD, ".system_generated", "messages", "worker-report.json"],
-          JSON.stringify({
-            id: "worker-report",
-            sender: grandchild,
-            recipient: CHILD,
-            timestamp: "2026-12-06T23:16:30Z",
-            content: "Done.",
-          }),
-        );
-        expect(yield* childAtWork(profile)).toEqual([[], []]);
+        const message = (inbox: string, id: string, body: Readonly<Record<string, unknown>>) =>
+          write(
+            [inbox, ".system_generated", "messages", `${id}.json`],
+            JSON.stringify({ id, recipient: inbox, priority: "MESSAGE_PRIORITY_HIGH", ...body }),
+          );
+        const endTurn = (conversationId: string, createdAt: string) =>
+          write(
+            [conversationId, ".system_generated", "logs", "transcript.jsonl"],
+            `${JSON.stringify({
+              step_index: 3,
+              source: "MODEL",
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              created_at: createdAt,
+              content: "All done.",
+            })}\n`,
+          );
+        // The Worker's report wakes the coordinator, which works on until it ends that turn.
+        yield* message(CHILD, "worker-report", {
+          sender: grandchild,
+          timestamp: "2026-12-06T23:16:30Z",
+          content: "Done.",
+        });
+        yield* endTurn(grandchild, "2026-12-06T23:16:31Z");
+        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
+        yield* endTurn(CHILD, "2026-12-06T23:16:40Z");
+        expect(yield* childAtWork(profile)).toEqual(STOPPED);
+        // The same holds after the runtime reported the coordinator idle.
+        yield* message(ROOT, "coordinator-idle", {
+          sender: "system",
+          timestamp: "2026-12-06T23:16:41Z",
+          content: `Subagent ${CHILD} has gone idle.`,
+          sourceMetadata: { conversationId: CHILD },
+        });
+        expect(yield* childAtWork(profile)).toEqual(STOPPED);
+        yield* message(CHILD, "worker-handoff", {
+          sender: grandchild,
+          timestamp: "2026-12-06T23:17:00Z",
+          content: "Approved task prompt.",
+        });
+        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
       }),
   );
 
@@ -1728,23 +1757,27 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       }),
   );
 
-  it.effect(
-    "keeps a child that sent an interim send_message at work while its own turn is still in progress",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        // agy sets a tool result's `created_at` when streaming starts, which can predate the
-        // inbox message's `timestamp` by seconds; `sourceMetadata.stepIndex` still names step 2.
+  it.effect("keeps a child that reported mid-turn at work until its turn ends", () =>
+    Effect.gen(function* () {
+      const step = (type: string, extra: Readonly<Record<string, unknown>> = {}) => ({
+        step_index: 2,
+        source: "MODEL",
+        type,
+        status: "DONE",
+        // agy stamps a tool result when its call starts streaming, seconds before the message.
+        created_at: "2026-12-06T23:13:55Z",
+        ...extra,
+      });
+      const toolCalls = { tool_calls: [{ name: "write_file" }] };
+      for (const [lastStep, expected] of [
+        [step("GENERIC"), AT_WORK],
+        [step("PLANNER_RESPONSE", toolCalls), AT_WORK],
+        [step("PLANNER_RESPONSE", { content: "Prepared." }), STOPPED],
+        [step("PLANNER_RESPONSE", { ...toolCalls, status: "CANCELED" }), STOPPED],
+        [step("ERROR_MESSAGE"), STOPPED],
+      ] as const) {
         const profile = yield* detachedChildProfile({
-          lastStep: {
-            step_index: 2,
-            source: "MODEL",
-            type: "GENERIC",
-            status: "DONE",
-            created_at: "2026-12-06T23:13:55Z",
-            content: `Message sent to "${ROOT}".`,
-          },
+          lastStep,
           parentMessages: [
             {
               id: "status",
@@ -1753,233 +1786,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               priority: "MESSAGE_PRIORITY_HIGH",
               timestamp: "2026-12-06T23:13:59.665Z",
               content: "Your Teamwork run is being prepared.",
-              sourceMetadata: {
-                conversationId: CHILD,
-                stepIndex: 2,
-                tool: {
-                  conversationId: CHILD,
-                  stepIndex: 2,
-                  toolCall: { id: "call_status", name: "send_message" },
-                },
-              },
             },
           ],
         });
-        const transcriptPath = path.join(
-          profile,
-          "antigravity-acp",
-          "brain",
-          CHILD,
-          ".system_generated",
-          "logs",
-          "transcript.jsonl",
-        );
-        const setTranscript = (steps: ReadonlyArray<Readonly<Record<string, unknown>>>) =>
-          fs.writeFileString(
-            transcriptPath,
-            [launchStep, ...steps].map((step) => `${JSON.stringify(step)}\n`).join(""),
-          );
-
-        // Mid-turn after send_message (before any grandchild is spawned) stays at work.
-        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
-
-        // A trailing CHECKPOINT after the tool result does not hide the unfinished turn.
-        yield* setTranscript([
-          {
-            step_index: 2,
-            source: "MODEL",
-            type: "GENERIC",
-            status: "DONE",
-            created_at: "2026-12-06T23:13:55Z",
-            content: `Message sent to "${ROOT}".`,
-          },
-          {
-            step_index: 3,
-            type: "CHECKPOINT",
-            status: "DONE",
-            created_at: "2026-12-06T23:14:00Z",
-          },
-        ]);
-        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
-
-        // A planner response that issued another tool call stays at work.
-        yield* setTranscript([
-          {
-            step_index: 3,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-12-06T23:14:05Z",
-            tool_calls: [{ name: "write_file", args: { Path: "BRIEFING.md" } }],
-          },
-        ]);
-        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
-
-        // Once the child emits its closing tool-free response (even followed by a CHECKPOINT), it settles.
-        yield* setTranscript([
-          {
-            step_index: 4,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-12-06T23:14:10Z",
-            content: "Prepared.",
-          },
-          {
-            step_index: 5,
-            type: "CHECKPOINT",
-            status: "DONE",
-            created_at: "2026-12-06T23:14:10Z",
-          },
-        ]);
-        expect(yield* childAtWork(profile)).toEqual(STOPPED);
-
-        // A terminal API error or canceled step also settles instead of hanging forever.
-        for (const terminalStep of [
-          {
-            step_index: 4,
-            type: "ERROR_MESSAGE",
-            status: "DONE",
-            created_at: "2026-12-06T23:14:11Z",
-            content: "API error",
-          },
-          {
-            step_index: 4,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "CANCELED",
-            created_at: "2026-12-06T23:14:11Z",
-            tool_calls: [{ name: "write_file" }],
-          },
-          {
-            step_index: 4,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "ERROR",
-            created_at: "2026-12-06T23:14:11Z",
-            tool_calls: [{ name: "write_file" }],
-          },
-        ]) {
-          yield* setTranscript([terminalStep]);
-          expect(yield* childAtWork(profile)).toEqual(STOPPED);
-        }
-      }),
-  );
-
-  it.effect(
-    "keeps a previously idle coordinator at work when a grandchild wakes it with a high-priority message",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const grandchild = "8a2f7b11-1111-4000-8000-111111111111";
-        // /teamwork handoff: the coordinator went idle while the interviewer ran, then the
-        // interviewer sends the approved prompt to the coordinator and goes idle itself.
-        const profile = yield* detachedChildProfile({
-          lastStep: {
-            step_index: 15,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-12-06T23:15:00Z",
-            content: "Waiting for approved prompt.",
-          },
-          parentMessages: [
-            {
-              id: "coord-idle-1",
-              recipient: ROOT,
-              sender: "system",
-              priority: "MESSAGE_PRIORITY_HIGH",
-              timestamp: "2026-12-06T23:15:01.000Z",
-              content: `Subagent ${CHILD} has gone idle.`,
-              sourceMetadata: { conversationId: CHILD, stepIndex: 15, rootConversationId: ROOT },
-            },
-          ],
-          childMessages: [
-            {
-              id: "approved-prompt",
-              sender: grandchild,
-              recipient: CHILD,
-              priority: "MESSAGE_PRIORITY_HIGH",
-              timestamp: "2026-12-06T23:16:00.500Z",
-              content: "Approved task prompt: run the plan.",
-              sourceMetadata: {
-                conversationId: grandchild,
-                stepIndex: 10,
-                tool: {
-                  conversationId: grandchild,
-                  stepIndex: 10,
-                  toolCall: { id: "call_handoff", name: "send_message" },
-                },
-              },
-            },
-            {
-              id: "low-notice",
-              sender: "system",
-              recipient: CHILD,
-              priority: "MESSAGE_PRIORITY_LOW",
-              timestamp: "2026-12-06T23:16:02.000Z",
-              content: "Informational notice.",
-            },
-          ],
-        });
-        const write = (segments: ReadonlyArray<string>, value: unknown) => {
-          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
-          return fs
-            .makeDirectory(path.dirname(file), { recursive: true })
-            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
-        };
-        yield* write([CHILD, ".system_generated", "subagents", `${grandchild}.json`], {
-          conversationId: grandchild,
-          subagentDescriptor: { typeName: "teamwork_interviewer", role: "Task Interviewer" },
-          state: "SUBAGENT_STATE_ALIVE",
-        });
-        yield* write([grandchild, ".system_generated", "messages", "launch.json"], {
-          id: "launch",
-          sender: CHILD,
-          recipient: grandchild,
-          timestamp: "2026-12-06T23:14:00.000Z",
-          content: "Interview the user.",
-          sourceMetadata: {
-            tool: {
-              conversationId: CHILD,
-              toolCall: { id: "call_interviewer", name: "invoke_subagent" },
-            },
-          },
-        });
-        // Even though the interviewer has already reported idle, its high-priority handoff woke CHILD.
-        yield* write([CHILD, ".system_generated", "messages", "interviewer-idle.json"], {
-          id: "interviewer-idle",
-          sender: "system",
-          recipient: CHILD,
-          timestamp: "2026-12-06T23:16:01.000Z",
-          content: `Subagent ${grandchild} has gone idle.`,
-          sourceMetadata: { conversationId: grandchild, stepIndex: 13, rootConversationId: ROOT },
-        });
-
-        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
-
-        // Once the coordinator finishes its woken turn and reports idle to ROOT, the tree settles
-        // even if a later low-priority notice arrives in CHILD's inbox.
-        yield* write([ROOT, ".system_generated", "messages", "coord-idle-2.json"], {
-          id: "coord-idle-2",
-          recipient: ROOT,
-          sender: "system",
-          priority: "MESSAGE_PRIORITY_HIGH",
-          timestamp: "2026-12-06T23:16:30.000Z",
-          content: `Subagent ${CHILD} has gone idle.`,
-          sourceMetadata: { conversationId: CHILD, stepIndex: 18, rootConversationId: ROOT },
-        });
-        yield* write([CHILD, ".system_generated", "messages", "late-low.json"], {
-          id: "late-low",
-          sender: "system",
-          recipient: CHILD,
-          priority: "MESSAGE_PRIORITY_LOW",
-          timestamp: "2026-12-06T23:16:35.000Z",
-          content: "Low-priority note after idle.",
-        });
-        expect(yield* childAtWork(profile)).toEqual(STOPPED);
-      }),
+        expect(yield* childAtWork(profile)).toEqual(expected);
+      }
+    }),
   );
 
   it.effect(

@@ -1284,11 +1284,9 @@ const decodeChildMessage = Schema.decodeUnknownOption(
       sourceMetadata: Schema.optional(
         Schema.Struct({
           conversationId: Schema.optional(Schema.String),
-          stepIndex: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
           tool: Schema.optional(
             Schema.Struct({
               conversationId: Schema.optional(Schema.String),
-              stepIndex: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
               toolCall: Schema.optional(
                 Schema.Struct({
                   id: Schema.String,
@@ -1420,7 +1418,6 @@ const messageTime = (message: ChildMessage, missing: number) => {
 
 const HIGH_PRIORITY_MESSAGE = "MESSAGE_PRIORITY_HIGH";
 const LOW_PRIORITY_MESSAGE = "MESSAGE_PRIORITY_LOW";
-const TERMINAL_STEP_STATUSES = new Set(["CANCELED", "CANCELLED"]);
 
 // agy writes one of these to the parent when a server restart or the user's Stop ends every
 // subagent and background task. It leaves the stopped children's records ALIVE.
@@ -1438,7 +1435,8 @@ const isStopNotice = (message: ChildMessage) =>
 
 interface ChildReport {
   readonly time: number;
-  readonly stepIndex: number | undefined;
+  /** The runtime's idle notice, which it writes only once the child's turn is over. */
+  readonly idle: boolean;
 }
 
 /**
@@ -1454,16 +1452,10 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
     const childId =
       message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender;
     const time = messageTime(message, Number.POSITIVE_INFINITY);
-    const stepIndex = message.sourceMetadata?.stepIndex ?? message.sourceMetadata?.tool?.stepIndex;
-    const existing = reported.get(childId);
-    if (existing === undefined || time > existing.time) {
-      reported.set(childId, { time, stepIndex });
-    } else if (
-      time === existing.time &&
-      stepIndex !== undefined &&
-      (existing.stepIndex === undefined || stepIndex > existing.stepIndex)
-    ) {
-      reported.set(childId, { time, stepIndex });
+    const idle = message.sender === "system";
+    const previous = reported.get(childId);
+    if (previous === undefined || time > previous.time || (time === previous.time && idle)) {
+      reported.set(childId, { time, idle });
     }
     const noticeAt = isStopNotice(message) ? messageTime(message, Number.NaN) : Number.NaN;
     if (!Number.isNaN(noticeAt)) stoppedAt = Math.max(stoppedAt ?? noticeAt, noticeAt);
@@ -1479,19 +1471,18 @@ function parentInboxReader(profileRoot: string, rootSessionId: string) {
 }
 
 /**
- * A reported child is at work again once its parent, any agent above it, or any high-priority
- * wake (such as a grandchild's `send_message` handoff) writes to its inbox after its report.
+ * A reported child is at work again once its parent, or any agent above it, writes to it
+ * (e.g. `send_message`) after its report.
  */
 function instructedSinceReport(
-  lastReport: ChildReport,
+  report: ChildReport,
   childInbox: ReadonlyArray<ChildMessage>,
   ancestorIds: ReadonlyArray<string>,
 ) {
   return childInbox.some(
     (message) =>
-      (ancestorIds.includes(message.sender) ||
-        (message.priority === HIGH_PRIORITY_MESSAGE && !isStopNotice(message))) &&
-      messageTime(message, Number.NEGATIVE_INFINITY) > lastReport.time,
+      ancestorIds.includes(message.sender) &&
+      messageTime(message, Number.NEGATIVE_INFINITY) > report.time,
   );
 }
 
@@ -1500,47 +1491,43 @@ const isWakingSystemMessageStep = (step: TranscriptStep) =>
   step.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
   !step.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`);
 
+function endsTurn(step: TranscriptStep) {
+  const status = step.status?.trim().toUpperCase();
+  if (status === "CANCELED" || status === "CANCELLED" || step.type === "ERROR_MESSAGE") return true;
+  if (step.type === "SYSTEM_MESSAGE") return !isWakingSystemMessageStep(step);
+  if (step.type !== "PLANNER_RESPONSE" || isRunningStep(step)) return false;
+  return status === "ERROR" || !step.tool_calls?.some((call) => call.name !== "swarm_wait");
+}
+
 /**
- * A child that sends an interim `send_message` to its parent stays mid-turn until it emits a
- * closing tool-free `PLANNER_RESPONSE`. `created_at` reflects when tool streaming began (which can
- * predate the inbox timestamp), so compare by `sourceMetadata.stepIndex` when present.
+ * A child can report with `send_message` in the middle of its turn, and agy also wakes an idle one
+ * on any high-priority message, such as a grandchild's handoff. A wake the child already answered
+ * is older than the step that ended its turn.
  */
-async function hasTurnInProgressSinceReport(
+async function hasOpenTurn(
   profileRoot: string,
   childId: string,
   report: ChildReport,
+  childInbox: ReadonlyArray<ChildMessage>,
 ): Promise<boolean> {
-  const lastStep = await readLastTranscriptLine(profileRoot, childId, true).catch(
-    () => undefined,
-  );
-  if (lastStep === undefined) return false;
-  const status = lastStep.status?.trim().toUpperCase() ?? "";
-  if (TERMINAL_STEP_STATUSES.has(status) || lastStep.type === "ERROR_MESSAGE") return false;
-  let active = true;
-  let effectiveStepIndex = lastStep.step_index;
-  if (lastStep.type === "PLANNER_RESPONSE") {
-    const calls = lastStep.tool_calls ?? [];
-    active =
-      isRunningStep(lastStep) ||
-      ((status === "" || status === "DONE") && calls.some((call) => call.name !== "swarm_wait"));
-    effectiveStepIndex = lastStep.step_index + calls.length;
-  } else if (lastStep.type === "SYSTEM_MESSAGE") {
-    active = isWakingSystemMessageStep(lastStep);
+  let wokenAt = Number.NEGATIVE_INFINITY;
+  for (const message of childInbox) {
+    if (message.priority !== HIGH_PRIORITY_MESSAGE || isStopNotice(message)) continue;
+    const time = messageTime(message, Number.NEGATIVE_INFINITY);
+    if (time > report.time) wokenAt = Math.max(wokenAt, time);
   }
-  if (!active) return false;
-  if (report.stepIndex !== undefined) {
-    return effectiveStepIndex >= report.stepIndex;
-  }
-  if (!Number.isFinite(report.time)) return false;
-  const stepAt = parseTranscriptTimestamp(lastStep.created_at);
-  return (
-    stepAt !== undefined && DateTime.toEpochMillis(stepAt) >= Math.floor(report.time / 1000) * 1000
-  );
+  const woken = wokenAt !== Number.NEGATIVE_INFINITY;
+  if (!woken && (report.idle || report.time === Number.POSITIVE_INFINITY)) return false;
+  const lastStep = await readLastTranscriptLine(profileRoot, childId, true).catch(() => undefined);
+  if (lastStep === undefined) return woken;
+  if (!endsTurn(lastStep)) return true;
+  const endedAt = parseTranscriptTimestamp(lastStep.created_at);
+  return woken && (endedAt === undefined || DateTime.toEpochMillis(endedAt) < wokenAt);
 }
 
 const MAX_DESCENDANT_DEPTH = 4;
 
-async function isReportedChildStillAtWork(
+async function isChildAtWork(
   profileRoot: string,
   reported: ReadonlyMap<string | undefined, ChildReport>,
   childId: string,
@@ -1548,10 +1535,10 @@ async function isReportedChildStillAtWork(
   ancestorIds: ReadonlyArray<string>,
   descendantDepth = 0,
 ): Promise<boolean> {
-  const lastReport = reported.get(childId);
-  if (lastReport === undefined) return true;
-  if (instructedSinceReport(lastReport, childInbox, ancestorIds)) return true;
-  if (await hasTurnInProgressSinceReport(profileRoot, childId, lastReport)) return true;
+  const report = reported.get(childId);
+  if (report === undefined) return true;
+  if (instructedSinceReport(report, childInbox, ancestorIds)) return true;
+  if (await hasOpenTurn(profileRoot, childId, report, childInbox)) return true;
   return hasDescendantAtWork(profileRoot, [...ancestorIds, childId], descendantDepth).catch(
     () => false,
   );
@@ -1579,7 +1566,7 @@ async function hasDescendantAtWork(
     if (parent === undefined) return false;
     const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
     if (childInbox === undefined) continue;
-    const working = await isReportedChildStillAtWork(
+    const working = await isChildAtWork(
       profileRoot,
       parent.reported,
       childId,
@@ -2251,7 +2238,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               continue;
             }
             if (
-              !(await isReportedChildStillAtWork(profileRoot, reported, childId, childMessages, [
+              !(await isChildAtWork(profileRoot, reported, childId, childMessages, [
                 input.rootSessionId,
               ]))
             ) {
@@ -2360,7 +2347,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
         const parent = await getParent();
         if (parent === null) continue;
         if (
-          !(await isReportedChildStillAtWork(profileRoot, parent.reported, childId, childInbox, [
+          !(await isChildAtWork(profileRoot, parent.reported, childId, childInbox, [
             input.rootSessionId,
           ]))
         )
