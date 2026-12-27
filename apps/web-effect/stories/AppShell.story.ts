@@ -209,6 +209,13 @@ it.effect(
       yield* play.click(button("Toggle main sidebar"));
       yield* play.press("Escape");
       yield* play.expect(backdrop).toBeAbsent();
+      // A sheet left open while the window widens does not reappear when it narrows again.
+      yield* play.click(button("Toggle main sidebar"));
+      yield* play.expect(backdrop).toExist();
+      yield* TestMediaQueries.set("(max-width: 767px)", false);
+      yield* play.expect(backdrop).toBeAbsent();
+      yield* TestMediaQueries.set("(max-width: 767px)", true);
+      yield* play.expect(localThread).toBeAbsent();
 
       const sheet = HtmlLocator.role("dialog", { name: "Workspace panel" });
       if (play.root.query(sheet) === undefined) yield* play.click(button("Toggle right panel"));

@@ -1424,7 +1424,12 @@ export const AppNoDeps = Html.component({
                 true,
               )
             : null;
-        const step = $.evolve({ narrow, ...sidebar?.patch });
+        // Otherwise a sheet left open reappears over the page when the window narrows again.
+        const step = $.evolve({
+          narrow,
+          ...(narrow ? {} : { overlayOpen: false }),
+          ...sidebar?.patch,
+        });
         return sidebar === null ? step : step.run(SidebarOpenPreference.set(sidebar.open));
       },
       // NewThreadView cannot take a branch yet, so the draft opens on the project's default.
