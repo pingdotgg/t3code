@@ -244,6 +244,14 @@ export function textGeneratorConnectionLock(environment: ProvidersEnvironment, i
   );
 }
 
+/** Whether any of these takes a new generator, and what to say when only settings access is missing. */
+export function textGeneratorAdding(environments: ReadonlyArray<ProvidersEnvironment>) {
+  const manageable = environments.filter((environment) => textGeneratorLock(environment) === null);
+  const locks = manageable.map((environment) => textGeneratorConnectionLock(environment));
+  const canAdd = locks.includes(null);
+  return { canAdd, lock: canAdd ? null : (locks[0] ?? null) };
+}
+
 interface SentTextGenerator {
   readonly draft: Pick<TextGeneratorConfig, "kind" | "label" | "baseUrl">;
   /** Where the same one was before, so finding it there later proves nothing. */

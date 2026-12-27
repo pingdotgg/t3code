@@ -24,10 +24,11 @@ import {
   TEXT_GENERATOR_PRESETS,
   type TextGeneratorCommands,
   type TextGeneratorForm,
+  textGeneratorAdding,
+  textGeneratorConnectionLock,
   textGeneratorFailure,
   textGeneratorForm,
   textGeneratorHost,
-  textGeneratorConnectionLock,
   textGeneratorLock,
   textGeneratorLogo,
   textGeneratorModelRows,
@@ -119,9 +120,7 @@ export function TextGeneratorsSection(props: {
   const navigation = useSettingsNavigation();
   const { environments, online } = props;
   const rows = buildTextGeneratorRows(environments, m);
-  // Why nothing can be added here, when no online environment allows it.
-  const addLocks = online.map((environment) => textGeneratorConnectionLock(environment));
-  const addLock = addLocks.includes(null) ? null : (addLocks[0] ?? null);
+  const adding = textGeneratorAdding(online);
   return (
     <EnvironmentMatrix
       title={m(msg("Text generators"))}
@@ -130,7 +129,7 @@ export function TextGeneratorsSection(props: {
       renderIcon={({ config }) => <TextGeneratorIcon config={config} />}
       note={({ config }) => ({ tone: "muted", text: textGeneratorHost(config) })}
       onOpen={({ key }) => navigation.push("TextGenerator", { generatorKey: key })}
-      footer={m(addLock ?? msg("Write titles and commit messages without starting an agent."))}
+      footer={m(adding.lock ?? msg("Write titles and commit messages without starting an agent."))}
     >
       {rows.length > 0 ? null : (
         <MatrixListRow
@@ -143,7 +142,7 @@ export function TextGeneratorsSection(props: {
           }
         />
       )}
-      {addLocks.includes(null) ? (
+      {adding.canAdd ? (
         <ActionRow
           key="add"
           icon="plus"
@@ -343,12 +342,9 @@ export function TextGeneratorScreen() {
   const [busy, setBusy] = useState<"test" | "remove" | null>(null);
   const [tested, setTested] = useState<{ readonly problem: string | null } | null>(null);
   const cells = row?.cells ?? [];
-  const lockOf = (environment: ProvidersEnvironment) => {
-    const cell = cells.find((entry) => entry.environment === environment);
-    return cell === undefined ? null : textGeneratorLock(environment, cell.id);
-  };
-  const removable = cells.filter(({ environment }) => lockOf(environment) === null);
-  // Editing and testing list the service's models, which removing and switching off do not.
+  const removable = cells.filter(
+    ({ environment, id }) => textGeneratorLock(environment, id) === null,
+  );
   const connectionLockOf = (environment: ProvidersEnvironment) => {
     const cell = cells.find((entry) => entry.environment === environment);
     return cell === undefined ? null : textGeneratorConnectionLock(environment, cell.id);

@@ -12,8 +12,8 @@ import {
   removeTextGenerator,
   setTextGeneratorEnabled,
   testTextGenerator,
-  textGeneratorFailure,
   textGeneratorConnectionLock,
+  textGeneratorFailure,
   textGeneratorLock,
   type TextGeneratorRow,
 } from "@t3tools/client-runtime/text-generators";
@@ -55,12 +55,9 @@ export function SettingsTextGeneratorRouteScreen({
   const [busy, setBusy] = useState<"test" | "remove" | null>(null);
   const [tested, setTested] = useState<{ readonly problem: string | null } | null>(null);
   const cells = row?.cells ?? [];
-  const lockOf = (environment: ProvidersEnvironment) => {
-    const cell = cells.find((entry) => entry.environment === environment);
-    return cell === undefined ? null : textGeneratorLock(environment, cell.id);
-  };
-  const removable = cells.filter(({ environment }) => lockOf(environment) === null);
-  // Editing and testing list the service's models, which removing and switching off do not.
+  const removable = cells.filter(
+    ({ environment, id }) => textGeneratorLock(environment, id) === null,
+  );
   const connectionLockOf = (environment: ProvidersEnvironment) => {
     const cell = cells.find((entry) => entry.environment === environment);
     return cell === undefined ? null : textGeneratorConnectionLock(environment, cell.id);

@@ -6,10 +6,10 @@ import {
   sameSentTextGenerator,
   saveTextGenerator,
   TEXT_GENERATOR_PRESETS,
+  textGeneratorAdding,
   type TextGeneratorForm,
   textGeneratorForm,
   textGeneratorHost,
-  textGeneratorConnectionLock,
   textGeneratorLogo,
   type TextGeneratorRow,
   textGeneratorView,
@@ -72,9 +72,7 @@ export function TextGeneratorsSection(props: {
   const { environments, online } = props;
   const rows = buildTextGeneratorRows(environments, m);
   const [adding, setAdding] = useState(false);
-  // Why nothing can be added here, when no online environment allows it.
-  const addLocks = online.map((environment) => textGeneratorConnectionLock(environment));
-  const addLock = addLocks.includes(null) ? null : (addLocks[0] ?? null);
+  const access = textGeneratorAdding(online);
   return (
     <>
       {props.hidden ? null : (
@@ -88,9 +86,9 @@ export function TextGeneratorsSection(props: {
             pushSettingsPage(navigation, "SettingsTextGenerator", { generatorKey: key })
           }
           footer={
-            addLock === null
+            access.lock === null
               ? gt`Write titles and commit messages without starting an agent.`
-              : m(addLock)
+              : m(access.lock)
           }
         >
           {rows.length > 0 ? null : (
@@ -100,7 +98,7 @@ export function TextGeneratorsSection(props: {
                 : gt`No text generators yet`}
             </Text>
           )}
-          {addLocks.includes(null) ? (
+          {access.canAdd ? (
             <ListActionRow
               icon="plus"
               label={gt`Add text generator`}

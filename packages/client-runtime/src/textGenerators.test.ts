@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
   nextTextGeneratorId,
+  textGeneratorAdding,
   textGeneratorConnectionLock,
   textGeneratorLock,
 } from "./textGenerators.ts";
@@ -38,7 +39,10 @@ describe("textGeneratorConnectionLock", () => {
 
   it("locks adding and editing, which list models, for a session that only manages providers", () => {
     expect(textGeneratorConnectionLock(environment(true))).toBeNull();
-    expect(textGeneratorConnectionLock(environment(false))).not.toBeNull();
+    const lock = textGeneratorConnectionLock(environment(false));
+    expect(lock).not.toBeNull();
+    expect(textGeneratorAdding([environment(false)])).toEqual({ canAdd: false, lock });
+    expect(textGeneratorAdding([environment(false), environment(true)]).canAdd).toBe(true);
     // Switching one off and removing it only save settings.
     expect(textGeneratorLock(environment(false))).toBeNull();
   });

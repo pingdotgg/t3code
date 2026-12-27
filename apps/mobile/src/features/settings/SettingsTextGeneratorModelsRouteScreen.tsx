@@ -4,8 +4,8 @@ import type { StaticScreenProps } from "@react-navigation/native";
 import {
   buildTextGeneratorRows,
   refreshTextGeneratorModels,
-  textGeneratorFailure,
   textGeneratorConnectionLock,
+  textGeneratorFailure,
   type TextGeneratorModelRow,
   textGeneratorModelRows,
   textGeneratorModelsKey,
