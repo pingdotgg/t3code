@@ -62,6 +62,7 @@ looks for a new Nightly every 20 minutes, merges it into `release`, checks, sign
   sees no secrets. The publish job runs code from `release` only, and recomputes the merge itself.
 - The `better-t3-production` environment holds the signing key and a deploy key. The deploy key is
   there because GitHub's own token can't push upstream commits that change workflow files.
+- It runs on Linux: GitHub is often short of free Mac runners, and jobs then expire in the queue.
 - After three failures it leaves that Nightly alone until `release` moves or a newer one is out. To
   fix a conflict, merge the Nightly's tag into `release` and push.
 
