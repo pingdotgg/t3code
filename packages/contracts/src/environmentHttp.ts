@@ -104,6 +104,7 @@ import {
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
+  OrchestrationV2ShellChanges,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellResumable,
   OrchestrationV2ThreadBoundedSnapshot,
@@ -705,6 +706,16 @@ export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
   compactIds: Schema.optionalKey(Schema.String),
 });
 
+export const EnvironmentOrchestrationShellChangesQuery = Schema.Struct({
+  /** The cursor of rows the client holds, loaded with the same omissions. */
+  after: Schema.String,
+  /** The `eventLogId` that came with the `after` cursor. */
+  eventLogId: Schema.optionalKey(Schema.String),
+  omitIdleSubagents: Schema.optionalKey(Schema.String),
+  omitOlderSettled: Schema.optionalKey(Schema.String),
+  compactShell: Schema.optionalKey(Schema.String),
+});
+
 export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct({
   /** "1" defers completed work items behind Worked-for anchors. */
   deferWork: Schema.optionalKey(Schema.String),
@@ -753,6 +764,14 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
       headers: OrchestrationProtocolHeaders,
       query: EnvironmentOrchestrationShellSnapshotQuery,
       success: [OrchestrationV2ShellHttpSnapshot, OrchestrationV2ShellResumable],
+      error: EnvironmentOrchestrationSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("shellChanges", "/api/orchestration/shell/changes", {
+      headers: OrchestrationProtocolHeaders,
+      query: EnvironmentOrchestrationShellChangesQuery,
+      success: OrchestrationV2ShellChanges,
       error: EnvironmentOrchestrationSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

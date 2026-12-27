@@ -20,6 +20,7 @@ import {
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
+  isLocalConnection,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -350,5 +351,20 @@ describe("learned routes", () => {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
+  });
+});
+
+describe("isLocalConnection", () => {
+  const { target } = direct("bearer:desk", "http://unused.test");
+  const relay = new RelayConnectionTarget({ environmentId: ENVIRONMENT_ID, label: "Desk" });
+
+  it.each([
+    ["http://127.0.0.1:3773", target, true],
+    ["http://192.168.1.20:3773", target, true],
+    ["http://100.101.102.20:3773", target, false],
+    ["https://desk.example.com", target, false],
+    ["http://127.0.0.1:3773", relay, false],
+  ])("%s", (httpBaseUrl, connectionTarget, expected) => {
+    expect(isLocalConnection({ httpBaseUrl, target: connectionTarget })).toBe(expected);
   });
 });

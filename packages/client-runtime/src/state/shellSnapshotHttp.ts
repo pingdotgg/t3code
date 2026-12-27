@@ -1,5 +1,8 @@
 import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttp";
-import { OrchestrationV2ShellResumable } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2ShellResumable,
+  type OrchestrationV2ShellStreamItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -125,6 +128,40 @@ const decodeShellSnapshotResponse = (
   );
 };
 
+export interface ShellChangesOptions {
+  readonly after: number;
+  /** The `eventLogId` that came with that cursor; older servers send none. */
+  readonly eventLogId: string | undefined;
+  readonly omitIdleSubagents: boolean;
+  readonly omitOlderSettled: boolean;
+}
+
+const fetchEnvironmentShellChanges = Effect.fn("clientRuntime.state.fetchEnvironmentShellChanges")(
+  function* (
+    input: Omit<Parameters<typeof fetchEnvironmentShellSnapshot>[0], keyof ShellSnapshotOptions> &
+      ShellChangesOptions,
+  ) {
+    const endpoint = {
+      query: {
+        after: String(input.after),
+        ...(input.eventLogId === undefined ? {} : { eventLogId: input.eventLogId }),
+        ...(input.omitIdleSubagents ? { omitIdleSubagents: "1" } : {}),
+        ...(input.omitOlderSettled ? { omitOlderSettled: "1" } : {}),
+        compactShell: "1",
+      },
+    };
+    return yield* executeAuthenticatedEnvironmentHttpRequest({
+      ...input,
+      group: "orchestration",
+      method: "GET",
+      url: (urls) => urls.shellChanges(endpoint),
+      timeoutMs: input.timeoutMs ?? DEFAULT_SHELL_SNAPSHOT_TIMEOUT_MS,
+      request: ({ client, headers }) =>
+        client.shellChanges({ headers: withOrchestrationProtocolHeader(headers), ...endpoint }),
+    });
+  },
+);
+
 export class ShellSnapshotLoader extends Context.Service<
   ShellSnapshotLoader,
   {
@@ -132,6 +169,11 @@ export class ShellSnapshotLoader extends Context.Service<
       prepared: PreparedConnection,
       options?: ShellSnapshotOptions,
     ) => Effect.Effect<Option.Option<ShellHttpAnswer>>;
+    /** What changed after a cursor; none when the host cannot say without the whole list. */
+    readonly loadChanges: (
+      prepared: PreparedConnection,
+      options: ShellChangesOptions,
+    ) => Effect.Effect<Option.Option<ReadonlyArray<OrchestrationV2ShellStreamItem>>>;
   }
 >()("@t3tools/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
 
@@ -146,6 +188,14 @@ export const layer: Layer.Layer<ShellSnapshotLoader, never, HttpClient.HttpClien
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
     return ShellSnapshotLoader.of({
+      loadChanges: Effect.fn("ShellSnapshotLoader.loadChanges")((prepared, options) =>
+        fetchEnvironmentShellChanges({ prepared, signer, remoteAuthorization, ...options }).pipe(
+          Effect.map(({ changes }) => Option.fromNullishOr(changes)),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          // The socket asks the same question once it is open.
+          Effect.orElseSucceed(() => Option.none()),
+        ),
+      ),
       load: Effect.fn("ShellSnapshotLoader.load")(function (prepared, options) {
         return fetchEnvironmentShellSnapshot({
           prepared,

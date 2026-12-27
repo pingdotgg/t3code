@@ -31,6 +31,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { observeServerTime } from "../clock.ts";
 import { connectionProjectionPhase, type PreparedConnection } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { isLocalConnection } from "../connection/routes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -46,6 +47,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
+  applyShellStreamEvents,
   applyShellStreamEventsWithStatus,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
@@ -74,6 +76,11 @@ export interface EnvironmentShellState {
     };
     readonly synchronizedSession?: RpcSession;
   };
+  /**
+   * Set while the rows are current through this sequence over HTTP, ahead of the socket's cursor
+   * in `snapshotSequence`. The socket's own rows clear it.
+   */
+  readonly earlySequence?: number | undefined;
   /** Sequences of the thread removals applied since the latest authoritative snapshot. */
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }
@@ -759,7 +766,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         Option.some({ snapshot: next.snapshot.value, origin: nextOrigin }),
       );
     }
-    yield* SubscriptionRef.set(state, next);
+    yield* SubscriptionRef.set(
+      state,
+      next.earlySequence === undefined ? next : { ...next, earlySequence: undefined },
+    );
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
       yield* Queue.offer(persistence, next.snapshot.value);
     }
@@ -919,6 +929,93 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   }, Effect.uninterruptible);
 
   /**
+   * Opening a socket takes several round trips after the connection is prepared. HTTP can say what
+   * changed after the held rows in one, so they are current sooner. False when it could not say.
+   */
+  const loadEarlyChanges = Effect.fn("EnvironmentShellState.loadEarlyChanges")(function* (
+    prepared: PreparedConnection,
+  ) {
+    const opening = supervisor.connecting;
+    const identity = descriptorShellIdentity(prepared.descriptor);
+    const held = yield* SubscriptionRef.get(state);
+    const heldOrigin = yield* Ref.get(origin);
+    if (
+      opening === undefined ||
+      identity === null ||
+      prepared.descriptor?.capabilities.shellChanges !== true ||
+      isLocalConnection(prepared) ||
+      Option.isNone(held.snapshot) ||
+      !canResumeFrom(heldOrigin, identity, yield* Clock.currentTimeMillis)
+    ) {
+      return false;
+    }
+    const { snapshotSequence: after, eventLogId } = held.snapshot.value;
+    const answer = yield* snapshotLoader.loadChanges(prepared, {
+      after,
+      eventLogId,
+      omitIdleSubagents: identity.omitIdleSubagents,
+      omitOlderSettled: identity.omitOlderSettled,
+    });
+    if (Option.isNone(answer)) return false;
+    const deltas = answer.value.filter((item): item is ShellStreamEvent => "sequence" in item);
+    const changed = deltas.some((item) => item.kind !== "cursor");
+    yield* snapshotWriteLock.withPermit(
+      Effect.gen(function* () {
+        const current = yield* SubscriptionRef.get(state);
+        const connecting = Option.getOrNull(yield* SubscriptionRef.get(opening));
+        // The socket or a reload got here first, and its rows can be newer than these.
+        if (
+          connecting === null ||
+          !sameConnection(connecting, prepared) ||
+          Option.isNone(current.snapshot) ||
+          current.snapshot.value.snapshotSequence !== after ||
+          (yield* Ref.get(origin)) !== heldOrigin
+        ) {
+          return;
+        }
+        const applied = changed
+          ? applyShellStreamEvents(current.snapshot.value, deltas)
+          : current.snapshot.value;
+        const removals = deltas.flatMap((item) =>
+          item.kind === "thread.removed" ? [[item.threadId, item.sequence] as const] : [],
+        );
+        yield* SubscriptionRef.set(state, {
+          ...current,
+          // The cursor stays. The socket sends each row once, possibly newer than the one here, and
+          // a cursor past that row's sequence would skip it for good.
+          snapshot: changed
+            ? Option.some({ ...applied, snapshotSequence: after })
+            : current.snapshot,
+          earlySequence: applied.snapshotSequence,
+          removedAt:
+            removals.length === 0
+              ? current.removedAt
+              : new Map([...current.removedAt, ...removals]),
+        });
+      }),
+    );
+    return true;
+  });
+  const clearEarlySequence = snapshotWriteLock.withPermit(
+    Effect.gen(function* () {
+      const session = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
+      // A new session's replay clears it. Until then the rows are as current as HTTP made them.
+      if (
+        session !== null &&
+        ((yield* Ref.get(awaitingCompletion)) ||
+          (yield* Ref.get(activeSubscription))?.session !== session)
+      ) {
+        return;
+      }
+      yield* SubscriptionRef.updateSome(state, (current) =>
+        current.earlySequence === undefined
+          ? Option.none()
+          : Option.some({ ...current, earlySequence: undefined }),
+      );
+    }),
+  );
+
+  /**
    * One request to the HTTP shell route. Held rows that may resume are named, so the server
    * answers that they still can, in a few bytes, or sends the snapshot that replaces them.
    */
@@ -933,6 +1030,18 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis)
         ? held.snapshot.value
         : undefined;
+    // While the socket opens, the changes themselves answer whether the rows can resume. They run
+    // on when the subscription stops waiting for this load: its replay is still a round trip away.
+    if (
+      resumable !== undefined &&
+      Option.isNone(yield* SubscriptionRef.get(supervisor.session)) &&
+      (yield* loadEarlyChanges(prepared).pipe(
+        Effect.forkIn(stateScope),
+        Effect.flatMap(Fiber.join),
+      ))
+    ) {
+      return { kind: "resumable" } satisfies HttpShellOutcome;
+    }
     // HTTP and the socket must agree, or omitted children would return through the socket.
     const answer = yield* snapshotLoader.load(prepared, {
       omitIdleSubagents: identity?.omitIdleSubagents === true,
@@ -1029,6 +1138,33 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     ),
     Effect.forkScoped,
   );
+
+  // The early load above covers a relay connection, except one that replaces a silent session.
+  if (supervisor.connecting !== undefined) {
+    yield* SubscriptionRef.changes(supervisor.connecting).pipe(
+      Stream.changesWith(
+        (left, right) =>
+          Option.isSome(left) && Option.isSome(right) && sameConnection(left.value, right.value),
+      ),
+      Stream.switchMap(
+        Option.match({
+          onNone: () => Stream.fromEffectDrain(clearEarlySequence),
+          onSome: (prepared) =>
+            Stream.fromEffectDrain(
+              SubscriptionRef.get(supervisor.session).pipe(
+                Effect.flatMap((session) =>
+                  Option.isSome(session) || canPipelineDirectSocket(prepared)
+                    ? loadEarlyChanges(prepared)
+                    : Effect.void,
+                ),
+              ),
+            ),
+        }),
+      ),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+  }
 
   const resubscriptions = Stream.merge(
     Stream.fromQueue(reloadRequests),

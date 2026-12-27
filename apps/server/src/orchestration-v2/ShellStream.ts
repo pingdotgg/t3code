@@ -1263,10 +1263,11 @@ function holdSnapshot(state: ShellChainState, snapshot: OrchestrationV2ShellSnap
 /**
  * Clients commit a cursor per delta, so a live child goes out only after its walk's rows, else a
  * snapshot (which holds every live chain) replaces it. Runs after the live buffer, which can move a
- * parent after its child. A resumed stream knows only rows it sent, and trusts the root.
+ * parent after its child. A resumed stream knows only rows it sent, and trusts the root. A null
+ * snapshot asks the client to load one itself.
  */
 export const guardShellChains =
-  <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>) =>
+  <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot | null, E2, R2>) =>
   <E, R>(stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>) =>
     stream.pipe(
       Stream.mapAccumArrayEffect(
@@ -1303,6 +1304,10 @@ export const guardShellChains =
                     (state.complete || missing !== thread.lineage.rootThreadId)
                   ) {
                     const snapshot = yield* loadSnapshot;
+                    if (snapshot === null) {
+                      sent.push({ kind: "snapshot-required" });
+                      return [state, sent] as const;
+                    }
                     holdSnapshot(state, snapshot);
                     sent.push({ kind: "snapshot", snapshot });
                     if (item.sequence <= state.coveredThrough) continue;
