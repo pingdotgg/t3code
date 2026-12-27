@@ -8775,7 +8775,7 @@
   "45d2bd7dfbb9f73a": "Reset add project base directory to default",
   "54eb3ed5fa2972b7": "Clones go to github.com/owner/repo under the folder above, like ghq.",
   "87925bc70e6eb4fb": "Reset clone into host folders to default",
-  "d7aedaf2fd73c419": "Default model for new threads, selected automatically. Projects can override it.",
+  "f644a73f0a47810d": "New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.",
   "da6b32170d640ab8": "Default model for new threads. Projects can override it.",
   "e3423ee388bf3849": "Reset default model to default",
   "8ee7d7ae0ae8d019": "Used for new threads when the default model's provider is out of usage.",

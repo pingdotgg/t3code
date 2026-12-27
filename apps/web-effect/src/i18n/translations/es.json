@@ -9279,7 +9279,7 @@
   "45d2bd7dfbb9f73a": "Restablecer el directorio base para añadir proyectos al valor predeterminado",
   "54eb3ed5fa2972b7": "Los clones van a github.com/owner/repo dentro de la carpeta de arriba, como en ghq.",
   "87925bc70e6eb4fb": "Restablecer clonar en carpetas del host al valor predeterminado",
-  "d7aedaf2fd73c419": "Modelo predeterminado para los nuevos hilos, seleccionado automáticamente. Los proyectos pueden anularlo.",
+  "f644a73f0a47810d": "Los nuevos hilos usan el modelo del hilo actual o tu última elección. Si no hay ninguno, usan el modelo que se muestra aquí. Los proyectos pueden cambiar este ajuste.",
   "da6b32170d640ab8": "Modelo predeterminado para los nuevos hilos. Los proyectos pueden anularlo.",
   "e3423ee388bf3849": "Restablecer el modelo predeterminado al valor predeterminado",
   "8ee7d7ae0ae8d019": "Se usa para los nuevos hilos cuando el proveedor del modelo predeterminado se queda sin uso.",

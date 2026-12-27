@@ -688,7 +688,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
               : settings.defaultModelSelection === null && automatic !== null
                 ? m(
                     msg(
-                      "Default model for new threads, selected automatically. Projects can override it.",
+                      "New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.",
                     ),
                   )
                 : m(msg("Default model for new threads. Projects can override it.")),

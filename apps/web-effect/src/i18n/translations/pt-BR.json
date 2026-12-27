@@ -9244,7 +9244,7 @@
   "45d2bd7dfbb9f73a": "Redefinir o diretório base para adicionar projetos para o padrão",
   "54eb3ed5fa2972b7": "Os clones vão para github.com/owner/repo dentro da pasta acima, como no ghq.",
   "87925bc70e6eb4fb": "Redefinir a clonagem em pastas por host para o padrão",
-  "d7aedaf2fd73c419": "Modelo padrão para novas threads, selecionado automaticamente. Os projetos podem substituí-lo.",
+  "f644a73f0a47810d": "Novas threads usam o modelo da thread atual ou sua última escolha. Se nenhum estiver disponível, usam o modelo exibido aqui. Os projetos podem substituir essa configuração.",
   "da6b32170d640ab8": "Modelo padrão para novas threads. Os projetos podem substituí-lo.",
   "e3423ee388bf3849": "Redefinir o modelo padrão para o padrão",
   "8ee7d7ae0ae8d019": "Usado em novas threads quando o provedor do modelo padrão atinge o limite de uso.",
