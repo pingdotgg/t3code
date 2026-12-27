@@ -339,8 +339,6 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
-  /** Makes a turn start that was enqueued for later claimable now. */
-  readonly releaseDelayedTurnStart: (threadId: ThreadId) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -854,24 +852,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         Effect.mapError(
           (cause) => new EffectOutboxError({ operation: "delayed-turn-start-at", cause }),
-        ),
-      ),
-      releaseDelayedTurnStart: Effect.fn("EffectOutbox.releaseDelayedTurnStart")(
-        function* (threadId) {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
-            UPDATE orchestration_v2_effect_outbox
-            SET available_at = ${now}, updated_at = ${now}
-            WHERE thread_id = ${threadId}
-              AND effect_type = 'provider-turn.start'
-              AND status = 'pending'
-              AND available_at > ${now}
-            RETURNING effect_id
-          `;
-          if (rows.length > 0) yield* notifyAvailable();
-        },
-        Effect.mapError(
-          (cause) => new EffectOutboxError({ operation: "release-delayed-turn-start", cause }),
         ),
       ),
       reconcileAfterProcessLoss: Effect.gen(function* () {

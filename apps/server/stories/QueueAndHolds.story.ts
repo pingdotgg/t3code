@@ -424,19 +424,4 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["failed", "interrupted"]),
     );
   });
-
-  it.effect("[#66166] a person's message does not wait behind a waiting wake", () => {
-    const t1 = Thread.ref("pool-cooldown-send");
-    return claudeStory("pool-cooldown-send")(
-      Story.runningTurn(t1, "active"),
-      Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-      Story.when(Thread.queue(t1, "wake", serverWake)),
-      Story.runs(t1, ["failed", "starting"]),
-      Story.when(Thread.send(t1, "user follow-up")),
-      Story.turnStarts(t1, "wake"),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "user follow-up"),
-      Story.emit(Provider.turnCompleted(t1)),
-    );
-  });
 });

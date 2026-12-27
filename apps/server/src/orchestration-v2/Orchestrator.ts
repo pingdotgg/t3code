@@ -302,7 +302,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { isServerSentWake, poolCooldownStartAt } from "./PoolCooldown.ts";
+import { poolCooldownStartAt } from "./PoolCooldown.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -9456,26 +9456,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
-    // A person's message does not wait behind a wake that waits out a pool cooldown.
-    if (sentByUserFromClient) {
-      const starting = projection.runs.find(
-        (run) => run.status === "starting" && run.startedAt === null,
-      );
-      const wake =
-        starting === undefined
-          ? undefined
-          : projection.messages.find((message) => message.id === starting.userMessageId);
-      if (wake !== undefined && isServerSentWake(wake)) {
-        yield* effectOutbox.releaseDelayedTurnStart(command.threadId).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to release a wake waiting out a pool cooldown", {
-              threadId: command.threadId,
-              cause,
-            }),
-          ),
-        );
-      }
-    }
     // The thread lock keeps this answer true for the whole dispatch, so a steer reads it once.
     let runWithoutStop: RunId | undefined;
     if (
