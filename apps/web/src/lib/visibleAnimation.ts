@@ -1,19 +1,30 @@
+import { isWindowInView, subscribeWindowInView } from "./documentActivity";
+
 interface ObservedAnimation {
   element: HTMLElement | SVGElement;
   document: Document;
   intersecting: boolean;
+  running: boolean;
+}
+
+interface ObservedDocument {
+  count: number;
+  stop: () => void;
 }
 
 const animations = new Map<Element, ObservedAnimation>();
-const visibilityCounts = new Map<Document, number>();
+const documents = new Map<Document, ObservedDocument>();
 let observer: IntersectionObserver | null = null;
 let reducedMotion: MediaQueryList | null = null;
 
 function updateAnimation(animation: ObservedAnimation) {
+  // Desktop can keep a hidden window's page reading visible, so the page's own state is not enough.
   const running =
     animation.intersecting &&
-    animation.document.visibilityState === "visible" &&
+    isWindowInView(animation.document.defaultView ?? window) &&
     !reducedMotion?.matches;
+  if (running === animation.running) return;
+  animation.running = running;
   animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
   animation.element.style.setProperty(
     "--visible-animation-will-change",
@@ -26,13 +37,12 @@ function updateAnimations() {
 }
 
 function releaseVisibility(ownerDocument: Document) {
-  const remaining = (visibilityCounts.get(ownerDocument) ?? 1) - 1;
-  if (remaining > 0) {
-    visibilityCounts.set(ownerDocument, remaining);
-    return;
-  }
-  visibilityCounts.delete(ownerDocument);
-  ownerDocument.removeEventListener("visibilitychange", updateAnimations);
+  const observed = documents.get(ownerDocument);
+  if (observed === undefined) return;
+  observed.count -= 1;
+  if (observed.count > 0) return;
+  documents.delete(ownerDocument);
+  observed.stop();
 }
 
 export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
@@ -59,11 +69,20 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   const previous = animations.get(element);
   if (previous?.document !== ownerDocument) {
     if (previous) releaseVisibility(previous.document);
-    const count = visibilityCounts.get(ownerDocument) ?? 0;
-    if (count === 0) ownerDocument.addEventListener("visibilitychange", updateAnimations);
-    visibilityCounts.set(ownerDocument, count + 1);
+    const observed = documents.get(ownerDocument);
+    if (observed) observed.count += 1;
+    else {
+      documents.set(ownerDocument, {
+        count: 1,
+        stop: subscribeWindowInView(() => {
+          for (const animation of animations.values()) {
+            if (animation.document === ownerDocument) updateAnimation(animation);
+          }
+        }, ownerDocument.defaultView ?? window),
+      });
+    }
   }
-  const animation = { element, document: ownerDocument, intersecting: false };
+  const animation = { element, document: ownerDocument, intersecting: false, running: false };
   animations.set(element, animation);
   observer.observe(element);
 
