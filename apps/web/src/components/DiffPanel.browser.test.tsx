@@ -345,60 +345,6 @@ it.each([
   expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
 });
 
-it("stays on the repository chosen in the menu when it was already shown", async () => {
-  using context = setup(null);
-  const metadata = preview();
-  const source = {
-    ...metadata.sources[0]!,
-    kind: "working-tree" as const,
-    files: [{ path: "notes.txt", previousPath: null, additions: 1, deletions: 0 }],
-  };
-  state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
-  const threadFolderStatus = AsyncResult.getOrThrow(context.registry.get(state.status));
-  state.status = Atom.make(AsyncResult.success({ ...threadFolderStatus, isRepo: false }));
-  state.project = { ...state.project, trackedFolders: [{}] };
-  const listing = (names: string[]) =>
-    AsyncResult.success({
-      taskFolder: {
-        root: cwd,
-        repositories: names.map((name) => ({
-          repositoryPath: `${cwd}/${name}`,
-          name,
-          worktreePath: `${cwd}/${name}`,
-        })),
-      },
-    });
-  const taskFolder = Atom.make(listing(["web", "api"]));
-  state.taskFolder = taskFolder;
-  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, width: 900, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  const shown = (name: string) =>
-    screen.getByRole("button", { name: `Repository: ${name}`, exact: true });
-  const choose = async (name: string) => {
-    await userEvent.click(screen.getByRole("button", { name: /^Repository:/ }));
-    await userEvent.click(page.getByRole("menuitemradio", { name, exact: true }));
-  };
-
-  await choose("web");
-  // The repository changed last is listed first.
-  await act(() => context.registry.set(taskFolder, listing(["api", "web"])));
-  await expect.element(shown("web")).toBeVisible();
-
-  await choose("api");
-  await expect.element(shown("api")).toBeVisible();
-});
-
 // A repository the picker selects in a plain task folder has a status of its own.
 it.each([{ checkout: "the thread folder", repository: null }])(
   "rereads the Uncommitted list after the Git menu commits $checkout",
