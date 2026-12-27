@@ -897,7 +897,27 @@ export const layer: Layer.Layer<
                 ),
               );
 
+          const noteRefusedStart = refusedStartRefFor(
+            input.scope.id,
+            input.ordinalWithinScope,
+          ).pipe(
+            Effect.flatMap((checkpointRef) =>
+              checkpointStore.hasCheckpointRef({ cwd: input.scope.cwd, checkpointRef }),
+            ),
+            Effect.map((refused) => {
+              if (refused) sizeLimitHits.set(input.scope.id, checkpointId);
+            }),
+            Effect.ignore,
+          );
+
           if (captured.status !== "ready") {
+            const startSaved = yield* checkpointStore
+              .hasCheckpointRef({
+                cwd: input.scope.cwd,
+                checkpointRef: previousCheckpointRef,
+              })
+              .pipe(Effect.orElseSucceed(() => true));
+            if (!startSaved) yield* noteRefusedStart;
             return {
               checkpoint: makeCheckpoint({
                 id: checkpointId,
@@ -934,17 +954,7 @@ export const layer: Layer.Layer<
                       }).pipe(Effect.as(false)),
                     ),
                   );
-          if (
-            !previousExists &&
-            (yield* checkpointStore
-              .hasCheckpointRef({
-                cwd: input.scope.cwd,
-                checkpointRef: yield* refusedStartRefFor(input.scope.id, input.ordinalWithinScope),
-              })
-              .pipe(Effect.orElseSucceed(() => false)))
-          ) {
-            sizeLimitHits.set(input.scope.id, checkpointId);
-          }
+          if (!previousExists) yield* noteRefusedStart;
           const refs = {
             cwd: input.scope.cwd,
             fromCheckpointRef: previousCheckpointRef,

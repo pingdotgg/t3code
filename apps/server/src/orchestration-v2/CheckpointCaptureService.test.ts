@@ -1186,29 +1186,34 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         });
         thread.failures.clear();
         yield* thread.git(api, "commit", "-am", "four");
-        thread.failures.set(
-          root,
-          new VcsProcessTimeoutError({
-            operation: "test.capture",
-            command: "git",
-            cwd: root,
-            timeoutMs: 1,
-          }),
-        );
+        const timeout = new VcsProcessTimeoutError({
+          operation: "test.capture",
+          command: "git",
+          cwd: root,
+          timeoutMs: 1,
+        });
+        thread.failures.set(root, timeout);
         assert.deepEqual(yield* outcome(5, "# five\n"), {
           saved: ["api ready", "root error"],
           notices: [],
         });
         assert.deepEqual(yield* turnDiff(5), { thread: "", repositories: ["api"] });
 
-        // Over the limit only at the start: the agent removes the large file during the turn.
+        // A refused start is explained however the end goes: here it fails for another reason, and
+        // then it is saved, as when the agent removes the large file during the turn.
+        thread.failures.set(root, tooLarge);
+        const endTimesOut = Effect.sync(() => thread.failures.set(root, timeout));
+        assert.deepEqual(yield* outcome(6, "# six\n", endTimesOut), {
+          saved: ["api ready", "root error"],
+          notices: [CHECKPOINT_TOO_LARGE_NOTICE],
+        });
         thread.failures.set(root, tooLarge);
         const removeLargeFile = Effect.sync(() => thread.failures.clear());
-        assert.deepEqual(yield* outcome(6, "# six\n", removeLargeFile), {
+        assert.deepEqual(yield* outcome(7, "# seven\n", removeLargeFile), {
           saved: ["api ready", "root ready"],
           notices: [CHECKPOINT_TOO_LARGE_NOTICE],
         });
-        assert.deepEqual(yield* outcome(7, "# seven\n"), {
+        assert.deepEqual(yield* outcome(8, "# eight\n"), {
           saved: ["api ready", "root ready"],
           notices: [],
         });
