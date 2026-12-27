@@ -76,6 +76,18 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 
 ---
 
+## 5b. shadcn/ui AI Elements (`base-maia`) Chat UI
+
+<p align="center">
+  <img src="./screenshots/ak-dark-chat-ai-elements.png" width="49%" alt="AK Code chat with shadcn base-maia bubbles, connected tool trace, live terminal, and curved pill confirmation buttons" />
+  <img src="./screenshots/ak-dark-chat-ai-elements-tasks.png" width="49%" alt="AK Code chat with Plan, Queue, Task steps, Stack Trace, and Sources" />
+</p>
+
+- **Official `shadcn/ui` Base UI (`base-maia`) primitives:** Curved user message bubbles (`Bubble`), connected single-click `Chain of Thought` & streaming `Reasoning`, live streaming `Terminal` with single-line command header and copy action, `Plan` / `Task` / `Queue` progress tracking, unboxed `Stack Trace` with clickable workspace frames and collapsed framework frames, deduplicated collapsible `Sources`, curved `Confirmation` pill actions (`Deny` / `Approve`) protected by `SecuritySurface`, and curved `PromptInput` attachment chips.
+- _Built with [shadcn/ui](https://ui.shadcn.com/docs/ai-elements) Base UI AI Elements (`base-maia`, MIT License)._
+
+---
+
 ## 6. `/swarm` Multi-Provider Parallel Agent Swarms
 
 <p align="center">

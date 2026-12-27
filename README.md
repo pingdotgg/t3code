@@ -73,6 +73,21 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
   </tr>
 </table>
 
+### shadcn/ui AI Elements (`base-maia`) Chat UI
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./docs/screenshots/ak-dark-chat-ai-elements.png" alt="AK Code chat redesigned with shadcn base-maia curved bubbles, connected tool trace, live terminal output, and curved pill Confirmation actions" />
+      <br /><sub>Curved <code>base-maia</code> message bubbles, connected Chain of Thought, live Terminal &amp; Confirmation pills</sub>
+    </td>
+    <td width="50%">
+      <img src="./docs/screenshots/ak-dark-chat-ai-elements-tasks.png" alt="AK Code chat showing Plan, Queue, expandable Tasks, unboxed Stack Trace with clickable frames, and collapsed Sources" />
+      <br /><sub>Plan, Task &amp; Queue progress, unboxed Stack Trace with clickable workspace frames &amp; collapsible Sources</sub>
+    </td>
+  </tr>
+</table>
+
 ### Point & Comment, Drag & Drop References & One-Answer Folding
 
 <table>
