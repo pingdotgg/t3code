@@ -267,6 +267,20 @@ class GlobalVoiceSession {
     this.controller?.cancel();
   }
 
+  /**
+   * The queued edit being dictated into closed, and the thread's own draft, holding `text`, takes
+   * the rest. A queued send was for the edit, so it is dropped.
+   */
+  continueInDraft(ownerKey: string, text: string): void {
+    if (this.target?.ownerKey !== ownerKey) return;
+    this.setPendingSend(null);
+    this.controller?.moveToDraft({
+      ownerKey,
+      text,
+      selection: { start: text.length, end: text.length },
+    });
+  }
+
   private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {
     if (pendingSend === this.snapshot.pendingSend) return;
     this.publish({ ...this.snapshot, pendingSend });

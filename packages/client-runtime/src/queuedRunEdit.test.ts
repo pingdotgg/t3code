@@ -6,34 +6,44 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  queuedRunEditHoldsIdleAgent,
   resolveQueuedEditExit,
   type QueuedRunStatus,
 } from "./queuedRunEdit.ts";
 
 const RUN = RunId.make("run-1");
-const queued = (status = "queued"): ReadonlyArray<QueuedRunStatus> => [{ id: RUN, status }];
+const queued = (status = "queued", editHoldId?: string): ReadonlyArray<QueuedRunStatus> => [
+  { id: RUN, status, ...(editHoldId === undefined ? {} : { editHoldId }) },
+];
 
 function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
   const registry = AtomRegistry.make();
   const runs = Atom.make<ReadonlyArray<QueuedRunStatus> | null>(initialRuns);
+  let holdCount = 0;
   const store = makeQueuedRunEditStore<{ readonly runId: RunId; readonly text: string }>({
     registry,
     label: "test-queued-run-edits",
+    createHoldId: () => `hold-${++holdCount}`,
   });
+  const holds: string[] = [];
   const exits: Array<{ threadKey: string; text: string }> = [];
-  const begin = () =>
+  const begin = (runId = RUN) =>
     store.begin(
       "env:thread",
-      { runId: RUN, text: "draft" },
-      { runs, onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }) },
+      { runId, text: "draft" },
+      {
+        runs,
+        setHold: (holdId, held) => holds.push(`${held ? "hold" : "release"} ${runId} ${holdId}`),
+        onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }),
+      },
     );
-  return { registry, runs, store, exits, begin };
+  return { registry, runs, store, exits, holds, begin };
 }
 
 describe("resolveQueuedEditExit", () => {
-  it("keeps a changed edit only when the thread draft is empty", () => {
-    expect(resolveQueuedEditExit({ editChanged: true, threadDraftEmpty: true })).toBe("kept");
-    expect(resolveQueuedEditExit({ editChanged: true, threadDraftEmpty: false })).toBe("discarded");
+  it("keeps a changed edit only when the thread draft can take it", () => {
+    expect(resolveQueuedEditExit({ editChanged: true, fitsThreadDraft: true })).toBe("kept");
+    expect(resolveQueuedEditExit({ editChanged: true, fitsThreadDraft: false })).toBe("discarded");
   });
 });
 
@@ -97,6 +107,51 @@ describe("makeQueuedRunEditStore", () => {
   });
 });
 
+describe("the hold on an edited message", () => {
+  it("asks for the hold once and takes it back when a dropped connection released it", () => {
+    const { registry, runs, store, holds, begin } = setup();
+    begin();
+    registry.set(runs, queued());
+    // A server without holds, or one that refused, never shows one and is not asked again.
+    expect(holds).toEqual(["hold run-1 hold-1"]);
+    registry.set(runs, queued("queued", "hold-1"));
+    registry.set(runs, queued());
+    expect(holds.slice(1)).toEqual(["hold run-1 hold-1"]);
+    store.end("env:thread");
+    expect(holds.slice(2)).toEqual(["release run-1 hold-1"]);
+  });
+
+  it("waits for another device's hold to end instead of competing for it", () => {
+    const { registry, runs, store, holds, begin } = setup(queued("queued", "other"));
+    begin();
+    store.end("env:thread");
+    expect(holds).toEqual([]);
+    begin();
+    registry.set(runs, queued());
+    expect(holds).toEqual(["hold run-1 hold-2"]);
+  });
+
+  it("holds the next message before releasing the one it replaces", () => {
+    const next = RunId.make("run-2");
+    const { holds, begin } = setup([...queued(), { id: next, status: "queued" }]);
+    begin();
+    begin(next);
+    expect(holds).toEqual(["hold run-1 hold-1", "hold run-2 hold-2", "release run-1 hold-1"]);
+  });
+
+  it("reports the agent waiting only when nothing but the edit holds the message", () => {
+    const run = { id: RUN, status: "queued", editHoldId: "hold-1" };
+    const waiting = { activeRun: null, queuedRuns: [{ run }] };
+    expect(queuedRunEditHoldsIdleAgent(waiting, RUN)).toBe(true);
+    for (const workflow of [
+      { ...waiting, activeRun: {} },
+      { ...waiting, queuedRuns: [{ run: { ...run, queueHeld: true } }] },
+      { ...waiting, queuedRuns: [{ run: { ...run, id: RunId.make("run-0") } }, { run }] },
+    ])
+      expect(queuedRunEditHoldsIdleAgent(workflow, RUN)).toBe(false);
+  });
+});
+
 describe("makeQueuedRunsAtom", () => {
   const thread = (overrides: { archivedAt?: string | null; deletedAt?: string | null } = {}) => ({
     id: "thread-1",
@@ -125,9 +180,14 @@ describe("makeQueuedRunsAtom", () => {
     const store = makeQueuedRunEditStore<{ readonly runId: RunId }>({
       registry,
       label: "test-queued-run-edits",
+      createHoldId: () => "hold",
     });
     const exits: Array<string> = [];
-    store.begin("env:thread", { runId: RUN }, { runs, onRunLeftQueue: (key) => exits.push(key) });
+    store.begin(
+      "env:thread",
+      { runId: RUN },
+      { runs, setHold: () => {}, onRunLeftQueue: (key) => exits.push(key) },
+    );
     return {
       registry,
       snapshot,

@@ -7,8 +7,10 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
+  queuedRunEditHoldsIdleAgent,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
@@ -37,7 +39,9 @@ import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   queuedRunEditDraftId,
+  readComposerDraftPrompt,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -68,6 +72,8 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
+import { randomUUID } from "../../lib/utils";
+import { moveVoiceInputToDraft } from "../../speech/voiceInputSession";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -106,11 +112,25 @@ interface EditingQueuedRun {
   readonly lossyAnnotationIds: HydratedQueuedEditContext["lossyAnnotationIds"];
 }
 
+const NO_WORKFLOW = Atom.make(null);
+
+// A hold outlives its edit until the server answers, so an ended edit's id is still ours.
+const ownHoldIds = new Set<string>();
+
 // Keyed by the route thread, so an edit survives navigating away and back.
 const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   registry: appAtomRegistry,
   label: "web-queued-run-edits",
+  createHoldId: () => {
+    const holdId = randomUUID();
+    ownHoldIds.add(holdId);
+    return holdId;
+  },
 });
+
+/** Another window or device is editing this queued message. */
+export const isQueuedRunHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
+  run.editHoldId !== undefined && !ownHoldIds.has(run.editHoldId);
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
@@ -288,6 +308,11 @@ export function useQueuedRunEdit(input: {
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
+  const workflow = useAtomValue(
+    editing === null
+      ? NO_WORKFLOW
+      : environmentThreadDetails.queueWorkflowAtom({ environmentId, threadId: editing.threadId }),
+  );
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
 
@@ -447,13 +472,21 @@ export function useQueuedRunEdit(input: {
               get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection.runs ?? null,
           ),
         }),
-        // The run started or was cancelled from another client. A changed
-        // edit moves into the thread's own draft when that draft is empty;
-        // otherwise it is dropped. Edits outlive navigation, so the toast is
-        // unscoped and names the thread: the user may be anywhere by now.
+        setHold: (holdId, held) =>
+          void runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.holdQueuedRunForEdit,
+            { environmentId, input: { ...threadRef, runId: request.runId, holdId, held } },
+            { reportFailure: false },
+          ),
+        // Sent or cancelled from another client, or sent after this one lost
+        // its connection and with it the hold. What was typed or is still being
+        // said goes on in the thread's own draft. Edits outlive navigation, so
+        // the toast is unscoped and names the thread: the user may be anywhere.
         onRunLeftQueue: (_, edit) => {
+          const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
           const recovery = recoverQueuedMessageEdit({
-            editTarget: queuedRunEditDraftId(routeThreadRef, edit.runId),
+            editTarget,
             threadTarget: threadDraftTarget,
             originalText: edit.originalText,
             ...(edit.originalModelSelection
@@ -469,22 +502,30 @@ export function useQueuedRunEdit(input: {
                 : [],
             ),
           });
-          if (recovery === "clean") return;
+          const stillSpeaking = moveVoiceInputToDraft(composerTargetKey(editTarget), {
+            ownerKey: composerTargetKey(threadDraftTarget),
+            readStoredText: () => readComposerDraftPrompt(threadDraftTarget),
+            commitStoredText: (text) =>
+              useComposerDraftStore.getState().setPrompt(threadDraftTarget, text),
+          });
+          if (recovery === "clean" && !stillSpeaking) return;
           const title = appAtomRegistry.get(
             environmentThreadShells.threadShellAtom(threadRef),
           )?.title;
           toastManager.add(
             stackedThreadToast({
-              type: recovery === "kept" ? "info" : "warning",
+              type: recovery === "discarded" ? "warning" : "info",
               title: m(msg("Queued message is no longer queued")),
               description:
-                title === undefined
-                  ? recovery === "kept"
-                    ? m(msg("Your unsaved edit was kept in the composer."))
-                    : m(msg("Your unsaved edit was discarded."))
-                  : recovery === "kept"
-                    ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
-                    : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+                recovery === "clean"
+                  ? m(msg("Your recording continues in the composer."))
+                  : title === undefined
+                    ? recovery === "kept"
+                      ? m(msg("Your unsaved edit was kept in the composer."))
+                      : m(msg("Your unsaved edit was discarded."))
+                    : recovery === "kept"
+                      ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
+                      : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
             }),
           );
         },
@@ -744,6 +785,8 @@ export function useQueuedRunEdit(input: {
   };
 
   return {
+    /** The agent is free and waits for this edit, so saving it sends it. */
+    holdsIdleAgent: queuedRunEditHoldsIdleAgent(workflow, editing?.runId ?? null),
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
     isSaving,

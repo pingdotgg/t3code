@@ -25,6 +25,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
 
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "hold" }));
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => false }));
 vi.mock("./threads", () => ({
@@ -139,7 +140,7 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs);
+    beginQueuedRunEdit(threadKey, edit([]), runs, () => {});
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
 
@@ -156,7 +157,7 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs);
+    beginQueuedRunEdit(threadKey, edit([]), runs, () => {});
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "revised");
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
@@ -177,7 +178,7 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs);
+    beginQueuedRunEdit(threadKey, edit([]), runs, () => {});
     const paste = startComposerDraftOperation(queuedEditDraftKey(threadKey, runId));
     paste.startAttachmentImport();
 
@@ -190,22 +191,24 @@ describe("beginQueuedRunEdit", () => {
     paste.finish();
   });
 
-  it("ends a changed edit when its run starts, without the thread's composer mounted", () => {
+  it("ends a changed edit when its run starts, without the thread's composer mounted", async () => {
+    await waitForComposerDraftsLoaded();
     const threadKey = "env-exit:thread-exit";
     const runId = RunId.make("run-1");
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
     setComposerDraftText(threadKey, "other work");
-    beginQueuedRunEdit(threadKey, edit([]), runs);
+    beginQueuedRunEdit(threadKey, edit([]), runs, () => {});
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    await flushComposerDrafts();
 
     expect(getQueuedRunEdit(threadKey)).toBeNull();
-    expect(getComposerDraftSnapshot(threadKey).text).toBe("other work");
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("other work\n\nchanged");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
-      "That message already started, so the edit was discarded.",
+      "That message already started. Your edit is back in the composer.",
     );
   });
 });

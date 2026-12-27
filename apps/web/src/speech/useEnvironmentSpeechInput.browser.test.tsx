@@ -18,6 +18,7 @@ import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIn
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
+import { moveVoiceInputToDraft } from "./voiceInputSession";
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
@@ -791,6 +792,30 @@ it("cancels a persistent recording immediately on owner switch when the stored d
   await screen.rerender(<Probe ownerKey="thread-b" persistent />);
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
   expect(mocks.transcribeCalls).toEqual([]);
+});
+
+it("finishes a recording in the thread's draft, unsent, when the queued edit it began in closes", async () => {
+  setup({ destination: "env-a" });
+  const submit = vi.fn();
+  mocks.storedDraft = "queued";
+  await using screen = await render(<Probe ownerKey="edit" persistent />);
+  await act(() => mocks.voice.start());
+  await act(async () => {
+    mocks.voice.submitAfterDictation(submit);
+    mocks.storedDraft = null;
+    expect(
+      moveVoiceInputToDraft("edit", {
+        ownerKey: "thread",
+        readStoredText: () => mocks.storedDraft ?? "",
+        commitStoredText: (text) => {
+          mocks.storedDraft = text;
+        },
+      }),
+    ).toBe(true);
+    await screen.rerender(<Probe ownerKey="other-thread" persistent />);
+  });
+  await vi.waitFor(() => expect(mocks.storedDraft).toBe("dictated"));
+  expect(submit).not.toHaveBeenCalled();
 });
 
 it("keeps a raw recording in its thread draft while a question prompt takes the composer", async () => {

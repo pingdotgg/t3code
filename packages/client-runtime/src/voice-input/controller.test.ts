@@ -582,6 +582,34 @@ describe("VoiceInputController", () => {
     expect(harness.controller.currentState.error).toContain("draft changed");
   });
 
+  it("follows what is being said into another draft when its own closes", async () => {
+    const transcription = deferred<string>();
+    const transcriptionEntered = deferred<void>();
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedTranscription(() => {
+            transcriptionEntered.resolve(undefined);
+            return transcription.promise;
+          }),
+      }),
+    });
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    await transcriptionEntered.promise;
+    const thread = draft({
+      ownerKey: "environment:thread-draft",
+      text: "other work",
+      selection: { start: 10, end: 10 },
+    });
+    harness.setDraft(thread);
+    harness.controller.moveToDraft(thread);
+    transcription.resolve("late text");
+    await stopping;
+
+    expect(harness.commits.map(({ text }) => text)).toEqual(["other work late text"]);
+  });
+
   it("discards recorder errors and audio interruptions without transcribing", async () => {
     const transcribe = vi.fn(async () => "ignored");
     const preparationEntered = deferred<AbortSignal>();

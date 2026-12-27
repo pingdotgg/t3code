@@ -2101,6 +2101,9 @@ function ThreadDetailBody(
                         exiting={FadeOut.duration(120)}
                       >
                         <ComposerQueuedEditBanner
+                          environmentId={props.environmentId}
+                          threadId={props.selectedThread.id}
+                          runId={props.queuedRunEdit.runId}
                           saving={props.isSavingQueuedEdit}
                           onCancel={() => {
                             voiceInputSession.cancel(props.composerDraftKey);

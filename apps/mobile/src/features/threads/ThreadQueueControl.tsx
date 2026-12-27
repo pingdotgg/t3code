@@ -51,9 +51,11 @@ import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   beginQueuedRunEdit,
   isQueuedRunEditSaving,
+  isQueuedRunHeldElsewhere,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/queued-run-edit";
@@ -223,6 +225,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
           ),
         }),
+        (holdId, held) =>
+          void runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.holdQueuedRunForEdit,
+            { ...target, input: { threadId: target.threadId, runId, holdId, held } },
+            { reportFailure: false },
+          ),
       );
       navigation.goBack();
       return;
@@ -332,7 +341,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
-          editBlocked: editBlockedReason !== null,
+          editBlocked: editBlockedReason !== null || isQueuedRunHeldElsewhere(run),
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined,
@@ -432,6 +441,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         {gt({
                           context: "status badge on the queued message being edited",
                         })`Editing`.toUpperCase()}
+                      </Text>
+                    ) : isQueuedRunHeldElsewhere(run) ? (
+                      <Text className="shrink-0 text-2xs text-foreground-muted">
+                        <T>Being edited elsewhere</T>
                       </Text>
                     ) : null}
                   </Pressable>

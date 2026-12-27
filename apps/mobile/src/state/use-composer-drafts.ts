@@ -193,6 +193,10 @@ export function useComposerDraftResetGeneration(draftKey: string | null): () => 
   return () => Math.max(selected.generation, appAtomRegistry.get(atom));
 }
 
+export function readComposerDraftResetGeneration(draftKey: string): number {
+  return appAtomRegistry.get(composerDraftResetAtom(draftKey));
+}
+
 export function rememberComposerDraftSelection(
   draftKey: string,
   text: string,

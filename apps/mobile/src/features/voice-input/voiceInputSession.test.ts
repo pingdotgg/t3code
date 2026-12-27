@@ -20,6 +20,7 @@ vi.mock("expo-audio", () => ({
 
 import {
   createVoiceInputTarget,
+  moveVoiceInputToDraft,
   VoiceInputSession,
   type VoiceInputSessionDependencies,
   type VoiceInputTarget,
@@ -262,6 +263,30 @@ describe("global voice input", () => {
     expect(editor.idFor(text)).toBe(id);
     expect(editor.rebase({ ...edit, value: text + "!", dictationId: id! })).toBeUndefined();
     expect(editor.idFor(text)).toBeUndefined();
+  });
+
+  it("puts the transcript in the thread's draft, unsent, when the edit it began in closes", async () => {
+    const { session } = createSession();
+    const commitEdit = vi.fn();
+    const send = vi.fn();
+    const target = (ownerKey: string, text: string, commit: VoiceInputTarget["commitDraft"]) =>
+      createVoiceInputTarget(ownerKey, () => text, commit, {
+        start: text.length,
+        end: text.length,
+      });
+    let thread = "";
+    await session.start(target("edit", "original", commitEdit));
+    const moved = moveVoiceInputToDraft(
+      "edit",
+      target("thread", "other work", (text) => {
+        thread = text;
+      }),
+    );
+    expect(moved).toBe(true);
+    expect(session.queueSend("edit", send)).toBe(false);
+    await session.controller.stop();
+    expect(thread).toBe("other work spoken text");
+    expect(commitEdit).not.toHaveBeenCalled();
   });
 
   it("abandons a prepared recorder when dictation was disabled during startup", async () => {

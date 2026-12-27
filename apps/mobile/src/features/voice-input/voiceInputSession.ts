@@ -87,6 +87,13 @@ export function createVoiceInputTarget(
   };
 }
 
+let activeVoiceSession: VoiceInputSession | null = null;
+
+/** Moves voice input out of a closing draft; true while it is still recording or transcribing. */
+export function moveVoiceInputToDraft(ownerKey: string, draft: VoiceInputTarget): boolean {
+  return activeVoiceSession?.moveToDraft(ownerKey, draft) ?? false;
+}
+
 /**
  * The app's single voice input: it owns the controller, the recording-only
  * side effects (keep-awake, metering) and publishes what the UI renders.
@@ -226,6 +233,27 @@ export class VoiceInputSession {
     if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
   }
 
+  /** The draft for `ownerKey` is closing, but what is being said goes on into `draft`. */
+  moveToDraft(ownerKey: string, draft: VoiceInputTarget): boolean {
+    const phase = this.controller.currentState.phase;
+    if (this.target === null || this.ownerKey !== ownerKey || phase === "idle") return false;
+    const captured = draft.readDraft();
+    if (captured === null) return false;
+    // A queued send was for the closed draft; the transcript waits for the user in this one.
+    this.pendingSend = null;
+    this.transcript = null;
+    this.target = {
+      ...draft,
+      label: this.target.label,
+      open: this.target.open,
+      recordingHandler: this.target.recordingHandler,
+    };
+    this.startRevision = draft.readResetGeneration?.() ?? captured.text;
+    this.controller.moveToDraft(captured);
+    this.publish({ ...this.snapshot, ownerKey: draft.ownerKey, pendingSendOwnerKey: null });
+    return voiceInputBlocksSubmission(this.controller.currentState);
+  }
+
   // The first visible note starts the deadline. Moving between the composer and pill
   // must not restart it or announce the same result twice.
   showSilenceNote(): boolean {
@@ -264,6 +292,7 @@ export class VoiceInputSession {
     const rawAudio = Boolean(target.recordingHandler);
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
+    activeVoiceSession = this;
     this.pendingSend = null;
     this.transcript = null;
     this.target = target;
@@ -279,6 +308,7 @@ export class VoiceInputSession {
 
   dispose(): void {
     clearTimeout(this.silenceTimer);
+    if (activeVoiceSession === this) activeVoiceSession = null;
     this.pendingSend = null;
     this.controller.dispose();
     this.stopRecordingActivity();

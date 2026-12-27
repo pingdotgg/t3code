@@ -256,6 +256,15 @@ describe("queued message file edits", () => {
     },
   );
 
+  it("adds an edit that is only text after a separate draft", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadTarget, "Separate draft");
+    store.setPrompt(editTarget, "Edited message");
+    expect(recoverQueuedMessageEdit(originalMessage)).toBe("kept");
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Separate draft\n\nEdited message");
+    expect(store.getComposerDraft(editTarget)).toBeNull();
+  });
+
   it("does not overwrite a separate draft when the queued run leaves", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(threadTarget, "Separate draft");

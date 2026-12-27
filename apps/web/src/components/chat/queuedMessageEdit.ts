@@ -31,6 +31,7 @@ import {
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import * as Equal from "effect/Equal";
 import {
+  composerDraftHasNonPromptContent,
   composerDraftHasUserContent,
   composerTargetKey,
   terminalContextDedupKey,
@@ -370,6 +371,14 @@ export function recoverQueuedMessageEdit(input: {
   const contextChanged =
     input.originalContextRecords !== undefined &&
     !Equal.equals(draft ? draftContextRecords(draft) : [], input.originalContextRecords);
+  const threadDraft = store.getComposerDraft(input.threadTarget);
+  const threadDraftInUse =
+    composerDraftHasUserContent(threadDraft) ||
+    countPreparingComposerImages(composerTargetKey(input.threadTarget)) > 0;
+  const plainText =
+    editPreparingImages === 0 &&
+    !composerDraftHasNonPromptContent(recoveredDraft) &&
+    collectInlineContextIds(recoveredDraft?.prompt ?? "").length === 0;
   const recovery = resolveQueuedEditExit({
     editChanged:
       modelChanged ||
@@ -380,17 +389,22 @@ export function recoverQueuedMessageEdit(input: {
       (draft !== null &&
         (draft.prompt !== input.originalText || draft.images.length > 0 || draft.files.length > 0)),
     // A cleared edit has nothing to put back, so it can only be discarded.
-    threadDraftEmpty:
+    fitsThreadDraft:
       (composerDraftHasUserContent(recoveredDraft) || editPreparingImages > 0) &&
-      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)) &&
-      countPreparingComposerImages(composerTargetKey(input.threadTarget)) === 0,
+      (!threadDraftInUse || plainText),
   });
   // Keys can join an occupied draft without copying the original queued message back into it.
   const movedKeys = movePendingKeys(
     composerTargetKey(input.editTarget),
     composerTargetKey(input.threadTarget),
   );
-  if (recovery === "kept") {
+  if (recovery === "kept" && threadDraftInUse) {
+    store.setPrompt(
+      input.threadTarget,
+      [threadDraft?.prompt.trimEnd(), recoveredDraft?.prompt].filter(Boolean).join("\n\n"),
+    );
+    discardQueuedEditDraft(input.editTarget);
+  } else if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
     }

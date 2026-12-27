@@ -54,8 +54,12 @@ interface RunStatus {
 }
 
 const mocks = await vi.hoisted(async () => {
-  const { Atom } = await import("effect/reactivity");
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const Effect = await import("effect/Effect");
   return {
+    holdQueuedRun: vi.fn((_registry: unknown, _value: unknown) =>
+      Effect.succeed(AsyncResult.success(true)),
+    ),
     editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     promoteCommand: {},
@@ -89,11 +93,13 @@ vi.mock("../../state/threads", async () => {
   return {
     threadEnvironment: {
       snapshotAtom: () => Atom.make(null),
+      holdQueuedRunForEdit: { label: "hold", run: mocks.holdQueuedRun },
       editQueuedRun: {},
       promoteQueuedRun: mocks.promoteCommand,
       cancelQueuedRun: mocks.cancelCommand,
     },
     environmentThreadDetails: {
+      queueWorkflowAtom: () => Atom.make(null),
       statusAtom: () => Atom.make("ready"),
       quietThreadAtom: (ref: ScopedThreadRef) =>
         Atom.make((get) => {

@@ -1,10 +1,9 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 /**
- * A queued-message edit ends on save, cancel, or when its run leaves the queue.
- * The store owns one watcher per edit, so "run left the queue" is handled exactly
- * once, when the projection reports it, wherever the user is in the app. It also
- * owns the edit's save, because a save outlives the view that started it.
+ * One watcher per edit handles "run left the queue" exactly once, wherever the user is in the app.
+ * The store also owns the edit's save, which outlives the view that started it, and the server-side
+ * hold that keeps the queue from sending the message mid-edit.
  */
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
@@ -14,6 +13,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 export interface QueuedRunStatus {
   readonly id: RunId;
   readonly status: string;
+  readonly editHoldId?: string | undefined;
 }
 
 /** The thread's runs, or null while they are unknown (detail not loaded yet). */
@@ -54,15 +54,15 @@ function runLeftQueue(runs: ReadonlyArray<QueuedRunStatus> | null, runId: RunId)
 /**
  * What happens to an open edit when its run leaves the queue: an unchanged
  * edit just closes; a changed one moves into the thread's own draft when that
- * draft is empty, and is dropped otherwise so it never overwrites the user's
- * other work.
+ * draft is empty or the edit is text that can follow it, and is dropped
+ * otherwise so it never overwrites the user's other work.
  */
 export function resolveQueuedEditExit(input: {
   readonly editChanged: boolean;
-  readonly threadDraftEmpty: boolean;
+  readonly fitsThreadDraft: boolean;
 }): "kept" | "discarded" | "clean" {
   if (!input.editChanged) return "clean";
-  return input.threadDraftEmpty ? "kept" : "discarded";
+  return input.fitsThreadDraft ? "kept" : "discarded";
 }
 
 /**
@@ -100,9 +100,36 @@ export function withoutRemovedScreenshots(
   });
 }
 
+/** True once the agent is free and only the open edit keeps its message from being sent. */
+export function queuedRunEditHoldsIdleAgent(
+  workflow: {
+    readonly activeRun: unknown;
+    readonly queuedRuns: ReadonlyArray<{
+      readonly run: QueuedRunStatus & { readonly queueHeld?: boolean | undefined };
+    }>;
+  } | null,
+  editingRunId: RunId | null,
+): boolean {
+  if (workflow === null || editingRunId === null || workflow.activeRun !== null) return false;
+  const next = workflow.queuedRuns.find(({ run }) => run.queueHeld !== true)?.run;
+  return next?.id === editingRunId && next.editHoldId !== undefined;
+}
+
+/** Asks the server to hold the edited message, or to let the hold named `holdId` go. */
+export type SetQueuedRunEditHold = (holdId: string, held: boolean) => void;
+
+interface HoldState {
+  readonly id: string;
+  requested: boolean;
+  /** The hold last seen on the run, so losing it (a dropped connection) is noticed. */
+  seen: string | undefined;
+}
+
 interface ExitWatch<E> {
   readonly runs: QueuedRunsAtom;
   readonly runId: RunId;
+  readonly setHold: SetQueuedRunEditHold;
+  readonly hold: HoldState;
   readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
   cancel: (() => void) | null;
 }
@@ -117,6 +144,7 @@ export type FinishQueuedRunEditSave = (succeeded: boolean) => boolean;
 export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(options: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly label: string;
+  readonly createHoldId: () => string;
 }) {
   const { registry } = options;
   const atom = Atom.make<Readonly<Record<string, E>>>({}).pipe(
@@ -161,10 +189,30 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     watch.cancel = null;
   };
 
+  // Asks once, then again only when a hold it saw is gone, so a server without holds or one that
+  // refused is not asked on every update.
+  const keepHold = (runs: ReadonlyArray<QueuedRunStatus> | null, watch: ExitWatch<E>) => {
+    const run = runs?.find((candidate) => candidate.id === watch.runId);
+    if (run === undefined) return;
+    const { hold } = watch;
+    const wants = run.editHoldId === undefined && (!hold.requested || hold.seen !== undefined);
+    hold.seen = run.editHoldId;
+    if (!wants) return;
+    hold.requested = true;
+    watch.setHold(hold.id, true);
+  };
+
+  const releaseHold = (watch: ExitWatch<E>) => {
+    if (watch.hold.requested) watch.setHold(watch.hold.id, false);
+  };
+
   const subscribe = (threadKey: string, watch: ExitWatch<E>) => {
     const check = (runs: ReadonlyArray<QueuedRunStatus> | null) => {
       if (watches.get(threadKey) !== watch || watch.cancel === null) return;
-      if (!runLeftQueue(runs, watch.runId)) return;
+      if (!runLeftQueue(runs, watch.runId)) {
+        keepHold(runs, watch);
+        return;
+      }
       unsubscribe(watch);
       watches.delete(threadKey);
       const edit = get(threadKey);
@@ -189,25 +237,36 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     savingAtom,
     get,
     /**
-     * Starts an edit, replacing any edit already open on the thread. Returns
-     * false without changing state while a save is in flight. When the run
-     * leaves the queue the edit is removed and `onRunLeftQueue` receives it; if
-     * the run already left, that happens immediately.
+     * Starts an edit in place of any open one and holds its message in the queue. False, changing
+     * nothing, while a save is in flight. If the run leaves the queue anyway, now or later, the
+     * edit is removed and `onRunLeftQueue` receives it.
      */
     begin(
       threadKey: string,
       edit: E,
       watch: {
         readonly runs: QueuedRunsAtom;
+        readonly setHold: SetQueuedRunEditHold;
         readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
       },
     ): boolean {
       if (isSaving(threadKey)) return false;
+      const previous = watches.get(threadKey);
+      const reopened = previous?.runId === edit.runId;
       stopWatch(threadKey);
       write(threadKey, edit);
-      const next: ExitWatch<E> = { ...watch, runId: edit.runId, cancel: null };
+      const next: ExitWatch<E> = {
+        ...watch,
+        runId: edit.runId,
+        hold: reopened
+          ? previous.hold
+          : { id: options.createHoldId(), requested: false, seen: undefined },
+        cancel: null,
+      };
       watches.set(threadKey, next);
       subscribe(threadKey, next);
+      // After the new hold: releasing first could let the queue start the message just opened.
+      if (previous !== undefined && !reopened) releaseHold(previous);
       return true;
     },
     update(threadKey: string, f: (edit: E) => E) {
@@ -217,8 +276,10 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     /** Ends the open edit, or returns false without changing state while a save is in flight. */
     end(threadKey: string): boolean {
       if (isSaving(threadKey)) return false;
+      const watch = watches.get(threadKey);
       stopWatch(threadKey);
       write(threadKey, null);
+      if (watch !== undefined) releaseHold(watch);
       return true;
     },
     /**
@@ -239,6 +300,7 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
         setSaving(threadKey, false);
         if (watches.get(threadKey) !== watch) return false;
         if (succeeded) {
+          // The server released the hold with the save.
           stopWatch(threadKey);
           write(threadKey, null);
           return true;

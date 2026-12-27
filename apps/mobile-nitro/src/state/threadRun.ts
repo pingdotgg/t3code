@@ -268,10 +268,22 @@ export interface QueuedRunEdit {
   readonly followsThreadSelection: boolean;
 }
 
+// A hold outlives its edit until the server answers, so an ended edit's id is still ours.
+const ownHoldIds = new Set<string>();
+
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
   registry: appAtomRegistry,
   label: "nitro-queued-run-edits",
+  createHoldId: () => {
+    const holdId = randomUUID();
+    ownHoldIds.add(holdId);
+    return holdId;
+  },
 });
+
+/** Another window or device is editing this queued message. */
+export const isQueuedRunHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
+  run.editHoldId !== undefined && !ownHoldIds.has(run.editHoldId);
 
 const NO_EDIT = Atom.make<QueuedRunEdit | null>(null);
 const editAtomFamily = Atom.family((key: string) =>
@@ -360,13 +372,12 @@ function discardEditDraft(ref: ThreadRef, runId: RunId) {
 }
 
 /**
- * The run started or was removed elsewhere. A changed edit moves into the thread's own draft when
- * that is empty and is dropped otherwise; the message keeps its own attachments either way.
+ * The run was sent or removed elsewhere, or sent after this client lost its connection and with it
+ * the hold. A changed edit moves into the thread's own draft when that is empty, or follows it when
+ * it is only text, and is dropped otherwise; the message keeps its own attachments either way.
  */
 function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
-  // Dictation begun in the edit would otherwise land in the thread's draft, and send it if queued.
-  globalVoiceSession.cancel(key);
   const editKey = queuedEditDraftKey(key, edit.runId);
   const draft = readComposerDraft(editKey);
   const attachments = readDraftAttachments(editKey);
@@ -374,25 +385,37 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
   const pasting = draftPastePending(editKey);
-  const threadDraftEmpty =
-    isEmptyComposerDraft(threadDraft) &&
-    readDraftAttachments(key).length === 0 &&
-    !draftImportsPending(key);
+  const threadInUse =
+    !isEmptyComposerDraft(threadDraft) ||
+    readDraftAttachments(key).length > 0 ||
+    draftImportsPending(key);
+  const plainText =
+    attachments.length === 0 &&
+    !pasting &&
+    collectComposerContextReferences(recoveredText).length === 0;
   const exit = resolveQueuedEditExit({
     editChanged: draft.text !== edit.originalText || attachments.length > 0 || pasting,
     // A cleared edit has nothing to put back, so it can only be discarded.
-    threadDraftEmpty:
-      (recoveredText.trim() !== "" || attachments.length > 0 || pasting) && threadDraftEmpty,
+    fitsThreadDraft:
+      (recoveredText.trim() !== "" || attachments.length > 0 || pasting) &&
+      (!threadInUse || plainText),
   });
   if (exit !== "kept") {
     // An open picker is no change yet, but what the user picks in it should still arrive.
-    if (exit === "clean" && threadDraftEmpty) moveDraftImports(editKey, key, ref.environmentId);
+    if (exit === "clean" && !threadInUse) moveDraftImports(editKey, key, ref.environmentId);
     discardEditDraft(ref, edit.runId);
-    return;
+  } else if (threadInUse) {
+    setComposerDraftText(
+      key,
+      [threadDraft.text.trimEnd(), recoveredText].filter(Boolean).join("\n\n"),
+    );
+    discardEditDraft(ref, edit.runId);
+  } else {
+    setComposerDraftText(editKey, recoveredText);
+    moveComposerDraft(editKey, key);
+    moveDraftAttachments(editKey, key, ref.environmentId);
   }
-  setComposerDraftText(editKey, recoveredText);
-  moveComposerDraft(editKey, key);
-  moveDraftAttachments(editKey, key, ref.environmentId);
+  globalVoiceSession.continueInDraft(key, readComposerDraft(key).text);
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
@@ -471,6 +494,16 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
         (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
       ),
     }),
+    setHold: (holdId, held) =>
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.holdQueuedRunForEdit,
+        {
+          environmentId: ref.environmentId,
+          input: { threadId: ref.threadId, runId: edit.runId, holdId, held },
+        },
+        { reportFailure: false },
+      ),
     onRunLeftQueue: (_key, left) => exitQueuedRunEdit(ref, left),
   });
 }
