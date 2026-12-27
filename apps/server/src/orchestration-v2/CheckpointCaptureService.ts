@@ -209,10 +209,11 @@ export const layer: Layer.Layer<
           ],
           { concurrency: 2 },
         );
-      const failed = [checkpoint, ...repositoryCaptures.flat().map((capture) => capture.checkpoint)]
-        .filter((captured) => captured.status === "error")
-        .map((captured) => checkpoints.isOversized(captured.scopeId));
-      const tooLarge = (yield* Effect.all(failed)).includes(true);
+      const captured = [
+        checkpoint,
+        ...repositoryCaptures.flat().map((capture) => capture.checkpoint),
+      ];
+      const tooLarge = (yield* Effect.forEach(captured, checkpoints.hitSizeLimit)).includes(true);
       const commandId = CommandId.make(`command:effect:checkpoint.capture:${run.id}`);
       const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>
         Effect.map(ids.allocate.event({ threadId: input.threadId, commandId }), (id) => ({

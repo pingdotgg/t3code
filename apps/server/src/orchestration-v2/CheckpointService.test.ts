@@ -216,6 +216,7 @@ it.effect(
 
         // A tracked repository's next turn is recorded even when it ends clean, or a rewind past it
         // would take a later turn's start for the state before it.
+        let hitSizeLimit = false;
         const endRepositoryTurn = (
           ordinalWithinScope: number,
           scope = repository,
@@ -231,7 +232,16 @@ it.effect(
               baselineCapturedAt: repository.createdAt,
               baselineRecorded,
             })
-            .pipe(Effect.map(Option.map(({ checkpoint }) => checkpoint.status)));
+            .pipe(
+              Effect.tap((recorded) =>
+                Effect.gen(function* () {
+                  hitSizeLimit = Option.isSome(recorded)
+                    ? yield* checkpoints.hitSizeLimit(recorded.value.checkpoint)
+                    : false;
+                }),
+              ),
+              Effect.map(Option.map(({ checkpoint }) => checkpoint.status)),
+            );
         assert.deepEqual(yield* endRepositoryTurn(2), Option.some("error"));
         yield* Ref.set(cleanHead, "committed");
         assert.deepEqual(yield* endRepositoryTurn(3), Option.some("ready"));
@@ -246,6 +256,7 @@ it.effect(
         assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
         // The capture runs again when its events did not commit, and must record the turn again.
         assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
+        assert.isTrue(hitSizeLimit);
         // A turn whose start fit has no such mark.
         assert.deepEqual(yield* endRepositoryTurn(6, fresh, false), Option.none());
 
@@ -344,10 +355,11 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       assert.strictEqual((yield* capture(1)).status, "error");
       yield* TestClock.adjust("1 hour");
       assert.strictEqual(yield* Ref.get(attempts), 1);
-      assert.strictEqual((yield* capture(2)).status, "error");
+      const timedOut = yield* capture(2);
+      assert.strictEqual(timedOut.status, "error");
+      assert.isFalse(yield* checkpoints.hitSizeLimit(timedOut));
       yield* TestClock.adjust(0);
       assert.strictEqual(yield* Ref.get(attempts), 1);
-      assert.isFalse(yield* checkpoints.isOversized(scope.id));
 
       canStage = true;
       assert.strictEqual((yield* capture(3)).status, "ready");
@@ -357,18 +369,21 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       assert.strictEqual(yield* Ref.get(attempts), 2);
 
       // Only the preparation got to measure the folder, so its refusal explains the next timeout.
-      assert.strictEqual((yield* capture(5)).status, "error");
-      assert.isTrue(yield* checkpoints.isOversized(scope.id));
+      const explained = yield* capture(5);
+      assert.strictEqual(explained.status, "error");
+      assert.isTrue(yield* checkpoints.hitSizeLimit(explained));
       assert.strictEqual(yield* Ref.get(attempts), 2);
       // Another thread in the folder may save its first checkpoint at any size, so it tries itself.
       const other = scopeFor("slow-other", cwd);
-      assert.strictEqual((yield* capture(1, other)).status, "error");
+      const first = yield* capture(1, other);
+      assert.strictEqual(first.status, "error");
       yield* TestClock.adjust(0);
-      assert.isFalse(yield* checkpoints.isOversized(other.id));
+      assert.isFalse(yield* checkpoints.hitSizeLimit(first));
       assert.strictEqual(yield* Ref.get(attempts), 3);
       canStage = true;
-      assert.strictEqual((yield* capture(6)).status, "ready");
-      assert.isFalse(yield* checkpoints.isOversized(scope.id));
+      const saved = yield* capture(6);
+      assert.strictEqual(saved.status, "ready");
+      assert.isFalse(yield* checkpoints.hitSizeLimit(saved));
     }).pipe(Effect.provide(layerTest));
   }),
 );

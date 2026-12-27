@@ -867,11 +867,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const turn = (ordinal: number, edits: Effect.Effect<void>) =>
           Effect.gen(function* () {
             yield* seedRun(ordinal);
-            yield* checkpoints.captureBaseline({
-              scope: rootScope,
-              ordinalWithinScope: ordinal - 1,
-              thread: { projectId, worktreePath: null },
-            });
+            // As when a run starts: a start that cannot be saved does not stop the turn.
+            yield* checkpoints
+              .captureBaseline({
+                scope: rootScope,
+                ordinalWithinScope: ordinal - 1,
+                thread: { projectId, worktreePath: null },
+              })
+              .pipe(Effect.ignore);
             yield* edits;
             yield* captureRun(ordinal);
             return (yield* Ref.get(committed)).flatMap((recorded) => {
@@ -1133,8 +1136,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           Effect.forEach([root, api], (cwd) => thread.write(`${cwd}/README.md`, text), {
             discard: true,
           });
-        const outcome = (ordinal: number, text: string) =>
-          thread.turn(ordinal, editBoth(text)).pipe(
+        const outcome = (ordinal: number, text: string, edits: Effect.Effect<void> = Effect.void) =>
+          thread.turn(ordinal, Effect.andThen(edits, editBoth(text))).pipe(
             Effect.map((recorded) => ({
               saved: recorded.flatMap((entry) =>
                 entry.run === true ? [`${entry.label} ${entry.status}`] : [],
@@ -1166,11 +1169,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           "CheckpointTurnRangeUnavailableError",
         );
 
-        // The next turn is saved, but its start was not.
+        // The next turn is saved, but its start was not, so its diff needs explaining as well.
         thread.failures.clear();
         assert.deepEqual(yield* outcome(3, "# three\n"), {
           saved: ["api ready", "root ready"],
-          notices: [],
+          notices: [CHECKPOINT_TOO_LARGE_NOTICE],
         });
         assert.deepEqual(yield* turnDiff(3), { thread: "", repositories: ["api"] });
 
@@ -1197,6 +1200,18 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           notices: [],
         });
         assert.deepEqual(yield* turnDiff(5), { thread: "", repositories: ["api"] });
+
+        // Over the limit only at the start: the agent removes the large file during the turn.
+        thread.failures.set(root, tooLarge);
+        const removeLargeFile = Effect.sync(() => thread.failures.clear());
+        assert.deepEqual(yield* outcome(6, "# six\n", removeLargeFile), {
+          saved: ["api ready", "root ready"],
+          notices: [CHECKPOINT_TOO_LARGE_NOTICE],
+        });
+        assert.deepEqual(yield* outcome(7, "# seven\n"), {
+          saved: ["api ready", "root ready"],
+          notices: [],
+        });
       }),
     ),
   );
