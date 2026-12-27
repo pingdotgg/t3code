@@ -1138,7 +1138,7 @@ export function useThreadActions() {
       return confirmationResult;
     }
     if (!confirmationResult.value) {
-      return AsyncResult.success(undefined);
+      return AsyncResult.failure(Cause.interrupt());
     }
     return unpinThread(target);
   };
