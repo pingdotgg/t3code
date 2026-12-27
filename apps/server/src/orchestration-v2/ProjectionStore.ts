@@ -13739,15 +13739,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND i.status IN ('completed', 'interrupted', 'failed', 'cancelled')
         AND json_extract(r.payload_json, '$.delegatedCompletion.disposition') = 'open'
         AND json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
-        -- A held delivery waits for a later run or the user, not for the finished delegate.
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runs held
-            INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-          WHERE held.thread_id = i.thread_id AND held.status = 'queued'
-            AND json_extract(held.payload_json, '$.queueHeld') IS 1
-            AND json_extract(held.payload_json, '$.userMessageId')
-              = json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId')
-        )
       ${
         activeRunIds.length === 0
           ? sql``
@@ -14289,11 +14280,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ordinal: 0,
                 status: latestRunStatus,
               };
+        const unfinishedTurnItems = pendingTurnItems.filter((item) => item.owedDelivery !== true);
+        const limit =
+          row.active_run_id === null &&
+          latestRunStatus === "failed" &&
+          terminalFailureItem?.type === "error" &&
+          terminalFailureItem.failure.class === "usage_limit"
+            ? terminalFailureItem.failure
+            : null;
+        const recovery = thread.limitRecovery?.runId === latestRunId ? thread.limitRecovery : null;
+        // The Orchestrator holds these results until the limited thread runs again, so the
+        // thread no longer waits on the delegates that sent them.
+        const limitHoldsDeliveries =
+          limit !== null &&
+          (thread.lineage.relationshipToParent === "subagent"
+            ? recovery?.autoResume === true
+            : recovery !== null ||
+              (limit.resetAt != null &&
+                latestRunCompletedAt !== null &&
+                Date.parse(limit.resetAt) > DateTime.toEpochMillis(latestRunCompletedAt)));
         const pendingBackgroundTasks = [
           ...derivePendingBackgroundWork({
             latestRun: latestRunForBackground,
             providerThreads,
-            turnItems: pendingTurnItems,
+            turnItems: limitHoldsDeliveries ? unfinishedTurnItems : pendingTurnItems,
             activeProviderThreadId: thread.activeProviderThreadId,
             hasActiveRun: row.active_run_id !== null,
             pullRequests: thread.pullRequests,
@@ -14302,7 +14312,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const runningSubagentCount = deriveRunningSubagentCount({
           latestRun: latestRunForBackground,
           providerThreads,
-          turnItems: pendingTurnItems.filter((item) => item.owedDelivery !== true),
+          turnItems: unfinishedTurnItems,
           activeProviderThreadId: thread.activeProviderThreadId,
         });
         return {

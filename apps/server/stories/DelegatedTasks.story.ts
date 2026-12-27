@@ -593,9 +593,14 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     resetInMs: 60 * 60_000,
   };
 
-  it.effect.each(["resume at reset", "a user message"] as const)(
-    "[#41583] a limited parent keeps its children's results until %s",
-    (release) => {
+  it.effect.each([
+    { limited: "parent", release: "resume at reset" },
+    { limited: "parent", release: "a user message" },
+    { limited: "delegated parent", release: "resume at reset" },
+  ] as const)(
+    "[#41583] a limited $limited keeps its children's results until $release",
+    ({ limited, release }) => {
+      const outer = Thread.ref("limited-parent-outer");
       const parent = Thread.ref("limited-parent");
       const first = Thread.ref("limited-parent-first");
       const second = Thread.ref("limited-parent-second");
@@ -616,7 +621,19 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           }),
         });
       return noContinueStory(
-        Story.runningTurn(parent, "Delegate the work"),
+        ...(limited === "parent"
+          ? [Story.runningTurn(parent, "Delegate the work")]
+          : [
+              Story.runningTurn(outer, "Delegate the parent"),
+              Story.when(
+                Thread.delegate(outer, "Delegate the work", {
+                  as: parent,
+                  completionWake: "always",
+                }),
+              ),
+              Story.turnStarts(parent),
+              Story.emit(Provider.turnCompleted(outer)),
+            ]),
         Story.when(
           Thread.delegate(parent, "First job", { as: first, completionWake: "always" }),
           Thread.delegate(parent, "Second job", { as: second, completionWake: "always" }),
@@ -647,6 +664,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
             ["delivered", "delivered"],
           );
         }),
+        ...(limited === "parent" ? [] : [Story.turnStarts(outer)]),
       );
     },
   );

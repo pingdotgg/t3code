@@ -9963,12 +9963,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     // A delegated result would fail on the same limit and replace the run that Resume at reset
-    // targets. A delegated child still takes it, or its own parent would wait on it until then.
+    // targets. A delegated child that will not resume by itself still takes it, or its own
+    // parent would wait on it until a person steps in.
+    const recovery = projection.thread.limitRecovery;
     const limitResetAt =
       delegatedCompletion !== undefined &&
       pendingMergeBackTransfers.length === 0 && // cannot be queued
-      projection.thread.lineage.relationshipToParent !== "subagent" &&
-      latestRun?.providerInstanceId === modelSelection.instanceId
+      latestRun?.status === "failed" &&
+      latestRun.providerInstanceId === modelSelection.instanceId &&
+      (projection.thread.lineage.relationshipToParent !== "subagent" ||
+        (recovery?.runId === latestRun.id
+          ? recovery.autoResume
+          : // Not armed yet; the recovery sweep decides the same way.
+            (recovery?.autoResume === true &&
+              recovery.runId === latestRun.usageLimitContinuationOfRunId) ||
+            (yield* serverSettings.getSettings.pipe(Effect.orDie)).autoResumeLimitedThreads))
         ? usageLimitRecoveryResetAt(latestRun, projection.runs, projection.turnItems)
         : null;
     const limitedRun =
