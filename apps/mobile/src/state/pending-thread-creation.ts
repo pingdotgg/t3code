@@ -97,9 +97,9 @@ export const pendingThreadCreationOutcomesAtom = Atom.make<
 
 const dispatchedCreationMessageIds = new Set<MessageId>();
 
-/** Creation messages currently being deleted locally so delivery waits instead of dispatching `startTurn`. */
+/** How many local deletions hold each creation; delivery waits while any does. */
 export const cancellingCreationMessageIdsAtom = Atom.make<
-  Readonly<Partial<Record<MessageId, true>>>
+  Readonly<Partial<Record<MessageId, number>>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:cancelling"));
 
 /** Tracks creation messages whose `startTurn` command has been dispatched to the server. */
@@ -127,24 +127,24 @@ export function isPendingThreadCreationDispatched(messageId: MessageId): boolean
 
 export function markPendingThreadCreationCancelling(messageId: MessageId): void {
   const current = appAtomRegistry.get(cancellingCreationMessageIdsAtom);
-  if (current[messageId]) {
-    return;
-  }
-  appAtomRegistry.set(cancellingCreationMessageIdsAtom, { ...current, [messageId]: true });
+  appAtomRegistry.set(cancellingCreationMessageIdsAtom, {
+    ...current,
+    [messageId]: (current[messageId] ?? 0) + 1,
+  });
 }
 
 export function clearPendingThreadCreationCancelling(messageId: MessageId): void {
-  const current = appAtomRegistry.get(cancellingCreationMessageIdsAtom);
-  if (!current[messageId]) {
-    return;
-  }
-  const next = { ...current };
-  delete next[messageId];
-  appAtomRegistry.set(cancellingCreationMessageIdsAtom, next);
+  const { [messageId]: claims = 0, ...rest } = appAtomRegistry.get(
+    cancellingCreationMessageIdsAtom,
+  );
+  appAtomRegistry.set(
+    cancellingCreationMessageIdsAtom,
+    claims > 1 ? { ...rest, [messageId]: claims - 1 } : rest,
+  );
 }
 
 export function isPendingThreadCreationCancelling(messageId: MessageId): boolean {
-  return appAtomRegistry.get(cancellingCreationMessageIdsAtom)[messageId] === true;
+  return appAtomRegistry.get(cancellingCreationMessageIdsAtom)[messageId] !== undefined;
 }
 
 export function recordPendingThreadCreationOutcome(outcome: PendingThreadCreationOutcome): void {

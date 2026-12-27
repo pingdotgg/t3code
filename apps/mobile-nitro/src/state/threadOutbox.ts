@@ -270,8 +270,10 @@ const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 const deliveryControllers = new Map<MessageId, AbortController>();
 const deliveryPromises = new Map<MessageId, Promise<void>>();
+/** Chats whose `startTurn` was sent and not refused, so the server may have the thread. */
 const dispatchedToServer = new Set<MessageId>();
-const cancelling = new Set<MessageId>();
+/** Local deletions under way; a second delete of the same chat joins the first. */
+const cancelling = new Map<MessageId, Promise<"removed" | "not-local">>();
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -348,8 +350,6 @@ function scheduleRetry(chat: QueuedNewChat) {
 
 /** A refused chat stays listed as Unsent for Retry or Delete; the alert says why it stopped. */
 function fail(chat: QueuedNewChat, message: string) {
-  // A non-retryable refusal proves the server did not accept the launch.
-  dispatchedToServer.delete(chat.messageId);
   alert(mNow(msg("Could not start thread")), message);
   return settleChats((current) => current.messageId === chat.messageId, message);
 }
@@ -359,7 +359,6 @@ function fail(chat: QueuedNewChat, message: string) {
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
 async function deliver(chat: QueuedNewChat) {
-  if (cancelling.has(chat.messageId)) return;
   const envSignal = removalSignal(chat.environmentId);
   const controller = new AbortController();
   const onEnvAbort = () => controller.abort();
@@ -387,8 +386,9 @@ async function deliver(chat: QueuedNewChat) {
       return;
     }
     const workspace = await pullRequestWorkspace(chat, signal);
-    if (workspace === null || signal.aborted || cancelling.has(chat.messageId)) return;
+    if (workspace === null || signal.aborted) return;
     const isWorktree = workspace.workspaceMode === "worktree";
+    const dispatchedBefore = dispatchedToServer.has(chat.messageId);
     dispatchedToServer.add(chat.messageId);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -454,8 +454,8 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat, uploaded.references);
       return;
     }
-    // Keep `dispatchedToServer` across retryable/unknown failures until reconciliation or refusal:
-    // the server may already have created the thread before the reply was lost.
+    // Only a refusal of the first send proves the server has no thread; a lost reply does not.
+    if (!dispatchedBefore && !canRetry(result.cause)) dispatchedToServer.delete(chat.messageId);
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } catch (error) {
     if (!signal.aborted) throw error;
@@ -468,12 +468,16 @@ async function deliver(chat: QueuedNewChat) {
   }
 }
 
+function canRetry(cause: Cause.Cause<unknown>): boolean {
+  return Cause.hasInterrupts(cause) || shouldRetryThreadOutboxDelivery(Cause.squash(cause));
+}
+
 function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback: string) {
-  const error = Cause.squash(cause);
-  if (Cause.hasInterrupts(cause) || shouldRetryThreadOutboxDelivery(error)) {
+  if (canRetry(cause)) {
     scheduleRetry(chat);
     return Promise.resolve();
   }
+  const error = Cause.squash(cause);
   return fail(
     chat,
     error instanceof Error ? (errorDisplayMessage(error, mNow) ?? error.message) : fallback,
@@ -686,18 +690,25 @@ export function hasLocalLaunchingChat(environmentId: EnvironmentId, threadId: Th
  * aborting any in-flight attachment upload or PR checkout. Returns `"not-local"` once dispatched
  * or present on the server so callers fall through to server deletion.
  */
-export async function cancelLaunchingChat(
+export function cancelLaunchingChat(
   environmentId: EnvironmentId,
   threadId: ThreadId,
 ): Promise<"removed" | "not-local"> {
   const target = findLocalLaunchingChat(environmentId, threadId);
-  if (target === null) return "not-local";
-  cancelling.add(target.messageId);
+  if (target === null) return Promise.resolve("not-local");
+  const running = cancelling.get(target.messageId);
+  if (running !== undefined) return running;
+  const cancellation = removeLaunchingChat(target);
+  cancelling.set(target.messageId, cancellation);
+  return cancellation;
+}
+
+async function removeLaunchingChat(target: QueuedNewChat): Promise<"removed" | "not-local"> {
   deliveryControllers.get(target.messageId)?.abort();
   let removedFromOutbox = false;
   try {
     const removed = await runSerialized(async () => {
-      const live = findLocalLaunchingChat(environmentId, threadId);
+      const live = findLocalLaunchingChat(target.environmentId, target.threadId);
       if (live === null) return null;
       const next = readOutbox().filter((entry) => entry.messageId !== live.messageId);
       await writeOutbox(next);

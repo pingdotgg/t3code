@@ -177,7 +177,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -507,79 +507,55 @@ describe("queued task launches", () => {
     ).toBeUndefined();
   });
 
-  it("interrupts a stalled upload when a launching creation is cancelled and never calls startTurn", async () => {
-    setOperateGrant("secondary", true);
-    const queued = queuedTask();
-    const prepareStarted = Promise.withResolvers<void>();
-    const prepareInterrupted = Promise.withResolvers<void>();
-    state.prepare.mockImplementationOnce(() =>
-      Effect.sync(() => prepareStarted.resolve()).pipe(
-        Effect.andThen(Effect.never),
-        Effect.onInterrupt(() => Effect.sync(() => prepareInterrupted.resolve())),
-      ),
-    );
-    await state.manager.enqueue(queued);
-    startDelivery();
-    await prepareStarted.promise;
-
-    expect(isPendingThreadCreationDispatched(queued.messageId)).toBe(false);
-    markPendingThreadCreationCancelling(queued.messageId);
-    try {
-      await state.manager.remove(queued);
-    } finally {
+  it.each([
+    ["finishes", undefined, "Keep this draft separate", 1],
+    ["fails", new Error("Too large"), "Keep this draft separate\nMy dictated idea", 0],
+  ])(
+    "neither launches nor restores a task whose upload %s until every deletion lets go",
+    async (_label, uploadError, releasedDraft, launches) => {
+      setOperateGrant("secondary", true);
+      const queued = queuedTask();
+      const uploading = Promise.withResolvers<void>();
+      const upload = Promise.withResolvers<void>();
+      state.prepare.mockImplementation(() =>
+        Effect.gen(function* () {
+          uploading.resolve();
+          yield* Effect.promise(() => upload.promise);
+          if (uploadError) return yield* Effect.fail(uploadError);
+          return {
+            status: "ready",
+            attachments: [],
+            draftAttachments: [],
+            pendingAttachmentIds: [],
+          };
+        }),
+      );
+      await state.manager.enqueue(queued);
+      const held = runDrain();
+      await uploading.promise;
+      markPendingThreadCreationCancelling(queued.messageId);
+      markPendingThreadCreationCancelling(queued.messageId);
+      upload.resolve();
+      await held;
       clearPendingThreadCreationCancelling(queued.messageId);
-    }
-    await prepareInterrupted.promise;
+      expect(sendingMessageIds()).toEqual([]);
+      expect(state.start).not.toHaveBeenCalled();
+      expect(state.draftText).toBe("Keep this draft separate");
+      expect(remaining()).toEqual([queued]);
 
-    expect(remaining()).toEqual([]);
-    expect(state.start).not.toHaveBeenCalled();
-
-    // Clearing a failed cancellation wakes delivery so a retained creation resumes automatically.
-    const retained: QueuedThreadMessage = {
-      ...queuedTask(),
-      threadId: ThreadId.make("retained-thread"),
-      messageId: MessageId.make("retained-message"),
-      commandId: CommandId.make("retained-command"),
-    };
-    markPendingThreadCreationCancelling(retained.messageId);
-    await state.manager.enqueue(retained);
-    expect(state.start).not.toHaveBeenCalled();
-
-    const resumed = Promise.withResolvers<void>();
-    const unsubscribe = appAtomRegistry.subscribe(
-      state.manager.queuedMessagesByThreadKeyAtom,
-      () => {
-        if (remaining().length === 0) resumed.resolve();
-      },
-    );
-    clearPendingThreadCreationCancelling(retained.messageId);
-    await resumed.promise.finally(unsubscribe);
-    expect(state.start).toHaveBeenCalledOnce();
-  });
-
-  it("marks a launching creation dispatched while startTurn is on the wire", async () => {
-    setOperateGrant("secondary", true);
-    const queued = queuedTask();
-    const startStarted = Promise.withResolvers<void>();
-    const finishStart = Promise.withResolvers<AsyncResult.AsyncResult<object, never>>();
-    state.start.mockImplementationOnce(async () => {
-      startStarted.resolve();
-      return finishStart.promise;
-    });
-    await state.manager.enqueue(queued);
-    startDelivery();
-    await startStarted.promise;
-
-    expect(isPendingThreadCreationDispatched(queued.messageId)).toBe(true);
-
-    const settled = Promise.withResolvers<void>();
-    const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
-      if (Object.keys(ids).length === 0) settled.resolve();
-    });
-    finishStart.resolve(AsyncResult.success({}));
-    await settled.promise.finally(release);
-    expect(isPendingThreadCreationDispatched(queued.messageId)).toBe(false);
-  });
+      const released = Promise.withResolvers<void>();
+      const unsubscribe = appAtomRegistry.subscribe(
+        state.manager.queuedMessagesByThreadKeyAtom,
+        () => {
+          if (remaining().length === 0) released.resolve();
+        },
+      );
+      clearPendingThreadCreationCancelling(queued.messageId);
+      await released.promise.finally(unsubscribe);
+      expect(state.start).toHaveBeenCalledTimes(launches);
+      expect(state.draftText).toBe(releasedDraft);
+    },
+  );
 
   /** The server creates the thread, but the launch reply is lost; the thread then shows up. */
   async function loseLaunchReply(queued: QueuedThreadMessage, edit?: string): Promise<void> {
@@ -593,6 +569,8 @@ describe("queued task launches", () => {
     });
     await runDrain();
     expect(remaining()).toHaveLength(1);
+    // The server may have the thread, so deleting it must go there.
+    expect(isPendingThreadCreationDispatched(queued.messageId)).toBe(true);
     appAtomRegistry.set(state.threadShells, [state.thread, { ...state.thread, id: "new-thread" }]);
   }
 

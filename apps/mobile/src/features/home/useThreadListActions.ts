@@ -122,10 +122,7 @@ function checkThreadOperationPermission(
 }
 
 function causeErrorText(cause: Cause.Cause<unknown>, fallback: string, m: M): string {
-  const error = Cause.squash(cause);
-  return error instanceof Error
-    ? (errorDisplayMessage(error, m) ?? (error.message.trim() || fallback))
-    : fallback;
+  return errorText(Cause.squash(cause), fallback, m);
 }
 
 function errorText(error: unknown, fallback: string, m: M): string {
@@ -186,7 +183,7 @@ async function removeLocalPendingCreation(
   queued: ReadonlyArray<QueuedThreadMessage>,
 ): Promise<void> {
   const key = scopedThreadKey(thread.environmentId, thread.id);
-  // Remove creation messages first so their delivery fiber interrupts before follow-ups.
+  // The creation goes first: a failure part way must not leave it to launch without its follow-ups.
   const ordered = [
     ...queued.filter((message) => message.creation !== undefined),
     ...queued.filter((message) => message.creation === undefined),

@@ -67,8 +67,7 @@ const ACTION_FAILURES: Record<ListAction, string> = {
 };
 
 function failureText(cause: Cause.Cause<unknown>, fallback: string): string {
-  const error = Cause.squash(cause);
-  return error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : fallback;
+  return errorText(Cause.squash(cause), fallback);
 }
 
 function errorText(error: unknown, fallback: string): string {

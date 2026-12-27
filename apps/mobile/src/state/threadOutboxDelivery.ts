@@ -474,13 +474,16 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
 
 /**
  * Hands an undeliverable message back to its draft with the reason. "blocked" means the draft
- * cannot take it yet (attachment cap); "deferred" means an editor or newer write owns it.
+ * cannot take it yet (attachment cap); "deferred" means an editor, a deletion or a newer write owns it.
  */
 export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejectedMessage")(
   function* (queuedMessage: QueuedThreadMessage, message: string, blockedByBackgroundWork = false) {
     const draftKey = recoveryDraftKey(queuedMessage);
     const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
-    const editing = () => isEditingQueuedMessage(queuedMessage.messageId);
+    // A local deletion owns the message like an editor does: restoring would outlive the delete.
+    const editing = () =>
+      isEditingQueuedMessage(queuedMessage.messageId) ||
+      isPendingThreadCreationCancelling(queuedMessage.messageId);
     // Until the queue drops the message, a failure undoes the merge, keeping concurrent edits.
     let rollback: { readonly snapshot: ComposerDraft; readonly merged: ComposerDraft } | null =
       null;
@@ -1645,9 +1648,7 @@ export function createThreadOutboxDelivery(): {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
     }
     for (const messageId of launchedCreations.keys()) {
-      if (!queuedMessageIds.has(messageId)) {
-        launchedCreations.delete(messageId);
-      }
+      if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);
     }
     prunePendingThreadCreationDispatched(queuedMessageIds);
     for (const [messageId, release] of familyMounts) {
@@ -1705,9 +1706,6 @@ export function createThreadOutboxDelivery(): {
         if (fiber !== undefined) Effect.runFork(Fiber.interrupt(fiber));
       }
       threadFibers.clear();
-      // Preserve module-level dispatched marks across teardown/HMR: an uninterruptible `startTurn`
-      // may still be in flight, and the next `onInputs()` prunes any mark whose message left the queue.
-      launchedCreations.clear();
       retries.clear();
       appAtomRegistry.set(retryingQueuedMessageIdsAtom, {});
       for (const blocked of blockedRecoveries.values()) blocked.unsubscribe();
