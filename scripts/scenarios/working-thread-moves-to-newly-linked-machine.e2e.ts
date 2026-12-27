@@ -25,6 +25,16 @@ test(
     const server = startSecondServer(origin);
     try {
       const { host } = await server.ready;
+      // Another scenario may have left a link on this server.
+      await runPromise(
+        Effect.gen(function* () {
+          const primary = yield* rpcClient(T3_HOME, origin);
+          const { links } = yield* primary["peerLinks.names"]({});
+          yield* Effect.forEach(links, ({ environmentId }) =>
+            primary["peerLinks.unlink"]({ environmentId }),
+          );
+        }).pipe(Effect.scoped),
+      );
       const remote = makeState(SECOND_HOME);
       const destination = await remote.state.project("Destination checkout", repository);
       await runPromise(
