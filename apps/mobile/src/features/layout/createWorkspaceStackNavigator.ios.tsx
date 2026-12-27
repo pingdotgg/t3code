@@ -511,7 +511,8 @@ function WorkspaceColumns(
 /**
  * Native Back takes a card off UIKit's stack when the pop starts. A selection that mounts before
  * the pop ends makes react-native-screens drop Home in that card's place, leaving the selection
- * with no Back, so thread selection waits until UIKit finishes or cancels the pop.
+ * with no Back, so opening a thread or a Settings page waits until UIKit finishes or cancels the
+ * pop.
  */
 function followNativeCardPop(key: string | null) {
   setNativelyPoppingWorkspaceRoute(key);
