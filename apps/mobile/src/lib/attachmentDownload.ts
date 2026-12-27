@@ -277,7 +277,8 @@ export async function openAttachmentInViewer(input: {
   }
 }
 
-const BACKGROUND_DOWNLOAD_STALL_MS = 15_000;
+// URLSession's default wait between data arrivals, which the foreground download had.
+const BACKGROUND_DOWNLOAD_STALL_MS = 60_000;
 
 /** The caller owns this cached file until disposal, unless it has been shared with another app. */
 export async function downloadAttachmentForPreview(input: {
@@ -329,7 +330,7 @@ export async function downloadAttachmentForPreview(input: {
         preview.dispose();
         return null;
       }
-      // A background session waits days for a connection where a foreground one fails at once.
+      // A background session waits days for a connection and has no limit between data arrivals.
       // No progress for this long while the app is in front cancels the transfer instead.
       let stall: ReturnType<typeof setTimeout> | undefined;
       const watch = () => {

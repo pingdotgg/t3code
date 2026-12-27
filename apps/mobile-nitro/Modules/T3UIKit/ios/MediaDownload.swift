@@ -5,9 +5,10 @@ public import UIKit
 public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate {
   public static let shared = T3MediaDownload()
   private static let identifier = "\(Bundle.main.bundleIdentifier ?? "T3UIKit").media-download"
-  /// A background session waits days for a connection where a foreground one fails at once.
-  /// No progress for this long while the app is in front cancels the transfer instead.
-  private static let stallLimit: TimeInterval = 15
+  /// A background session waits days for a connection and has no limit between data arrivals.
+  /// No progress for this long while the app is in front cancels the transfer instead: the
+  /// default request timeout, which the foreground download had.
+  private static let stallLimit: TimeInterval = 60
 
   private struct Download {
     let continuation: CheckedContinuation<(URL, URLResponse), any Error>

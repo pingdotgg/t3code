@@ -233,9 +233,9 @@ describe("attachment preview files", () => {
       });
       const failure = expect(result).rejects.toThrow("Could not download the attachment.");
 
-      await vi.advanceTimersByTimeAsync(14_000);
+      await vi.advanceTimersByTimeAsync(59_000);
       mocks.createDownloadTask.mock.calls[0]![2].onProgress();
-      await vi.advanceTimersByTimeAsync(14_000);
+      await vi.advanceTimersByTimeAsync(59_000);
       expect(cancel).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1_000);
 
@@ -255,7 +255,7 @@ describe("attachment preview files", () => {
       setAppState("background");
       await vi.advanceTimersByTimeAsync(600_000);
       setAppState("active");
-      await vi.advanceTimersByTimeAsync(14_000);
+      await vi.advanceTimersByTimeAsync(59_000);
       expect(cancel).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(1_000);
