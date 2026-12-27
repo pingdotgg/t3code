@@ -1578,21 +1578,21 @@ const make = Effect.gen(function* () {
     if (own === undefined) return root;
     const identity = own.project.repositoryIdentity;
     if (identity == null) return own.project;
-    const selected =
-      identity.provider === own.kind ? identity : { ...identity, provider: own.kind };
-    // A cached SSH identity can predate the configured web address, including its mount path.
-    if (sourceControlDefinitions.changeRequestHost(selected, own.kind) !== own.host) {
-      const repositoryIdentity = yield* sourceControlProviders.get(own.kind).pipe(
-        Effect.flatMap(
-          (provider) =>
-            provider.refineRepositoryIdentity?.({ identity: selected, resolveContext }) ??
-            Effect.succeed(selected),
-        ),
-        Effect.orElseSucceed(() => selected),
-      );
-      return { ...own.project, repositoryIdentity };
-    }
-    return selected === identity ? own.project : { ...own.project, repositoryIdentity: selected };
+    const selected = { ...identity, provider: own.kind };
+    // An SSH identity cached before the server was set up lacks its web port and mount path.
+    const namesWebServer =
+      sourceControlDefinitions.changeRequestHost(selected, own.kind) === own.host &&
+      (identity.webUrl !== undefined || !isSshRemoteUrl(identity.locator.remoteUrl));
+    if (namesWebServer) return { ...own.project, repositoryIdentity: selected };
+    const repositoryIdentity = yield* sourceControlProviders.get(own.kind).pipe(
+      Effect.flatMap(
+        (provider) =>
+          provider.refineRepositoryIdentity?.({ identity: selected, resolveContext }) ??
+          Effect.succeed(selected),
+      ),
+      Effect.orElseSucceed(() => selected),
+    );
+    return { ...own.project, repositoryIdentity };
   });
 
   const changes: PullRequestService["Service"]["changes"] = (input) =>
