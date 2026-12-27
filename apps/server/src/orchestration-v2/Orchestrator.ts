@@ -225,8 +225,8 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   isBufferedProviderNotification,
+  isDelegatedResultItem,
   isLaunchCompletion,
-  isUnreadDelegatedResult,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
@@ -8269,7 +8269,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const awaitingReceipt =
           messageInput.providerTurnId !== null &&
           session.reportsSteerAcceptance &&
-          message.delegatedCompletion === undefined &&
           (message.notification === undefined || isLaunchCompletion(message));
         const turnItem: OrchestrationV2TurnItem = {
           createdBy: input.createdBy,
@@ -19381,7 +19380,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (delegated.length === 0) return;
       const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["notification"],
-        turnItemStatuses: ["pending", "cancelled"],
+        turnItemStatuses: ["pending"],
         turnItemRunIds: [runId],
       });
       const unread = delegated.flatMap((message) => {
@@ -19401,16 +19400,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: { ...item, status, completedAt: now, updatedAt: now },
         }));
-      // A pending item means a wake is still owed, so one that gets none must not stay pending.
-      const drop = (entries: typeof unread) =>
-        writeSystemEvents(
-          settled(
-            entries.filter(({ item }) => item.status === "pending"),
-            "cancelled",
-          ),
-        );
+      // A pending item means its result is still owed, so none may stay pending past this.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, runId)) {
-        return yield* drop(unread);
+        yield* writeSystemEvents(settled(unread, "cancelled"));
+        return;
       }
       for (const parentRunId of new Set(unread.map(({ ownership }) => ownership.parentRunId))) {
         const projection = yield* projectionStore.getThreadRecords(
@@ -19422,11 +19415,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const cohort = parentRun?.delegatedCompletion;
         const ofParent = unread.filter(({ ownership }) => ownership.parentRunId === parentRunId);
         if (parentRun === undefined || cohort === undefined || cohort.disposition !== "open") {
-          yield* drop(ofParent);
+          yield* writeSystemEvents(settled(ofParent, "cancelled"));
           continue;
         }
         // An unaccepted wake is still the cohort's delivery and is offered again as it is.
-        if (ofParent.some(({ message }) => cohort.delivery?.messageId === message.id)) {
+        const unaccepted = ofParent.filter(
+          ({ message }) => cohort.delivery?.messageId === message.id,
+        );
+        if (unaccepted.length > 0) {
+          yield* writeSystemEvents(settled(unaccepted, "cancelled"));
           yield* offerDelegatedCompletionDelivery(threadId, parentRunId);
         }
         const accepted = ofParent.filter(
@@ -21431,11 +21428,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       turnItemTypes: ["notification"],
       turnItemStatuses: ["pending"],
     });
-    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-      runIds: turnItems.flatMap((item) =>
-        isUnreadDelegatedResult(item) && item.runId !== null ? [item.runId] : [],
-      ),
-    });
+    const runIds = turnItems.flatMap((item) =>
+      isDelegatedResultItem(item) && item.runId !== null ? [item.runId] : [],
+    );
+    if (runIds.length === 0) return;
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], { runIds });
     for (const run of runs) {
       if (delegatedTaskTerminalStatus(run.status) !== null) {
         yield* reopenUnreadDelegatedSteers(threadId, run.id);

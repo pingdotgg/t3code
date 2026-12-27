@@ -355,23 +355,36 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     continueThreadsAfterServerUpdate: false,
   });
 
-  it.effect.each([{ stopped: false }, { stopped: true }])(
-    "sends a result the parent accepted but had not read at a restart again, once, unless stopped ($stopped)",
-    ({ stopped }) => {
+  const receiptStory = Story.make({
+    name: "delegated-restart-receipts",
+    continueThreadsAfterServerUpdate: false,
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+
+  it.effect.each([
+    { before: "nothing else" },
+    { before: "the provider dropping it" },
+    { before: "Stop" },
+  ])(
+    "resends an accepted result unread at a restart once, unless stopped ($before)",
+    ({ before }) => {
       const parent = Thread.ref("unread-parent");
       const child = Thread.ref("unread-child");
-      return noContinueStory(
+      const stopped = before === "Stop";
+      return receiptStory(
         Story.runningTurn(parent, "delegate a review"),
         Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
         Story.turnStarts(child),
         Story.emit(Provider.assistantMessage(child, "REVIEW_RESULT")),
         Story.emit(Provider.turnCompleted(child)),
         Story.call(Provider.steerTurn, { threadId: parent, text: /REVIEW_RESULT/ }),
-        Story.emit(Provider.steerUpdated(parent, { status: "pending" })),
         Story.succeed(Provider.steerTurn),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
         }),
+        ...(before === "the provider dropping it"
+          ? [Story.emit(Provider.noWait(Provider.steerUpdated(parent, { status: "cancelled" })))]
+          : []),
         ...(stopped
           ? [
               Story.when(Thread.stop(parent)),

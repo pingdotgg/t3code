@@ -90,10 +90,9 @@ export function isUnreadSteer(item: OrchestrationV2TurnItem) {
 }
 
 /** A question notice shares the source kind, but only it reports `updated`. */
-export function isUnreadDelegatedResult(item: OrchestrationV2TurnItem) {
+export function isDelegatedResultItem(item: OrchestrationV2TurnItem) {
   return (
     item.type === "notification" &&
-    item.status === "pending" &&
     item.source.kind === "delegated_task" &&
     item.outcome !== "updated"
   );

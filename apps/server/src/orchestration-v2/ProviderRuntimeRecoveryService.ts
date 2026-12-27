@@ -39,7 +39,7 @@ import {
 } from "./RestartContinuation.ts";
 import {
   isBufferedProviderNotification,
-  isUnreadDelegatedResult,
+  isDelegatedResultItem,
   isUnreadSteer,
 } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -939,7 +939,7 @@ export const make = Effect.gen(function* () {
             candidate.type !== "handoff_request" &&
             // The orchestrator sends a steer or result the provider never reported reading again.
             !isUnreadSteer(candidate) &&
-            !isUnreadDelegatedResult(candidate) &&
+            !isDelegatedResultItem(candidate) &&
             (candidate.status === "pending" ||
               candidate.status === "running" ||
               candidate.status === "waiting"),
