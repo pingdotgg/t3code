@@ -1,0 +1,89 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "d6bfc09f-e879-4d70-8adc-6969ed1bfa7f",
+  "prevIds": ["17d0f0d6-803a-4a77-a252-7a0fc96c8707"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_agent_activity_rows", "proof_window_start"],
+      "writes": [
+        "s|col|public.relay_agent_activity_rows.proof_window_start",
+        "n|col|public.relay_agent_activity_rows.proof_window_start",
+        "e|col|public.relay_agent_activity_rows.proof_window_start"
+      ],
+      "reads": ["n|tbl|public.relay_agent_activity_rows", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_agent_activity_rows", "proof_jtis"],
+      "writes": [
+        "s|col|public.relay_agent_activity_rows.proof_jtis",
+        "n|col|public.relay_agent_activity_rows.proof_jtis",
+        "e|col|public.relay_agent_activity_rows.proof_jtis"
+      ],
+      "reads": ["n|tbl|public.relay_agent_activity_rows", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_agent_activity_rows", "previous_proof_jtis"],
+      "writes": [
+        "s|col|public.relay_agent_activity_rows.previous_proof_jtis",
+        "n|col|public.relay_agent_activity_rows.previous_proof_jtis",
+        "e|col|public.relay_agent_activity_rows.previous_proof_jtis"
+      ],
+      "reads": ["n|tbl|public.relay_agent_activity_rows", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_agent_activity_rows",
+        "name": "proof_window_start",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_agent_activity_rows",
+        "name": "proof_jtis",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 1,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_agent_activity_rows",
+        "name": "previous_proof_jtis",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 1,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

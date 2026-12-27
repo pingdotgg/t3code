@@ -208,24 +208,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
-  private fun computeComposerOverlayHeightPx(): Int {
-    var maxOverlay = 0
-    for (i in 0 until childCount) {
-      val child = getChildAt(i)
-      if (child === scrollToEndButton || child.visibility == View.GONE) continue
-      // The first child is typically the scrolling List; subsequent absolute children are overlays (composer).
-      if (child is HybridListView.ListViewShell) continue
-      val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
-      if (childHeight > 0 && height > 0 && childHeight < height - (48 * density).roundToInt()) {
-        maxOverlay = max(maxOverlay, childHeight)
-      }
-    }
-    return maxOverlay
-  }
-
   private fun applyInsetsToChildren() {
     syncBoundList()
-    val overlayHeight = computeComposerOverlayHeightPx()
     imeBottomPx = keyboardLiftPx()
     val translation = -imeBottomPx.toFloat()
 
@@ -248,17 +232,18 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       }
     }
 
-    // Pad the scrolling list's bottom by composer overlay height + active IME height so messages stay visible.
-    val extraListBottom = overlayHeight + imeBottomPx
-    boundList?.setExtraBottomPaddingPx(extraListBottom)
+    // The list runs under the composer to the bottom edge, so its padding starts at the composer's
+    // top edge. The composer's height alone leaves out the navigation inset it rests above.
+    val listBottom = max(coveredPx, imeBottomPx)
+    boundList?.setExtraBottomPaddingPx(listBottom)
 
-    positionScrollToEndButton(overlayHeight)
+    positionScrollToEndButton(listBottom)
   }
 
-  private fun positionScrollToEndButton(overlayHeight: Int) {
+  private fun positionScrollToEndButton(listBottom: Int) {
     if (width <= 0 || height <= 0) return
     val left = width - scrollToEndSizePx - scrollToEndMarginPx
-    val bottomClearance = overlayHeight + imeBottomPx + (12 * density).roundToInt()
+    val bottomClearance = listBottom + (12 * density).roundToInt()
     val top = (height - bottomClearance - scrollToEndSizePx).coerceAtLeast(0)
     scrollToEndButton.measure(
       MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),

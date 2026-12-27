@@ -214,7 +214,7 @@ export const ClaudeSdkFrames = {
       readonly subtype?: string;
       readonly isError?: boolean;
       readonly numTurns?: number;
-      readonly origin?: { readonly kind: "task-notification" };
+      readonly origin?: { readonly kind: "task-notification"; readonly runId?: string };
       readonly errors?: ReadonlyArray<string>;
       readonly apiErrorStatus?: number;
       readonly terminalReason?: SDKResultMessage["terminal_reason"] | null;
@@ -294,6 +294,7 @@ export const ClaudeSdkFrames = {
     readonly summary?: string;
     readonly outputFile?: string;
     readonly ownedBySubagent?: boolean;
+    readonly runId?: string;
     readonly uuid?: string;
     readonly sessionId?: string;
   }): SDKMessage =>
@@ -301,6 +302,7 @@ export const ClaudeSdkFrames = {
       type: "system",
       subtype: "task_notification",
       task_id: i.taskId,
+      run_id: i.runId,
       tool_use_id: i.toolUseId,
       status: i.status ?? "completed",
       output_file: i.outputFile ?? `/tmp/${i.taskId}.output`,
@@ -385,6 +387,25 @@ export const ClaudeSdkFrames = {
       prevent_continuation: o.preventContinuation,
       uuid: o.uuid ?? nextFrameUuid(),
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
+    }),
+
+  permissionDenied: (
+    toolName: string,
+    toolUseId: string,
+    reason: string,
+    agentId?: string,
+  ): SDKMessage =>
+    asFrame({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: toolName,
+      tool_use_id: toolUseId,
+      agent_id: agentId,
+      decision_reason_type: "classifier",
+      decision_reason: reason,
+      message: `Permission for this action was denied. Reason: ${reason}`,
+      uuid: nextFrameUuid(),
+      session_id: DEFAULT_SESSION_ID,
     }),
 
   commandLifecycle: (
@@ -505,9 +526,11 @@ export interface FakeClaudeQueryOptions {
   readonly onStopTask?: QueryHook<string>;
   readonly onBackgroundTasks?: QueryHook<string, boolean>;
   readonly onForkSession?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["forkSession"];
+  readonly hasListeningServer?: ClaudeAdapter.ClaudeAgentSdkQuerySession["hasListeningServer"];
   readonly mcp?: Partial<
     Pick<
       ClaudeAdapter.ClaudeAgentSdkQuerySession,
+      | "lostStdioRoute"
       | "mcpServerStatus"
       | "readMcpResource"
       | "callMcpTool"
@@ -927,6 +950,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
           }).pipe(
             Effect.andThen(options.onStopTask?.(taskId, controller, processIndex) ?? Effect.void),
           ),
+        lostStdioRoute: options.mcp?.lostStdioRoute ?? (() => false),
         mcpServerStatus: options.mcp?.mcpServerStatus ?? Effect.succeed([]),
         readMcpResource:
           options.mcp?.readMcpResource ??
@@ -952,6 +976,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             : finish;
         }),
         exited: Deferred.await(exited),
+        hasListeningServer: options.hasListeningServer ?? Effect.succeed(false),
       };
       return querySession;
     }),

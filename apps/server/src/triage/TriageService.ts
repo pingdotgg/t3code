@@ -1,14 +1,16 @@
+import type { AuthClientPresentationMetadata } from "@t3tools/contracts/auth";
 import {
-  type AuthClientPresentationMetadata,
   ServerPrepareTriageError,
   type ServerPrepareTriageInput,
   type ServerPrepareTriageResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
@@ -34,6 +36,8 @@ export class TriageService extends Context.Service<
     readonly prepare: (
       input: ServerPrepareTriageInput,
     ) => Effect.Effect<ServerPrepareTriageResult, ServerPrepareTriageError>;
+    /** Waits for the background removal of earlier builds' clones. */
+    readonly drain: Effect.Effect<void>;
   }
 >()("t3/triage/TriageService") {}
 
@@ -171,14 +175,27 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* (keep: string) {
+  // The commit the newest session was handed. A prune still running when main
+  // moves must not remove the clone a later session uses, so choosing a commit
+  // and taking a clone out of the cache hold `selecting`.
+  let keep: string | undefined;
+  let prune: Fiber.Fiber<void> | undefined;
+  const selecting = yield* Semaphore.make(1);
+  const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* () {
     for (const entry of yield* fs.readDirectory(sourceDir)) {
       if (entry === keep || !/^[0-9a-f]{7,40}$/.test(entry)) continue;
       const directory = path.join(sourceDir, entry);
       if (!(yield* fs.exists(path.join(directory, ".git")))) continue;
-      if (yield* isCleanClone(directory, entry)) {
-        yield* fs.remove(directory, { recursive: true });
-      }
+      if (!(yield* isCleanClone(directory, entry))) continue;
+      // A rename, so the slow delete runs after the lock is released.
+      const removed = yield* Effect.gen(function* () {
+        if (entry === keep) return undefined;
+        yield* fs.makeDirectory(stagingDir, { recursive: true });
+        const trash = yield* fs.makeTempDirectory({ directory: stagingDir, prefix: "prune-" });
+        yield* fs.rename(directory, path.join(trash, entry));
+        return trash;
+      }).pipe(selecting.withPermits(1));
+      if (removed !== undefined) yield* fs.remove(removed, { recursive: true });
     }
   });
 
@@ -195,7 +212,21 @@ const make = Effect.gen(function* () {
         reason: "the repository listed neither the release tag nor main.",
       } satisfies TriageSourceClone;
     }
-    yield* pruneSourceCache(source.commit).pipe(Effect.ignoreCause({ log: true }));
+    return yield* selectSource(source).pipe(selecting.withPermits(1));
+  });
+
+  const selectSource = Effect.fn("TriageService.selectSource")(function* (source: {
+    readonly ref: string;
+    readonly commit: string;
+  }) {
+    keep = source.commit;
+    // Checking and deleting each old clone takes seconds; the session need not wait.
+    if (prune === undefined || prune.pollUnsafe() !== undefined) {
+      prune = yield* pruneSourceCache().pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(serviceScope),
+      );
+    }
     const directory = path.join(sourceDir, source.commit);
     if (yield* fs.exists(directory)) {
       // Our clones appear only when complete, but an agent may have cloned
@@ -252,7 +283,9 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return TriageService.of({ prepare });
+  const drain = Effect.suspend(() => (prune === undefined ? Effect.void : Fiber.join(prune)));
+
+  return TriageService.of({ prepare, drain });
 });
 
 export const layer = Layer.effect(TriageService, make);

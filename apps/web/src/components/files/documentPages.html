@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <style>
+      :root {
+        color-scheme: __theme__;
+        --background: __background__;
+        --foreground: __foreground__;
+        --card: __card__;
+        --border: __border__;
+        --zoom: __zoom__;
+      }
+      __css__
+    </style>
+  </head>
+  <!-- prettier-ignore -->
+  <body data-output="__output__">__content__</body>
+</html>

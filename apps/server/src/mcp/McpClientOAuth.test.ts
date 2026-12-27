@@ -4,12 +4,12 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -493,6 +493,36 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "distinguishes an untrusted MCP certificate from a failed connection and an HTTP 405",
+  () =>
+    Effect.gen(function* () {
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "private",
+        transport: {
+          type: "http",
+          url: "https://private.example/mcp",
+          headers: [{ name: "Authorization", value: "secret", sensitive: true }],
+        },
+      };
+      const check = (code?: string) =>
+        oauth.status(server).pipe(
+          Effect.provideService(FetchHttpClient.Fetch, async (_, init) => {
+            if (init?.method === "HEAD" && code !== undefined) {
+              throw new TypeError("fetch failed", {
+                cause: Object.assign(new Error("private details"), { code }),
+              });
+            }
+            return new Response(null, { status: 405 });
+          }),
+        );
+      assert.strictEqual(yield* check("UNABLE_TO_GET_ISSUER_CERT_LOCALLY"), "untrustedCertificate");
+      assert.strictEqual(yield* check("ECONNREFUSED"), "unreachable");
+      assert.strictEqual(yield* check(), "noSignIn");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("reads no metadata past its size limit", () =>
