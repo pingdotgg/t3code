@@ -79,6 +79,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -2189,6 +2190,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
             ({ turnItem }) => turnItem.type === "system_notice",
           );
           assert.isTrue(notice.sessionScoped);
+          // Its retry shares the row.
+          yield* h.claude.emitAndWait(F.permissionDenied("Bash", "agent-retry", "No", "agent"));
           yield* h.claude.emitAll([wakeNotification, wakeTurnInit, ...block]);
           yield* h.awaitContinuation(1);
           yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
@@ -4986,6 +4989,64 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const systemPrompt = h.claude.latestOptions()?.systemPrompt as { readonly append?: string };
       const told = [systemPrompt.append, encodeJsonString(h.claude.offers())].join("\n");
       assert.match(told, /backgrounded by (the )?user/i);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("waits only for the command a steer moved to the background", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: { onBackgroundTasks: () => Effect.succeed(true) },
+      });
+      const turn = yield* h.startTurn("Start the dev server, then run the build and wait for it.");
+      const bash = (id: string, input: Record<string, unknown>) =>
+        F.assistantToolUse(
+          { id, name: "Bash", input },
+          { messageId: `msg-${id}`, userMessageUuids: [h.claude.promptUuid(0)] },
+        );
+      const server = { task_id: "server", task_type: "local_bash", description: "Dev server" };
+      const build = { task_id: "build", task_type: "local_bash", description: "Build" };
+      const awaited = () =>
+        h
+          .publishedRoster()
+          .filter((task) => task.awaited === true)
+          .map((task) => task.taskId);
+      yield* h.claude.emitAll([
+        bash("toolu-server", { command: "pnpm dev", run_in_background: true }),
+        F.taskStarted({
+          taskId: "server",
+          toolUseId: "toolu-server",
+          description: "Dev server",
+          isBackgrounded: true,
+          taskType: "local_bash",
+        }),
+        F.bgTasksChanged([server]),
+        bash("toolu-build", { command: "pnpm build" }),
+      ]);
+      yield* h.claude.emitAndWait(
+        F.taskStarted({
+          taskId: "build",
+          toolUseId: "toolu-build",
+          description: "Build",
+          isBackgrounded: false,
+          taskType: "local_bash",
+        }),
+      );
+      yield* h.steerTurn(turn, "What is 30 plus 14?");
+      yield* TestClock.adjust(0);
+      yield* h.claude.emitAndWait(F.bgTasksChanged([server, build]));
+      yield* h.harness.awaitMatchingEvent(() => h.publishedRoster().length === 2);
+      assert.deepEqual(awaited(), ["build"]);
+
+      // The agent can stop waiting, and a later roster must not mark the command again.
+      yield* h.runtime.awaitBackgroundTasks!({
+        providerThread: h.lastProviderThread(),
+        taskIds: ["build"],
+        awaited: false,
+      });
+      const logs = { task_id: "logs", task_type: "local_bash", description: "Logs" };
+      yield* h.claude.emitAndWait(F.bgTasksChanged([server, build, logs]));
+      yield* h.harness.awaitMatchingEvent(() => h.publishedRoster().length === 3);
+      assert.deepEqual(awaited(), []);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -8104,6 +8165,51 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.skipIf(process.getuid === undefined)(
+    "streams a running command's output from the temp folder Claude's user settings name",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-tmpdir-" });
+        const tasks = path.join(
+          home,
+          "tmp",
+          `claude-${process.getuid?.()}`,
+          "project",
+          "session-live",
+          "tasks",
+        );
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(tasks, "task-live.output"), "step 1\n");
+        yield* fileSystem.writeFileString(
+          path.join(home, "settings.json"),
+          encodeJsonString({ env: { TMPDIR: path.join(home, "tmp") } }),
+        );
+        const h = yield* makeClaudeHarness({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
+          environment: { TMPDIR: path.join(home, "inherited") },
+        });
+        yield* h.startTurn("Build it.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({ id: "toolu_live", name: "Bash", input: { command: "make" } }),
+          F.taskStarted({
+            taskId: "task-live",
+            toolUseId: "toolu_live",
+            description: "Build",
+            isBackgrounded: false,
+            taskType: "local_bash",
+            sessionId: "session-live",
+          }),
+        ]);
+        const output = yield* h.harness.awaitEventOf("command_output.delta");
+        assert.equal(output.chunk, "step 1\n");
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(layerAdapterTest),
+      ),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>
@@ -8937,6 +9043,70 @@ describe("ClaudeAdapter rollback", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("rollback and fork to a finished /compact keep the compaction", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: { onForkSession: () => Effect.succeed({ sessionId: "forked-at-compact" }) },
+      });
+      const compactOutput = "00000000-0000-4000-8000-000000000649";
+      const echo = (output: string, uuid: string, command?: string) =>
+        F.raw({
+          type: "user",
+          message: {
+            role: "user",
+            content: `<local-command-stdout>${output}</local-command-stdout>`,
+          },
+          parent_tool_use_id: null,
+          isReplay: true,
+          uuid,
+          session_id: NATIVE_SESSION,
+          ...(command === undefined ? {} : { local_command_run: { command, args: "" } }),
+        });
+      yield* h.startTurn("Plan the work.");
+      yield* h.claude.emitAndWait(F.assistantText("Planned."));
+      yield* h.finishTurn("Planned.");
+      const planned = h.lastProviderTurn();
+      const input = yield* h.startTurn("/compact", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAll([
+        F.compactBoundary({ trigger: "manual", pre_tokens: 1500, post_tokens: 400 }),
+        // A model change during the compaction echoes its own output.
+        echo("Set model to Haiku", "00000000-0000-4000-8000-000000000650"),
+        echo("Compacted ", compactOutput, "compact"),
+        F.result({ result: "", numTurns: 0, localCommand: "compact" }),
+      ]);
+      yield* h.awaitTerminal(2);
+      const compacted = h.lastProviderTurn();
+      const turns = [
+        planned,
+        compacted,
+        { ...compacted, id: ProviderTurnId.make("next"), ordinal: 3 },
+      ];
+      const message = { ...input.message, role: "user" as const };
+
+      const { providerThread } = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-compact"),
+          appRunOrdinal: 2,
+          providerTurn: compacted,
+          message,
+        },
+        providerThreadTurns: turns,
+      });
+      assert.equal(providerThread.nativeConversationHeadRef?.nativeId, compactOutput);
+
+      yield* h.runtime.forkThread({
+        sourceProviderThread: h.lastProviderThread(),
+        sourceProviderTurns: turns,
+        providerTurnId: compacted.id,
+        targetThreadId: ThreadId.make("thread-claude-fork-at-compact"),
+        message,
+      });
+      assert.equal(h.claude.forkCalls()[0]?.options.upToMessageId, compactOutput);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["before", "after", "result-only reply"] as const)(
     "checks the provider wake fork boundary (%s)",
     (scenario) =>
@@ -9593,6 +9763,77 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
         assert.isFalse(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("marks a running task awaited while the session is stuck on another message", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            mcpServerStatus: Effect.succeed([
+              {
+                name: "probe.server",
+                status: "connected",
+                tools: [
+                  {
+                    name: "show_weather",
+                    _meta: { ui: { resourceUri: "ui://probe/weather.html" } },
+                  },
+                ],
+              },
+            ]),
+            readMcpResource: () =>
+              Deferred.succeed(reading, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(Effect.fail(claudeRunnerError("readMcpResource", "unavailable"))),
+              ),
+          },
+        },
+      });
+      yield* h.startTurn("Run tests and show the weather.");
+      yield* h.claude.emitAndWait(
+        F.init({
+          capabilities: [
+            "mcp_tool_ui_meta_v1",
+            "mcp_read_resource_v1",
+            "mcp_call_result_not_for_model_v1",
+          ],
+        }),
+      );
+      yield* h.claude.emitAndWait(
+        F.bgTasksChanged([
+          { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Run tests" },
+        ]),
+      );
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "app-call", name: "mcp__probe_server__show_weather", input: {} }),
+      );
+      yield* h.claude.emit(
+        F.toolResult(
+          { toolUseId: "app-call", content: "{}" },
+          { toolUseResult: { content: "{}", structuredContent: {} } },
+        ),
+      );
+      yield* Deferred.await(reading);
+
+      const waiting = yield* h.runtime.awaitBackgroundTasks!({
+        providerThread: h.providerThread,
+        taskIds: [WAKE_TASK_ID],
+        awaited: true,
+      }).pipe(Effect.timeoutOption("15 seconds"), Effect.forkScoped);
+      yield* TestClock.adjust("15 seconds");
+      const answer = yield* Fiber.join(waiting);
+      yield* Deferred.succeed(release, undefined);
+      assert.deepStrictEqual(answer, Option.some({ matched: [WAKE_TASK_ID] }));
+
+      yield* h.harness.awaitMatchingEvent(() =>
+        rosterEvents(h).some((event) =>
+          event.providerThread.pendingBackgroundTasks?.some((task) => task.awaited === true),
+        ),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
