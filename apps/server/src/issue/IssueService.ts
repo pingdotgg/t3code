@@ -120,6 +120,7 @@ interface ProjectTrackerBinding {
   readonly host: string;
   readonly scope: string;
   readonly webScope?: string | undefined;
+  readonly ambiguousScope?: string | undefined;
   /** The standalone tracker account the scope is read with; null for git hosts and first accounts. */
   readonly accountId: IssueTrackerAccountId | null;
 }
@@ -473,6 +474,15 @@ const make = Effect.gen(function* () {
           const own = onHost.find(
             (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
           );
+          if (
+            own === undefined &&
+            onHost.some((candidate) => candidate.ambiguousScope === scope.toLowerCase())
+          ) {
+            return yield* new IssueOperationError({
+              operation: "scope",
+              detail: `${scope} can mean two projects on this server. To use this project's issue, have an agent unlink it by its address and link it again by its number.`,
+            });
+          }
           const served = own ?? onHost[0];
           if (served === undefined) {
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });

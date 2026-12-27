@@ -108,6 +108,11 @@ export interface IssueBinding {
   readonly scope: string;
   /** The repository's name in web addresses, which can start with a path its scope lacks. */
   readonly webScope?: string | undefined;
+  /**
+   * The repository's scope in links saved before its server's path was known, in lower case, where
+   * another repository on the host has that web name. Nothing may be read or changed by it.
+   */
+  readonly ambiguousScope?: string | undefined;
 }
 
 /** A git remote's host, as `recognizeRemote` reads it. */
@@ -913,7 +918,11 @@ export function makeSourceControlDefinitionRegistry(
     if (scope === null) return [];
     const host = changeRequestHost(identity, tracker);
     const webScope = identity.serverPath ? identity.displayName : undefined;
-    const primary = { tracker, host, scope, webScope };
+    const ambiguousScope = (named: ChangeRequestProjectIdentity) => {
+      const name = named.canonicalKey.slice(named.canonicalKey.indexOf("/") + 1).toLowerCase();
+      return byKind.get(tracker)?.isAmbiguousRepository?.(named, name) ? name : undefined;
+    };
+    const primary = { tracker, host, scope, webScope, ambiguousScope: ambiguousScope(identity) };
     const origin = identity.origin;
     // The origin keeps no provider or web URL, so it is read only on the primary's server. Keys
     // drop schemes and ports, so an HTTP origin must match the primary's remote, its web address
@@ -943,7 +952,20 @@ export function makeSourceControlDefinitionRegistry(
       ...(identity.serverPath && { serverPath: identity.serverPath }),
     });
     if (originScope === null || originScope.toLowerCase() === scope.toLowerCase()) return [primary];
-    return [primary, { tracker, host, scope: originScope, webScope: originWebScope }];
+    return [
+      primary,
+      {
+        tracker,
+        host,
+        scope: originScope,
+        webScope: originWebScope,
+        ambiguousScope: ambiguousScope({
+          ...identity,
+          canonicalKey: origin.canonicalKey,
+          displayName: originWebScope,
+        }),
+      },
+    ];
   };
   return {
     definitions,

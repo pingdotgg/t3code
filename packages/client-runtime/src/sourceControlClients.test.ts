@@ -233,10 +233,10 @@ describe("sourceControlClients project hosts", () => {
 
   // regression: #20226
   it.each([
-    ["me/app", "me/app"],
+    ["me/app", "me/app", undefined],
     // `gitlab/me/app` alone is the web name of `me/app` there.
-    ["gitlab/me/app", "gitlab/gitlab/me/app"],
-  ])("files the issues of an SSH fork %s below /gitlab under %s", (fork, scope) => {
+    ["gitlab/me/app", "gitlab/gitlab/me/app", "gitlab/me/app"],
+  ])("files the issues of an SSH fork %s below /gitlab under %s", (fork, scope, ambiguousScope) => {
     const identity: RepositoryIdentity = {
       canonicalKey: "code.example.com/team/app",
       locator: {
@@ -257,6 +257,7 @@ describe("sourceControlClients project hosts", () => {
     expect(sourceControlClients.issueBindings(identity).at(-1)).toMatchObject({
       scope,
       webScope: `gitlab/${fork}`,
+      ambiguousScope,
     });
   });
 });
