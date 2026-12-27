@@ -880,21 +880,23 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
             hasWorkingTreeChanges: cwd === "/dirty",
           });
         }),
-      readConfigValue: () => Effect.succeed("origin"),
-      fetchRemote: ({ cwd }) => Effect.sync(() => void fetched.push(cwd)),
+      fetchUpstream: (cwd) => Effect.sync(() => void fetched.push(cwd)),
       pullCurrentBranch: (cwd) =>
         Effect.sync(() => {
           pulled.push(cwd);
           return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
         }),
     });
-    const workflow = GitWorkflowService.layerGitOnly.pipe(
-      Layer.provide([
-        git,
-        layerStubVcsDriverRegistry,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-      ]),
-    );
+    // One service for both passes, as on a running server.
+    const workflow = yield* Layer.build(
+      GitWorkflowService.layerGitOnly.pipe(
+        Layer.provide([
+          git,
+          layerStubVcsDriverRegistry,
+          FileSystem.layerNoop({ realPath: Effect.succeed }),
+        ]),
+      ),
+    ).pipe(Effect.map(Layer.succeedContext));
     const project = (workspaceRoot: string) => ({
       id: ProjectId.make(workspaceRoot),
       workspaceRoot,
@@ -931,15 +933,18 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    assert.deepStrictEqual(fetched, ["/clean"]);
+    assert.deepStrictEqual(fetched.toSorted(), ["/clean", "/dirty", "/switched"]);
     // Roots are checked concurrently, so the read order is not fixed.
     assert.deepStrictEqual(workingTreeReads.toSorted(), ["/clean", "/dirty", "/switched"]);
 
     pulled.length = 0;
+    fetched.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(
       [project("/inherited"), project("/opted-out"), project("/dirty")],
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
     ).pipe(Effect.provide([git, workflow]));
     assert.deepStrictEqual(pulled, ["/inherited"]);
+    // A checkout that stays dirty does not contact the remote on every pass.
+    assert.deepStrictEqual(fetched, ["/inherited"]);
   }),
 );

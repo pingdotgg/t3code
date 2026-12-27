@@ -291,6 +291,30 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       Effect.flatMap(({ repository }) => withCheckoutLease(repository.rootPath, pull)),
     );
 
+  const autoPullSkipReason = Effect.fn("GitWorkflowService.autoPullSkipReason")(function* (
+    cwd: string,
+    expectedBranch: string,
+  ) {
+    const local = yield* git.statusDetailsLocal(cwd, {
+      includeNumstat: false,
+      fullStatCheck: true,
+    });
+    if (
+      !local.isRepo ||
+      local.branch !== expectedBranch ||
+      !local.hasUpstream ||
+      local.aheadCount > 0 ||
+      local.behindCount <= 0
+    )
+      return "checkout-changed" as const;
+    if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+    if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+    return null;
+  });
+  // A checkout with local changes is retried on every poll. These are read before the fetch, so
+  // only the first skip costs a network round trip.
+  const skippedAutoPulls = new Set<string>();
+
   const detectGitRepositoryForStatus = Effect.fn("GitWorkflowService.detectGitRepositoryForStatus")(
     function* (operation: string, cwd: string) {
       const handle = yield* registry.detect({ cwd }).pipe(
@@ -478,40 +502,26 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     }),
     autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
       function* (cwd, expectedBranch) {
-        const result = yield* withPullCheckoutLease(
+        if (skippedAutoPulls.has(cwd)) {
+          const skipReason = yield* autoPullSkipReason(cwd, expectedBranch);
+          if (skipReason !== null) return skipReason;
+        }
+        // Turn starts wait for the lease, so the remote must answer before it is taken. The status
+        // fetch is no substitute: it can be off, failing or still running.
+        yield* git.fetchUpstream(cwd, expectedBranch);
+        return yield* withPullCheckoutLease(
           "GitWorkflowService.autoPullDefaultBranch",
           cwd,
           Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd, {
-              includeNumstat: false,
-              fullStatCheck: true,
-            });
-            if (
-              !local.isRepo ||
-              local.branch !== expectedBranch ||
-              !local.hasUpstream ||
-              local.aheadCount > 0 ||
-              local.behindCount <= 0
-            )
-              return "checkout-changed" as const;
-            if (!local.isDefaultBranch) return "not-on-default-branch" as const;
-            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-            // Turn starts wait for this lease. The branch is behind its tracking ref, so the
-            // commits are already here and the remote is not needed.
+            const skipReason = yield* autoPullSkipReason(cwd, expectedBranch);
+            if (skipReason !== null) {
+              skippedAutoPulls.add(cwd);
+              return skipReason;
+            }
+            skippedAutoPulls.delete(cwd);
             return yield* git.pullCurrentBranch(cwd, { alreadyFetched: true });
           }),
         );
-        if (typeof result === "string") return result;
-        // Status fetches skip tags. The files are updated, so failing to get them is not a failed pull.
-        yield* git.readConfigValue(cwd, `branch.${expectedBranch}.remote`).pipe(
-          Effect.flatMap((remoteName) =>
-            remoteName === null
-              ? Effect.void
-              : git.fetchRemote({ cwd, remoteName, followsStatusFetch: true }),
-          ),
-          Effect.ignore({ log: "Debug" }),
-        );
-        return result;
       },
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {

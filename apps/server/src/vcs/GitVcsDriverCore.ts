@@ -7058,6 +7058,53 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  const fetchUpstream: GitVcsDriver.GitVcsDriver["Service"]["fetchUpstream"] = Effect.fn(
+    "GitVcsDriver.fetchUpstream",
+  )(function* (cwd, branch) {
+    const upstream = yield* runGitStdout("GitVcsDriver.fetchUpstream.upstream", cwd, [
+      "for-each-ref",
+      "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+      `refs/heads/${branch}`,
+    ]);
+    const [remoteName = "", mergeRef = ""] = trimAsciiWhitespace(upstream).split("\0");
+    // Empty means no upstream; `.` means the upstream is a local branch.
+    if (remoteName === "" || remoteName === ".") return;
+    const gitCommonDir = yield* resolveGitCommonDir(cwd);
+    // A status fetch can outlast the status read that started it, and it holds reference locks.
+    const pending = statusFetches.get(`${gitCommonDir}\0${remoteName}`);
+    if (pending) yield* Fiber.await(pending.fiber);
+    const runFetch = (args: readonly string[]) =>
+      executeGitWithStableDiagnostics("GitVcsDriver.fetchUpstream", cwd, args, {
+        timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
+        allowNonZeroExit: true,
+      });
+    yield* Effect.gen(function* () {
+      let args = ["fetch", "--quiet", "--no-write-fetch-head", "--", remoteName];
+      let result = yield* runFetch(args);
+      // A full fetch can fail on an unrelated branch's lock.
+      if (result.exitCode !== 0 && mergeRef !== "" && isRefLockFailure(result.stderr)) {
+        args = [...args, mergeRef];
+        result = yield* runFetch(args);
+      }
+      if (result.exitCode === 0) return;
+      const reason = classifyGitFailure(result.stderr);
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation: "GitVcsDriver.fetchUpstream", cwd, args }),
+        ...(reason === null ? {} : { reason }),
+        detail: fetchFailureDetail(result.stderr) ?? gitFailureDetail(reason),
+        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+        stdoutLength: result.stdout.length,
+        stderrLength: result.stderr.length,
+      });
+    }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() =>
+          invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir)),
+        ),
+      ),
+    );
+  });
+
   const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
     "pullCurrentBranch",
   )(function* (cwd, pullOptions) {
@@ -11767,8 +11814,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
 
   const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
-    const fetchHeadArgs = input.followsStatusFetch ? ["--no-write-fetch-head"] : [];
-    const args = ["fetch", "--quiet", ...fetchHeadArgs, "--", input.remoteName];
+    const args = ["fetch", "--quiet", "--", input.remoteName];
     const options = {
       env: yield* upstreamRefreshEnvironment,
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
@@ -11832,7 +11878,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if (input.refName === undefined) {
       yield* fetchAll;
-      if (input.followsStatusFetch) return true;
       yield* resolveGitCommonDir(input.cwd).pipe(
         Effect.flatMap((gitCommonDir) => refreshRemoteHead(gitCommonDir, input.remoteName)),
         Effect.ignore,
@@ -11845,7 +11890,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "fetch",
       "--quiet",
       "--no-tags",
-      ...fetchHeadArgs,
       "--",
       input.remoteName,
       `+refs/heads/${branch}:refs/remotes/${input.remoteName}/${branch}`,
@@ -12692,6 +12736,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));
     }),
+    fetchUpstream,
     pullCurrentBranch: Effect.fnUntraced(function* (cwd, options) {
       return yield* withListRefsInvalidation(
         cwd,
@@ -12745,11 +12790,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.flatMap((fetched) =>
             fetched
               ? Effect.void
-              : fetchRemote({
-                  cwd: input.cwd,
-                  remoteName: input.remoteName,
-                  ...(input.followsStatusFetch ? { followsStatusFetch: true } : {}),
-                }).pipe(Effect.asVoid),
+              : fetchRemote({ cwd: input.cwd, remoteName: input.remoteName }).pipe(Effect.asVoid),
           ),
         ),
       );

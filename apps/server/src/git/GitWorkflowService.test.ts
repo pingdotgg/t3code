@@ -126,7 +126,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           upstreamRef: "origin/main",
         });
         assert.equal(turnStart, "started");
-        // The status fetch leaves tags out, so the pull still has to bring them.
+        // Status fetches leave tags out, so the pull has to bring them.
         assert.isTrue(yield* workflow.hasRefNamed({ cwd, refName: "v2" }));
       }).pipe(
         Effect.ensuring(Deferred.succeed(remoteAnswers, undefined)),
@@ -135,7 +135,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(Effect.scoped),
   );
 
-  it.effect("pulls automatically while an unrelated remote-tracking ref is locked", () =>
+  it.effect("automatically pulls what the remote has now, past an unrelated locked ref", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -143,28 +143,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-locked-pull-" });
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      for (const args of [
-        ["init", "--bare", "-b", "main", remote],
-        ["init", "-b", "main"],
-        ["remote", "add", "origin", remote],
-        ["commit", "--allow-empty", "-m", "base"],
-        ["commit", "--allow-empty", "-m", "upstream"],
-        ["push", "-u", "origin", "main"],
-        ["push", remote, "main:refs/heads/other"],
-        ["reset", "--keep", "HEAD~1"],
-      ]) {
-        yield* driver.execute({
-          operation: "test.setupRepo",
-          cwd,
-          args: ["-c", "user.email=t@t", "-c", "user.name=t", ...args],
-        });
-      }
+      const git = (...args: ReadonlyArray<string>) =>
+        driver
+          .execute({
+            operation: "test.setupRepo",
+            cwd,
+            args: ["-c", "user.email=t@t", "-c", "user.name=t", ...args],
+          })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      yield* git("init", "--bare", "-b", "main", remote);
+      yield* git("init", "-b", "main");
+      yield* git("remote", "add", "origin", remote);
+      yield* git("commit", "--allow-empty", "-m", "base");
+      yield* git("commit", "--allow-empty", "-m", "withdrawn");
+      yield* git("push", "-u", "origin", "main");
+      yield* git("reset", "--keep", "HEAD~1");
+      // Pushing to the path leaves origin/main on the withdrawn commit.
+      yield* git("commit", "--allow-empty", "-m", "replacement");
+      const replacement = yield* git("rev-parse", "HEAD");
+      yield* git("push", "--force", remote, "main", "main:refs/heads/other");
+      yield* git("reset", "--keep", "HEAD~1");
+      assert.notEqual(yield* git("rev-parse", "origin/main"), replacement);
       yield* fileSystem.writeFileString(path.join(cwd, ".git/refs/remotes/origin/other.lock"), "");
       assert.deepEqual(yield* workflow.autoPullDefaultBranch(cwd, "main"), {
         status: "pulled",
         refName: "main",
         upstreamRef: "origin/main",
       });
+      assert.equal(yield* git("rev-parse", "HEAD"), replacement);
     }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
   );
 

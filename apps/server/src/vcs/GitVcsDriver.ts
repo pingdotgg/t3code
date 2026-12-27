@@ -336,11 +336,6 @@ export interface GitFetchRemoteInput {
   cwd: string;
   remoteName: string;
   refName?: string;
-  /**
-   * For a background fetch right after a status fetch: leaves FETCH_HEAD to pulls it may overlap,
-   * and does not ask for the remote's default branch, which the status fetch keeps current.
-   */
-  followsStatusFetch?: boolean;
 }
 
 export interface GitPullCurrentBranchOptions {
@@ -564,6 +559,8 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
+    /** Fetches `branch`'s upstream remote. Safe to overlap a pull in the same checkout. */
+    readonly fetchUpstream: (cwd: string, branch: string) => Effect.Effect<void, GitCommandError>;
     readonly pullCurrentBranch: (
       cwd: string,
       options?: GitPullCurrentBranchOptions,
