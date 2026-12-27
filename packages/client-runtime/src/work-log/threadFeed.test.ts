@@ -1791,6 +1791,57 @@ describe("buildThreadFeed", () => {
     }
   });
 
+  // regression: #66775 loading the turn that started the agents removed the row beside the composer
+  it("keeps Agents at the end of a running turn once an earlier turn with agents loads", () => {
+    const startedAt = "2026-06-20T00:01:00.000Z";
+    const latestRunId = RunId.make("run-latest");
+    const agentTurn: ReadonlyArray<OrchestrationV2TurnItem> = [
+      userMessage(),
+      {
+        ...base("item-agent", "2026-06-20T00:00:02.000Z", 2),
+        type: "subagent",
+        subagentId: NodeId.make("item-agent"),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: sourceThreadId,
+        prompt: "Review the API",
+        result: null,
+      },
+      assistantMessage("2026-06-20T00:00:05.000Z"),
+    ];
+    const latestTurn: ReadonlyArray<OrchestrationV2TurnItem> = [
+      {
+        ...userMessage(startedAt),
+        id: TurnItemId.make("latest-prompt"),
+        messageId: MessageId.make("latest-prompt"),
+        runId: latestRunId,
+        ordinal: 10,
+      },
+    ];
+    const offersAgentsAfterLatestPrompt = (items: ReadonlyArray<OrchestrationV2TurnItem>) => {
+      const rows = deriveThreadFeedPresentation(
+        buildThreadFeed(items.map((item, index) => projected(item, index))),
+        { runId: latestRunId, status: "running", startedAt, completedAt: null },
+        new Set(),
+        new Set(),
+        startedAt,
+        false,
+        undefined,
+        { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+      );
+      const prompt = rows.findIndex(
+        (row) => row.type === "message" && row.message.id === "latest-prompt",
+      );
+      return rows
+        .slice(prompt + 1)
+        .some((row) => row.type === "run-fold" && (row.agentsOnly || row.agents !== undefined));
+    };
+
+    expect(offersAgentsAfterLatestPrompt(latestTurn)).toBe(true);
+    expect(offersAgentsAfterLatestPrompt([...agentTurn, ...latestTurn])).toBe(true);
+  });
+
   it("folds each run of a provider-native subagent thread like a normal turn", () => {
     const runless = <T extends OrchestrationV2TurnItem>(item: T, id: string, ordinal: number) => ({
       ...item,
