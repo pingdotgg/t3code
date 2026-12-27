@@ -107,6 +107,7 @@ import {
   T3_PI_CACHE_SESSION_ID_ENV,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -4398,6 +4399,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       turnInput.message.text,
                       turnInput.message.attachments,
                     );
+            const { inlineContextLength } = turnInput;
+            if (
+              payload !== null &&
+              !runsBareCommand &&
+              inlineContextLength !== undefined &&
+              /\p{Sc}/u.test(turnInput.message.text.slice(0, inlineContextLength))
+            ) {
+              // Best effort: without it Pi also loads skills the history names.
+              yield* request({
+                type: "prompt",
+                message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${inlineContextLength} ${payload.message.length}`,
+              }).pipe(Effect.ignore);
+            }
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {

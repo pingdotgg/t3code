@@ -351,15 +351,31 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     );
   });
 
+  // Mentions in inline handoff history are history, not this turn's skill. The prompt's length ties
+  // the boundary to its prompt, so one that was never sent cannot hide skills in a later message.
+  let inlineContext: { length: number; promptLength: number } | undefined;
+  pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
+    description: "Tell T3 Code's skill loader how much of the next prompt is earlier conversation",
+    handler: async (args) => {
+      const [length = 0, promptLength = 0] = args.trim().split(" ").map(Number);
+      inlineContext = { length, promptLength };
+    },
+  });
+
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!/\p{Sc}/u.test(event.text)) return;
+    let ownText = event.text;
+    if (inlineContext?.promptLength === event.text.length) {
+      ownText = event.text.slice(inlineContext.length);
+      inlineContext = undefined;
+    }
+    if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+    for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[1] ?? "";
       let end = token.length;
