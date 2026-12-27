@@ -102,18 +102,23 @@ const stillLoads = (
   return mcpServers[name]?.enabled === true;
 };
 
-type WaitingKey = ThreadId | object;
+/**
+ * One load of a thread in a process that several threads share. Its adapter sets `ended` once the
+ * thread is unloaded, since the thread's session stays cached for the next load.
+ */
+export interface StartupLoad {
+  ended: boolean;
+}
 
 interface WaitingThread {
-  readonly threadId: ThreadId;
-  readonly load?: object;
   readonly status: StartupStatus;
+  readonly load: Readonly<StartupLoad> | undefined;
 }
 
 interface WaitingThreads {
-  readonly threads: Map<WaitingKey, WaitingThread>;
+  readonly threads: Map<ThreadId, WaitingThread>;
   /** Whose report the row shows. */
-  shownBy?: WaitingKey;
+  shownBy?: ThreadId;
 }
 
 const sameStatus = (left: StartupStatus | undefined, right: StartupStatus) =>
@@ -137,14 +142,8 @@ export class McpProviderSessions extends Context.Service<
       name: string,
       failure: StartupStatus | null,
       settings?: ServerSettings,
-      load?: object,
+      load?: Readonly<StartupLoad>,
     ) => Effect.Effect<void>;
-    /**
-     * Marks a live native thread or process load as ended without clearing the thread's cached
-     * MCP session config. Leaves existing rows visible until another report or clear runs, and
-     * rejects late failures attributed to the ended load.
-     */
-    readonly endStartupLoad: (load: object) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
     ) => Effect.Effect<void>;
@@ -342,36 +341,36 @@ interface ThreadStoreState {
 
 const make = Effect.gen(function* () {
   const failures = yield* SubscriptionRef.make<ReadonlyArray<StartupFailure>>([]);
-  // Settings shows one row per server; each live load still waiting on it keeps its own report
-  // here, so one load recovering or signing in leaves the row to the others.
+  // Settings shows one row per server; each thread still waiting on it keeps its own report here,
+  // so one thread recovering or signing in leaves the row to the others.
   const waitingThreads = new WeakMap<StartupFailure, WaitingThreads>();
-  const endedLoads = new WeakSet<object>();
-  const isWaitingEntryLive = (
-    entry: WaitingThread,
+  const isLoaded = (
+    threadId: ThreadId,
+    waiting: WaitingThreads,
     instanceId: ProviderInstanceId,
     sessions: ThreadStoreState["sessions"],
   ) =>
-    (entry.load === undefined || !endedLoads.has(entry.load)) &&
-    sessions.get(entry.threadId)?.providerInstanceId === instanceId;
+    waiting.threads.get(threadId)?.load?.ended !== true &&
+    sessions.get(threadId)?.providerInstanceId === instanceId;
   /**
-   * The row for the loads still waiting: `row` itself when what it shows still holds, none when
-   * nobody waits. A thread with no live load on the instance starts fresh and reports again, so
-   * only `reporter`, whose report this is, may wait without one.
+   * The row for the threads still waiting: `row` itself when what it shows still holds, none when
+   * nobody waits. A thread that is no longer loaded on the instance reports again when it next
+   * loads, so only `reporter`, whose report this is, may wait without a session.
    */
   const shownFailure = (
     row: StartupFailureScope | StartupFailure,
     waiting: WaitingThreads,
     sessions: ThreadStoreState["sessions"],
-    reporter?: WaitingKey,
+    reporter?: ThreadId,
   ): StartupFailure | undefined => {
     // The row offers the latest sign-in, since a thread's plain failure can't use another's.
     let shown: StartupStatus | undefined;
-    for (const [key, entry] of waiting.threads) {
-      if (key !== reporter && !isWaitingEntryLive(entry, row.instanceId, sessions)) {
-        waiting.threads.delete(key);
-      } else if (entry.status.signIn !== undefined || shown?.signIn === undefined) {
-        shown = entry.status;
-        waiting.shownBy = key;
+    for (const [threadId, { status }] of waiting.threads) {
+      if (threadId !== reporter && !isLoaded(threadId, waiting, row.instanceId, sessions)) {
+        waiting.threads.delete(threadId);
+      } else if (status.signIn !== undefined || shown?.signIn === undefined) {
+        shown = status;
+        waiting.shownBy = threadId;
       }
     }
     if (shown === undefined) return undefined;
@@ -428,11 +427,8 @@ const make = Effect.gen(function* () {
         )
           return;
         const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
-        const key: WaitingKey = load ?? threadId;
         yield* SubscriptionRef.updateSome(failures, (current) => {
-          if (status !== null && load !== undefined && endedLoads.has(load)) {
-            return Option.none();
-          }
+          if (load?.ended) return Option.none();
           const index = current.findIndex(
             (entry) =>
               entry.instanceId === instanceId &&
@@ -445,33 +441,27 @@ const make = Effect.gen(function* () {
           const waiting: WaitingThreads = (row && waitingThreads.get(row)) ?? {
             threads: new Map(),
           };
-          const shownEntry =
-            waiting.shownBy === undefined ? undefined : waiting.threads.get(waiting.shownBy);
-          // Another load's report says nothing about a process/load that is still running without
-          // the server, so the row changes hands only when the load it shows has gone.
+          // Another thread's report says nothing about a process that is still running without
+          // the server, so the row changes hands only when the thread it shows has gone.
           const shownStays =
-            waiting.shownBy !== key &&
+            waiting.shownBy !== threadId &&
             waiting.shownBy !== undefined &&
-            shownEntry !== undefined &&
-            isWaitingEntryLive(shownEntry, instanceId, sessions);
+            isLoaded(waiting.shownBy, waiting, instanceId, sessions);
+          const previous = waiting.threads.get(threadId);
           if (status === null) {
-            waiting.threads.delete(key);
+            waiting.threads.delete(threadId);
             if (shownStays) return Option.none();
-          } else if (sameStatus(waiting.threads.get(key)?.status, status)) {
-            if (shownStays || waiting.shownBy === key) return Option.none();
+          } else if (previous?.load === load && sameStatus(previous?.status, status)) {
+            if (shownStays || waiting.shownBy === threadId) return Option.none();
           } else {
-            waiting.threads.delete(key);
-            waiting.threads.set(key, {
-              threadId,
-              ...(load === undefined ? {} : { load }),
-              status,
-            });
+            waiting.threads.delete(threadId);
+            waiting.threads.set(threadId, { status, load });
           }
           const next = shownFailure(
             row ?? { instanceId, name, definedBy, projectId },
             waiting,
             sessions,
-            key,
+            threadId,
           );
           if (next === row) return Option.none();
           if (next === undefined) return Option.some(current.toSpliced(index, 1));
@@ -479,12 +469,6 @@ const make = Effect.gen(function* () {
         });
       },
     ),
-    endStartupLoad: Effect.fn("McpProviderSessions.endStartupLoad")(function (load) {
-      return SubscriptionRef.updateSome(failures, () => {
-        endedLoads.add(load);
-        return Option.none();
-      });
-    }),
     clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(
       function* (matches) {
         const { sessions } = yield* Ref.get(store);
@@ -493,10 +477,10 @@ const make = Effect.gen(function* () {
             const waiting = waitingThreads.get(row);
             if (waiting === undefined) return matches(row) ? [] : [row];
             let matched = false;
-            for (const [waitingKey, entry] of waiting.threads) {
+            for (const [waitingThreadId, { status }] of waiting.threads) {
               const { instanceId, name, definedBy, projectId } = row;
-              if (matches({ instanceId, name, definedBy, projectId, ...entry.status })) {
-                waiting.threads.delete(waitingKey);
+              if (matches({ instanceId, name, definedBy, projectId, ...status })) {
+                waiting.threads.delete(waitingThreadId);
                 matched = true;
               }
             }
