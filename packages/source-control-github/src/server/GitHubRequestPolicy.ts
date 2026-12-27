@@ -56,7 +56,15 @@ export class GitHubApiRequestError extends Schema.TaggedError<GitHubApiRequestEr
   }
 }
 
-export function refusedCredentialMessage(host: string): string {
+export function refusedCredentialMessage(
+  host: string,
+  credential?: GitHubCredentials.GitHubCredentialSource,
+): string {
+  if (credential === "settings") return GitHubCredentials.savedTokenRefusedDetail(host);
+  // It outranks the gh login and the account in Settings, and is read once at startup.
+  if (credential === "env") {
+    return `GitHub refused the server's environment token for ${host}. Replace or unset it, then restart the server.`;
+  }
   return `GitHub refused the credential for ${host}. Run \`gh auth login --hostname ${host}\`, or check the account in Settings → Source control & issues.`;
 }
 
@@ -70,10 +78,7 @@ export class GitHubApiAuthenticationError extends Schema.TaggedError<GitHubApiAu
   },
 ) {
   override get message(): string {
-    if (this.credential === "settings") {
-      return GitHubCredentials.savedTokenRefusedDetail(this.host);
-    }
-    return refusedCredentialMessage(this.host);
+    return refusedCredentialMessage(this.host, this.credential);
   }
 }
 
