@@ -1012,9 +1012,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // The replacement connected before the live socket answered, so the session
   // on screen stays until the next attempt publishes its successor.
   let replacementReady = false;
-  // A replacement is connecting beside a silent socket. If that socket closes
-  // first, the next attempt adopts the replacement without a backoff.
-  let replacingSilentSocket = false;
+  // Connects beside a socket that fell silent. Only replaceSilentSocket uses it
+  // until it is ready or that socket is gone.
+  let silentReplacement: Replacement | undefined;
   // Counted apart from the attempt that adopts the replacement, so that attempt
   // still gives a route that reached synchronizing its snapshot budget.
   const replacementSynchronizedRoutes = yield* Ref.make(0);
@@ -1037,6 +1037,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
   });
+  const connectBesideOverRoutes = Effect.fnUntraced(function* (lease: ConnectedLease) {
+    const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
+    return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
+      progress.stage === "synchronizing"
+        ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
+        : Effect.void,
+    );
+  });
   const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
     yield* Effect.raceAll(
       Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
@@ -1046,12 +1054,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ),
       ),
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
-    const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
-    return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
-      progress.stage === "synchronizing"
-        ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-        : Effect.void,
-    );
+    return yield* connectBesideOverRoutes(lease);
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its
   // scope would leave a connected session that nothing owns.
@@ -1062,6 +1065,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         Exit.isSuccess(exit) ? Scope.close(exit.value.scope, Exit.void) : Effect.void,
       ),
       Effect.uninterruptible,
+    );
+  const closeInBackground = (dial: Replacement) =>
+    closeReplacement(dial).pipe(
+      Effect.forkIn(supervisorScope, { startImmediately: true, uninterruptible: true }),
     );
   // Closing a socket mid-handshake can take a second. Once the live socket answers,
   // let its attempt own that cleanup without holding up the resume probe.
@@ -1075,12 +1082,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   }).pipe(Effect.uninterruptible);
   const keepOrClearLease = Effect.suspend(() => (replacementReady ? Effect.void : clearLease));
   const dropReplacement = Effect.suspend(() => {
-    const running = replacement;
+    const running = [replacement, silentReplacement].filter((dial) => dial !== undefined);
     // A lease kept for a handover that will not happen is cleared with it.
     const kept = replacementReady;
     replacement = undefined;
+    silentReplacement = undefined;
     replacementReady = false;
-    return (running === undefined ? Effect.void : closeReplacement(running)).pipe(
+    return Effect.forEach(running, closeReplacement, { discard: true }).pipe(
       Effect.andThen(kept ? clearLease : Effect.void),
     );
   }).pipe(Effect.uninterruptible);
@@ -1279,30 +1287,27 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     for (;;) {
       yield* lease.session.awaitSilence ?? Effect.never;
       const framesBefore = yield* lease.session.inboundFrames;
-      // A resume may already be connecting one, and its probe decides about it.
-      if (replacement === undefined) {
-        replacingSilentSocket = true;
-        yield* Ref.set(replacementSynchronizedRoutes, 0);
-        const connecting = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
-        replacement = connecting;
-        const ready = yield* Effect.raceFirst(
-          Fiber.await(connecting).pipe(
-            Effect.flatMap((exit) => (Exit.isSuccess(exit) ? Effect.succeed(true) : Effect.never)),
-          ),
-          awaitFrameAfter(lease, framesBefore).pipe(Effect.as(false)),
-        );
-        // A frame since the last check keeps the socket. The probe or a sign-out
-        // may have dropped the replacement meanwhile.
-        const silent = (yield* lease.session.inboundFrames) === framesBefore;
-        if (ready && silent && replacement === connecting) {
-          replacementReady = true;
-          return true;
-        }
-        replacingSilentSocket = false;
-        if (replacement === connecting) yield* cancelLosingReplacement;
-      } else {
-        yield* awaitFrameAfter(lease, framesBefore);
+      yield* Ref.set(replacementSynchronizedRoutes, 0);
+      const dial = yield* connectBesideOverRoutes(lease).pipe(Effect.forkIn(supervisorScope));
+      silentReplacement = dial;
+      const ready = yield* Effect.raceFirst(
+        Fiber.await(dial).pipe(
+          Effect.flatMap((exit) => (Exit.isSuccess(exit) ? Effect.succeed(true) : Effect.never)),
+        ),
+        awaitFrameAfter(lease, framesBefore).pipe(Effect.as(false)),
+      );
+      // A frame since the last check keeps the socket. A sign-out may have
+      // dropped the replacement meanwhile.
+      const silent = (yield* lease.session.inboundFrames) === framesBefore;
+      const handOver = ready && silent && silentReplacement === dial;
+      const losing = handOver ? replacement : silentReplacement;
+      silentReplacement = undefined;
+      if (handOver) {
+        replacement = dial;
+        replacementReady = true;
       }
+      if (losing !== undefined) yield* closeInBackground(losing);
+      if (handOver) return true;
     }
   });
 
@@ -1770,6 +1775,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
       replaceSilentSocket(connectedLease),
     ]).pipe(Effect.exit);
+    // The silent socket is gone before its replacement was ready. The next attempt
+    // adopts that one without a backoff, unless it already has another.
+    if (silentReplacement !== undefined) {
+      const dial = silentReplacement;
+      silentReplacement = undefined;
+      if (replacement === undefined) {
+        replacement = dial;
+        yield* Ref.set(probeUnanswered, true);
+      } else {
+        yield* closeInBackground(dial);
+      }
+    }
     const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
     const stable = connectedForMs >= BACKOFF_RESET_AFTER_MS;
     if (Exit.isSuccess(connectedExit)) {
@@ -1906,8 +1923,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         },
       );
       replacing = false;
-      const failedProbe = (yield* Ref.getAndSet(probeUnanswered, false)) || replacingSilentSocket;
-      replacingSilentSocket = false;
+      const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example
