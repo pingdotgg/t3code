@@ -1,3 +1,5 @@
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -67,6 +69,16 @@ describe("queuedEditAddition", () => {
   ])("of %j edited to %j is %j", (original, edited, addition) => {
     expect(queuedEditAddition(original, edited)).toBe(addition);
   });
+});
+
+it("keeps an edit whole when it removed an attachment that was sent", () => {
+  const contextId = ComposerContextId.make("image-shot");
+  const chip = formatComposerContextReference({ contextId, kind: "image", label: "shot.png" });
+  const sent = new Set([contextId]);
+  expect(queuedEditAddition(`Fix ${chip} this`, "Fix this", sent)).toBeNull();
+  expect(queuedEditAddition(`Fix this ${chip}`, `Fix this ${chip} and that`, sent)).toBe(
+    "and that",
+  );
 });
 
 describe("makeQueuedRunEditStore", () => {
@@ -154,7 +166,7 @@ describe("the hold on an edited message", () => {
     expect(holds.slice(2)).toEqual(["release run-1 hold-1"]);
   });
 
-  it("asks again when the request never reached the server", async () => {
+  it("asks again when it was refused or never reached the server", async () => {
     vi.useFakeTimers();
     try {
       const { registry, runs, holds, arrives, begin } = setup();

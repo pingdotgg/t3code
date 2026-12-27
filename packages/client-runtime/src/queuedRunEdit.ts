@@ -139,7 +139,7 @@ export function withoutRemovedScreenshots(
   });
 }
 
-/** Resolves false when the request never reached the server, so it is worth asking again. */
+/** Resolves false when the hold was refused or the request never arrived, so it can be asked again. */
 export type SetQueuedRunEditHold = (holdId: string, held: boolean) => Promise<boolean>;
 
 const HOLD_RETRY_MS = 2_000;
@@ -168,8 +168,8 @@ export function makeSetQueuedRunEditHold<E>(input: {
       { environmentId, input: { threadId, runId, holdId, held } },
       { reportFailure: false },
     );
-    if (result._tag === "Success") return true;
-    // Anything else was answered, by a refusal or by a server too old to know holds.
+    if (result._tag === "Success") return result.value;
+    // Any other failure is a server too old to know holds.
     return !(
       isLostTransportCause(result.cause) ||
       result.cause.reasons.some((reason) => reason._tag === "Fail" && isUnavailable(reason.error))
@@ -260,8 +260,9 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
   const isHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
     run.editHoldId !== undefined && !ownHoldIds.has(run.editHoldId);
 
-  // Asks once, then again only when a hold it saw is gone or the request never arrived, so a server
-  // without holds or one that refused is not asked on every update.
+  // Asks once, then again only when a hold it saw is gone or the request failed, so a server without
+  // holds is not asked on every update. A refusal is followed by the other edit's hold, which is
+  // waited for once seen.
   const keepHold = (runs: ReadonlyArray<QueuedRunStatus> | null, watch: ExitWatch<E>) => {
     const run = runs?.find((candidate) => candidate.id === watch.runId);
     if (run === undefined) return;
@@ -270,8 +271,8 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     hold.seen = run.editHoldId;
     if (!wants) return;
     hold.requested = true;
-    void watch.setHold(hold.id, true).then((arrived) => {
-      if (arrived) return;
+    void watch.setHold(hold.id, true).then((settled) => {
+      if (settled) return;
       // oxlint-disable-next-line effecttsgo/global-timers -- the store is a plain registry object that runs outside an Effect fiber
       setTimeout(() => {
         if (hold.seen !== undefined) return;
