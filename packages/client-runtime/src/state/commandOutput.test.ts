@@ -21,4 +21,18 @@ describe("applyCommandOutputFrame", () => {
     expect(view.output.text).toBe("install\n\u001b[0;32m100%\u001b[0m\n");
     expect(view.running).toBe(true);
   });
+
+  it("removes the old server's scroll padding only from a running replacement", () => {
+    const padding = "\n".repeat(63);
+    const text = `before\n${padding}\u001b[2Jafter`;
+    const frame = { kind: "replace", text, truncated: false, running: true } as const;
+    expect(applyCommandOutputFrame(EMPTY_COMMAND_OUTPUT, frame).output.text).toBe("before\nafter");
+    const plain = `before\n${padding}after`;
+    for (const other of [
+      { ...frame, kind: "append" as const },
+      { ...frame, running: false },
+    ]) {
+      expect(applyCommandOutputFrame(EMPTY_COMMAND_OUTPUT, other).output.text).toBe(plain);
+    }
+  });
 });
