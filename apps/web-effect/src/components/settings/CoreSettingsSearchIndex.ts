@@ -654,6 +654,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Language"),
     to: "general",
     searchTerms: [
+      msg("Display"),
       msg(
         "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
       ),
@@ -664,13 +665,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "usage-limits-show-used",
     title: msg("Show usage consumed"),
     to: "general",
-    searchTerms: [msg("usage limits bars direction used remaining quota percent")],
+    searchTerms: [msg("Display"), msg("usage limits bars direction used remaining quota percent")],
   },
   {
     id: "time-format",
     title: msg("Time format"),
     to: "general",
     searchTerms: [
+      msg("Display"),
       msg("timestamp clock locale system browser os 12 hour 24 hour"),
       msg("System default"),
       msg("12-hour"),

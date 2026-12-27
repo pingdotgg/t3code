@@ -21,4 +21,9 @@ describe("settings search", () => {
       "project-overview",
     );
   });
+
+  it("finds Language, Time format and Show usage consumed under Display, as apps/web (#66234)", () => {
+    const ids = searchSettings("display").map((item) => item.id);
+    for (const id of ["usage-limits-show-used", "language", "time-format"]) assert.include(ids, id);
+  });
 });
