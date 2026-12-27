@@ -41,6 +41,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
+import { revisionedQuery } from "./revisionedQuery.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
@@ -2320,6 +2321,31 @@ describe("environment query lifecycle", () => {
       expect(executions).toBe(2);
 
       expect(yield* read).toBe(3);
+    }),
+  );
+
+  it.effect("reads again when reopened under a new workspace revision within its stale time", () =>
+    Effect.gen(function* () {
+      let executions = 0;
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.sync(() => (executions += 1)),
+        { refreshTrigger: Atom.make(0).pipe(Atom.keepAlive) },
+      );
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+      const close = registry.mount(revisionedQuery(harness.atom, "mutation-1"));
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+      close();
+      // Only the query's cache outlives its last reader.
+      yield* Effect.promise(() =>
+        vi.waitFor(() => expect(registry.getNodes().has(harness.atom)).toBe(false)),
+      );
+
+      const reopened = revisionedQuery(harness.atom, "mutation-2");
+      registry.mount(reopened);
+      yield* Effect.promise(() => Promise.resolve());
+      expect(yield* readEnvironmentQuery(registry, reopened)).toBe(2);
     }),
   );
 
