@@ -74,6 +74,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -1344,6 +1345,53 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const readDelegatedWorkRecords = (
+    input: Pick<ThreadManagementWaitInput, "projectId" | "threadId">,
+  ) =>
+    getProjectThreadRecords(
+      input,
+      ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+      {
+        messageRoles: ["user"],
+        monitorNotificationsOnly: true,
+        runtimeRequestStatuses: ["pending"],
+      },
+    );
+  // Remote follow-ups can wait on different runs of one thread, and an update rechecks them all.
+  // Checks that queue behind a read share the next one. It starts after each of them asked, so it
+  // is as fresh as a read of their own.
+  const delegatedWorkReads = yield* RcMap.make({
+    lookup: (_thread: Pick<ThreadManagementWaitInput, "projectId" | "threadId">) =>
+      Effect.sync(() => ({
+        lock: Semaphore.makeUnsafe(1),
+        started: 0,
+        latest: undefined as
+          | {
+              readonly read: number;
+              readonly records: Effect.Success<ReturnType<typeof readDelegatedWorkRecords>>;
+            }
+          | undefined,
+      })),
+  });
+  const readDelegatedWork = Effect.fnUntraced(function* (input: ThreadManagementWaitInput) {
+    const shared = yield* RcMap.get(delegatedWorkReads, {
+      projectId: input.projectId,
+      threadId: input.threadId,
+    });
+    const startedBefore = shared.started;
+    return yield* shared.lock.withPermit(
+      Effect.gen(function* () {
+        if (shared.latest === undefined || shared.latest.read <= startedBefore) {
+          // Lets the other checks that the same update woke queue behind this one.
+          yield* Effect.yieldNow;
+          const read = ++shared.started;
+          shared.latest = { read, records: yield* readDelegatedWorkRecords(input) };
+        }
+        return shared.latest.records;
+      }),
+    );
+  }, Effect.scoped);
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1503,15 +1551,7 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
-      const all = yield* getProjectThreadRecords(
-        input,
-        ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
-        {
-          messageRoles: ["user"],
-          monitorNotificationsOnly: true,
-          runtimeRequestStatuses: ["pending"],
-        },
-      );
+      const all = yield* readDelegatedWork(input);
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
       // thread after it started: that would hold it until the whole queue drains. A later run
       // counts when it continues a counted run or wakes for one. Notifications without a source
