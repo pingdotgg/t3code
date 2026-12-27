@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
@@ -239,6 +240,68 @@ describe("HostResources.layer", () => {
       ),
     ),
   );
+
+  it.effect("leaves inactive anonymous pages out of available memory on macOS", () => {
+    // 4 GiB of 16 KiB pages: free + file-backed + anonymous + wired + compressor.
+    const vmStat = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               16384.
+Pages active:                             65536.
+Pages inactive:                           65536.
+Pages speculative:                            0.
+Pages throttled:                              0.
+Pages wired down:                         49152.
+Pages purgeable:                              0.
+File-backed pages:                        32768.
+Anonymous pages:                          98304.
+Pages stored in compressor:              131072.
+Pages occupied by compressor:             65536.
+`;
+    const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0));
+    return Effect.gen(function* () {
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
+      assert.strictEqual(snapshot.availableMemoryBytes, 768 * MiB);
+    }).pipe(
+      Effect.provide(
+        HostResources.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NativeTelemetryClient.layerTest(),
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              makeHostProbes().layer,
+              FileSystem.layerNoop({}),
+              layerConfig,
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make((command) =>
+                  Effect.succeed(
+                    ChildProcessSpawner.makeHandle({
+                      pid: ChildProcessSpawner.ProcessId(1),
+                      exitCode,
+                      exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+                      isRunning: Effect.succeed(false),
+                      kill: () => Effect.void,
+                      unref: Effect.succeed(Effect.void),
+                      stdin: Sink.drain,
+                      stdout:
+                        command._tag === "StandardCommand" && command.command === "/usr/bin/vm_stat"
+                          ? Stream.encodeText(Stream.make(vmStat))
+                          : Stream.empty,
+                      stderr: Stream.empty,
+                      all: Stream.empty,
+                      getInputFd: () => Sink.drain,
+                      getOutputFd: () => Stream.empty,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
 
   it.effect("keeps host values when the cgroup has no limits", () =>
     Effect.gen(function* () {
