@@ -838,6 +838,18 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           undefined,
         ],
         [
+          "folder-apostrophe",
+          "---\nname: header-name\ndescription: 'Don't merge without review'\n---\n",
+          undefined,
+          undefined,
+        ],
+        [
+          "glob-hidden",
+          "---\nname: glob-hidden\ndescription: Internal helper\nglobs: *.ts\nuser-invocable: false\n---\n",
+          "Internal helper",
+          false,
+        ],
+        [
           "hidden-hint",
           "---\nname: hidden-hint\ndescription: Internal helper\nuser-invocable: false # hide\nargument-hint: [filename] [format]\n---\n",
           "Internal helper",
@@ -848,6 +860,18 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           "---\nname: multiline-hint\ndescription: |\n  Line one\n  Line two\nargument-hint: [filename] [format]\n---\n",
           "Line one\nLine two",
           undefined,
+        ],
+        [
+          "repeated-hidden",
+          "---\nname: repeated-hidden\ndescription: First\ndescription: Last\nuser-invocable: false\n---\n",
+          "Last",
+          false,
+        ],
+        [
+          "tabbed-hidden",
+          "---\nname: tabbed-hidden\nuser-invocable: false\nallowed-tools:\n\t- Bash\n---\n",
+          undefined,
+          false,
         ],
         [
           "tagged-hidden",

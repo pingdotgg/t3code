@@ -29,17 +29,13 @@ type ClaudeSkillRoot = {
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
-type SkillFrontmatter =
-  | { readonly kind: "missing" }
-  | { readonly kind: "malformed" }
-  | {
-      readonly kind: "parsed";
-      readonly name?: string;
-      readonly description?: string;
-      readonly userInvocationOnly?: boolean;
-      readonly userInvocable?: boolean;
-      readonly addsSessionHooks?: true;
-    };
+type SkillFrontmatter = {
+  readonly name?: string;
+  readonly description?: string;
+  readonly userInvocationOnly?: boolean;
+  readonly userInvocable?: boolean;
+  readonly addsSessionHooks?: true;
+};
 
 /** Claude accepts YAML 1.1 booleans that this YAML 1.2 parser leaves as strings or numbers. */
 function parseFrontmatterBoolean(value: unknown): boolean | undefined {
@@ -70,30 +66,34 @@ function parseSkillFrontmatter(
   frontmatter: string,
   parseYamlDocument: ParseYamlDocument,
 ): SkillFrontmatter {
+  // Claude keeps the last of repeated keys.
+  const parse = (source: string): unknown => parseYamlDocument(source, { uniqueKeys: false });
   let parsed: unknown;
   try {
-    parsed = parseYamlDocument(frontmatter);
+    parsed = parse(frontmatter);
   } catch {
-    const repaired = quoteColonPlainScalars(frontmatter);
+    // Claude counts an indenting tab as two spaces.
+    const repaired = quoteColonPlainScalars(
+      frontmatter.replace(/^\t+/gm, (tabs) => "  ".repeat(tabs.length)),
+    );
     try {
-      parsed = parseYamlDocument(repaired);
+      parsed = parse(repaired);
     } catch {
       try {
-        parsed = parseYamlDocument(quoteSpecialValues(repaired));
+        parsed = parse(quoteSpecialValues(repaired));
       } catch {
-        return { kind: "malformed" };
+        return {};
       }
     }
   }
   if (typeof parsed !== "object" || parsed === null) {
-    return { kind: "malformed" };
+    return {};
   }
 
   const record = parsed as Record<string, unknown>;
   const name = typeof record.name === "string" ? record.name.trim() : "";
   const description = typeof record.description === "string" ? record.description.trim() : "";
   return {
-    kind: "parsed",
     ...(name ? { name } : {}),
     ...(description ? { description } : {}),
     ...(parseFrontmatterBoolean(record["disable-model-invocation"]) === true
@@ -1173,24 +1173,21 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
             frontmatterMatch[1] ?? "",
             (yield* Effect.promise(() => import("yaml"))).parse,
           )
-        : { kind: "missing" };
-      if (frontmatter.kind === "malformed") {
-        continue;
-      }
+        : {};
 
       const directoryName = entry.trim();
       if (!directoryName) continue;
       let name = directoryName;
       if (!root.prefix) {
         // Claude Code refuses local skills that claim the synced namespace by folder or name.
-        const names = [directoryName, frontmatter.kind === "parsed" ? frontmatter.name : undefined];
+        const names = [directoryName, frontmatter.name];
         const reserved = (n?: string) =>
           n?.toLowerCase() === SYNCED_SKILL_PREFIX ||
           n?.toLowerCase().startsWith(`${SYNCED_SKILL_PREFIX}:`);
         if (names.some(reserved)) continue;
       } else {
         // Native folder skills use their folder; only a single SKILL.md uses its name field.
-        const declaredName = singleSkill && frontmatter.kind === "parsed" ? frontmatter.name : "";
+        const declaredName = singleSkill ? frontmatter.name : "";
         const unprefixedName = declaredName?.startsWith(`${root.prefix}:`)
           ? declaredName.slice(root.prefix.length + 1)
           : declaredName;
@@ -1211,23 +1208,16 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
           ? (skillOverrides.get(name) ?? skillOverrides.get(directoryName))
           : undefined;
       const userInvocationOnly =
-        (frontmatter.kind === "parsed" && frontmatter.userInvocationOnly === true) ||
-        override?.userInvocationOnly === true;
+        frontmatter.userInvocationOnly === true || override?.userInvocationOnly === true;
       skillsByName.set(name, {
         name,
         path: skillPath,
         enabled: override?.enabled ?? true,
         scope: root.scope,
-        ...(frontmatter.kind === "parsed" && frontmatter.description
-          ? { description: frontmatter.description }
-          : {}),
+        ...(frontmatter.description ? { description: frontmatter.description } : {}),
         ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
-        ...(frontmatter.kind === "parsed" && frontmatter.userInvocable === false
-          ? { userInvocable: false }
-          : {}),
-        ...(frontmatter.kind === "parsed" && frontmatter.addsSessionHooks
-          ? { addsSessionHooks: true }
-          : {}),
+        ...(frontmatter.userInvocable === false ? { userInvocable: false } : {}),
+        ...(frontmatter.addsSessionHooks ? { addsSessionHooks: true } : {}),
       });
     }
   }
