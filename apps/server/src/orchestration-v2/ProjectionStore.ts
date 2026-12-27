@@ -13739,7 +13739,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND i.status IN ('completed', 'interrupted', 'failed', 'cancelled')
         AND json_extract(r.payload_json, '$.delegatedCompletion.disposition') = 'open'
         AND json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
-        -- A held delivery waits for a usage limit to reset, not for the finished delegate.
+        -- A held delivery waits for a later run or the user, not for the finished delegate.
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_runs held
             INDEXED BY orchestration_v2_projection_runs_thread_status_idx
