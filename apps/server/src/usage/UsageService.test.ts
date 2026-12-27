@@ -4252,4 +4252,62 @@ describe("UsageService", () => {
         );
       }),
   );
+
+  it.effect("counts a Pi session as T3 Code's by the file its thread is stored under", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const dir = NodePath.join(home, "pi", "sessions", "project");
+      const file = (id: string) => NodePath.join(dir, `2026-08-01T09-00-00-000Z_${id}.jsonl`);
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(dir, { recursive: true });
+        for (const id of ["ran-by-t3", "ran-in-terminal"]) {
+          await NodeFSP.writeFile(
+            file(id),
+            [
+              { type: "session", id },
+              {
+                type: "message",
+                id: `entry-${id}`,
+                timestamp: "2026-08-01T10:00:00Z",
+                message: {
+                  role: "assistant",
+                  provider: "openai",
+                  model: "gpt-test",
+                  usage: { input: 100, output: 20, cost: { total: 1.5 } },
+                },
+              },
+            ]
+              .map((entry) => `${encodeUnknownJsonString(entry)}\n`)
+              .join(""),
+          );
+        }
+      });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const thread = encodeUnknownJsonString({
+          nativeThreadRef: { nativeId: file("ran-by-t3") },
+        });
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json)
+          VALUES ('provider-thread', 'thread', 'pi', 'pi', 'idle', '2026-08-01T10:00:00Z', ${thread})
+        `;
+        const service = yield* UsageService.make;
+        const { buckets } = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          buckets.map(({ costUsd, t3CostUsd }) => ({ costUsd, t3CostUsd })),
+          [{ costUsd: 3, t3CostUsd: 1.5 }],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-pi-t3-sessions-test",
+            home,
+            settings: withDefaultInstances(settings, "pi"),
+          }),
+        ),
+      );
+    }),
+  );
 });

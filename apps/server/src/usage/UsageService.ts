@@ -126,6 +126,10 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
 );
 
+const sessionIdReaders = transcriptReaders.flatMap(({ reader }) =>
+  reader.sessionIdOf === undefined ? [] : [reader.sessionIdOf],
+);
+
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
@@ -383,7 +387,15 @@ export const make = Effect.gen(function* () {
     WHERE json_extract(payload_json, '$.nativeThreadId') IS NOT NULL
   `.pipe(
     readOnly,
-    Effect.map((rows): ReadonlySet<string> => new Set(rows.map(({ sessionId }) => sessionId))),
+    Effect.map(
+      (rows): ReadonlySet<string> =>
+        new Set(
+          rows.flatMap(({ sessionId }) => [
+            sessionId,
+            ...sessionIdReaders.flatMap((sessionIdOf) => sessionIdOf(sessionId) ?? []),
+          ]),
+        ),
+    ),
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not read which sessions T3 Code ran", cause).pipe(
         Effect.as<ReadonlySet<string>>(new Set()),
