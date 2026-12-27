@@ -428,6 +428,18 @@ describe("handoff budget", () => {
       assert.deepEqual(selected.messages, [brief]);
     });
 
+    it("reserves the user's goal before a later automated prompt that would crowd it out", () => {
+      const goal = user(1, "x".repeat(10_000));
+      const correction = user(2, "Do not publish it.");
+      const automated = { ...user(3, "x".repeat(55_000)), automatedPrompt: true };
+      const selected = selectHistory({
+        messages: [goal, correction, automated],
+        coverage: "runs 1-3",
+        budget,
+      });
+      assert.deepEqual(selected.messages, [goal, correction]);
+    });
+
     it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
       const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
       const resume = { ...user(203, "Continue where you left off."), usageLimitResume: true };
