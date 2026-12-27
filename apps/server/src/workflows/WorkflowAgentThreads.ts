@@ -7,6 +7,7 @@ import {
   type RunId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -160,6 +161,97 @@ const make = Effect.gen(function* () {
     return found.value.id;
   });
 
+  // Someone else can work in the same thread, so only what follows from the step's turn is stopped:
+  // the turns its tasks woke, and the tasks any of these started.
+  const stopDelegatedWork = Effect.fn("WorkflowAgentThreads.stopDelegatedWork")(function* (input: {
+    readonly projectId: ProjectId;
+    readonly threadId: ThreadId;
+    readonly turnId: RunId;
+    readonly commandId: CommandId;
+    readonly reason: string;
+  }) {
+    const { projectId, threadId, reason } = input;
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+    const turn = runs.find((run) => run.id === input.turnId);
+    if (turn === undefined) return;
+    const later = runs
+      .filter((run) => run.ordinal > turn.ordinal)
+      .toSorted((left, right) => left.ordinal - right.ordinal);
+    const { messages } =
+      later.length === 0
+        ? { messages: [] }
+        : yield* threads.getThreadRecords(threadId, ["messages"], {
+            messageRoles: ["user"],
+            messageRunIds: later.map((run) => run.id),
+          });
+    const own = new Set([turn.id]);
+    for (const run of later) {
+      const sources = [
+        run.restartContinuationOfRunId,
+        ...messages.flatMap((message) =>
+          message.runId === run.id
+            ? [message.delegatedCompletion?.parentRunId, message.notification?.sourceRunId]
+            : [],
+        ),
+      ];
+      if (!sources.some((source) => source !== undefined && own.has(source))) continue;
+      own.add(run.id);
+      yield* threads.interruptThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make(`${input.commandId}:${run.id}`),
+        runId: run.id,
+        reason,
+      });
+    }
+    const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]);
+    for (const task of subagents) {
+      if (
+        task.origin !== "app_owned" ||
+        task.runId === null ||
+        !own.has(task.runId) ||
+        !isOrchestrationV2WorkActive(task.status)
+      )
+        continue;
+      const commandId = CommandId.make(`${input.commandId}:${task.id}`);
+      const childThreadId = task.childThreadId;
+      if (childThreadId !== null) {
+        yield* threads.cancelDelegatedTask({
+          parentThreadId: threadId,
+          taskId: task.id,
+          command: {
+            type: "thread.stop",
+            commandId,
+            threadId: childThreadId,
+            stopDelegatedTasks: false,
+            reason,
+          },
+          stopDescendants: (remoteDispatch) =>
+            threads.stopDelegatedTasks({
+              threadId: childThreadId,
+              commandId,
+              reason,
+              remoteDispatch,
+            }),
+        });
+      } else if (task.remoteChild !== undefined) {
+        yield* threads.dispatch({
+          type: "delegated_task.completion-delivery.dispose",
+          commandId: CommandId.make(`${commandId}:dispose`),
+          parentThreadId: threadId,
+          taskId: task.id,
+        });
+        yield* threads.dispatch({
+          type: "delegated_task.remote.complete",
+          commandId,
+          parentThreadId: threadId,
+          taskId: task.id,
+          status: "interrupted",
+          result: `Stopped: ${reason}`,
+        });
+      }
+    }
+  });
   const agents = WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = agentMessageId(input.key);
@@ -372,19 +464,30 @@ const make = Effect.gen(function* () {
         .getThreadShell(threadId)
         .pipe(Effect.mapError(failed("Could not read the thread")));
       if (shell === null) return "ended" as const;
+      const commandId = CommandId.make(
+        `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
+      );
+      const reason = options?.reason ?? "Its workflow run was cancelled";
       const stopped = yield* threads
         .interruptThread({
           projectId: shell.projectId,
           threadId,
-          commandId: CommandId.make(
-            `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
-          ),
-          reason: options?.reason ?? "Its workflow run was cancelled",
+          commandId,
+          reason,
           ...(target.turnId === undefined
             ? {}
             : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
+      if (options?.delegatedTasks === true && target.turnId !== undefined) {
+        yield* stopDelegatedWork({
+          projectId: shell.projectId,
+          threadId,
+          turnId: target.turnId as RunId,
+          commandId,
+          reason,
+        }).pipe(Effect.mapError(failed("Could not stop the turn's delegated tasks")));
+      }
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
     }),
   });

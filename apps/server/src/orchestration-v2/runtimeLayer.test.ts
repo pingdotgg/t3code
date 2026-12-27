@@ -51,10 +51,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2RuntimeRequest,
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Run,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -5343,6 +5344,127 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       const { thread } = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
       assert.deepEqual(thread.modelSelection, { instanceId, model: "shown" });
     }),
+  );
+
+  it.effect(
+    "a cancelled step stops the tasks its turns delegated after they ended, and no one else's",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const agents = yield* WorkflowAgents;
+        const threadId = ThreadId.make("workflow-cancel-tasks");
+        const projectId = ProjectId.make(threadId);
+        yield* projects.create({
+          commandId: CommandId.make(`${threadId}:project`),
+          projectId,
+          title: "Workflow cancel",
+          workspaceRoot: `/tmp/${threadId}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:thread`),
+          threadId,
+          projectId,
+          title: "Workflow cancel",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const delegateAndEndTurn = Effect.fn(function* (key: string) {
+          const messageId = MessageId.make(`${threadId}:${key}`);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:${key}`),
+            threadId,
+            messageId,
+            text: key,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+          });
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (candidate) => candidate.userMessageId === messageId,
+          )!;
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make(`${threadId}:${key}:delegate`),
+            parentThreadId: threadId,
+            parentRunId: run.id,
+            parentNodeId: run.rootNodeId!,
+            task: `Work for ${key}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${key}:completed`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: run.requestedAt,
+                payload: {
+                  ...run,
+                  status: "completed",
+                  startedAt: run.requestedAt,
+                  completedAt: run.requestedAt,
+                },
+              },
+            ],
+          });
+          return run.id;
+        });
+        const step = yield* delegateAndEndTurn("step");
+        const person = yield* delegateAndEndTurn("person");
+        const woken = yield* delegateAndEndTurn("woken");
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const wake = before.messages.find((message) => message.runId === woken)!;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:wake`),
+              type: "message.updated",
+              threadId,
+              runId: woken,
+              occurredAt: wake.createdAt,
+              payload: {
+                ...wake,
+                delegatedCompletion: {
+                  parentRunId: step,
+                  generation: 1,
+                  taskIds: [before.subagents[0]!.id],
+                },
+              },
+            },
+          ],
+        });
+
+        yield* agents.interrupt({ threadId, turnId: step }, { once: true, delegatedTasks: true });
+
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const statusOf = (runId: RunId) =>
+          after.subagents.find((task) => task.runId === runId)?.status;
+        assert.include(["interrupted", "cancelled"], statusOf(step));
+        assert.include(["interrupted", "cancelled"], statusOf(woken));
+        assert.isTrue(isOrchestrationV2WorkActive(statusOf(person)!));
+        // The stopped tasks' results start no turn.
+        assert.deepEqual(
+          after.runs.map((run) => run.id),
+          [step, person, woken],
+        );
+      }).pipe(Effect.provide(layerWorkflowAgentThreads)),
   );
 
   it.effect("collects a step's reply without reading the rest of its thread", () =>
