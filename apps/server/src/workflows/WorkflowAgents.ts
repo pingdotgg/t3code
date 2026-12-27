@@ -75,6 +75,9 @@ export const launchOnContinue = new WorkflowAgentError({
     "`workspace`, `runtimeMode` and `interactionMode` shape a new thread. A continued `thread` keeps how it started.",
 });
 
+/** The reason an agent's thread shows when its run was cancelled. */
+export const RUN_CANCELLED = "Its workflow run was cancelled";
+
 /** A project named by its folder instead of its id. */
 export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
@@ -122,7 +125,8 @@ export class WorkflowAgents extends Context.Service<
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
     /**
      * Stop whatever the thread is doing, for `reason`, which its thread shows, or because its run
-     * was cancelled. `ended` when there was nothing to stop: the turn had already ended.
+     * was cancelled, which also stops the tasks the turn delegated. `ended` when the turn had
+     * already ended.
      */
     readonly interrupt: (
       thread: {

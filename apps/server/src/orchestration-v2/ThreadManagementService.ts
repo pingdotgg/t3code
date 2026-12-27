@@ -679,10 +679,21 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
     readonly stoppedBy?: OrchestrationV2ThreadReference | undefined;
+    /** Only the tasks these runs delegated. */
+    readonly runIds?: ReadonlyArray<RunId>;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  /**
+   * Stops the tasks a run delegated and the turns their results started, so nothing it left
+   * wakes its thread. Other turns on the thread, and their tasks, keep going.
+   */
+  readonly stopRunDelegatedTasks: (
+    input: Omit<ThreadManagementInterruptInput, "runId" | "followRestart"> & {
+      readonly runId: RunId;
+    },
+  ) => Effect.Effect<void, ThreadManagementFailure>;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
@@ -2593,7 +2604,11 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
-    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    const { subagents } = yield* orchestrator.getThreadRecords(
+      input.threadId,
+      ["subagents"],
+      input.runIds === undefined ? undefined : { subagentRunIds: input.runIds },
+    );
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
@@ -2716,6 +2731,81 @@ const make = Effect.gen(function* () {
       );
     }
     if (failures[0] !== undefined) return yield* failures[0];
+  });
+
+  const stopRunDelegatedTasks: ThreadManagementServiceShape["stopRunDelegatedTasks"] = Effect.fn(
+    "ThreadManagementService.stopRunDelegatedTasks",
+  )(function* (input) {
+    const { threadId } = input;
+    const stopped = new Set<RunId>();
+    let next: ReadonlyArray<RunId> = [input.runId];
+    while (next.length > 0) {
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+        runIds: next,
+        includeRestartContinuations: true,
+      });
+      const runIds = runs.map((run) => run.id).filter((runId) => !stopped.has(runId));
+      if (runIds.length === 0) break;
+      for (const runId of runIds) stopped.add(runId);
+      const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"], {
+        subagentRunIds: runIds,
+        omitSettledSubagents: true,
+      });
+      // Stopping a task is itself a result that wakes an ended turn, so its delivery goes first.
+      for (const task of subagents) {
+        const delivery = task.completionDelivery?.state;
+        if (
+          task.origin !== "app_owned" ||
+          delivery === "acknowledged" ||
+          delivery === "delivered" ||
+          delivery === "disposed"
+        )
+          continue;
+        yield* dispatch({
+          type: "delegated_task.completion-delivery.dispose",
+          commandId: CommandId.make(`${input.commandId}:dispose:${task.id}`),
+          parentThreadId: threadId,
+          taskId: task.id,
+        });
+      }
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user"],
+        delegatedTaskMessagesOnly: true,
+      });
+      const wakes = new Map(
+        messages.flatMap((message) =>
+          message.runId !== null &&
+          message.delegatedCompletion !== undefined &&
+          runIds.includes(message.delegatedCompletion.parentRunId)
+            ? [[message.runId, message.id] as const]
+            : [],
+        ),
+      );
+      if (wakes.size === 0) break;
+      const { runs: wakeRuns } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+        runIds: [...wakes.keys()],
+      });
+      // A result can also be steered into someone else's turn, which is not this run's to stop.
+      const started = wakeRuns.filter((run) => run.userMessageId === wakes.get(run.id));
+      for (const run of started) {
+        if (run.status === "completed") continue;
+        yield* interruptThread({
+          ...input,
+          commandId: CommandId.make(`${input.commandId}:wake:${run.id}`),
+          runId: run.id,
+          followRestart: true,
+        });
+      }
+      next = started.map((run) => run.id);
+    }
+    if (stopped.size === 0) return;
+    yield* stopDelegatedTasks({
+      threadId,
+      commandId: input.commandId,
+      reason: input.reason,
+      stoppedBy: input.stoppedBy,
+      runIds: [...stopped],
+    });
   });
 
   return ThreadManagementService.of({
@@ -2843,6 +2933,7 @@ const make = Effect.gen(function* () {
     closeThread,
     interruptThread,
     stopDelegatedTasks,
+    stopRunDelegatedTasks,
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,

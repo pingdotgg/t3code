@@ -4804,24 +4804,41 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       const key = yield* requestKey(input.clientRequestId);
       const stoppedBy = callerThread(scope);
+      // The cause goes to the log; the caller learns only that the stop failed.
+      const stopFailed = (error: unknown) =>
+        Effect.logWarning("orchestrator-mcp.thread-stop-failed", {
+          threadId: input.threadId,
+          error,
+        }).pipe(
+          Effect.andThen(
+            Effect.fail(failure("orchestration_error", `Unable to stop thread ${input.threadId}.`)),
+          ),
+        );
+      const withinLimits = Effect.fnUntraced(function* <A, E, R>(stop: Effect.Effect<A, E, R>) {
+        const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+        return yield* stop.pipe(
+          Effect.provideService(DispatchModeLimit, { ...limits, refused }),
+          Effect.catch((error) =>
+            Effect.flatMap(Ref.get(refused), (refusal) =>
+              refusal === undefined
+                ? stopFailed(error)
+                : Effect.fail(
+                    failure(
+                      refusal.mode === "runtime"
+                        ? "runtime_mode_escalation_denied"
+                        : "interaction_mode_escalation_denied",
+                      `Thread ${refusal.threadId} now runs in ${refusal.runtimeMode}/${refusal.interactionMode} mode, above this caller's.`,
+                    ),
+                  ),
+            ),
+          ),
+        );
+      });
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
       if (input.stop === true) {
         const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-stop" });
         const reason = agentStopReason(input.reason);
-        // The cause goes to the log; the caller learns only that the stop failed.
-        const stopFailed = (error: unknown) =>
-          Effect.logWarning("orchestrator-mcp.thread-stop-failed", {
-            threadId: input.threadId,
-            error,
-          }).pipe(
-            Effect.andThen(
-              Effect.fail(
-                failure("orchestration_error", `Unable to stop thread ${input.threadId}.`),
-              ),
-            ),
-          );
-        const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         const stopped = yield* Effect.gen(function* () {
           const stopped = yield* threadManagement.dispatch({
             type: "thread.stop",
@@ -4840,23 +4857,7 @@ const make = Effect.gen(function* () {
             stoppedBy,
           });
           return stopped;
-        }).pipe(
-          Effect.provideService(DispatchModeLimit, { ...limits, refused }),
-          Effect.catch((error) =>
-            Effect.flatMap(Ref.get(refused), (refusal) =>
-              refusal === undefined
-                ? stopFailed(error)
-                : Effect.fail(
-                    failure(
-                      refusal.mode === "runtime"
-                        ? "runtime_mode_escalation_denied"
-                        : "interaction_mode_escalation_denied",
-                      `Thread ${refusal.threadId} now runs in ${refusal.runtimeMode}/${refusal.interactionMode} mode, above this caller's.`,
-                    ),
-                  ),
-            ),
-          ),
-        );
+        }).pipe(withinLimits);
         // The run this stop interrupted, from its own events, so a retry
         // reports the same run even if another has started since. Stop also
         // holds queued runs and marks runs it could not interrupt, with no
@@ -4904,6 +4905,18 @@ const make = Effect.gen(function* () {
               ),
         ),
       );
+      if (input.stopTasks === true && input.runId !== undefined) {
+        yield* threadManagement
+          .stopRunDelegatedTasks({
+            projectId: target.thread.projectId,
+            commandId: stableCommandId({ scope, requestKey: key, operation: "run-tasks-stop" }),
+            threadId: input.threadId,
+            runId: input.runId,
+            reason: agentStopReason(input.reason),
+            ...(stoppedBy === undefined ? {} : { stoppedBy }),
+          })
+          .pipe(withinLimits);
+      }
       if (result.type === "no_active_run") {
         return {
           threadId: input.threadId,

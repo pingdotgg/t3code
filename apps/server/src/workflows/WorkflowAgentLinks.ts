@@ -27,6 +27,7 @@ import {
   type AgentTurn,
   isProjectPath,
   launchOnContinue,
+  RUN_CANCELLED,
   WorkflowAgentError,
   type WorkflowAgents,
 } from "./WorkflowAgents.ts";
@@ -363,7 +364,8 @@ export const make = Effect.gen(function* () {
     const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
       ...(runId === undefined ? {} : { runId }),
-      reason: options?.reason ?? "Its workflow run was cancelled",
+      ...(runId === undefined || options?.reason !== undefined ? {} : { stopTasks: true }),
+      reason: options?.reason ?? RUN_CANCELLED,
     });
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
       Effect.map((stopped): "stopped" | "ended" =>

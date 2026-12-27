@@ -411,6 +411,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     assert.deepInclude(stopped.calls.at(-1)?.arguments, {
       threadId: "thread-1",
       runId: "turn-1",
+      stopTasks: true,
       reason: "Its workflow run was cancelled",
     });
 

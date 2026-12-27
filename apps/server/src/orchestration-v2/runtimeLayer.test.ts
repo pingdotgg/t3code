@@ -5335,12 +5335,118 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         yield* agents.interrupt(started);
         yield* effectWorker.drain();
 
-        const { subagents } = yield* orchestrator.getThreadProjection(threadId);
+        const { runs, subagents } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           subagents.map((task) => task.status),
           ["interrupted"],
         );
+        // The stopped task's own result must not start the agent again either.
+        assert.lengthOf(runs, 1);
+        assert.isNull(runs[0]?.delegatedCompletion?.delivery ?? null);
       }).pipe(Effect.provide(layerWorkflowAgentThreads)),
+  );
+
+  it.effect("[#66950] cancelling a step stops its woken turn's tasks and leaves a person's", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const agents = yield* WorkflowAgents;
+      const projectId = ProjectId.make("workflow-cancel-woken");
+      yield* projects.create({
+        commandId: CommandId.make(`${projectId}:project`),
+        projectId,
+        title: "Workflow cancel",
+        workspaceRoot: `/tmp/${projectId}`,
+      });
+      const started = yield* agents.start({
+        key: `${projectId}/step/0`,
+        origin: { runId: projectId, workflow: "cancel", step: "step" },
+        title: "Step",
+        prompt: "Delegate the review, then wait for it.",
+        outputSchema: undefined,
+        model: modelSelection,
+        project: projectId,
+        environment: undefined,
+        thread: undefined,
+      });
+      const threadId = ThreadId.make(started.threadId);
+      const delegate = (run: OrchestrationV2Run, name: string) =>
+        orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(`${threadId}:${name}`),
+          parentThreadId: threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: name,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      const setStatus = Effect.fnUntraced(function* (
+        id: ThreadId,
+        index: number,
+        status: "running" | "completed",
+      ) {
+        const now = yield* DateTime.now;
+        const run = (yield* orchestrator.getThreadProjection(id)).runs[index]!;
+        const payload = {
+          ...run,
+          status,
+          startedAt: now,
+          completedAt: status === "completed" ? now : null,
+        };
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${run.id}:${status}`),
+              type: "run.updated",
+              threadId: id,
+              runId: run.id,
+              occurredAt: now,
+              payload,
+            },
+          ],
+        });
+        return payload;
+      });
+
+      yield* delegate((yield* orchestrator.getThreadProjection(threadId)).runs[0]!, "first");
+      yield* setStatus(threadId, 0, "completed");
+      const first = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!;
+      yield* setStatus(first.childThreadId!, 0, "completed");
+      yield* effectWorker.drain();
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:person`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:person`),
+        text: "Look at something else too.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* delegate(yield* setStatus(threadId, 2, "running"), "person's");
+      yield* setStatus(threadId, 2, "completed");
+      // The first task's result started this turn.
+      yield* delegate(yield* setStatus(threadId, 1, "running"), "second");
+
+      yield* agents.interrupt(started);
+
+      const { runs, subagents } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(runs[1]?.status, "interrupted");
+      const childStatus = Effect.fnUntraced(function* (prompt: string) {
+        const task = subagents.find((candidate) => candidate.prompt === prompt)!;
+        return (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]?.status;
+      });
+      assert.equal(yield* childStatus("second"), "interrupted");
+      assert.notEqual(yield* childStatus("person's"), "interrupted");
+    }).pipe(Effect.provide(layerWorkflowAgentThreads)),
   );
 
   it.effect("starts a step without a model on a visible one when the default is hidden", () =>

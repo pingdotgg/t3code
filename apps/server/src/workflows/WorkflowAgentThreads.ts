@@ -38,6 +38,7 @@ import {
   agentMessageId,
   isProjectPath,
   launchOnContinue,
+  RUN_CANCELLED,
   WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
@@ -372,19 +373,27 @@ const make = Effect.gen(function* () {
         .getThreadShell(threadId)
         .pipe(Effect.mapError(failed("Could not read the thread")));
       if (shell === null) return "ended" as const;
+      const stop = {
+        projectId: shell.projectId,
+        threadId,
+        commandId: CommandId.make(
+          `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
+        ),
+        reason: options?.reason ?? RUN_CANCELLED,
+      };
       const stopped = yield* threads
         .interruptThread({
-          projectId: shell.projectId,
-          threadId,
-          commandId: CommandId.make(
-            `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
-          ),
-          reason: options?.reason ?? "Its workflow run was cancelled",
+          ...stop,
           ...(target.turnId === undefined
             ? {}
             : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
+      if (options?.reason === undefined && target.turnId !== undefined) {
+        yield* threads
+          .stopRunDelegatedTasks({ ...stop, runId: target.turnId as RunId })
+          .pipe(Effect.mapError(failed("Could not stop the tasks its agent delegated")));
+      }
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
     }),
   });
