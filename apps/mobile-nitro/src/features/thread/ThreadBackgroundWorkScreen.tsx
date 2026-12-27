@@ -428,7 +428,7 @@ const WatchRow = memo(function WatchRow(props: {
   const pr = link.snapshot;
   const status = pr === null ? null : pullRequestStatus(pr);
   const open = pr?.state === "open";
-  const checks = open ? pullRequestListChecks(pr.checksState ?? undefined) : null;
+  const checks = open ? pullRequestListChecks(pr.checksState ?? undefined, pr.checksWaiting) : null;
   const conflict =
     open && !pr.isDraft && pr.mergeability === "conflicting"
       ? m(msg`Conflicts with ${{ branch: pr.baseBranch }}`)

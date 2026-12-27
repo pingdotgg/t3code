@@ -76,7 +76,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
   const theme = useTheme();
   const { entry } = props;
   const status = pullRequestStatus(entry);
-  const checks = pullRequestListChecks(entry.checksState);
+  const checks = pullRequestListChecks(entry.checksState, entry.checksWaiting);
   const review = pullRequestListReview(entry);
   const diff = entry.additions > 0 || entry.deletions > 0;
   const isPrivate = entry.visibility === "private";
