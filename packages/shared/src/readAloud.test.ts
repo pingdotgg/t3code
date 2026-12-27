@@ -637,12 +637,18 @@ it("does not end a sentence at the period of an abbreviation", () => {
     expect(sentences(`${sentence}Then stop.`)).toEqual([sentence, "Then stop."]);
   for (const sentence of [
     "Is it done? No. ",
+    "The symbol for calcium is Ca. ",
     "The parser is written in C. ",
     "It runs at 5 p.m. ",
     "It can't. ",
     "Edit main.c. ",
   ])
     expect(sentences(`${sentence}Then stop.`).at(-1)).toBe("Then stop.");
+  expect(sentences("Should we deploy? No. 3 tests failed.")).toEqual([
+    "Should we deploy? ",
+    "No. ",
+    "3 tests failed.",
+  ]);
   const numbered = "Done. See No. 7 first.";
   expect(readAloudSentenceStart(numbered, numbered.indexOf("7"))).toBe(numbered.indexOf("See"));
   expect(splitReadAloudText("It runs. Ask Dr. Smith now.", 20)).toEqual([

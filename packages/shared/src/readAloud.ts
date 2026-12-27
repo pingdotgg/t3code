@@ -52,13 +52,13 @@ function parsedReply(markdown: string, used: typeof parser | typeof mathParser):
 const CLOSING_GUILLEMET = /(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
 const CLOSING_MARKS = /["'”’“)\]）」』]*/u.source + CLOSING_GUILLEMET;
 const SENTENCE_END = new RegExp(`[.!?؟۔।॥…:;。！？：；]${CLOSING_MARKS}$`, "u");
-// Words whose period does not end a sentence. Those that can end one, such as "No.", "etc." and
-// "p.m.", count only by what follows; a lone letter never does, as in "written in C."
+// Words whose period does not end a sentence. Those that can end one, such as "etc." and "p.m.",
+// count only by what follows, and "No." only inside a sentence, as it can also be an answer.
 const ABBREVIATION =
-  String.raw`(?<![^\s("“„«\[])(?:e\.g|i\.e|z\.B|d\.h|z(?=\.\sB\.)|z\.\sB|d(?=\.\sh\.)|d\.\sh` +
-  "|Mrs?|Ms|Dr|Prof|[Vv]s|[Aa]pprox|[Cc]f|[Cc]a|[Ii]ncl|[Rr]esp|[Bb]zw" +
-  String.raw`|(?:[Nn]os?|[Nn]r|[Ff]igs?|[Aa]bb|[Vv]ol|[Cc]h|pp)(?=\.\s\d)` +
-  String.raw`|(?:etc|usw|Inc|Ltd|Corp|Jr|Ph\.D|(?:\p{L}\.){1,3}\p{L})(?=\.\)?\s\p{Ll}))`;
+  String.raw`(?<![^\s("“„«\[])(?:e\.g|i\.e|z\.B|z(?=\.\sB\.)|z\.\sB` +
+  "|Mrs?|Ms|Dr|Prof|[Vv]s|[Aa]pprox|cf|bzw" +
+  String.raw`|(?:(?<=[\p{L}\p{M}\p{N},] \(?)Nos?|Nr|[Ff]igs?|Abb|[Vv]ol|[Cc]h|pp|ca)(?=\.\s\d)` +
+  String.raw`|(?:etc|usw|incl|resp|Inc|Ltd|Corp|Jr|Ph\.D|(?:\p{L}\.){1,3}\p{L})(?=\.\)?\s\p{Ll}))`;
 const SPACED_END = String.raw`(?:[!?۔।॥]|(?<!${ABBREVIATION})\.)${CLOSING_MARKS}`;
 const CJK_END = /[。！？]["'”’）」』]?[”’）」』]*/u.source;
 const ARABIC_QUESTION = /؟["'”’)\]]?[”’)\]]*/u.source + CLOSING_GUILLEMET;
