@@ -1247,9 +1247,17 @@ export class BoundedTerminalHistory {
     this.append(initial);
   }
 
-  /** Whether a replay of the last `maxBytes` is missing output from before it. */
-  isTruncatedAt(maxBytes = Infinity): boolean {
-    return this.trimmed || this.byteLength > maxBytes;
+  /** Whether the last `maxBytes` are cut and hold no full clear to rebuild the screen from. */
+  lacksFullScreen(maxBytes: number): boolean {
+    if (!this.trimmed && this.byteLength <= maxBytes) return false;
+    let bytes = 0;
+    for (let index = this.chunks.length - 1; index >= this.start; index -= 1) {
+      const chunk = this.chunks[index]!;
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) break;
+      if (FULL_SCREEN_CLEAR_SEQUENCE.test(chunk.data)) return false;
+    }
+    return true;
   }
 
   append(text: string): void {
@@ -2939,6 +2947,37 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     });
   });
 
+  // TUIs rewrite only the cells that change, so a screen rebuilt from output cut after the last
+  // full clear stays partly blank until a size change makes them redraw. The session keeps its
+  // size throughout, so viewers never learn of the temporary one.
+  const nudgeRedraw = Effect.fnUntraced(function* (session: TerminalSessionState) {
+    const process = session.process;
+    const now = clock.currentTimeMillisUnsafe();
+    if (
+      !process ||
+      session.status !== "running" ||
+      !session.hasRunningSubprocess ||
+      (session.redrawNudgedAt !== null && now - session.redrawNudgedAt < REDRAW_NUDGE_COOLDOWN_MS)
+    ) {
+      return;
+    }
+    session.redrawNudgedAt = now;
+    const resizeTo = (cols: number) =>
+      session.process === process
+        ? resizePtyProcess(session, process, cols, session.rows)
+        : Effect.void;
+    yield* Effect.gen(function* () {
+      if (!session.history.lacksFullScreen(DEFAULT_MAX_TERMINAL_BUFFER_BYTES)) return;
+      yield* resizeTo(session.cols > 1 ? session.cols - 1 : session.cols + 1);
+      yield* Effect.sleep(REDRAW_NUDGE_RESTORE_DELAY);
+      // The lock keeps a viewer's resize from landing between reading the size and applying it.
+      yield* withThreadLock(
+        session.threadId,
+        Effect.suspend(() => resizeTo(session.cols)),
+      );
+    }).pipe(Effect.ignore, Effect.forkIn(workerScope));
+  });
+
   const applySharedGrid = Effect.fnUntraced(function* (threadId: string, terminalId: string) {
     const session = yield* getSession(threadId, terminalId);
     if (Option.isNone(session)) return;
@@ -2953,53 +2992,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return;
     }
     yield* resizeSession(session.value, process, shared.cols, shared.rows);
-  });
-
-  // TUIs rewrite only the cells that change, so a replay cut after their last full clear leaves
-  // the rest blank until a size change makes them redraw. The session keeps its size throughout,
-  // so viewers never learn of the temporary one.
-  const nudgeTruncatedRedraw = Effect.fnUntraced(function* (
-    session: TerminalSessionState,
-    replay: TerminalSessionSnapshot,
-    maxHistoryBytes: number | undefined,
-  ) {
-    const process = session.process;
-    if (
-      !process ||
-      session.status !== "running" ||
-      !session.hasRunningSubprocess ||
-      replay.incremental === true ||
-      !session.history.isTruncatedAt(maxHistoryBytes)
-    ) {
-      return;
-    }
-    const now = clock.currentTimeMillisUnsafe();
-    if (
-      session.redrawNudgedAt !== null &&
-      now - session.redrawNudgedAt < REDRAW_NUDGE_COOLDOWN_MS
-    ) {
-      return;
-    }
-    if (FULL_SCREEN_CLEAR_SEQUENCE.test(replay.history)) return;
-    session.redrawNudgedAt = now;
-    const resizeTo = (cols: number) =>
-      session.process === process
-        ? resizePtyProcess(session, process, cols, session.rows)
-        : Effect.void;
-    yield* Effect.suspend(() =>
-      resizeTo(session.cols > 1 ? session.cols - 1 : session.cols + 1),
-    ).pipe(
-      Effect.andThen(Effect.sleep(REDRAW_NUDGE_RESTORE_DELAY)),
-      // The lock keeps a viewer's resize from landing between reading the size and applying it.
-      Effect.andThen(
-        withThreadLock(
-          session.threadId,
-          Effect.suspend(() => resizeTo(session.cols)),
-        ),
-      ),
-      Effect.ignore,
-      Effect.forkIn(workerScope),
-    );
   });
 
   const clearKillFiber = Effect.fn("terminal.clearKillFiber")(function* (
@@ -4476,8 +4468,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
-    const resized = session.cols !== targetCols || session.rows !== targetRows;
-    if (session.process && session.status === "running" && resized) {
+    if (
+      session.process &&
+      session.status === "running" &&
+      (session.cols !== targetCols || session.rows !== targetRows)
+    ) {
       yield* resizeSession(session, session.process, targetCols, targetRows);
     }
 
@@ -4485,9 +4480,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!input.resume && input.stopOnSettle !== undefined) {
       session.stopOnSettle = input.stopOnSettle;
     }
-    const replay = snapshotForAttach(session, input);
-    if (!resized) yield* nudgeTruncatedRedraw(session, replay, input.maxHistoryBytes);
-    return replay;
+    return snapshotForAttach(session, input);
   });
 
   const listMetadata = readManagerState.pipe(
@@ -4736,17 +4729,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     streamSession(
       input,
       getSession(input.threadId, input.terminalId).pipe(
-        Effect.flatMap((session) => {
-          if (Option.isNone(session)) return Effect.succeed(null);
-          const replay = snapshot(
-            session.value,
-            input.supportsSnapshotSequenceState,
-            input.maxHistoryBytes,
-          );
-          return nudgeTruncatedRedraw(session.value, replay, input.maxHistoryBytes).pipe(
-            Effect.as(replay),
-          );
-        }),
+        Effect.map((session) =>
+          Option.isSome(session)
+            ? snapshot(session.value, input.supportsSnapshotSequenceState, input.maxHistoryBytes)
+            : null,
+        ),
       ),
       listener,
       registerCleanup,
@@ -5164,6 +5151,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
     if (viewer) {
       viewer.grid = { cols: input.cols, rows: input.rows };
+      const session = Option.getOrNull(yield* getSession(input.threadId, input.terminalId));
+      const shared = sharedViewerGrid(sessionKey);
+      // Viewers report their size for every new surface and attachment, so a report that changes
+      // nothing can come from a screen that was just rebuilt from cut output.
+      if (session && session.cols === shared?.cols && session.rows === shared.rows) {
+        return yield* nudgeRedraw(session);
+      }
       return yield* applySharedGrid(input.threadId, input.terminalId);
     }
     // A caller that is not attached cannot override the viewers that are.

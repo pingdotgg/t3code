@@ -3396,7 +3396,7 @@ it.layer(
       }),
   );
 
-  it.effect("makes a TUI redraw when a same-size attach replays a cut history", () =>
+  it.effect("makes a TUI redraw when a viewer reports an unchanged size after cut output", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5_000, {
         processKillGraceMs: 0,
@@ -3415,26 +3415,29 @@ it.layer(
       yield* manager.open(input);
       yield* TestClock.adjust("1 second");
       const process = ptyAdapter.processes[0]!;
-      const emitAndWait = Effect.fnUntraced(function* (data: string) {
-        const seen = yield* Deferred.make<void>();
-        const stop = yield* manager.subscribe((event) =>
-          event.type === "output" && event.data === data
-            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        );
-        process.emitData(data);
-        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-      });
-      const attach = manager
-        .attachStream(input, () => Effect.void)
-        .pipe(Effect.map((stop) => stop()));
+      const stop = yield* manager.attachStream(input, () => Effect.void, undefined, "viewer");
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+      const report = (cols: number, rows: number) =>
+        manager.resize({ ...input, cols, rows }, "viewer");
 
-      yield* attach;
+      yield* report(100, 24);
       yield* TestClock.adjust("1 second");
       expect(process.resizeCalls).toEqual([]);
 
-      yield* emitAndWait("x".repeat(DEFAULT_MAX_TERMINAL_BUFFER_BYTES + 1));
-      yield* attach;
+      // A read-only observer that falls behind recovers without touching the PTY.
+      const pull = yield* Stream.toPull(
+        terminalOutputStream(
+          (listener, registerCleanup) => manager.observeStream(input, listener, registerCleanup),
+          (listener, registerCleanup) => manager.resyncStream(input, listener, registerCleanup),
+        ),
+      );
+      yield* pull;
+      yield* publishPastOutputBudget(manager, process);
+      expect(yield* pull).toMatchObject([{ type: "snapshot" }]);
+      yield* TestClock.adjust("1 second");
+      expect(process.resizeCalls).toEqual([]);
+
+      yield* report(100, 24);
       yield* TestClock.adjust("1 second");
       expect(process.resizeCalls).toEqual([
         { cols: 99, rows: 24 },
@@ -3442,9 +3445,9 @@ it.layer(
       ]);
 
       // A size change during the nudge wins over the restore.
-      yield* attach;
+      yield* report(100, 24);
       yield* TestClock.adjust("10 millis");
-      yield* manager.resize({ ...input, cols: 80, rows: 20 });
+      yield* report(80, 20);
       yield* TestClock.adjust("1 second");
       expect(process.resizeCalls.slice(2)).toEqual([
         { cols: 99, rows: 24 },
@@ -3452,12 +3455,19 @@ it.layer(
         { cols: 80, rows: 20 },
       ]);
 
-      // The replay holds a full clear, so it already rebuilds the screen.
-      yield* emitAndWait("\u001b[2J");
-      yield* manager.resize({ ...input, cols: 100, rows: 24 });
-      yield* attach;
+      // Output with a full clear already rebuilds the screen.
+      const cleared = yield* Deferred.make<void>();
+      const unsubscribe = yield* manager.subscribe((event) =>
+        event.type === "output"
+          ? Deferred.succeed(cleared, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      process.emitData("\u001b[2J");
+      yield* Deferred.await(cleared);
+      unsubscribe();
+      yield* report(80, 20);
       yield* TestClock.adjust("1 second");
-      expect(process.resizeCalls).toHaveLength(6);
+      expect(process.resizeCalls).toHaveLength(5);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 });
