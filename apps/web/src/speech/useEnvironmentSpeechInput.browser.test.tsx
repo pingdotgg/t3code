@@ -767,18 +767,18 @@ it("retries the saved dictation after switching to an audio model", async () => 
 
 it("delivers a queued submission for a persistent draft after switching owners", async () => {
   setup({ destination: "env-a" });
-  const staleSubmit = vi.fn();
   const submit = vi.fn();
+  const repeatedSubmit = vi.fn();
   await using screen = await render(<Probe ownerKey="thread-a" persistent />);
   await act(() => mocks.voice.start());
   expect(mocks.voice.state.phase).toBe("recording");
   await act(async () => {
-    mocks.voice.submitAfterDictation(staleSubmit);
     mocks.voice.submitAfterDictation(submit);
+    mocks.voice.submitAfterDictation(repeatedSubmit);
     await screen.rerender(<Probe ownerKey="thread-b" persistent />);
   });
   await vi.waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith("dictated"));
-  expect(staleSubmit).not.toHaveBeenCalled();
+  expect(repeatedSubmit).not.toHaveBeenCalled();
   expect(mocks.storedDraft).toBe("dictated");
 });
 

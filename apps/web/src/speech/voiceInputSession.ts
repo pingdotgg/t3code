@@ -389,10 +389,14 @@ export class VoiceInputSession {
     this.publish({ ...this.snapshot, target });
   }
 
-  /** Only a successful transcript or recording attachment releases the queued send. */
+  /**
+   * Only a successful transcript or recording attachment releases the queued send. The first
+   * queued send keeps its place, so a repeated Send cannot change how it is delivered.
+   */
   queueSubmission(ownerKey: string, submit: (text: string) => void): boolean {
     if (
       this.disposed ||
+      this.pendingSubmission !== null ||
       this.target?.ownerKey !== ownerKey ||
       !voiceInputBlocksSubmission(this.controller.currentState)
     ) {
