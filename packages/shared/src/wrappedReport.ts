@@ -661,7 +661,10 @@ export function withCountedSpend(
   for (const { spend } of histories) {
     if (!spend) continue;
     // An older server does not say what it missed, and its spend cannot be cut to a period.
-    if (!spend.days) return histories;
+    if (!spend.days) {
+      if (spend.items.length === 0) continue;
+      return histories;
+    }
     const countsFrom = new Map<string, number>();
     for (const { at, items } of spend.days) {
       const day = Math.floor(at / DAY_MS);
@@ -673,6 +676,7 @@ export function withCountedSpend(
     machines.push({ days: spend.days, countsFrom });
   }
   const turnsByDay = new Map<number, number>();
+  const pricedDays = new Set<number>();
   for (const { days, countsFrom } of machines) {
     for (const { at, counted, uncounted } of days) {
       const day = Math.floor(at / DAY_MS);
@@ -682,19 +686,20 @@ export function withCountedSpend(
         0,
       );
       turnsByDay.set(day, (turnsByDay.get(day) ?? 0) + counted - missed);
+      if (counted > 0) pricedDays.add(day);
     }
   }
   let ahead = 0;
-  let most = 0;
+  let most = -Infinity;
   let start = 0;
   for (const [day, turns] of Array.from(turnsByDay).sort((a, b) => b[0] - a[0])) {
     ahead += turns;
-    if (ahead > most) {
+    if (pricedDays.has(day) && ahead > most) {
       most = ahead;
       start = day * DAY_MS;
     }
   }
-  return histories.map((history) => {
+  const cut = histories.map((history): WrappedHistory => {
     const { spend } = history;
     if (!spend?.days || spend.since >= start) return history;
     const days = spend.days.filter(({ at, counted }) => at >= start && counted > 0);
@@ -712,6 +717,11 @@ export function withCountedSpend(
       },
     };
   });
+  // Too little for a slide would hide the longer period too, whose total says "at least".
+  const { spend } = mergeHistories(
+    cut.map((history) => ({ ...history, prompts: [], settled: [], turns: [], tasks: [] })),
+  );
+  return spend.reduce((total, { usd }) => total + usd, 0) < MIN_SPEND_USD ? histories : cut;
 }
 
 /** Every machine's events in one list. A thread moved between machines can be on both. */
