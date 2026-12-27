@@ -75,13 +75,17 @@ export interface RunRow extends RunSummaryRow {
 }
 const CANCEL_STOP_PASS = "engine/cancel-stop-pass";
 
+interface StepTurn {
+  readonly threadId: string;
+  readonly environment?: string;
+  readonly turnId?: string;
+}
+
 interface RunningThread {
   readonly name: string;
-  readonly turn: {
-    readonly threadId: string;
-    readonly environment?: string;
-    readonly turnId?: string;
-  };
+  readonly turn: StepTurn;
+  /** Turns the step started before this one, oldest first. Work they delegated can still run. */
+  readonly earlierTurns?: ReadonlyArray<StepTurn>;
 }
 
 export interface StepRow {
@@ -592,6 +596,15 @@ export interface PlaceRow {
   readonly state: "queued" | "returning";
 }
 
+/** Every new turn of a step replaces its last one, which is kept for a cancel to stop. */
+const keepEarlierTurn = (sql: SqlClient.SqlClient, turnId: string) => sql`
+  earlier_turns_json = CASE
+    WHEN turn_id IS NULL OR turn_id = ${turnId} THEN earlier_turns_json
+    ELSE json_insert(
+      COALESCE(earlier_turns_json, '[]'), '$[#]', json_array(thread_id, environment_id, turn_id)
+    )
+  END`;
+
 /**
  * Gives the turn a message started to the step that sent it, and says whether there is one: a
  * running step of a run that has not ended. A step cut off while it launched never recorded its
@@ -605,7 +618,8 @@ export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* 
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql`
     UPDATE workflow_steps
-    SET thread_id = ${turn.threadId}, environment_id = NULL, turn_id = ${turn.turnId}
+    SET thread_id = ${turn.threadId}, environment_id = NULL, turn_id = ${turn.turnId},
+      ${keepEarlierTurn(sql, turn.turnId)}
     WHERE status = 'running' AND message_id = ${turn.messageId} AND EXISTS (
       SELECT 1 FROM workflow_runs r WHERE r.run_id = workflow_steps.run_id AND r.ended_at IS NULL
     )
@@ -1545,7 +1559,8 @@ export const make = Effect.gen(function* () {
           runId,
           sql`
           UPDATE workflow_steps
-          SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId}
+          SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId},
+            ${keepEarlierTurn(sql, turnId)}
           WHERE run_id = ${runId} AND name = ${name}
         `,
         );
@@ -1557,17 +1572,32 @@ export const make = Effect.gen(function* () {
         thread_id: string;
         environment_id: string | null;
         turn_id: string | null;
+        earlier_turns_json: string | null;
       }>`
-        SELECT name, thread_id, environment_id, turn_id FROM workflow_steps
+        SELECT name, thread_id, environment_id, turn_id, earlier_turns_json FROM workflow_steps
         WHERE run_id = ${runId} AND status = 'running' AND thread_id IS NOT NULL
       `.pipe(Effect.orDie);
+      const stepTurn = (
+        threadId: string,
+        environment: string | null,
+        turnId: string | null,
+      ): StepTurn => ({
+        threadId,
+        ...(environment === null ? {} : { environment }),
+        ...(turnId === null ? {} : { turnId }),
+      });
       return rows.map((row) => ({
         name: row.name,
-        turn: {
-          threadId: row.thread_id,
-          ...(row.environment_id === null ? {} : { environment: row.environment_id }),
-          ...(row.turn_id === null ? {} : { turnId: row.turn_id }),
-        },
+        turn: stepTurn(row.thread_id, row.environment_id, row.turn_id),
+        ...(row.earlier_turns_json === null
+          ? {}
+          : {
+              earlierTurns: (
+                jsonValue(row.earlier_turns_json) as ReadonlyArray<
+                  readonly [string, string | null, string]
+                >
+              ).map((turn) => stepTurn(...turn)),
+            }),
       }));
     }),
     waitAt: Effect.fn("WorkflowStore.waitAt")(function* (address) {

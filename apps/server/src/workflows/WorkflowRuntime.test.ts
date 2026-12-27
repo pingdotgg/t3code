@@ -27,6 +27,7 @@ import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_Wo
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
+import WorkflowStepEarlierTurnsMigration from "../persistence/Migrations/191_WorkflowStepEarlierTurns.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -122,6 +123,7 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
       Effect.andThen(WorkflowStepMessageMigration),
+      Effect.andThen(WorkflowStepEarlierTurnsMigration),
     ),
     database,
   );
@@ -672,6 +674,7 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
       const reply = yield* Deferred.make<void>();
       const recorded = yield* Deferred.make<void>();
       const stops: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+      const asked: Array<string | undefined> = [];
       const store = Layer.effect(
         WorkflowStore.WorkflowStore,
         Effect.map(WorkflowStore.make, (real) =>
@@ -700,6 +703,7 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
           result: () => Effect.succeed({ ending: "completed", detail: "", reply: "" }),
           interrupt: (turn) =>
             Effect.sync(() => {
+              asked.push(turn.turnId);
               if (!turn.turnId?.endsWith(`/${late}`)) return "ended" as const;
               stops.push(turn);
               return "stopped" as const;
@@ -725,6 +729,12 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
         assert.deepStrictEqual(stops, [
           { threadId: "thread", environment: "env-b", turnId: `${runId}/${late}` },
         ]);
+        // What the brief's turn delegated outlives the correction that replaced it.
+        const turns = late === "work/0" ? [late] : ["work/0", late];
+        assert.deepStrictEqual(
+          asked.slice(-turns.length),
+          turns.map((turn) => `${runId}/${turn}`),
+        );
       }).pipe(
         Effect.provide(runtime),
         Effect.scoped,

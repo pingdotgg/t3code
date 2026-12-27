@@ -1454,24 +1454,32 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // A launch already in flight can still record its turn after the run is cancelled.
     const idleBeforeStops = !link.inFlight.busy(runId);
     const threads = yield* store.runningThreads(runId);
+    const stopOne = Effect.fnUntraced(function* (
+      step: string,
+      turn: Parameters<typeof stopTurn>[0],
+    ) {
+      const result = yield* stopTurn(turn, { once: true, delegatedTasks: true }).pipe(
+        Effect.result,
+        Effect.timeoutOption(STOP_TIMEOUT),
+      );
+      if (Option.isNone(result)) return false;
+      if (Result.isSuccess(result.value)) return true;
+      if (!result.value.failure.final) return false;
+      yield* Effect.logWarning("Workflow agent stop refused", {
+        runId,
+        step,
+        error: result.value.failure,
+      });
+      return true;
+    });
     const stopped = yield* Effect.filter(
       threads,
-      ({ name, turn }) =>
-        Effect.gen(function* () {
-          const result = yield* stopTurn(turn, { once: true, delegatedTasks: true }).pipe(
-            Effect.result,
-            Effect.timeoutOption(STOP_TIMEOUT),
-          );
-          if (Option.isNone(result)) return false;
-          if (Result.isSuccess(result.value)) return true;
-          if (!result.value.failure.final) return false;
-          yield* Effect.logWarning("Workflow agent stop refused", {
-            runId,
-            step: name,
-            error: result.value.failure,
-          });
-          return true;
-        }),
+      ({ name, turn, earlierTurns = [] }) =>
+        // One that cannot be stopped does not keep the step's other turns going.
+        Effect.map(
+          Effect.forEach([...earlierTurns, turn], (each) => stopOne(name, each)),
+          (stops) => stops.every(Boolean),
+        ),
       { concurrency: STOP_CONCURRENCY },
     );
     yield* store.stepsCancelled(

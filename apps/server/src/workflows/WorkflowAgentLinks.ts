@@ -363,6 +363,7 @@ export const make = Effect.gen(function* () {
     const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
       ...(runId === undefined ? {} : { runId }),
+      ...(options?.delegatedTasks === true ? { delegatedTasks: true } : {}),
       reason: options?.reason ?? "Its workflow run was cancelled",
     });
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(

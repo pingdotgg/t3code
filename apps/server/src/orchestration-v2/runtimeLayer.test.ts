@@ -5486,6 +5486,24 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
                 },
               },
             },
+            // Another result of the step was steered into the turn the person started.
+            {
+              id: EventId.make(`${threadId}:steered`),
+              type: "message.updated",
+              threadId,
+              runId: person,
+              occurredAt: wake.createdAt,
+              payload: {
+                ...wake,
+                id: MessageId.make(`${threadId}:steered`),
+                runId: person,
+                delegatedCompletion: {
+                  parentRunId: step,
+                  generation: 2,
+                  taskIds: [stepTask.id],
+                },
+              },
+            },
           ],
         });
 
