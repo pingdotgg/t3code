@@ -1,5 +1,7 @@
 import type {
   ProgressDismissInput,
+  ProgressLaneSnapshot,
+  ProgressResourceUsage,
   ProgressListInput,
   ProgressListResult,
   ProgressReportHttpInput,
@@ -9,23 +11,50 @@ import {
   type EwmaRateState,
   parseTerminalProgressChunk,
   updateEwmaEta,
+  rollupProgressTask,
+  isProgressComplete as isComplete,
+  upsertProgressLane,
 } from "@t3tools/shared/progressReporter";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { ServerConfig } from "../config.ts";
+import { makeProcessTreeSampler } from "./processTreeMetrics.ts";
 
 const MAX_TASKS = 64;
 const COMPLETED_TTL_MS = 60_000;
 const STALE_ACTIVE_TTL_MS = 10 * 60_000;
 
+interface Tracker {
+  ewma: EwmaRateState | null;
+  peak: number;
+}
+
 interface InternalProgressTask {
   snapshot: ProgressTaskSnapshot;
-  ewma: EwmaRateState | null;
+  build: Tracker;
+  lanes: Map<string, Tracker>;
   updatedAtMs: number;
+}
+
+function withPeak(usage: ProgressResourceUsage | null | undefined, tracker: Tracker) {
+  if (!usage) return null;
+  tracker.peak = Math.max(tracker.peak, usage.memoryBytes ?? 0, usage.peakMemoryBytes ?? 0);
+  return tracker.peak ? { ...usage, peakMemoryBytes: tracker.peak } : usage;
+}
+
+function summarizeBuild(snapshot: ProgressTaskSnapshot, tracker: Tracker) {
+  const rolled = rollupProgressTask(snapshot);
+  // Peaks of independent workers can occur at different times. Track the combined RSS as observed.
+  const usage =
+    !snapshot.resources && rolled.resources?.memoryBytes != null
+      ? { ...rolled.resources, peakMemoryBytes: rolled.resources.memoryBytes }
+      : rolled.resources;
+  return { ...rolled, resources: withPeak(usage, tracker) };
 }
 
 export interface ProgressReporterShape {
@@ -38,6 +67,7 @@ export interface ProgressReporterShape {
   readonly ingestTerminalOutput: (input: {
     readonly threadId: string;
     readonly terminalId: string;
+    readonly pid?: number;
     readonly chunk: string;
   }) => void;
   readonly listTasks: (input: ProgressListInput) => Effect.Effect<ProgressListResult>;
@@ -53,6 +83,7 @@ export class ProgressReporterService extends Context.Service<
 
 export const makeProgressReporterService = Effect.fn("ProgressReporterService.make")(function* () {
   const config = yield* ServerConfig;
+  const sampleTrees = yield* makeProcessTreeSampler();
   const clock = yield* Clock.Clock;
   const bytes = new Uint8Array(24);
   globalThis.crypto.getRandomValues(bytes);
@@ -62,7 +93,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
   const prune = (nowMs: number) => {
     for (const [id, entry] of tasks) {
       const age = nowMs - entry.updatedAtMs;
-      if (entry.snapshot.state === "completed" && age > COMPLETED_TTL_MS) {
+      if (age > COMPLETED_TTL_MS && isComplete(entry.snapshot)) {
         tasks.delete(id);
       } else if (age > STALE_ACTIVE_TTL_MS) {
         tasks.delete(id);
@@ -76,152 +107,188 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     }
   };
 
-  const upsertTask = (input: {
-    readonly id: string;
-    readonly threadId: string | null;
-    readonly terminalId: string | null;
-    readonly label: string;
-    readonly detail: string | null;
-    readonly percent: number | null;
-    readonly state: ProgressTaskSnapshot["state"];
-    readonly current: number | null;
-    readonly total: number | null;
-    readonly unit: string | null;
-    readonly explicitEtaSeconds: number | null;
-    readonly source: ProgressTaskSnapshot["source"];
-  }): ProgressTaskSnapshot => {
+  const upsertTask = (input: ProgressReportHttpInput, source: ProgressTaskSnapshot["source"]) => {
     const nowMs = clock.currentTimeMillisUnsafe();
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
     prune(nowMs);
-
     const existing = tasks.get(input.id);
-    let ewma = existing?.ewma ?? null;
-    let etaSeconds = input.explicitEtaSeconds;
+    const previous = existing?.snapshot;
+    const build = existing?.build ?? { ewma: null, peak: 0 };
+    const lanes = existing?.lanes ?? new Map<string, Tracker>();
 
-    if (input.percent !== null && Number.isFinite(input.percent)) {
-      const clamped = Math.max(0, Math.min(100, Math.round(input.percent * 10) / 10));
-      const updated = updateEwmaEta(ewma, clamped, nowMs);
-      ewma = updated.next;
-      if (etaSeconds === null) {
-        etaSeconds = updated.etaSeconds;
-      }
-    }
-
-    const snapshot: ProgressTaskSnapshot = {
-      id: input.id,
-      threadId: input.threadId ?? existing?.snapshot.threadId ?? null,
-      terminalId: input.terminalId ?? existing?.snapshot.terminalId ?? null,
-      label: input.label || existing?.snapshot.label || "Task",
-      detail: input.detail ?? existing?.snapshot.detail ?? null,
-      percent:
-        input.percent !== null && Number.isFinite(input.percent)
-          ? Math.max(0, Math.min(100, Math.round(input.percent * 10) / 10))
-          : input.state === "completed"
-            ? 100
-            : null,
-      state: input.state,
-      current: input.current ?? existing?.snapshot.current ?? null,
-      total: input.total ?? existing?.snapshot.total ?? null,
-      unit: input.unit ?? existing?.snapshot.unit ?? null,
-      etaSeconds: input.state === "completed" ? 0 : etaSeconds,
-      source: input.source,
-      startedAt: existing?.snapshot.startedAt ?? nowIso,
-      updatedAt: nowIso,
+    const update = (
+      report: ProgressReportHttpInput,
+      prev: ProgressLaneSnapshot | undefined,
+      tracker: Tracker,
+      hasLanes = false,
+    ): ProgressLaneSnapshot => {
+      const raw =
+        report.percent ??
+        (!hasLanes && report.current != null && report.total && report.total > 0
+          ? (report.current * 100) / report.total
+          : null);
+      const percent =
+        report.state === "completed"
+          ? 100
+          : raw == null
+            ? null
+            : Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
+      const state =
+        report.state ??
+        (percent === 100 ? "completed" : percent == null ? "indeterminate" : "normal");
+      const estimate =
+        percent == null || hasLanes ? null : updateEwmaEta(tracker.ewma, percent, nowMs);
+      tracker.ewma = estimate?.next ?? null;
+      const resources = report.resources
+        ? {
+            ...report.resources,
+            sampledAt: report.resources.sampledAt ?? nowIso,
+          }
+        : report.resources === undefined && (report.pid === undefined || report.pid === prev?.pid)
+          ? (prev?.resources ?? null)
+          : null;
+      return {
+        id: report.id,
+        label: report.label,
+        detail: report.detail ?? prev?.detail ?? null,
+        percent,
+        state,
+        current: report.current ?? prev?.current ?? null,
+        total: report.total ?? prev?.total ?? null,
+        unit: report.unit ?? prev?.unit ?? null,
+        rate: report.rate === undefined ? (prev?.rate ?? null) : report.rate,
+        rateUnit: report.rateUnit ?? prev?.rateUnit ?? null,
+        pid: report.pid === undefined ? (prev?.pid ?? null) : report.pid,
+        resources: withPeak(resources, tracker),
+        etaSeconds: state === "completed" ? 0 : (report.etaSeconds ?? estimate?.etaSeconds ?? null),
+        startedAt: prev?.startedAt ?? nowIso,
+        updatedAt: nowIso,
+      };
     };
-
-    tasks.set(input.id, { snapshot, ewma, updatedAtMs: nowMs });
-    return snapshot;
+    const oldLanes = new Map(previous?.lanes.map((lane) => [lane.id, lane]));
+    const updateLane = (report: ProgressReportHttpInput) => {
+      const tracker = lanes.get(report.id) ?? { ewma: null, peak: 0 };
+      lanes.set(report.id, tracker);
+      return update(report, oldLanes.get(report.id), tracker);
+    };
+    let nextLanes = previous?.lanes ?? [];
+    if (input.laneId) {
+      const lane = updateLane({
+        ...input,
+        id: input.laneId,
+        label: input.laneLabel || oldLanes.get(input.laneId)?.label || input.laneId,
+      });
+      nextLanes = upsertProgressLane(nextLanes, lane);
+    } else if (input.lanes) {
+      const sync = new Map(input.lanes.map((lane) => [lane.id, lane]));
+      for (const id of lanes.keys()) if (!sync.has(id)) lanes.delete(id);
+      nextLanes = [...sync.values()].map(updateLane);
+    }
+    const parent = input.laneId
+      ? (previous ?? update({ id: input.id, label: input.label }, undefined, build))
+      : update(input, previous, build, nextLanes.length > 0);
+    const snapshot: ProgressTaskSnapshot = {
+      ...parent,
+      label: input.label,
+      updatedAt: nowIso,
+      threadId: input.threadId ?? previous?.threadId ?? null,
+      terminalId: input.terminalId ?? previous?.terminalId ?? null,
+      groupId: input.groupId === undefined ? (previous?.groupId ?? null) : input.groupId,
+      source,
+      lanes: nextLanes,
+    };
+    tasks.set(input.id, { snapshot, build, lanes, updatedAtMs: nowMs });
+    return summarizeBuild(snapshot, build);
   };
 
   const terminalEnvFor: ProgressReporterShape["terminalEnvFor"] = ({ threadId, terminalId }) => ({
     AKCODE_PROGRESS: "1",
+    AKCODE_PROGRESS_VERSION: "2",
+    T3CODE_THREAD_ID: threadId,
+    T3CODE_TERMINAL_ID: terminalId,
     T3CODE_PROGRESS_URL: `http://127.0.0.1:${config.port}/api/progress`,
     T3CODE_PROGRESS_TOKEN: token,
     AKCODE_THREAD_ID: threadId,
     AKCODE_TERMINAL_ID: terminalId,
   });
 
-  const reportHttp: ProgressReporterShape["reportHttp"] = (input) =>
-    Effect.sync(() => {
-      const state =
-        input.state ??
-        (input.percent !== undefined && input.percent !== null && input.percent >= 100
-          ? "completed"
-          : input.percent !== undefined && input.percent !== null
-            ? "normal"
-            : "indeterminate");
-      return upsertTask({
-        id: input.id,
-        threadId: input.threadId ?? null,
-        terminalId: input.terminalId ?? null,
-        label: input.label,
-        detail: input.detail ?? null,
-        percent: input.percent ?? null,
-        state,
-        current: input.current ?? null,
-        total: input.total ?? null,
-        unit: input.unit ?? null,
-        explicitEtaSeconds: input.etaSeconds ?? null,
-        source: "http",
-      });
-    });
+  const reportHttp = Effect.fn("ProgressReporter.reportHttp")((input: ProgressReportHttpInput) =>
+    Effect.sync(() => upsertTask(input, "http")),
+  );
 
   const ingestTerminalOutput: ProgressReporterShape["ingestTerminalOutput"] = ({
     threadId,
     terminalId,
     chunk,
+    pid,
   }) => {
     const parsed = parseTerminalProgressChunk(chunk);
     if (!parsed) return;
     const id = `term:${threadId}:${terminalId}`;
-    if (parsed.clear) {
-      const existing = tasks.get(id);
-      if (existing) {
-        upsertTask({
-          id,
-          threadId,
-          terminalId,
-          label: parsed.label ?? existing.snapshot.label,
-          detail: existing.snapshot.detail,
-          percent: 100,
-          state: "completed",
-          current: existing.snapshot.total ?? existing.snapshot.current,
-          total: existing.snapshot.total,
-          unit: existing.snapshot.unit,
-          explicitEtaSeconds: 0,
-          source: parsed.source,
-        });
-      }
-      return;
-    }
-    upsertTask({
-      id,
-      threadId,
-      terminalId,
-      label: parsed.label ?? tasks.get(id)?.snapshot.label ?? "Terminal task",
-      detail: parsed.detail ?? null,
-      percent: parsed.percent,
-      state: parsed.state,
-      current: parsed.current ?? null,
-      total: parsed.total ?? null,
-      unit: parsed.unit ?? null,
-      explicitEtaSeconds: parsed.etaSeconds ?? null,
-      source: parsed.source,
-    });
+    const previous = tasks.get(id)?.snapshot;
+    if (parsed.clear && !previous) return;
+    upsertTask(
+      {
+        id,
+        threadId,
+        terminalId,
+        pid: pid ?? null,
+        label: parsed.label ?? previous?.label ?? "Terminal task",
+        detail: parsed.detail ?? null,
+        percent: parsed.percent,
+        state: parsed.state,
+        current: parsed.clear ? (previous?.total ?? null) : (parsed.current ?? null),
+        total: parsed.total ?? null,
+        unit: parsed.unit ?? null,
+        etaSeconds: parsed.etaSeconds ?? null,
+      },
+      parsed.source,
+    );
   };
 
-  const listTasks: ProgressReporterShape["listTasks"] = (input) =>
-    Effect.sync(() => {
-      prune(clock.currentTimeMillisUnsafe());
-      const all = [...tasks.values()]
-        .map((entry) => entry.snapshot)
-        .filter((task) => {
-          if (!input.threadId) return true;
-          return task.threadId === null || task.threadId === input.threadId;
-        })
-        .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      return { tasks: all };
+  const listTasks = Effect.fn("ProgressReporter.listTasks")(function* (input: ProgressListInput) {
+    const now = yield* Clock.currentTimeMillis;
+    prune(now);
+    const visible = () =>
+      [...tasks.values()].filter(
+        ({ snapshot }) =>
+          !input.threadId || snapshot.threadId === null || snapshot.threadId === input.threadId,
+      );
+    const roots = new Set<number>();
+    const needsSample = (row: ProgressLaneSnapshot) => {
+      if (row.state === "completed" || !row.pid || row.pid < 1 || !Number.isSafeInteger(row.pid))
+        return false;
+      const sampled = DateTime.make(row.resources?.sampledAt ?? "");
+      if (Option.isNone(sampled)) return true;
+      const age = now - DateTime.toEpochMillis(sampled.value);
+      return age < 0 || age >= 5000;
+    };
+    for (const { snapshot } of visible()) {
+      if (isComplete(snapshot)) continue;
+      for (const row of [snapshot, ...snapshot.lanes]) if (needsSample(row)) roots.add(row.pid!);
+    }
+    const samples = roots.size
+      ? yield* sampleTrees(roots)
+      : new Map<number, ProgressResourceUsage>();
+    const enrich = (row: ProgressLaneSnapshot, tracker: Tracker) => {
+      const usage = needsSample(row) ? (samples.get(row.pid!) ?? null) : row.resources;
+      return withPeak(usage, tracker);
+    };
+    const result = visible().map(({ snapshot, build, lanes }) => {
+      return summarizeBuild(
+        {
+          ...snapshot,
+          resources: enrich(snapshot, build),
+          lanes: snapshot.lanes.map((lane) => ({
+            ...lane,
+            resources: enrich(lane, lanes.get(lane.id)!),
+          })),
+        },
+        build,
+      );
     });
+    return { tasks: result.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) };
+  });
 
   const dismissTask: ProgressReporterShape["dismissTask"] = (input) =>
     Effect.sync(() => ({ dismissed: tasks.delete(input.id) }));

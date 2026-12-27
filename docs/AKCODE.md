@@ -134,7 +134,10 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
 </p>
 
-- **Automatic PTY & build detection:** AK Code injects `AKCODE_PROGRESS=1`, `T3CODE_PROGRESS_URL`, and `T3CODE_PROGRESS_TOKEN` into spawned terminals and parses OSC `9;4` sequences plus Ninja/Android ROM builds, `oneios-tool`, `git`, `curl`, `wget`, and `rsync` output into determinate progress bars with EWMA ETA across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
+- Open **System → Overview** to monitor active builds across threads in the selected environment. On Web and Desktop, the build count next to System performance opens the same list. Select the arrow on a build to jump to its thread.
+- Expand a thread’s progress summary to see each parallel lane’s stage, rate, ETA, and resource usage. The longest running lane with a known ETA determines the build ETA unless the reporter supplies one.
+- Workers can post a shared build `id` and `label` with distinct `laneId` and `laneLabel` values to update individual lanes. Sending `lanes` replaces the lane list. Include `resources` or a local `pid` for process tree sampling. Available metrics vary by platform.
+- **Automatic PTY & build detection:** AK Code injects `AKCODE_PROGRESS=1`, `AKCODE_PROGRESS_VERSION=2`, `T3CODE_PROGRESS_URL`, and `T3CODE_PROGRESS_TOKEN` into spawned terminals and parses OSC `9;4` sequences plus Ninja/Android ROM builds, `oneios-tool`, `git`, `curl`, `wget`, and `rsync` output into determinate progress bars with EWMA ETA across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
 - **Optional shell-profile hook:** One-click shell hook installer (`~/.bashrc`, `~/.zshrc`, `fish`) in **Settings → System** for standalone terminals outside AK Code.
 - **Companion Rust crate:** External CLI tools can integrate directly via **[akshaynexus/akcode-progress](https://github.com/akshaynexus/akcode-progress)** with built-in OSC `9;4` + HTTP reporting and `indicatif` support.
 

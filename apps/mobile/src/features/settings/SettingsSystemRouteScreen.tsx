@@ -45,6 +45,7 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { ThreadProgressCard } from "../threads/ThreadProgressCard";
 import { StorageAnalysis } from "./StorageAnalysis";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { pushSettingsPage } from "./settings-navigation";
@@ -105,6 +106,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
               selected={tab}
               onSelect={setTab}
             />
+            {tab === "overview" && <ThreadProgressCard environmentId={host.environmentId} />}
             <HostResources
               key={host.environmentId}
               environmentId={host.environmentId}

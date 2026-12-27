@@ -1,3 +1,10 @@
+import type {
+  ProgressLaneSnapshot,
+  ProgressResourceUsage,
+  ProgressTaskSnapshot,
+} from "@t3tools/contracts/progress";
+import { formatBytes } from "./formatBytes.ts";
+
 export type ParsedProgressState = "normal" | "indeterminate" | "error" | "paused" | "completed";
 
 export interface ParsedProgressSignal {
@@ -297,4 +304,104 @@ export function formatProgressEta(seconds: number | null | undefined): string {
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
   return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+}
+
+export function upsertProgressLane(
+  lanes: readonly ProgressLaneSnapshot[],
+  lane: ProgressLaneSnapshot,
+) {
+  const index = lanes.findIndex((item) => item.id === lane.id);
+  return index === -1 ? [...lanes, lane] : lanes.with(index, lane);
+}
+
+export function aggregateProgressResources(
+  rows: readonly (ProgressResourceUsage | null | undefined)[],
+) {
+  const result: { -readonly [K in keyof ProgressResourceUsage]: ProgressResourceUsage[K] } = {};
+  for (const row of rows) {
+    if (!row) continue;
+    for (const key of [
+      "cpuPercent",
+      "memoryBytes",
+      "peakMemoryBytes",
+      "diskReadBytesPerSec",
+      "diskWriteBytesPerSec",
+      "gpuPercent",
+      "gpuMemoryBytes",
+      "processCount",
+      "threadCount",
+    ] as const) {
+      const value = row[key];
+      if (value != null) result[key] = (result[key] ?? 0) + value;
+    }
+    if (row.sampledAt && row.sampledAt > (result.sampledAt ?? "")) result.sampledAt = row.sampledAt;
+  }
+  return Object.keys(result).length ? result : null;
+}
+
+export function summarizeProgress(rows: readonly ProgressLaneSnapshot[], weighted = true) {
+  const useTotals = weighted && rows.every((row) => (row.total ?? 0) > 0);
+  let sum = 0;
+  let weights = 0;
+  let etaSeconds: number | null = null;
+  const active = rows.filter((row) => row.state !== "completed");
+  for (const row of rows) {
+    const percent = row.state === "completed" ? 100 : row.percent;
+    if (percent == null) continue;
+    const weight = useTotals ? row.total! : 1;
+    sum += percent * weight;
+    weights += weight;
+  }
+  for (const row of active) {
+    if (row.etaSeconds != null) etaSeconds = Math.max(etaSeconds ?? 0, row.etaSeconds);
+  }
+  return {
+    percent: weights ? clampPercent(sum / weights) : null,
+    etaSeconds,
+    resources: aggregateProgressResources(active.map((row) => row.resources)),
+  };
+}
+
+export function isProgressComplete(task: ProgressTaskSnapshot) {
+  return (
+    task.state === "completed" ||
+    (task.lanes.length > 0 && task.lanes.every((lane) => lane.state === "completed"))
+  );
+}
+
+export function rollupProgressTask(task: ProgressTaskSnapshot): ProgressTaskSnapshot {
+  if (!task.lanes.length) return task;
+  const summary = summarizeProgress(task.lanes);
+  const done = isProgressComplete(task);
+  const percent = done ? 100 : (task.percent ?? summary.percent);
+  return {
+    ...task,
+    state: done
+      ? "completed"
+      : task.state === "indeterminate" && percent !== null
+        ? "normal"
+        : task.state,
+    percent,
+    etaSeconds: done ? 0 : (task.etaSeconds ?? summary.etaSeconds),
+    resources: task.resources ?? summary.resources,
+  };
+}
+
+export function formatProgressCpu(value: number | null | undefined) {
+  return value == null ? "" : `${Math.round(value)}%`;
+}
+
+export function formatProgressDisk(usage: ProgressResourceUsage | null | undefined) {
+  if (usage?.diskReadBytesPerSec == null && usage?.diskWriteBytesPerSec == null) return "";
+  return `${formatBytes(Math.round((usage.diskReadBytesPerSec ?? 0) + (usage.diskWriteBytesPerSec ?? 0)))}/s`;
+}
+
+export function formatProgressRate(rate: number | null | undefined, unit?: string | null) {
+  if (rate == null) return "";
+  if (unit === "bytes" || unit === "bytes/s" || unit === "B" || unit === "B/s") {
+    if (rate >= 1024 ** 2 && rate < 1024 ** 3)
+      return `${Math.round((rate * 10) / 1024 ** 2) / 10} MB/s`;
+    return `${formatBytes(Math.round(rate))}/s`;
+  }
+  return `${Math.round(rate * 10) / 10}${unit ? " " + unit : ""}${unit?.endsWith("/s") ? "" : "/s"}`;
 }

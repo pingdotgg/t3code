@@ -41,6 +41,8 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
+import { ActiveBuilds } from "./chat/ThreadProgressBar";
+import { usePrimaryEnvironmentId } from "../state/environments";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
@@ -81,10 +83,16 @@ function BottomRightSystemShortcut() {
   const gt = useGT();
   const router = useRouter();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const primary = usePrimaryEnvironmentId();
+  const environmentId =
+    useMatches({
+      select: (matches) => resolveThreadRouteRef(matches.at(-1)?.params ?? {})?.environmentId,
+    }) ?? primary;
   if (isAppModalPage(pathname)) return null;
   const label = gt`System performance`;
   return (
-    <div className="pointer-events-none fixed right-3 bottom-3 z-20 hidden sm:flex">
+    <div className="pointer-events-none fixed right-3 bottom-3 z-20 hidden gap-2 sm:flex">
+      {environmentId && <ActiveBuilds environmentId={environmentId} pill />}
       <SharedTooltipTrigger
         side="left"
         label={label}

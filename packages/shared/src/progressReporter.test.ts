@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatProgressEta,
+  formatProgressRate,
   parseDurationTokenToSeconds,
   parseTerminalProgressChunk,
   updateEwmaEta,
+  summarizeProgress,
+  upsertProgressLane,
 } from "./progressReporter.ts";
 
 describe("progressReporter", () => {
@@ -53,6 +56,47 @@ describe("progressReporter", () => {
     expect(t1.etaSeconds).toBe(40);
     expect(formatProgressEta(t1.etaSeconds)).toBe("40s");
     expect(formatProgressEta(135)).toBe("2m 15s");
+    expect(formatProgressRate(48.2 * 1024 ** 2, "bytes")).toBe("48.2 MB/s");
+    expect(formatProgressRate(24, "targets/s")).toBe("24 targets/s");
     expect(parseDurationTokenToSeconds("1h2m3s")).toBe(3723);
   });
+});
+
+it("keeps sibling lanes, weights determinate totals, and rolls up concurrent work", () => {
+  const lane = {
+    id: "a",
+    label: "A",
+    detail: null,
+    state: "normal",
+    percent: 20,
+    current: 2,
+    total: 10,
+    unit: null,
+    etaSeconds: 60,
+    resources: { cpuPercent: 90, memoryBytes: 120 },
+    startedAt: "",
+    updatedAt: "",
+  } as const;
+  const b = {
+    ...lane,
+    id: "b",
+    percent: 80,
+    total: 30,
+    etaSeconds: 100,
+    resources: { cpuPercent: 30, threadCount: 9 },
+  };
+  const both = upsertProgressLane([lane], b);
+  expect(summarizeProgress(both)).toEqual({
+    percent: 65,
+    etaSeconds: 100,
+    resources: { cpuPercent: 120, memoryBytes: 120, threadCount: 9 },
+  });
+  expect(summarizeProgress(upsertProgressLane(both, { ...lane, total: null })).percent).toBe(50);
+  const done = upsertProgressLane(both, { ...b, state: "completed" });
+  expect(summarizeProgress(done)).toEqual({
+    percent: 80,
+    etaSeconds: 60,
+    resources: lane.resources,
+  });
+  expect(summarizeProgress([...both, { ...lane, percent: null, total: null }]).percent).toBe(50);
 });

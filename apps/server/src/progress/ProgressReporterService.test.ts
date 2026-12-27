@@ -1,11 +1,20 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { ProgressReportHttpInput, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import { ServerConfig } from "../config.ts";
+import { parseProcMetrics } from "./processTreeMetrics.ts";
 import * as ProgressReporterService from "./ProgressReporterService.ts";
 
+const report = Schema.decodeEffect(ProgressReportHttpInput);
+const decodeTask = Schema.decodeEffect(ProgressTaskSnapshot);
 const testLayer = ProgressReporterService.layer.pipe(
+  Layer.provide(NodeServices.layer),
   Layer.provide(Layer.succeed(ServerConfig, { port: 13773 } as unknown as ServerConfig["Service"])),
 );
 
@@ -17,6 +26,9 @@ describe("ProgressReporterService", () => {
         const svc = yield* ProgressReporterService.ProgressReporterService;
         const env = svc.terminalEnvFor({ threadId: "th-1", terminalId: "term-1" });
         assert.strictEqual(env.AKCODE_PROGRESS, "1");
+        assert.strictEqual(env.AKCODE_PROGRESS_VERSION, "2");
+        assert.strictEqual(env.T3CODE_THREAD_ID, "th-1");
+        assert.strictEqual(env.T3CODE_TERMINAL_ID, "term-1");
         assert.strictEqual(env.T3CODE_PROGRESS_URL, "http://127.0.0.1:13773/api/progress");
         assert.strictEqual(env.T3CODE_PROGRESS_TOKEN, svc.token);
 
@@ -52,3 +64,94 @@ describe("ProgressReporterService", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 });
+
+it.effect(
+  "syncs lanes and updates a single worker without overwriting siblings or other builds",
+  () =>
+    Effect.gen(function* () {
+      const svc = yield* ProgressReporterService.ProgressReporterService;
+      const parent = { id: "rom", label: "ROM", threadId: "th-1" };
+      const other = yield* svc.reportHttp(
+        yield* report({ id: "release", label: "Release", threadId: "th-2", percent: 30 }),
+      );
+      const { lanes: _, ...legacy } = other;
+      assert.deepEqual((yield* decodeTask(legacy)).lanes, []);
+      yield* svc.reportHttp(
+        yield* report({
+          ...parent,
+          lanes: [
+            { id: "a", label: "Kernel", percent: 10 },
+            {
+              id: "b",
+              label: "Vendor",
+              percent: 40,
+              etaSeconds: 15,
+              resources: { cpuPercent: 10 },
+            },
+          ],
+        }),
+      );
+      yield* TestClock.adjust("10 seconds");
+      const task = yield* svc.reportHttp(
+        yield* report({ ...parent, laneId: "a", percent: 20, resources: { cpuPercent: 40 } }),
+      );
+      assert.strictEqual(task.lanes.length, 2);
+      assert.strictEqual(task.lanes[0]?.label, "Kernel");
+      assert.strictEqual(task.lanes[0]?.etaSeconds, 80);
+      assert.strictEqual(task.etaSeconds, 80);
+      assert.strictEqual(task.resources?.cpuPercent, 50);
+      assert.strictEqual(task.percent, 30);
+      assert.strictEqual((yield* svc.listTasks({})).tasks.length, 2);
+      assert.strictEqual((yield* svc.listTasks({ threadId: "th-1" })).tasks.length, 1);
+      const sync = yield* svc.reportHttp({
+        ...parent,
+        percent: 70,
+        etaSeconds: 12,
+        lanes: [{ id: "a", label: "Kernel", percent: 55 }],
+      });
+      assert.strictEqual(sync.lanes.length, 1);
+      assert.strictEqual(sync.percent, 70);
+      assert.strictEqual(sync.etaSeconds, 12);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it("parses proc counters even for a process name containing parentheses", () => {
+  const row = parseProcMetrics(
+    "99 (cc) worker) S 1 2 3 4 5 6 7 8 9 10 23 7 0 0 0 0 3 0 456 0",
+    "VmRSS: 123 kB\nVmHWM: 456 kB\nThreads: 3\n",
+    "read_bytes: 120\nwrite_bytes: 240\n",
+  );
+  assert.deepEqual(row?.usage, {
+    memoryBytes: 123 * 1024,
+    peakMemoryBytes: 456 * 1024,
+    threadCount: 3,
+    processCount: 1,
+  });
+  assert.deepEqual(row?.counters, { start: "456", cpuMs: 300, read: 120, write: 240 });
+});
+
+it.effect("uses fresh reports before falling back to cached Linux process samples", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) !== "linux") return;
+    const svc = yield* ProgressReporterService.ProgressReporterService;
+    yield* svc.reportHttp({
+      id: "host",
+      label: "Host",
+      pid: process.pid,
+      resources: { memoryBytes: 42 },
+    });
+    const usage = () => svc.listTasks({}).pipe(Effect.map((result) => result.tasks[0]?.resources));
+    assert.strictEqual((yield* usage())?.memoryBytes, 42);
+    yield* TestClock.adjust("5 seconds");
+    const first = yield* usage();
+    assert.isAbove(first?.memoryBytes ?? 0, 42);
+    assert.isAbove(first?.processCount ?? 0, 0);
+    yield* TestClock.adjust("1 second");
+    assert.deepEqual(yield* usage(), first);
+    yield* TestClock.adjust("1 second");
+    const second = yield* usage();
+    assert.isNumber(second?.cpuPercent);
+    assert.isNumber(second?.diskReadBytesPerSec);
+    assert.isAtLeast(second?.peakMemoryBytes ?? 0, first?.memoryBytes ?? 0);
+  }).pipe(Effect.provide(testLayer)),
+);

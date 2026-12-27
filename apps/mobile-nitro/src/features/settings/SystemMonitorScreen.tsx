@@ -43,6 +43,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
 import { StorageAnalysis } from "./StorageAnalysis.tsx";
 import { Note, TextBlock } from "./controls.tsx";
 
@@ -91,6 +92,7 @@ export function SystemMonitorScreen() {
               selected={tab}
               onSelect={setTab}
             />
+            {tab === "overview" && <ThreadProgressCard environmentId={host[0]} />}
             <HostResources
               key={host[0]}
               environmentId={host[0]}

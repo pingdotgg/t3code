@@ -2296,6 +2296,7 @@ interface TerminalManagerOptions {
   onTerminalOutput?: (input: {
     readonly threadId: string;
     readonly terminalId: string;
+    readonly pid?: number;
     readonly chunk: string;
   }) => void;
 }
@@ -3905,6 +3906,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 options.onTerminalOutput?.({
                   threadId: session.threadId,
                   terminalId: session.terminalId,
+                  pid: processPid,
                   chunk: data,
                 });
                 if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {

@@ -1,0 +1,101 @@
+import type {
+  ProgressLaneSnapshot,
+  ProgressResourceUsage,
+  ProgressTaskSnapshot,
+} from "@t3tools/contracts/progress";
+import { formatBytes } from "@t3tools/shared/formatBytes";
+import {
+  formatProgressCpu,
+  formatProgressDisk,
+  formatProgressEta,
+  formatProgressRate,
+  summarizeProgress,
+} from "@t3tools/shared/progressReporter";
+import { type M, msg, part, plural } from "gt-i18n";
+
+function resourceLabels(usage: ProgressResourceUsage | null | undefined, m: M) {
+  if (!usage) return [];
+  const disk = formatProgressDisk(usage);
+  const labels = [];
+  if (usage.cpuPercent != null)
+    labels.push(m(msg`${{ value: formatProgressCpu(usage.cpuPercent) }} CPU`));
+  if (usage.memoryBytes != null)
+    labels.push(m(msg`${{ value: formatBytes(usage.memoryBytes) }} RAM`));
+  if (usage.peakMemoryBytes != null)
+    labels.push(m(msg`Peak ${{ value: formatBytes(usage.peakMemoryBytes) }}`));
+  if (disk) labels.push(m(msg`Disk I/O ${{ disk }}`));
+  if (usage.processCount != null) labels.push(m(msg`Procs ${{ count: usage.processCount }}`));
+  if (usage.threadCount != null) labels.push(m(msg`Threads ${{ count: usage.threadCount }}`));
+  if (usage.gpuPercent != null)
+    labels.push(m(msg`${{ value: formatProgressCpu(usage.gpuPercent) }} GPU`));
+  if (usage.gpuMemoryBytes != null)
+    labels.push(m(msg`${{ value: formatBytes(usage.gpuMemoryBytes) }} VRAM`));
+  return labels;
+}
+
+function timeLabel(seconds: number | null, m: M) {
+  const eta = formatProgressEta(seconds);
+  return seconds && eta ? m(msg`ETA ${{ eta }}`) : "";
+}
+
+export function progressRow(row: ProgressLaneSnapshot, m: M) {
+  const count = row.current != null && row.total != null ? `${row.current}/${row.total}` : "";
+  const rate = formatProgressRate(row.rate, row.rateUnit ?? row.unit);
+  const status =
+    row.state === "completed"
+      ? m(msg("Completed"))
+      : row.state === "paused"
+        ? m(msg("Paused"))
+        : row.state === "error"
+          ? m(msg("Error"))
+          : timeLabel(row.etaSeconds, m);
+  return {
+    percent: row.percent == null ? "" : `${Math.round(row.percent)}%`,
+    width: `${row.percent ?? 35}%` as const,
+    rate: [count, rate].filter(Boolean).join(" · "),
+    status,
+    resources: resourceLabels(row.resources, m),
+  };
+}
+
+export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, threadId?: string) {
+  const visible = tasks
+    .filter((task) =>
+      threadId ? !task.threadId || task.threadId === threadId : task.state !== "completed",
+    )
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
+  const active = visible.filter((task) => task.state !== "completed");
+  const count = active.length;
+  const lanes = active.reduce(
+    (sum, task) => sum + task.lanes.filter((lane) => lane.state !== "completed").length,
+    0,
+  );
+  const summary = summarizeProgress(active, false);
+  const buildsLabel = m(
+    msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
+  );
+  const lanesLabel = lanes
+    ? m(
+        msg`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`,
+      )
+    : "";
+  const percent = summary.percent == null ? "" : `${Math.round(summary.percent)}%`;
+  const compact = [buildsLabel, lanesLabel, percent].filter(Boolean).join(" · ");
+  const title = count
+    ? [
+        compact,
+        timeLabel(summary.etaSeconds, m),
+        ...resourceLabels(summary.resources, m).slice(0, 2),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : m(msg("Completed"));
+  const multiple = visible.length > 1 || lanes > 1;
+  return {
+    tasks: visible,
+    compact,
+    title,
+    multiple,
+    showToggle: !threadId || multiple || !!visible[0]?.lanes.length,
+  };
+}

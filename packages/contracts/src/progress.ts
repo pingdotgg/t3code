@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
@@ -13,10 +14,32 @@ export type ProgressTaskState = typeof ProgressTaskState.Type;
 export const ProgressTaskSource = Schema.Literals(["http", "osc", "terminal"]);
 export type ProgressTaskSource = typeof ProgressTaskSource.Type;
 
-export const ProgressTaskSnapshot = Schema.Struct({
+const number = Schema.optionalKey(Schema.NullOr(Schema.Number));
+const text = Schema.optionalKey(Schema.NullOr(Schema.String));
+
+export const ProgressResourceUsage = Schema.Struct({
+  cpuPercent: number,
+  memoryBytes: number,
+  peakMemoryBytes: number,
+  diskReadBytesPerSec: number,
+  diskWriteBytesPerSec: number,
+  gpuPercent: number,
+  gpuMemoryBytes: number,
+  processCount: number,
+  threadCount: number,
+  sampledAt: text,
+});
+export type ProgressResourceUsage = typeof ProgressResourceUsage.Type;
+
+const metrics = {
+  rate: number,
+  rateUnit: text,
+  pid: number,
+  resources: Schema.optionalKey(Schema.NullOr(ProgressResourceUsage)),
+};
+
+export const ProgressLaneSnapshot = Schema.Struct({
   id: Schema.String,
-  threadId: Schema.NullOr(Schema.String),
-  terminalId: Schema.NullOr(Schema.String),
   label: Schema.String,
   detail: Schema.NullOr(Schema.String),
   percent: Schema.NullOr(Schema.Number),
@@ -25,24 +48,43 @@ export const ProgressTaskSnapshot = Schema.Struct({
   total: Schema.NullOr(Schema.Number),
   unit: Schema.NullOr(Schema.String),
   etaSeconds: Schema.NullOr(Schema.Number),
-  source: ProgressTaskSource,
+  ...metrics,
   startedAt: Schema.String,
   updatedAt: Schema.String,
 });
+export type ProgressLaneSnapshot = typeof ProgressLaneSnapshot.Type;
+
+export const ProgressTaskSnapshot = Schema.Struct({
+  ...ProgressLaneSnapshot.fields,
+  threadId: Schema.NullOr(Schema.String),
+  terminalId: Schema.NullOr(Schema.String),
+  source: ProgressTaskSource,
+  groupId: text,
+  lanes: Schema.Array(ProgressLaneSnapshot).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+});
 export type ProgressTaskSnapshot = typeof ProgressTaskSnapshot.Type;
 
-export const ProgressReportHttpInput = Schema.Struct({
+const laneInput = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
-  detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  percent: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  detail: text,
+  percent: number,
   state: Schema.optionalKey(ProgressTaskState),
-  current: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-  total: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-  unit: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  etaSeconds: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-  threadId: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  terminalId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  current: number,
+  total: number,
+  unit: text,
+  etaSeconds: number,
+  ...metrics,
+});
+
+export const ProgressReportHttpInput = Schema.Struct({
+  ...laneInput.fields,
+  threadId: text,
+  terminalId: text,
+  groupId: text,
+  lanes: Schema.optionalKey(Schema.Array(laneInput)),
+  laneId: Schema.optionalKey(TrimmedNonEmptyString),
+  laneLabel: text,
 });
 export type ProgressReportHttpInput = typeof ProgressReportHttpInput.Type;
 

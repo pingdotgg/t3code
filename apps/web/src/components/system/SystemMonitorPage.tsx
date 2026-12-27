@@ -24,6 +24,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environmen
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ActiveBuilds } from "../chat/ThreadProgressBar";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { SettingsLoadingNotice } from "../settings/settingsLayout";
 import { SystemStorage } from "../settings/SystemStorage";
@@ -242,6 +243,7 @@ function SystemMonitorBody({
         </div>
       </div>
 
+      {!storage && <ActiveBuilds environmentId={environmentId} />}
       {query.error && !snapshot ? (
         <p
           role="alert"
