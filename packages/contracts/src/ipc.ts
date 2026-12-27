@@ -1096,6 +1096,15 @@ export const DesktopCopyFileResultSchema = Schema.Literals([
 ]);
 export type DesktopCopyFileResult = typeof DesktopCopyFileResultSchema.Type;
 
+export const DesktopCommandChordSchema = Schema.Struct({
+  key: Schema.String,
+  code: Schema.String,
+  shiftKey: Schema.Boolean,
+  ctrlKey: Schema.Boolean,
+  altKey: Schema.Boolean,
+});
+export type DesktopCommandChord = typeof DesktopCommandChordSchema.Type;
+
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
 export const DesktopAppleSpeechResultSchema = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
@@ -1236,6 +1245,11 @@ export interface DesktopBridge {
   copyFile?: (input: DesktopCopyFileInput) => Promise<DesktopCopyFileResult>;
   /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
   takeWslImagePaste?: () => Promise<Uint8Array | null>;
+  /**
+   * The key last pressed under Command, once Command is released: macOS sends no key-up for it,
+   * and a sandboxed frame keeps its key-down from the app page. Mac desktop only.
+   */
+  takeCommandChord?: () => Promise<DesktopCommandChord | null>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;

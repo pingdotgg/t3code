@@ -52,6 +52,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as MacCommandChord from "./MacCommandChord.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
@@ -665,6 +666,9 @@ export const make = Effect.gen(function* () {
     }
 
     if (isWsl) WslImagePaste.trackWslImagePaste(window.webContents);
+    if (environment.platform === "darwin") {
+      MacCommandChord.trackMacCommandChord(window.webContents);
+    }
     pendingMainReveals.set(window, Effect.void);
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
@@ -1014,6 +1018,7 @@ export const make = Effect.gen(function* () {
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
       if (environment.platform === "darwin") {
+        MacCommandChord.trackMacCommandChord(popout.webContents);
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
         // A pop-out opened from a full screen window starts full screen without an enter event.

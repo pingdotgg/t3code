@@ -8,7 +8,6 @@ export function AssistantSelectionMenu({
   ref,
   className = "fixed",
   onBlur,
-  onKeyDownCapture,
   onKeyUp,
   citeButtonRef,
   tooLong,
@@ -16,10 +15,7 @@ export function AssistantSelectionMenu({
   onAskInSideChat,
   onRead,
   dismiss,
-}: Pick<
-  ComponentPropsWithRef<"div">,
-  "ref" | "className" | "onBlur" | "onKeyDownCapture" | "onKeyUp"
-> & {
+}: Pick<ComponentPropsWithRef<"div">, "ref" | "className" | "onBlur" | "onKeyUp"> & {
   citeButtonRef?: Ref<HTMLButtonElement>;
   tooLong: boolean;
   onCite: MouseEventHandler<HTMLButtonElement> | undefined;
@@ -33,7 +29,6 @@ export function AssistantSelectionMenu({
     <div
       ref={ref}
       onBlur={onBlur}
-      onKeyDownCapture={onKeyDownCapture}
       onKeyUp={onKeyUp}
       role="toolbar"
       data-assistant-selection-menu=""

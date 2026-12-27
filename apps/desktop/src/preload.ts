@@ -286,6 +286,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   ...(clientPlatform === "linux" && (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)
     ? { takeWslImagePaste: () => ipcRenderer.invoke(IpcChannels.TAKE_WSL_IMAGE_PASTE_CHANNEL) }
     : {}),
+  ...(clientPlatform === "darwin"
+    ? { takeCommandChord: () => ipcRenderer.invoke(IpcChannels.TAKE_COMMAND_CHORD_CHANNEL) }
+    : {}),
   writeClipboardPng: (png: Uint8Array) =>
     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
   copyFile: (input) => ipcRenderer.invoke(IpcChannels.COPY_FILE_CHANNEL, input),

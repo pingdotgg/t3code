@@ -136,15 +136,27 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
   });
 
-  it("cites on a Mac when Command is released, as macOS sends no key-up for the letter", async () => {
+  it("cites in the Mac desktop app when Command is released, as macOS sends no key-up for the letter", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    // The page claims the Cite chord for a plain X, as a page that made the chord up would.
+    // What the desktop app saw pressed under Command. The page claims Cite for any key.
+    let pressed = "e";
+    const bridge = {
+      takeCommandChord: async () => ({
+        key: pressed,
+        code: `Key${pressed.toUpperCase()}`,
+        shiftKey: false,
+        ctrlKey: false,
+        altKey: false,
+      }),
+    };
+    vi.stubGlobal("desktopBridge", bridge);
+    using _bridge = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><span>Revenue</span><script>
       addEventListener("message", ({ data }) => {
         if (data.params?.shortcuts?.some(({ key, metaKey }) => key === "e" && metaKey)) parent.postMessage({ canCite: true }, "*");
       });
-      addEventListener("keydown", ({ key }) => {
-        if (key === "x") parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/keydown", params: { key: "e", code: "KeyE", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, repeat: false } }, "*");
+      addEventListener("keydown", ({ key, metaKey }) => {
+        if (key !== "Meta" && metaKey) parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/keydown", params: { key: "e", code: "KeyE", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, repeat: false } }, "*");
       });
     </script></body></html>`);
     let canCite = false;
@@ -166,29 +178,36 @@ describe("HtmlRenderDocument", () => {
     const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
     const menu = screen.getByRole("toolbar", { name: "Selection actions" });
     const command = { key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 };
-    const letter = { modifiers: 4, key: "e", code: "KeyE", windowsVirtualKeyCode: 69 };
     const key = (type: "rawKeyDown" | "keyUp", event: object) =>
       cdp().send("Input.dispatchKeyEvent", { type, ...event });
+    const pressUnderCommand = async (letter: string) => {
+      pressed = letter;
+      await key("rawKeyDown", { ...command, modifiers: 4 });
+      await key("rawKeyDown", {
+        modifiers: 4,
+        key: letter,
+        code: `Key${letter.toUpperCase()}`,
+        windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0),
+      });
+      await expect.element(menu).toHaveFocus();
+      const taken = vi.spyOn(bridge, "takeCommandChord");
+      await key("keyUp", command);
+      await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+      await taken.mock.results[0]?.value;
+      taken.mockRestore();
+    };
 
     await revenue.dblClick();
     await vi.waitFor(() => expect(canCite).toBe(true));
-    await key("rawKeyDown", { ...command, modifiers: 4 });
-    await key("rawKeyDown", letter);
+    // Copy, which the page reports as Cite.
+    await pressUnderCommand("c");
     await expect.element(menu).toHaveFocus();
     expect(onCite).not.toHaveBeenCalled();
-    await key("keyUp", command);
-    await vi.waitFor(() => expect(onCite).toHaveBeenCalledExactlyOnceWith("Revenue"));
-    await key("keyUp", { ...letter, modifiers: 0 });
-    expect(onCite).toHaveBeenCalledTimes(1);
 
     await revenue.dblClick();
-    await expect.element(menu).toBeVisible();
-    await userEvent.keyboard("x");
-    await expect.element(menu).toHaveFocus();
-    await key("rawKeyDown", { ...command, modifiers: 4 });
-    await key("keyUp", command);
-    await expect.element(menu).toHaveFocus();
-    expect(onCite).toHaveBeenCalledTimes(1);
+    await pressUnderCommand("e");
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledExactlyOnceWith("Revenue"));
+    await expect.element(menu).not.toBeInTheDocument();
   });
 
   it("closes the selection toolbar of an inline preview on Escape", async () => {

@@ -644,29 +644,34 @@ export function HtmlRenderDocument(props: {
             menu.style.top = `${(position.y - box.top) / zoom}px`;
           }}
           citeButtonRef={citeButtonRef}
-          // A key pressed here was not down when the page reported the chord, so it is not part of it.
-          // Its key-up may never come, and a Command pressed here would end a chord a page made up.
-          onKeyDownCapture={(event) => {
-            const pending = pendingCite.current;
-            if (pending && !(event.repeat && event.code === pending.chord.code))
-              pendingCite.current = null;
-          }}
           onKeyUp={(event) => {
             const pending = pendingCite.current;
             if (!pending || !event.isTrusted || event.target !== event.currentTarget) return;
             // Both physical keys can release the same modifier before the trigger key.
             const modifier = normalizeModifierKey(event.key);
             if (modifier && pending.chord[modifier]) {
-              const held = { ...pending.held, [modifier]: event[modifier] };
               // macOS sends no key-up for a key released while Command is held, so the last Command's
-              // release ends the chord there. The letter is then only the page's word.
-              if (!mac || modifier !== "metaKey" || event.metaKey) {
-                pendingCite.current = { ...pending, held };
+              // release ends the chord there. The desktop app saw which key it was; a page did not.
+              const takeChord =
+                mac && modifier === "metaKey" && !event.metaKey
+                  ? window.desktopBridge?.takeCommandChord
+                  : undefined;
+              if (!takeChord) {
+                pendingCite.current = {
+                  ...pending,
+                  held: { ...pending.held, [modifier]: event[modifier] },
+                };
                 return;
               }
               pendingCite.current = null;
-              if (matchesKeybindingShortcutModifiers(event, held, navigator.platform))
-                citeButtonRef.current?.click();
+              void takeChord().then((chord) => {
+                if (
+                  chord &&
+                  resolveShortcutCommand({ ...chord, metaKey: true }, keybindings) ===
+                    "chat.citeSelection"
+                )
+                  citeButtonRef.current?.click();
+              });
               return;
             }
             pendingCite.current = null;

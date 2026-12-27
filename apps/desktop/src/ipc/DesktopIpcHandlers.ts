@@ -57,6 +57,7 @@ import {
   openExternal,
   readMedia,
   takeWslImagePaste,
+  takeCommandChord,
   writeClipboardPng,
   restartAudioService,
   openSystemSettings,
@@ -179,6 +180,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(openExternal);
   yield* ipc.handle(readMedia);
   yield* ipc.handle(takeWslImagePaste);
+  yield* ipc.handle(takeCommandChord);
   yield* ipc.handle(writeClipboardPng);
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(cancelProviderAuthCallback);
