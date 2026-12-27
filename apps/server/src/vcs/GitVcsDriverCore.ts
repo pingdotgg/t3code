@@ -5620,7 +5620,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     let insertions = 0;
     let deletions = 0;
-    const files = Array.from(fileStatMap.entries()).map(([filePath, stat]) => {
+    const files: Array<GitVcsDriver.GitStatusDetails["workingTree"]["files"][number]> = Array.from(
+      fileStatMap.entries(),
+    ).map(([filePath, stat]) => {
       insertions += stat.insertions;
       deletions += stat.deletions;
       return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
@@ -5629,9 +5631,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const isDefaultBranch = isDefaultRefName(refName, defaultBranch);
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
-    const currentFailedTotals = options?.includeBranchChanges
-      ? untrackedTotalsFailures.get(totalsCwd)
-      : undefined;
+    const currentFailedTotals = untrackedTotalsFailures.get(totalsCwd);
     const untrackedTotalsBackingOff =
       currentFailedTotals !== undefined &&
       untrackedRootsKeyIncludes(untrackedRootsKey, currentFailedTotals.roots) &&
@@ -5646,12 +5646,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
             Effect.orElseSucceed(() => WORKSPACE_GIT_HARDENED_CONFIG_ARGS),
           );
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
+    // Command palette rows opt out of totals; any other reader of line counts needs untracked files.
+    const needsTotals =
+      options?.includeBranchChanges ?? (includeNumstat && untrackedRoots.length > 0);
+    const [baseAheadCount, totals] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
-        options?.includeBranchChanges && !untrackedTotalsBackingOff
+        needsTotals && !untrackedTotalsBackingOff
           ? withPrivateLfs((env) =>
               readBranchChangeTotals(totalsCwd, refName, {
                 untrackedRoots,
@@ -5679,9 +5682,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       aheadOfDefaultCount = baseAheadCount;
     }
 
+    const untrackedPaths = new Set(untrackedRoots);
     for (const filePath of changedFilesWithoutNumstat) {
       if (fileStatMap.has(filePath)) continue;
-      files.push({ path: filePath, insertions: 0, deletions: 0 });
+      const added = untrackedPaths.has(filePath) ? totals?.untrackedInsertions.get(filePath) : 0;
+      files.push({
+        path: filePath,
+        insertions: added ?? 0,
+        deletions: 0,
+        ...(added === undefined ? { countUnavailable: true } : {}),
+      });
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
 
@@ -5699,7 +5709,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         insertions,
         deletions,
       },
-      ...(branchChanges ? { branchChanges } : {}),
+      ...(options?.includeBranchChanges && totals
+        ? {
+            branchChanges: {
+              baseRef: totals.baseRef,
+              insertions: totals.insertions,
+              deletions: totals.deletions,
+            },
+          }
+        : {}),
       hasUpstream: upstreamRef !== null,
       aheadCount,
       behindCount,
@@ -7777,7 +7795,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (added.exitCode !== 0) {
       return { unavailable: "Untracked files changed while they were being counted." };
     }
-    return { env, omitted, refresh };
+    return { env, omitted, refresh, paths: pathsToAdd };
   });
 
   const readEmptyTreeHash = Effect.fn("readEmptyTreeHash")(function* (cwd: string) {
@@ -7969,7 +7987,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       options.untrackedRoots.length === 0 &&
       (mergeBase === "HEAD" || mergeBase === options.headOid)
     ) {
-      return { baseRef, ...options.workingTreeTotals };
+      return {
+        baseRef,
+        ...options.workingTreeTotals,
+        untrackedInsertions: new Map<string, number>(),
+      };
     }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
@@ -7988,10 +8010,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     const roots = options?.untrackedRoots ?? [];
     // Bound pathspec matching work and stay below Windows' command-line limit.
-    const pathspecs =
-      roots.length <= 128 && roots.reduce((length, root) => length + root.length + 16, 0) < 8_000
-        ? roots.map((root) => `:(top,literal)${root}`)
+    const boundedPathspecs = (paths: ReadonlyArray<string>) =>
+      paths.length <= 128 && paths.reduce((length, item) => length + item.length + 16, 0) < 8_000
+        ? paths.map((item) => `:(top,literal)${item}`)
         : [];
+    const pathspecs = boundedPathspecs(roots);
     // A failed scan keeps its backoff while every root it scanned is still untracked.
     const rootsKey = roots.join("\0");
     const remembered = untrackedTotalsFailures.get(cwd);
@@ -8061,15 +8084,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     untrackedTotalsFailures.delete(cwd);
     const pollStatConfig = options?.relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
+    const addedPaths = "paths" in untracked ? untracked.paths : [];
     const readNumstat = (ref: string) =>
       executeGit(
         "GitVcsDriver.readBranchChangeTotals",
         cwd,
-        // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
-        [...gitConfigArgs, ...pollStatConfig, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [
+          ...gitConfigArgs,
+          ...pollStatConfig,
+          // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
+          "diff-index",
+          "-M",
+          ...(addedPaths.length > 0 ? ["--raw"] : []),
+          "--numstat",
+          "-z",
+          ref,
+          "--",
+        ],
         {
           allowNonZeroExit: true,
-          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+          // A raw record is a few times the size of its numstat record.
+          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES * (addedPaths.length > 0 ? 4 : 1),
           env: { ...options?.env, ...untracked.env },
         },
       );
@@ -8112,12 +8147,55 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     let insertions = 0;
     let deletions = 0;
+    const newFileLines = new Map<string, number>();
     for (const file of parseReviewNumstatWithMeta(result.stdout).files) {
       insertions += file.additions;
       deletions += file.deletions;
+      if (file.changeType === "new") newFileLines.set(file.path, file.additions);
     }
+    // A nested repository is listed with a trailing slash; its diff path has none.
+    const diffPath = (listed: string) => listed.replace(/\/$/, "");
+    // The diff above counts only the edits of a file that it pairs with a deleted one or finds in
+    // the base. The temporary index holds no content for untracked files, so this counts every line.
+    const partial = addedPaths.filter((added) => !newFileLines.has(diffPath(added)));
+    if (partial.length > 0) {
+      const whole = yield* executeGit(
+        "GitVcsDriver.readBranchChangeTotals.untracked",
+        cwd,
+        [...gitConfigArgs, "diff-files", "--numstat", "-z", "--", ...boundedPathspecs(partial)],
+        {
+          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+          env: { ...options?.env, ...untracked.env },
+        },
+      ).pipe(Effect.option);
+      if (Option.isSome(whole)) {
+        const lines = new Map(
+          parseReviewNumstatWithMeta(whole.value.stdout).files.map((file) => [
+            file.path,
+            file.additions,
+          ]),
+        );
+        for (const added of partial) {
+          newFileLines.set(diffPath(added), lines.get(diffPath(added)) ?? 0);
+        }
+      }
+    }
+    // Keyed as status lists them: a folder without tracked files is one entry for all of its files.
+    const untrackedInsertions = new Map(roots.map((root) => [root, 0]));
+    const uncountedRoots = new Set<string>();
+    for (const added of addedPaths) {
+      let root = added;
+      while (root !== "" && !untrackedInsertions.has(root)) {
+        root = root.slice(0, root.lastIndexOf("/", root.length - 2) + 1);
+      }
+      if (root === "") continue;
+      const lines = newFileLines.get(diffPath(added));
+      if (lines === undefined) uncountedRoots.add(root);
+      else untrackedInsertions.set(root, untrackedInsertions.get(root)! + lines);
+    }
+    for (const root of uncountedRoots) untrackedInsertions.delete(root);
     if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
-    return { baseRef, insertions, deletions };
+    return { baseRef, insertions, deletions, untrackedInsertions };
   }, Effect.scoped);
 
   const reviewCommitError = (cwd: string, detail: string) =>

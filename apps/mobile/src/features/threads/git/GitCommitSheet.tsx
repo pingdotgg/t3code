@@ -7,7 +7,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { formatDiffCount, sumCommitFileChanges } from "@t3tools/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
@@ -139,8 +139,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const selectedFiles = allFiles.filter((file) => !excludedFiles.has(file.path));
   const allSelected = selectedFiles.length === allFiles.length;
   const noneSelected = selectedFiles.length === 0;
-  const selectedInsertions = selectedFiles.reduce((sum, file) => sum + file.insertions, 0);
-  const selectedDeletions = selectedFiles.reduce((sum, file) => sum + file.deletions, 0);
+  const selectedChanges = sumCommitFileChanges(selectedFiles);
 
   const runCommitAction = async (featureBranch: boolean) => {
     if (
@@ -242,9 +241,14 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
               <Text className="text-xs text-foreground-muted">
                 <T>
                   <Var>{selectedFiles.length}</Var> of <Var>{allFiles.length}</Var> selected · +
-                  <Var>{formatDiffCount(selectedInsertions)}</Var> −
-                  <Var>{formatDiffCount(selectedDeletions)}</Var>
+                  <Var>{formatDiffCount(selectedChanges.insertions)}</Var> −
+                  <Var>{formatDiffCount(selectedChanges.deletions)}</Var>
                 </T>
+              </Text>
+            ) : null}
+            {selectedChanges.countUnavailable ? (
+              <Text className="text-xs text-foreground-muted">
+                <T>Some line counts are unavailable and not in this total.</T>
               </Text>
             ) : null}
           </View>
@@ -343,14 +347,20 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                     </Text>
                   ) : null}
                 </View>
-                <View className="flex-row gap-2">
-                  <Text className="text-xs text-adaptive-emerald-700-300">
-                    +{formatDiffCount(file.insertions)}
+                {file.countUnavailable ? (
+                  <Text className="text-xs text-foreground-muted">
+                    <T>Line count unavailable</T>
                   </Text>
-                  <Text className="text-xs text-adaptive-rose-700-300">
-                    −{formatDiffCount(file.deletions)}
-                  </Text>
-                </View>
+                ) : (
+                  <View className="flex-row gap-2">
+                    <Text className="text-xs text-adaptive-emerald-700-300">
+                      +{formatDiffCount(file.insertions)}
+                    </Text>
+                    <Text className="text-xs text-adaptive-rose-700-300">
+                      −{formatDiffCount(file.deletions)}
+                    </Text>
+                  </View>
+                )}
               </Pressable>
             );
           })

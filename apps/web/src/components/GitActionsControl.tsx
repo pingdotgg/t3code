@@ -3,6 +3,7 @@ import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-l
 import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
+import { sumCommitFileChanges } from "@t3tools/client-runtime/diff-count";
 import { useDiffTotalFormat } from "./chat/DiffStatLabel";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -1188,8 +1189,7 @@ function CheckoutGitActionsControl({
   const selectedFiles = allFiles.filter((f) => !excludedFiles.has(f.path));
   const allSelected = selectedFiles.length === allFiles.length;
   const noneSelected = selectedFiles.length === 0;
-  const selectedInsertions = selectedFiles.reduce((sum, f) => sum + f.insertions, 0);
-  const selectedDeletions = selectedFiles.reduce((sum, f) => sum + f.deletions, 0);
+  const selectedChanges = sumCommitFileChanges(selectedFiles);
 
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
@@ -2079,7 +2079,9 @@ function CheckoutGitActionsControl({
                                   aria-description={
                                     isExcluded
                                       ? undefined
-                                      : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+                                      : file.countUnavailable
+                                        ? gt`Line count unavailable`
+                                        : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
                                   }
                                   onClick={() =>
                                     isEditingFiles
@@ -2095,6 +2097,10 @@ function CheckoutGitActionsControl({
                                     {isExcluded ? (
                                       <span className="text-muted-foreground">
                                         <T>Excluded</T>
+                                      </span>
+                                    ) : file.countUnavailable ? (
+                                      <span className="text-muted-foreground">
+                                        <T>Line count unavailable</T>
                                       </span>
                                     ) : (
                                       <>
@@ -2115,20 +2121,25 @@ function CheckoutGitActionsControl({
                         </div>
                       </ScrollArea>
                     </div>
+                    {selectedChanges.countUnavailable ? (
+                      <p className="text-right text-muted-foreground">
+                        <T>Some line counts are unavailable and not in this total.</T>
+                      </p>
+                    ) : null}
                     <div
                       role="group"
-                      aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
+                      aria-label={gt`${{ additions: selectedChanges.insertions }} additions, ${{ deletions: selectedChanges.deletions }} deletions`}
                       className="flex justify-end font-mono"
                     >
                       <span aria-hidden="true" className="text-diff-addition">
-                        +{formatDiffCount(selectedInsertions)}
+                        +{formatDiffCount(selectedChanges.insertions)}
                       </span>
                       <span aria-hidden="true" className="text-muted-foreground">
                         {" "}
                         /{" "}
                       </span>
                       <span aria-hidden="true" className="text-diff-deletion">
-                        -{formatDiffCount(selectedDeletions)}
+                        -{formatDiffCount(selectedChanges.deletions)}
                       </span>
                     </div>
                   </div>

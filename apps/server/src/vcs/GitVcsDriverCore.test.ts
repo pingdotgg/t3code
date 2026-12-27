@@ -6135,6 +6135,42 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect(
+      "status counts every line of an untracked file the base or a deleted file matches",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          const lines = (count: number) =>
+            Array.from({ length: count }, (_, index) => `line ${index}\n`).join("");
+          yield* git(cwd, ["branch", "-M", "main"]);
+          yield* writeTextFile(cwd, "old.txt", lines(30));
+          yield* writeTextFile(cwd, "again.txt", lines(5));
+          yield* writeTextFile(cwd, "same.txt", lines(3));
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "base"]);
+          yield* git(cwd, ["checkout", "-b", "topic"]);
+          yield* git(cwd, ["rm", "again.txt", "same.txt"]);
+          yield* git(cwd, ["commit", "-m", "remove"]);
+          yield* writeTextFile(cwd, "again.txt", lines(7));
+          yield* writeTextFile(cwd, "same.txt", lines(3));
+          yield* fileSystem.remove(`${cwd}/old.txt`);
+          yield* writeTextFile(cwd, "src/moved.txt", lines(31));
+          yield* writeTextFile(cwd, "src/deep/other.txt", "other\n");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+          assert.deepStrictEqual(status.workingTree.files, [
+            { path: "again.txt", insertions: 7, deletions: 0 },
+            { path: "old.txt", insertions: 0, deletions: 30 },
+            { path: "same.txt", insertions: 3, deletions: 0 },
+            { path: "src/", insertions: 32, deletions: 0 },
+          ]);
+        }),
+    );
+
     it.effect("loads full file contents for working-tree diff expansion", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -7414,7 +7450,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const status = yield* driver.statusDetails(nestedCwd);
 
         assert.deepEqual(status.workingTree.files, [
-          { path: "nested/new.txt", insertions: 0, deletions: 0 },
+          { path: "nested/new.txt", insertions: 1, deletions: 0 },
           { path: "nested/tracked.txt", insertions: 1, deletions: 0 },
           { path: "README.md", insertions: 1, deletions: 0 },
         ]);
@@ -12515,7 +12551,11 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       );
       const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
 
-      assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
+      const uncounted = yield* read;
+      assert.strictEqual(uncounted.branchChanges, undefined, "too many files to count");
+      assert.deepStrictEqual(uncounted.workingTree.files, [
+        { path: "many/", insertions: 0, deletions: 0, countUnavailable: true },
+      ]);
       assert.strictEqual(listings, 1);
       assert.strictEqual(mergeBases, 1);
       yield* read;

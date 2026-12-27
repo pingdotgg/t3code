@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { formatDiffCount, sumCommitFileChanges } from "@t3tools/client-runtime/diff-count";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -128,8 +128,7 @@ export function GitCommitScreen() {
   const files = hasCurrentFiles ? status.workingTree.files : [];
   const selected = files.filter((file) => !excluded.has(file.path));
   const allSelected = selected.length === files.length;
-  const insertions = selected.reduce((sum, file) => sum + file.insertions, 0);
-  const deletions = selected.reduce((sum, file) => sum + file.deletions, 0);
+  const { insertions, deletions, countUnavailable } = sumCommitFileChanges(selected);
   const canCommit =
     git.canWrite && hasCurrentFiles && selected.length > 0 && !busy && target !== null;
 
@@ -234,6 +233,11 @@ export function GitCommitScreen() {
                   )}
                 </Text>
               ) : null}
+              {countUnavailable ? (
+                <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+                  {m(msg("Some line counts are unavailable and not in this total."))}
+                </Text>
+              ) : null}
             </View>
             {hasCurrentFiles && files.length > 0 ? (
               <Button
@@ -296,14 +300,20 @@ export function GitCommitScreen() {
                       />
                     }
                     trailing={
-                      <View layout={{ flexDirection: "row", gap: 6 }}>
-                        <Text fontSize={12} color={theme.done}>
-                          {`+${formatDiffCount(file.insertions)}`}
+                      file.countUnavailable ? (
+                        <Text fontSize={12} color={theme.secondary}>
+                          {m(msg("Line count unavailable"))}
                         </Text>
-                        <Text fontSize={12} color={theme.danger}>
-                          {`−${formatDiffCount(file.deletions)}`}
-                        </Text>
-                      </View>
+                      ) : (
+                        <View layout={{ flexDirection: "row", gap: 6 }}>
+                          <Text fontSize={12} color={theme.done}>
+                            {`+${formatDiffCount(file.insertions)}`}
+                          </Text>
+                          <Text fontSize={12} color={theme.danger}>
+                            {`−${formatDiffCount(file.deletions)}`}
+                          </Text>
+                        </View>
+                      )
                     }
                     onPress={() => toggle(file.path)}
                   />
