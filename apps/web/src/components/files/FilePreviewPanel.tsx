@@ -59,8 +59,6 @@ import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
-  lazy,
-  Suspense,
   useContext,
   useEffect,
   useEffectEvent,
@@ -119,6 +117,7 @@ import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { LargeTextPreview } from "./LargeTextPreview";
+import { MermaidFilePreview } from "./MermaidFilePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
@@ -222,10 +221,6 @@ interface FilePreviewPanelProps {
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
 }
-
-const MermaidFilePreview = lazy(() =>
-  import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
-);
 
 const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
 const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
@@ -2416,9 +2411,7 @@ function FilePreviewPanelContent({
             </div>
           ) : relativePath && file.data ? (
             renderMermaid ? (
-              <Suspense fallback={<FileSurfaceLoading />}>
-                <MermaidFilePreview text={file.data.contents} />
-              </Suspense>
+              <MermaidFilePreview text={file.data.contents} />
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
                 key={relativePath}

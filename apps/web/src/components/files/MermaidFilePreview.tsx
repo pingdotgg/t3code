@@ -1,13 +1,8 @@
-import { lazy, Suspense } from "react";
-
+import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 
-const MermaidViewer = lazy(() => import("./MermaidViewer"));
+const MermaidViewer = lazyPanel(() => import("./MermaidViewer"), <FileSurfaceLoading />);
 
 export function MermaidFilePreview(props: { readonly text: string }) {
-  return (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <MermaidViewer key={props.text} {...props} />
-    </Suspense>
-  );
+  return <MermaidViewer key={props.text} {...props} />;
 }
