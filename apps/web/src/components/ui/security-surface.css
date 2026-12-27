@@ -43,6 +43,7 @@
   --foreground: light-dark(#09090b, #fafafa) !important;
   --contrast-muted-foreground: light-dark(#52525b, #b4b4bc) !important;
   --contrast-border: light-dark(#909098, #63636c) !important;
+  --contrast-input: light-dark(#eeeeef, #1c1c20) !important;
   --contrast-ring: var(--foreground) !important;
   --primary: light-dark(#18181b, #fafafa) !important;
   --primary-foreground: var(--background) !important;

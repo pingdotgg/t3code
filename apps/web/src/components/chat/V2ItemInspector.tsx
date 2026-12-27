@@ -1,5 +1,3 @@
-import { ToolStackTrace } from "./ToolStackTrace";
-import { TodoQueue } from "./TaskSteps";
 import { T, Var, useGT, useMessages } from "gt-react";
 import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
 import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
@@ -29,7 +27,7 @@ import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { useTurnItemDetail } from "../../state/queries";
-import { Button } from "../ui/button";
+import { Button } from "../ui/ai-button";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -41,7 +39,7 @@ import {
   useCommandOutputStreaming,
 } from "./CommandOutputPanel";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
-import { ShellCommandBlock } from "./ShellCommandBlock";
+import { ToolOutputBlock } from "./ShellCommandBlock";
 import type { TurnItemSource } from "./timelineRowContext";
 import {
   fileChangeInspectorPaths,
@@ -236,8 +234,11 @@ export function TurnItemDetailStatus(props: {
 function ToolOutput(props: ToolOutputState) {
   const gt = useGT();
   if (props.output) {
-    const output = <StructuredValue value={props.output} highlightJson />;
-    return props.failed ? <ToolStackTrace text={props.output}>{output}</ToolStackTrace> : output;
+    return (
+      <ToolOutputBlock output={props.output} failed={props.failed}>
+        <StructuredValue value={props.output} highlightJson inline />
+      </ToolOutputBlock>
+    );
   }
   return props.pending ? (
     <div className="text-muted-foreground italic">
@@ -308,7 +309,7 @@ function ToolCallBody(
 ) {
   const call = toolCallLines({ args: props.tool.input });
   return (
-    <div className={cn("space-y-1.5", monoClassName)}>
+    <div className="space-y-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words select-text">
       <ToolOutputImages {...props} />
       {call.args ? (
         <div className="text-foreground/85">
@@ -364,10 +365,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   const showsOutputStatus =
     outputState.pending || outputState.unavailable || outputState.error !== null;
   return (
-    <div
-      className={cn("space-y-2 text-xs", item.type === "command_execution" && "pt-1")}
-      data-v2-item-inspector={item.type}
-    >
+    <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
       {item.type === "reasoning" && (item.text || showsOutputStatus) ? (
         <div className="space-y-1.5">
           {item.text ? (
@@ -388,25 +386,34 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "command_execution" ? (
-        <ShellCommandBlock command={props.commandInTitle ? undefined : item.input}>
-          {streamsOutput ? (
-            <CommandOutputPanel
-              environmentId={props.environmentId}
-              threadId={props.projectedItem.sourceThreadId}
-              itemId={props.projectedItem.sourceItemId}
+        streamsOutput ? (
+          <CommandOutputPanel
+            environmentId={props.environmentId}
+            threadId={props.projectedItem.sourceThreadId}
+            itemId={props.projectedItem.sourceItemId}
+            command={props.commandInTitle ? undefined : item.input}
+            failed={outputState.failed}
+            source={props.source?.commandOutput}
+            resizable="full"
+          />
+        ) : (
+          <>
+            <ToolOutputBlock
+              command={props.commandInTitle ? undefined : item.input}
+              output={outputState.output}
               failed={outputState.failed}
-              source={props.source?.commandOutput}
-              resizable="full"
-            />
-          ) : (
-            <>
-              <ToolOutput {...outputState} />
-              {item.savedOutputPath !== undefined ? (
-                <CommandOutputNotice path={item.savedOutputPath} />
-              ) : null}
-            </>
-          )}
-        </ShellCommandBlock>
+            >
+              {outputState.output ? (
+                <StructuredValue value={outputState.output} highlightJson inline />
+              ) : (
+                <ToolOutput {...outputState} />
+              )}
+            </ToolOutputBlock>
+            {item.savedOutputPath !== undefined ? (
+              <CommandOutputNotice path={item.savedOutputPath} />
+            ) : null}
+          </>
+        )
       ) : null}
 
       {item.type === "file_change" && filePaths ? (
@@ -490,7 +497,6 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             environmentId: props.environmentId,
             threadId: props.projectedItem.sourceThreadId,
           }}
-          defaultOpen
         />
       ) : null}
 
@@ -522,7 +528,6 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       {item.type === "error" ? (
         <StructuredValue value={providerErrorPresentation(item, m, locale).detail} />
       ) : null}
-      {item.type === "todo_list" ? <TodoQueue steps={item.steps} /> : null}
     </div>
   );
 });

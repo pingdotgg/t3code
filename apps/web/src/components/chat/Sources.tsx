@@ -5,9 +5,9 @@ import { useOpenLink } from "../../browser/useOpenLink";
 import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
-import { GlobeIcon, ExternalLinkIcon } from "lucide-react";
+import { GlobeIcon, ArrowUpRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { markdownTree } from "~/markdown/wordsHast";
 import { textDirection } from "~/textDirection";
 import { Trace, TraceSection, TraceIcon, TraceTitle, TraceLine } from "../ui/trace";
@@ -17,6 +17,7 @@ function SourceLink(props: {
   readonly threadRef: ScopedThreadRef;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
   const openLink = useOpenLink(props.threadRef);
   // Subscribe so the synchronous _blank decision sees hydrated settings, as ChatMarkdown does.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
@@ -44,14 +45,12 @@ function SourceLink(props: {
       }}
     >
       <TraceLine>
-        <TraceIcon>
-          <GlobeIcon />
-        </TraceIcon>
         <TraceTitle wrap>
           <bdi>{props.children}</bdi>
+          <span className="sr-only">{gt`(opens in a new tab)`}</span>
         </TraceTitle>
         <TraceIcon>
-          <ExternalLinkIcon />
+          <ArrowUpRightIcon />
         </TraceIcon>
       </TraceLine>
     </a>
@@ -61,29 +60,34 @@ function SourceLink(props: {
 export function Sources({
   results,
   threadRef,
-  defaultOpen,
 }: {
   results: ReadonlyArray<Source>;
   threadRef: ScopedThreadRef;
-  defaultOpen?: boolean;
 }) {
   const gt = useGT();
+  const seen = new Set<string>();
+  const sources = results.flatMap((result) => {
+    const href = resolveExternalWebLinkHref(result.url);
+    const key = href ?? JSON.stringify(result);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ result, href, key }];
+  });
+  const count = sources.length;
+  if (!count) return null;
   return (
     <Trace>
       <TraceSection
-        label={gt`Sources`}
-        count={results.length}
-        defaultOpen={defaultOpen ?? false}
-        icon={<GlobeIcon aria-hidden className="size-3.5 shrink-0" />}
+        label={gt`${plural({ count }, { one: part`Used ${{ count }} source`, other: part`Used ${{ count }} sources` })}`}
+        icon={<GlobeIcon aria-hidden />}
       >
         <ul className="max-h-72 space-y-2 overflow-y-auto py-1 text-xs leading-relaxed">
-          {results.map((result) => {
-            const href = resolveExternalWebLinkHref(result.url);
+          {sources.map(({ result, href, key }) => {
             return (
-              <li key={JSON.stringify(result)} className="min-w-0 wrap-anywhere">
+              <li key={key} className="min-w-0 wrap-anywhere">
                 {href ? (
                   <SourceLink href={href} threadRef={threadRef}>
-                    {result.title ?? result.url}
+                    {result.title || new URL(href).hostname}
                   </SourceLink>
                 ) : (
                   <p dir="auto" className="font-medium text-foreground">
@@ -123,7 +127,7 @@ function replySources(text: string) {
       .trim();
     links.set(url, {
       url,
-      title: title && title !== url ? title + " · " + new URL(url).host : url,
+      title: title && title !== url ? title : new URL(url).host,
     });
   }
   return [...links.values()];

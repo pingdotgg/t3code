@@ -332,9 +332,9 @@ import { ArrowRightIcon, BuildingIcon, HourglassIcon, PlayIcon, ReplyIcon } from
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
-import { Button } from "../ui/button";
+import { Button } from "../ui/ai-button";
 import { closeOpenPopups } from "../ui/open-popups";
-import { InputGroup, InputGroupAddon } from "../ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupButton } from "../ui/ai-input-group";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
@@ -1747,11 +1747,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
+    options?: {
+      readonly allowDuplicates?: boolean;
+      readonly addition?: AttachmentAddition;
+      readonly appendReference?: boolean;
+    },
   ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
       ...options,
-      appendReference: questionAttachmentTarget === null,
+      appendReference: questionAttachmentTarget === null && options?.appendReference !== false,
     });
 
   const removeComposerImageFromDraft = (imageId: string) => {
@@ -2242,7 +2246,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
     const attachmentChanges = reconcileAttachmentContextReferences({
       referencedContextIds: referenced,
-      files: composerFiles,
+      files: composerFiles.filter((file) => inlineFileIdSet.has(file.id)),
       queuedAttachments: (activeEditingQueuedAttachments ?? []).map(
         ({ attachment, contextIds }) => ({
           attachment,
@@ -3994,12 +3998,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
 
-  const addComposerAttachmentsAndFocus = (files: File[]) => {
+  const addComposerAttachmentsAndFocus = (files: File[], fromPicker = false) => {
     if (speechInput.freezesEditor) return;
     const draftKey = attachmentTargetKeyRef.current;
     // Inserting a chip refocuses the editor after the draft renders. Intake can finish after a
     // switch to another chat; leave that chat's focus alone.
-    void addComposerAttachments(files).then((inserted) => {
+    void addComposerAttachments(files, { fromPicker }).then((inserted) => {
       const sameDraft = composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
       if (!inserted && sameDraft) focusComposer();
     });
@@ -5223,7 +5227,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       {showComposerAttachAction && !speechInput.freezesEditor ? (
         <ComposerAttachInput
           ref={composerAttachInputRef}
-          onPickFiles={addComposerAttachmentsAndFocus}
+          onPickFiles={(files) => addComposerAttachmentsAndFocus(files, true)}
         />
       ) : null}
       <div className="relative">
@@ -5241,7 +5245,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         >
           <InputGroup
             ref={composerSurfaceRef}
-            variant="prompt"
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
           >
@@ -5287,10 +5290,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   onInterrupt={handleInterruptPrimaryActionStable}
                   stopRef={collapsedStopRef}
                 >
-                  <button
-                    type="button"
+                  <InputGroupButton
+                    variant="default"
+                    size="icon-sm"
                     data-chat-composer-transition-actions="true"
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
                     disabled={collapsedComposerPrimaryActionDisabled}
                     aria-label={collapsedComposerPrimaryActionLabel}
                     aria-busy={composerSendHeld || isSendBusy || undefined}
@@ -5324,9 +5327,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         />
                       </svg>
                     )}
-                  </button>
+                  </InputGroupButton>
                 </CollapsedComposerStopAction>
               </div>
+            ) : null}
+
+            {composerAttachmentMediaRow ||
+            composerAttachmentFileList ||
+            (!isComposerCollapsedMobile && queuedTiles?.length) ? (
+              <InputGroupAddon align="block-start" inert={speechInput.freezesEditor || undefined}>
+                {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
+                  <ComposerQueuedAttachmentRow
+                    attachments={queuedTiles}
+                    environmentId={environmentId}
+                    onOpen={onFileOpen}
+                    onRemove={onRemoveEditingQueuedAttachment}
+                  />
+                )}
+                {composerAttachmentMediaRow}
+                {composerAttachmentFileList}
+              </InputGroupAddon>
             ) : null}
 
             <div
@@ -5340,7 +5360,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               }}
               data-chat-composer-body="true"
               className={cn(
-                "relative px-4 pt-3.5 pb-2 sm:pb-3",
+                "relative px-3 pt-3 pb-2 sm:pb-3",
                 isComposerCollapsedMobile && "hidden",
               )}
             >
@@ -5394,19 +5414,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   onDismiss={onDismissComposerMenuStable}
                 />
               </DeferredComposerCommandMenuLayer>
-
-              <div className="contents" inert={speechInput.freezesEditor || undefined}>
-                {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
-                  <ComposerQueuedAttachmentRow
-                    attachments={queuedTiles}
-                    environmentId={environmentId}
-                    onOpen={onFileOpen}
-                    onRemove={onRemoveEditingQueuedAttachment}
-                  />
-                )}
-                {composerAttachmentMediaRow}
-                {composerAttachmentFileList}
-              </div>
 
               <div
                 className={cn(
@@ -5566,7 +5573,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             !speechInput.setup.open ? null : (
               <InputGroupAddon
                 align="block-end"
-                inset="prompt"
                 data-chat-composer-footer="true"
                 className={cn(
                   pendingUserInputs.length > 0 && "mt-2",
@@ -5576,7 +5582,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {composerAttachButton}
                 {keys.length > 0 ? (
                   <Button
                     type="button"

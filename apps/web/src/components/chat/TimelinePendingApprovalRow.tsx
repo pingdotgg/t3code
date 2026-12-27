@@ -71,7 +71,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                       <ApprovalText
                         text={inlineCommand}
                         label={m(presentation.detailLabel)}
-                        className="inline font-sans"
+                        className="inline font-sans! text-sm leading-snug"
                       />
                     </bdi>
                   </Var>
@@ -81,7 +81,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                 <ApprovalText
                   text={m(label)}
                   label={m(presentation.detailLabel)}
-                  className="inline font-sans"
+                  className="inline font-sans! text-sm leading-snug"
                 />
               ) : (
                 m(label)

@@ -1378,6 +1378,9 @@ it.each([
     await userEvent.click(editor);
   }
   await insertText("Summarise the slowest steps");
+  if (hasFile) {
+    await expect.element(page.getByRole("button", { name: "Remove build.log" })).toBeVisible();
+  }
   await userEvent.keyboard("{Enter}");
   // The composer is empty again; a reload must still bring back the unsent prompt.
   await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));

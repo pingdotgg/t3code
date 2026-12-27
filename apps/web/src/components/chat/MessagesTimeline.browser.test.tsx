@@ -1484,7 +1484,7 @@ describe("MessagesTimeline messages", () => {
           '[data-timeline-row-kind="work-toggle"] button',
         )!;
       const rows = screen.container.querySelectorAll<HTMLElement>(
-        '[data-timeline-row-kind="work"] [role="button"]',
+        '[data-timeline-row-kind="work"] :is(button,[role="button"])[aria-expanded]',
       );
       if (!rows[0]) throw new Error(screen.text());
       return rows[0];

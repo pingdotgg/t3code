@@ -176,7 +176,6 @@ export function WorkLogDetails({
 }: {
   children: ReactNode;
   kind?: "text" | "panel" | "compact-panel" | "media";
-
   followLive?: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -198,9 +197,9 @@ export function WorkLogDetails({
       className={cn(
         "cursor-auto",
         kind === "text"
-          ? "ms-5.5 flex max-h-96 flex-col gap-3 overflow-auto pe-2 pt-1 pb-2 select-text"
+          ? "flex max-h-96 flex-col gap-3 overflow-auto pe-2 text-sm select-text"
           : kind === "panel"
-            ? "mt-1 mb-2 sm:ms-5.5"
+            ? "mb-2"
             : kind === "compact-panel"
               ? "my-1 sm:ms-5.5"
               : "mt-1 sm:ms-5.5",
@@ -208,7 +207,7 @@ export function WorkLogDetails({
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      {children}
+      {kind === "panel" ? <TraceBranch>{children}</TraceBranch> : children}
     </div>
   );
 }

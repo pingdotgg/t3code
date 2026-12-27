@@ -1,8 +1,8 @@
 // Adapted from Better T3 by Paolo Auletta (https://github.com/paolo-auletta/better-t3), MIT license.
 import { T, part, plural, useGT } from "gt-react";
-import { AtSignIcon, ChevronDownIcon, MessagesSquareIcon, PaperclipIcon } from "lucide-react";
+import { AtSignIcon, MessagesSquareIcon, PaperclipIcon } from "lucide-react";
 
-import { Button } from "../ui/button";
+import { MessageScrollerButton } from "../ui/message-scroller";
 import { useIsReferenceDrag, useThreadContextDragCount } from "./threadContextDrag";
 
 export function WorkspaceFileDropOverlay() {
@@ -70,23 +70,22 @@ export function ScrollToEndButton(props: {
       className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex select-none justify-center py-1.5"
       style={{ bottom: props.bottom }}
     >
-      <Button
+      <MessageScrollerButton
         data-scroll-to-end="true"
         onPointerDown={(event) => event.preventDefault()}
         onClick={props.onScrollToEnd}
-        className="pointer-events-auto"
-        size="xs"
-        variant="glass"
+        size={props.summary === null ? "icon-sm" : "sm"}
       >
-        <ChevronDownIcon className="size-3.5" />
-        <T>Scroll to end</T>
+        <span className={props.summary === null ? "sr-only" : undefined}>
+          <T>Scroll to end</T>
+        </span>
         {props.summary === null ? null : (
           <span className="text-muted-foreground">
             <span aria-hidden>· </span>
             {props.summary}
           </span>
         )}
-      </Button>
+      </MessageScrollerButton>
     </div>
   );
 }

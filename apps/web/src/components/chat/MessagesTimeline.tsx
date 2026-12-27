@@ -61,7 +61,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
-import { TraceIndicator } from "../ui/trace";
+import { Trace, TraceIndicator } from "../ui/trace";
 import {
   memo,
   use,
@@ -127,7 +127,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
-import { MessageScroller } from "../ui/message-scroller";
+import { MessageScroller, MessageScrollerItem } from "../ui/message-scroller";
 import { TooltipProvider } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -199,7 +199,7 @@ function timelineListStateFor(identity: string): {
     rememberedPosition,
     workGroupViewState: rememberedPosition?.disclosures?.workGroupState ?? {
       scrollPositions: new Map(),
-      expandedEntries: new Set(),
+      entryDisclosures: new Map(),
     },
   };
 }
@@ -1835,8 +1835,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
-      <div
-        className="messages-timeline-row-frame"
+      <MessageScrollerItem
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1850,7 +1849,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
         </div>
-      </div>
+      </MessageScrollerItem>
     </TimelineRowCtx>
   );
   const listExtraData = {
@@ -2192,7 +2191,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         isWorkLogRow || isWorkLogEvent
           ? undefined
           : row.kind === "turn-fold" || row.kind === "working"
-            ? "pb-1.5"
+            ? (row.kind === "turn-fold" ? row.expanded : row.agents?.expanded)
+              ? undefined
+              : "pb-1.5"
             : row.kind === "message" && row.groupedWithNext
               ? "pb-1"
               : row.kind === "message" ||
@@ -2235,6 +2236,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
               anchorKey={row.id}
               groupedEntries={row.groupedEntries}
               isExpandedToolGroup={row.isExpandedToolGroup}
+              inTrace={row.inTrace}
               displayLabel={row.displayLabel}
             />
           ) : null}
@@ -2415,8 +2417,8 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
-      <div className="relative flex items-center gap-1">
+    <Trace>
+      <div className="group/timeline-row relative flex items-center gap-1">
         <WorkDisclosure
           expanded={row.expanded}
           loading={loading}
@@ -2433,7 +2435,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
         />
       </div>
       {loading ? <WorkHistoryLoading /> : null}
-    </div>
+    </Trace>
   );
 }
 

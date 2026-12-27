@@ -17,7 +17,7 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
-import { TraceIndicator } from "../ui/trace";
+import { Trace, TraceLine, TraceIcon, TraceTitle, TraceIndicator } from "../ui/trace";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -59,7 +59,6 @@ import {
   useThreadReadTarget,
   threadReadLabel,
   ThreadReadLabel,
-  ReasoningTraceContent,
   SimpleWorkEntryRow,
 } from "./TimelineWorkEntryRow";
 import {
@@ -74,11 +73,13 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
   groupedEntries,
   isExpandedToolGroup,
+  inTrace,
   displayLabel,
 }: {
   anchorKey: string;
   groupedEntries: Extract<MessagesTimelineRow, { kind: "work" }>["groupedEntries"];
   isExpandedToolGroup: boolean;
+  inTrace?: boolean | undefined;
   displayLabel?: string | undefined;
 }) {
   const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
@@ -88,10 +89,10 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   );
 
   if (nonEmptyEntries.length === 0) return null;
-  if (isExpandedToolGroup && nonEmptyEntries.every((entry) => entry.itemType === "reasoning")) {
-    return <ReasoningTraceContent entries={nonEmptyEntries} />;
-  }
-  if (isExpandedToolGroup) {
+  if (
+    isExpandedToolGroup &&
+    (nonEmptyEntries.length > 3 || workEntriesViewedImagePaths(groupedEntries).length > 0)
+  ) {
     return (
       <ExpandedWorkGroupEntries
         key={`${routeThreadKey}:${anchorKey}`}
@@ -103,18 +104,19 @@ export const WorkGroupSection = memo(function WorkGroupSection({
     );
   }
 
-  return (
-    <section aria-label={gt`Activity`}>
-      {nonEmptyEntries.map((workEntry) => (
-        <SimpleWorkEntryRow
-          key={workEntry.id}
-          workEntry={workEntry}
-          workspaceRoot={workspaceRoot}
-          displayLabel={displayLabel}
-          groupAnchorKey={anchorKey}
-        />
-      ))}
-    </section>
+  const entries = nonEmptyEntries.map((workEntry) => (
+    <SimpleWorkEntryRow
+      key={workEntry.id}
+      workEntry={workEntry}
+      workspaceRoot={workspaceRoot}
+      displayLabel={displayLabel}
+      groupAnchorKey={anchorKey}
+    />
+  ));
+  return isExpandedToolGroup || inTrace ? (
+    <WorkLogList>{entries}</WorkLogList>
+  ) : (
+    <section aria-label={gt`Activity`}>{entries}</section>
   );
 });
 
@@ -132,7 +134,7 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
   );
 }
 
-const groupedWorkEntryHeight = 28;
+const groupedWorkEntryHeight = 32;
 const workGroupOverflowAllowance = 2 * groupedWorkEntryHeight;
 const workGroupOverflowAllowanceVar = "--work-group-overflow-allowance";
 
@@ -291,16 +293,13 @@ function ExpandedWorkGroupEntries({
   }, [updateScrollFades]);
 
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
-  const liveEntry = isWorking
-    ? entries.findLast((entry) => entry.runId === latestRunId && showsLiveDetail(entry))
-    : undefined;
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
-    <div className="min-h-7">
+    <div className="min-h-8 pb-2">
       <SimpleWorkEntryRow
         key={item.id}
         workEntry={item}
         workspaceRoot={workspaceRoot}
-        live={item === liveEntry}
+        live={isWorking && item.runId === latestRunId && showsLiveDetail(item)}
       />
     </div>
   );
@@ -308,8 +307,8 @@ function ExpandedWorkGroupEntries({
   const updateExpandedContentHeight = () => {
     const state = listRef.current?.getState();
     let height = 0;
-    for (const entryId of viewState.expandedEntries) {
-      if (state?.indexByKey(entryId) === undefined) continue;
+    for (const [entryId, open] of viewState.entryDisclosures) {
+      if (!open || state?.indexByKey(entryId) === undefined) continue;
       height += Math.max(
         0,
         (state.sizes.get(entryId) ?? groupedWorkEntryHeight) - groupedWorkEntryHeight,
@@ -391,19 +390,23 @@ export function WorkDisclosure({
       data-scroll-anchor-ignore
       onClick={onToggle}
       aria-busy={loading}
-      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="flex min-h-6 min-w-0 cursor-pointer items-center gap-1 rounded-sm text-start text-muted-foreground tabular-nums select-none hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
-      <ListChecksIcon aria-hidden className="me-1 size-4 shrink-0" />
-      <span className={cn("font-medium", headline && "shrink-0")}>
-        {label}
-        {!expanded && count > 0 ? (
-          <>
-            {" "}
-            ·{" "}
-            {gt`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`}
-          </>
-        ) : null}
-      </span>
+      <TraceLine>
+        <TraceIcon>
+          <ListChecksIcon />
+        </TraceIcon>
+        <TraceTitle>
+          {label}
+          {!expanded && count > 0 ? (
+            <>
+              {" "}
+              ·{" "}
+              {gt`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`}
+            </>
+          ) : null}
+        </TraceTitle>
+      </TraceLine>
       <TraceIndicator expanded={expanded} />
       {headline && !expanded ? (
         <span dir="auto" className="ms-1 truncate text-start text-xs">
@@ -432,7 +435,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   );
   const agents = row.agents;
   return (
-    <div className="border-b border-border/60 pb-2 pt-1 select-none">
+    <Trace>
       <div
         className={cn(
           "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
@@ -447,16 +450,18 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
             onToggle={() => onToggleWorkGroup(agents.groupId, row.id)}
           />
         ) : (
-          <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
-            <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-            {label}
-          </span>
+          <TraceLine status="running">
+            <TraceIcon>
+              <ListChecksIcon />
+            </TraceIcon>
+            <TraceTitle>{label}</TraceTitle>
+          </TraceLine>
         )}
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
         ) : null}
       </div>
-    </div>
+    </Trace>
   );
 }
 
@@ -670,36 +675,34 @@ export function LiveWorkEntryTimelineRow({
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
-  if (row.active && !failed && item && (item.type !== "reasoning" || row.entry.detail?.trim())) {
-    const showHistory = row.groupedEntries.length > 3 || row.expanded;
-    const tail = row.groupedEntries.slice(-3);
-    const visible = tail.includes(row.entry) ? tail : [row.entry, ...tail.slice(-2)];
+  if (
+    !row.expanded &&
+    item &&
+    (row.active || failed || item.type === "reasoning" || item.type === "command_execution")
+  ) {
+    if (row.groupedEntries.length > 3) {
+      return (
+        <ExpandedWorkGroupEntries
+          key={`${ctx.routeThreadKey}:${row.id}`}
+          anchorKey={row.id}
+          entries={row.groupedEntries}
+          groupedEntries={row.groupedEntries}
+          workspaceRoot={ctx.workspaceRoot}
+        />
+      );
+    }
     return (
-      <>
-        {showHistory ? (
-          <ChainOfThoughtHeader
-            label={gt`Activity`}
-            iconName="list-todo"
-            expanded={row.expanded}
-            createdAt={row.createdAt}
-            timestampFormat={ctx.timestampFormat}
-            onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+      <WorkLogList>
+        {row.groupedEntries.map((entry) => (
+          <SimpleWorkEntryRow
+            key={entry.id}
+            workEntry={entry}
+            workspaceRoot={ctx.workspaceRoot}
+            groupAnchorKey={row.id}
+            live={row.active && showsLiveDetail(entry)}
           />
-        ) : null}
-        {!row.expanded ? (
-          <WorkLogList>
-            {visible.map((entry) => (
-              <SimpleWorkEntryRow
-                key={entry.id}
-                workEntry={entry}
-                workspaceRoot={ctx.workspaceRoot}
-                groupAnchorKey={row.id}
-                live={entry.id === row.entry.id && showsLiveDetail(entry)}
-              />
-            ))}
-          </WorkLogList>
-        ) : null}
-      </>
+        ))}
+      </WorkLogList>
     );
   }
   const thoughtLine =

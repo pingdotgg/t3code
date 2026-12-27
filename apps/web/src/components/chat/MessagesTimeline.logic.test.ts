@@ -537,9 +537,9 @@ describe("deriveMessagesTimelineRows", () => {
       expanded.some(
         (row) =>
           row.id === "work-entry-after-text-0" ||
-          (row.kind === "work-toggle" &&
-            row.id === "work-toggle:work-entry-after-text-0" &&
-            row.hiddenCount === count),
+          (row.kind === "work" &&
+            row.id === "work-group:work-entry-after-text-0:details" &&
+            row.groupedEntries.length === count),
       ),
     ).toBe(true);
 
@@ -1039,7 +1039,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(shape(expanded)).toEqual([
       "user:launch",
       "fold:Worked for 8s",
-      "work-toggle",
+      "work",
       "assistant:launch-answer",
       "user:resume",
       "fold:Worked for 8s",
@@ -1289,7 +1289,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect(viewedImages(false)).toEqual([{ after: "work-live", paths }]);
     // A settled turn's fold keeps hiding its work, images included, until it is opened.
     expect(viewedImages(true)).toEqual([]);
-    expect(viewedImages(true, new Set([runId]))).toEqual([{ after: "work-toggle", paths }]);
+    expect(viewedImages(true, new Set([runId]))).toEqual([{ after: "work", paths }]);
   });
 
   it("reuses one activity row for initial thinking and the latest tool", () => {
@@ -1485,22 +1485,14 @@ describe("v2 run and attempt history", () => {
       "user-entry",
       "turn-fold:turn-1",
       "assistant-thought-entry",
-      "work-toggle:work-entry-1",
+      "work-group:work-entry-1:details",
       "thread-created-entry",
       "assistant-final-entry",
     ]);
     expect(
       expandedRows.find((row) => row.kind === "turn-fold" && row.expanded === true),
     ).toBeDefined();
-    const openedActivity = deriveMessagesTimelineRows({
-      timelineEntries,
-      expandedRunIds: new Set(["turn-1" as never]),
-      expandedWorkGroupIds: new Set(["work-group:work-entry-1"]),
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    const expandedWork = openedActivity.find((row) => row.kind === "work");
+    const expandedWork = expandedRows.find((row) => row.kind === "work");
     expect(expandedWork?.kind === "work" ? expandedWork.groupedEntries : []).toEqual([
       expect.objectContaining({ id: "work-1" }),
       expect.objectContaining({ id: "provider-recovered" }),
@@ -3739,27 +3731,12 @@ describe("failed turn transcript", () => {
           runId,
           expanded: true,
         });
-        const workToggle = expandedRows.find((row) => row.kind === "work-toggle");
-        expect(workToggle).toEqual(expect.objectContaining({ hiddenCount: 3, expanded: false }));
+        expect(expandedRows.some((row) => row.kind === "work-toggle")).toBe(false);
         expect(
           expandedRows
-            .flatMap((row) => (row.kind === "work" ? row.groupedEntries : []))
-            .map((entry) => entry.id),
-        ).toEqual(["failure"]);
-        const expandedWorkRows = deriveMessagesTimelineRows({
-          timelineEntries,
-          latestRun,
-          expandedRunIds: new Set([runId]),
-          expandedWorkGroupIds: new Set(workToggle ? [workToggle.groupId] : []),
-          isWorking: false,
-          turnDiffSummaries: [],
-          supportsConversationRollback: false,
-        });
-        expect(
-          expandedWorkRows
-            .flatMap((row) => (row.kind === "work" ? row.groupedEntries : []))
-            .map((entry) => entry.id),
-        ).toEqual(["command", "command-1", "command-2", "failure"]);
+            .filter((row) => row.kind === "work")
+            .map((row) => row.groupedEntries.map((entry) => entry.id)),
+        ).toEqual([["command", "command-1", "command-2"], ["failure"]]);
 
         // The recovery notice hides the failure row; the run's work stays grouped.
         const noticeRows = deriveMessagesTimelineRows({
@@ -3987,14 +3964,17 @@ describe("failed turn transcript", () => {
           turnDiffSummaries: [],
           supportsConversationRollback: false,
         });
-        const workToggle = expanded.find((row) => row.kind === "work-toggle");
+        expect(expanded.some((row) => row.kind === "work-toggle")).toBe(false);
         if (hasCollapsibleCompletedPair) {
-          expect(workToggle).toMatchObject({ hiddenCount: 2, expanded: false });
+          expect(
+            expanded.find((row) => row.kind === "work" && row.isExpandedToolGroup),
+          ).toMatchObject({
+            groupedEntries: [expect.anything(), expect.anything()],
+          });
           for (const id of nonCompletedIds) {
             expect(standaloneWorkGroups(expanded)).toContainEqual([id]);
           }
         } else {
-          expect(workToggle).toBeUndefined();
           expect(standaloneWorkGroups(expanded)).toEqual([
             ["command-before"],
             ...trailingItems.map((item) => [String(item.id)]),
@@ -4002,17 +3982,8 @@ describe("failed turn transcript", () => {
           ]);
         }
 
-        const expandedTools = deriveMessagesTimelineRows({
-          timelineEntries,
-          latestRun,
-          expandedRunIds: new Set([runId]),
-          expandedWorkGroupIds: new Set(workToggle ? [workToggle.groupId] : []),
-          isWorking: false,
-          turnDiffSummaries: [],
-          supportsConversationRollback: false,
-        });
         expect(
-          expandedTools.flatMap((row) =>
+          expanded.flatMap((row) =>
             row.kind === "work" ? row.groupedEntries.map((entry) => entry.id) : [],
           ),
         ).toEqual(["command-before", ...trailingItems.map((item) => String(item.id)), "failure"]);

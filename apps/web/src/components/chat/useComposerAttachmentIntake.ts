@@ -120,7 +120,11 @@ export function useComposerAttachmentIntake(input: {
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
+    options?: {
+      readonly allowDuplicates?: boolean;
+      readonly addition?: AttachmentAddition;
+      readonly appendReference?: boolean;
+    },
   ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
@@ -189,6 +193,7 @@ export function useComposerAttachmentIntake(input: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
+      readonly fromPicker?: boolean;
       readonly focus?: boolean;
       /** Opened by a caller whose own preparation (a recording, a file read) came first. */
       readonly addition?: AttachmentAddition;
@@ -218,6 +223,8 @@ export function useComposerAttachmentIntake(input: {
         pendingUserInputs.length > 0 ||
         projectSelectionRequired ||
         stripInlineContextReferences(promptRef.current).trim().length > 0);
+
+    const showFileAbovePrompt = options?.fromPicker && !imageAttachmentsGetChips;
 
     // Validation happens synchronously so concurrent pastes see each other:
     // accepted files reserve their attachment slots (as preparing images)
@@ -363,7 +370,10 @@ export function useComposerAttachmentIntake(input: {
       batch: ComposerFileAttachment[],
       addOptions: { readonly allowDuplicates?: boolean; readonly addition: AttachmentAddition },
     ) => {
-      const { addedIds, committedIds } = addComposerFilesToDraft(batch, addOptions);
+      const { addedIds, committedIds } = addComposerFilesToDraft(
+        batch,
+        showFileAbovePrompt ? { ...addOptions, appendReference: false } : addOptions,
+      );
       stagedCount += committedIds.length;
       selectionAddedIds.push(...addedIds);
       const storedIds = new Set(addedIds);
@@ -389,7 +399,7 @@ export function useComposerAttachmentIntake(input: {
       later: ReadonlySet<string>,
       selection?: { start: number; end: number },
     ) => {
-      if (storedFiles.length > 0) {
+      if (!showFileAbovePrompt && storedFiles.length > 0) {
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),

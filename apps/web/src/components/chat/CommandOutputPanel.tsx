@@ -1,11 +1,11 @@
-import { ToolStackTrace } from "./ToolStackTrace";
+import { ToolOutputBlock } from "./ShellCommandBlock";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { T, Var, useGT, useMessages } from "gt-react";
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { InlineButton } from "../ui/button";
@@ -49,6 +49,8 @@ export function CommandOutputPanel(props: {
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
   readonly failed?: boolean;
+  readonly command?: string | undefined;
+  readonly status?: ReactNode;
   readonly resizable?: "compact" | "full";
   readonly source?: TurnItemSource["commandOutput"] | undefined;
 }) {
@@ -71,26 +73,25 @@ export function CommandOutputPanel(props: {
   });
 
   if (text.length === 0 && data?.savedOutputPath === undefined) {
-    if (error) {
-      return (
-        <div className="text-destructive">
-          <T>
-            Couldn&apos;t load output: <Var>{error}</Var>
-          </T>
-        </div>
-      );
-    }
-    if (data === null) {
-      return (
-        <div className="text-muted-foreground italic">
-          <T>Loading output…</T>
-        </div>
-      );
-    }
-    return data.running ? null : (
-      <div className="text-muted-foreground italic">
-        <T>No output.</T>
-      </div>
+    if (data?.running && !props.command && !props.status && !error) return null;
+    return (
+      <ToolOutputBlock command={props.command} status={props.status}>
+        {error ? (
+          <div className="text-destructive">
+            <T>
+              Couldn&apos;t load output: <Var>{error}</Var>
+            </T>
+          </div>
+        ) : data === null ? (
+          <div className="text-muted-foreground italic">
+            <T>Loading output…</T>
+          </div>
+        ) : data.running ? null : (
+          <div className="text-muted-foreground italic">
+            <T>No output.</T>
+          </div>
+        )}
+      </ToolOutputBlock>
     );
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
@@ -106,8 +107,8 @@ export function CommandOutputPanel(props: {
             element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_SLACK_PX;
         }}
         className={cn(
-          "overflow-auto text-muted-foreground",
-          props.resizable === "compact" ? "max-h-16 whitespace-pre" : "max-h-80",
+          "overflow-auto text-foreground",
+          props.resizable === "compact" ? "max-h-16 whitespace-pre" : "max-h-64",
           height !== undefined && "max-h-[60dvh]",
         )}
         style={{ height }}
@@ -129,16 +130,23 @@ export function CommandOutputPanel(props: {
           ),
         )}
       </div>
-      {data?.savedOutputPath !== undefined ? (
-        <CommandOutputNotice path={data.savedOutputPath} />
-      ) : null}
       {props.resizable ? <OutputResizeHandle output={scrollRef} onResize={setHeight} /> : null}
     </>
   );
-  return props.failed && !data?.running ? (
-    <ToolStackTrace text={spans.map((span) => span.text).join("")}>{output}</ToolStackTrace>
-  ) : (
-    output
+  return (
+    <>
+      <ToolOutputBlock
+        command={props.command}
+        status={props.status}
+        output={text ? () => spans.map((span) => span.text).join("") : null}
+        failed={!!props.failed && !data?.running}
+      >
+        {output}
+      </ToolOutputBlock>
+      {data?.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={data.savedOutputPath} />
+      ) : null}
+    </>
   );
 }
 

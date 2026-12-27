@@ -8,7 +8,7 @@ import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-req
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
-import { ConfirmationAction } from "../ui/confirmation";
+import { Button } from "../ui/ai-button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SECURITY_SURFACE_PROPS } from "../ui/SecuritySurface";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -90,14 +90,15 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           </>
         );
         const button = (
-          <ConfirmationAction
+          <Button
             key={option.decision}
             {...buttonProps}
             size="sm"
+            multiline
             variant={option.decision === "accept" ? "default" : "outline"}
           >
             {content}
-          </ConfirmationAction>
+          </Button>
         );
         return option.warning ? (
           <SharedTooltipTrigger key={option.decision} render={button} label={option.warning} />
@@ -110,11 +111,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuTrigger
             disabled={disabled || isResponding || !canRespond}
             render={
-              <ConfirmationAction
-                size="icon-sm"
-                variant="ghost"
-                aria-label={gt`More approval options`}
-              />
+              <Button size="icon-sm" variant="ghost" aria-label={gt`More approval options`} />
             }
           >
             <EllipsisIcon />

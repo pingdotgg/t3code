@@ -20,27 +20,36 @@ function sourceControlHostIcon(host: string): ReactNode {
 }
 
 const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: string }) {
-  const [failedHost, setFailedHost] = useState<string | null>(null);
+  const [image, setImage] = useState<{ host: string; failed: boolean }>();
+  const pending = image?.host !== host;
   const brandIcon = sourceControlHostIcon(host);
   const faviconUrl = brandIcon ? null : faviconUrlForOrigin(`https://${host}`);
   return (
-    <span className="ms-[0.25em] me-[0.2em]" aria-hidden>
+    <span className="me-[0.2em]" aria-hidden>
       {brandIcon ? (
         brandIcon
-      ) : faviconUrl === null || failedHost === host || failedFaviconHosts.has(host) ? (
+      ) : faviconUrl === null || (!pending && image.failed) || failedFaviconHosts.has(host) ? (
         <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
       ) : (
-        <img
-          src={faviconUrl}
-          alt=""
-          loading="lazy"
-          draggable={false}
-          className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
-          onError={() => {
-            failedFaviconHosts.add(host);
-            setFailedHost(host);
-          }}
-        />
+        <>
+          {pending && <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />}
+          <img
+            src={faviconUrl}
+            alt=""
+            loading="lazy"
+            draggable={false}
+            className={cn(
+              MARKDOWN_LINK_FAVICON_CLASS_NAME,
+              "rounded-sm",
+              pending && "-ms-[14px] opacity-0",
+            )}
+            onLoad={() => setImage({ host, failed: false })}
+            onError={() => {
+              failedFaviconHosts.add(host);
+              setImage({ host, failed: true });
+            }}
+          />
+        </>
       )}
     </span>
   );

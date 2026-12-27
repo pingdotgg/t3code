@@ -1,10 +1,20 @@
 import { useGT, plural, part } from "gt-react";
-import { CircleAlertIcon, CodeIcon, TerminalIcon } from "lucide-react";
+import { FileCodeIcon, LayersIcon, FileTextIcon } from "lucide-react";
 import { use, type ReactNode } from "react";
 import { resolveWorkspaceFilePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { InlineButton } from "../ui/button";
-import { Trace, TraceSection } from "../ui/trace";
+import {
+  Trace,
+  TraceLine,
+  TraceIcon,
+  TraceTitle,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceSection,
+} from "../ui/trace";
+import { CodeBlockCopyButton } from "../ui/code-block";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { resolvePanelFilePath } from "./ChatMarkdownMedia";
 
@@ -31,15 +41,26 @@ function stackFrames(output: string) {
       framework: path.startsWith("node:") || /(?:^|[/\\])node_modules[/\\]/.test(path),
     });
   }
-  return { message, frames };
+  const extraOutput =
+    output.length > 32_768 ||
+    lines.filter((line) => line.trim()).length > frames.length + (message ? 1 : 0);
+  return { message, frames, extraOutput };
 }
 
-export function ToolStackTrace({ text, children }: { text: string; children: ReactNode }) {
+export function ToolStackTrace({
+  text,
+  children,
+  fallback = children,
+}: {
+  text: string;
+  children: ReactNode;
+  fallback?: ReactNode;
+}) {
   const gt = useGT();
   const ctx = use(TimelineRowCtx);
   const open = use(FileLinkOpenerContext);
-  const { message, frames } = stackFrames(text);
-  if (!frames.length) return children;
+  const { message, frames, extraOutput } = stackFrames(text);
+  if (!frames.length) return fallback;
   const framework = frames.filter((frame) => frame.framework);
   const count = framework.length;
   const thread = ctx?.threadRef;
@@ -47,61 +68,77 @@ export function ToolStackTrace({ text, children }: { text: string; children: Rea
   return (
     <div className="min-w-0 font-sans whitespace-normal">
       <Trace>
-        <TraceSection
-          status="error"
-          defaultOpen
-          icon={<CircleAlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />}
-          label={
-            <span dir="auto" className="text-destructive-foreground">
-              {message || gt`Tool call failed`}
-            </span>
-          }
-        >
-          <ol dir="ltr" className="space-y-1 font-mono text-xs leading-relaxed wrap-anywhere">
-            {frames
-              .filter((frame) => !frame.framework)
-              .map((frame) => {
-                const path =
-                  root &&
-                  workspaceRelativeFilePath(resolveWorkspaceFilePath(frame.path, root), root);
-                return (
-                  <li key={frame.index}>
-                    {thread && path && !path.includes("\\") && !path.includes(":") ? (
-                      <InlineButton
-                        onClick={() =>
-                          open(thread, resolvePanelFilePath(thread, path, root), frame.line)
-                        }
-                      >
-                        <bdi dir="ltr">
-                          {frame.name} {path}:{frame.line}
-                        </bdi>
-                      </InlineButton>
-                    ) : (
-                      frame.text
-                    )}
-                  </li>
-                );
-              })}
-          </ol>
-          {count > 0 ? (
-            <TraceSection
-              icon={<CodeIcon aria-hidden className="size-3.5 shrink-0" />}
-              label={gt`${plural({ count }, { one: part`${{ count }} framework frame`, other: part`${{ count }} framework frames` })}`}
-            >
-              <pre dir="ltr" className="max-h-52 overflow-auto font-mono text-xs">
-                {framework.map((frame) => frame.text).join("\n")}
-              </pre>
-            </TraceSection>
-          ) : null}
-        </TraceSection>
-        <TraceSection
-          label={gt`Output`}
-          icon={<TerminalIcon aria-hidden className="size-3.5 shrink-0" />}
-        >
-          <div dir="ltr" className="font-mono whitespace-pre-wrap">
-            {children}
+        <TraceCollapsible defaultOpen>
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <TraceCollapsibleTrigger>
+              <TraceLine status="error">
+                <TraceTitle wrap>
+                  <bdi dir="auto">
+                    {message ? gt`Failed: ${{ error: message }}` : gt`Tool call failed`}
+                  </bdi>
+                </TraceTitle>
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            <CodeBlockCopyButton value={text} label={gt`Copy stack trace`} />
           </div>
-        </TraceSection>
+          <TraceCollapsibleContent>
+            <Trace>
+              {frames
+                .filter((frame) => !frame.framework)
+                .map((frame) => {
+                  const path =
+                    root &&
+                    workspaceRelativeFilePath(resolveWorkspaceFilePath(frame.path, root), root);
+                  const location = `${path || frame.path}:${frame.line}`;
+                  const line = (
+                    <TraceLine>
+                      <TraceIcon>
+                        <FileCodeIcon />
+                      </TraceIcon>
+                      <TraceTitle wrap>
+                        <bdi dir="ltr">
+                          {frame.name ? gt`${{ name: frame.name }} in ${{ location }}` : location}
+                        </bdi>
+                      </TraceTitle>
+                    </TraceLine>
+                  );
+                  return thread && path && !path.includes("\\") && !path.includes(":") ? (
+                    <InlineButton
+                      key={frame.index}
+                      onClick={() =>
+                        open(thread, resolvePanelFilePath(thread, path, root), frame.line)
+                      }
+                    >
+                      {line}
+                    </InlineButton>
+                  ) : (
+                    <div key={frame.index}>{line}</div>
+                  );
+                })}
+              {count > 0 ? (
+                <TraceSection
+                  icon={<LayersIcon />}
+                  label={gt`${plural({ count }, { one: part`${{ count }} framework frame`, other: part`${{ count }} framework frames` })}`}
+                >
+                  <ol dir="ltr" className="max-h-52 space-y-1 overflow-auto font-mono text-xs">
+                    {framework.map((frame) => (
+                      <li key={frame.index} className="whitespace-nowrap">
+                        {frame.text}
+                      </li>
+                    ))}
+                  </ol>
+                </TraceSection>
+              ) : null}
+            </Trace>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+        {extraOutput ? (
+          <TraceSection label={gt`Output`} icon={<FileTextIcon />}>
+            <div dir="ltr" className="font-mono whitespace-pre-wrap">
+              {children}
+            </div>
+          </TraceSection>
+        ) : null}
       </Trace>
     </div>
   );

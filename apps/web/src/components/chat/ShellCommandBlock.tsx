@@ -9,7 +9,14 @@ import { useRenderedAppearance } from "../../hooks/useTheme";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
-import { CodeBlock, CodeBlockHeader, CodeBlockContent } from "../ui/code-block";
+import { ToolStackTrace } from "./ToolStackTrace";
+import {
+  CodeBlock,
+  CodeBlockHeader,
+  CodeBlockContent,
+  CodeBlockActions,
+  CodeBlockCopyButton,
+} from "../ui/code-block";
 import { InlineButton } from "../ui/button";
 import { HighlightedTokens } from "./HighlightedTokens";
 
@@ -102,19 +109,24 @@ function CollapsibleCommand({ code }: { code: string }) {
   );
 }
 
-export function ShellCommandBlock({
+export function ToolOutputBlock({
   command,
   status,
+  output,
+  failed,
   children,
 }: {
-  command: string | undefined;
+  command?: string | undefined;
   status?: ReactNode;
-  children: ReactNode;
+  output?: string | (() => string) | null;
+  failed?: boolean;
+  children?: ReactNode;
 }) {
   const m = useMessages();
+  const gt = useGT();
   const code = withVisibleControlCharacters(command?.trim() ?? "");
-  return (
-    <CodeBlock variant="flat" size="sm" dir="ltr">
+  const block = (
+    <CodeBlock variant={code || status ? "flat" : "default"} size="sm" dir="ltr">
       {code || status ? (
         <CodeBlockHeader>
           {code ? (
@@ -128,9 +140,28 @@ export function ShellCommandBlock({
           {status}
         </CodeBlockHeader>
       ) : null}
-      <CodeBlockContent wrap role="region" aria-label={m(msg("Output"))}>
-        {children}
-      </CodeBlockContent>
+      {output ? (
+        <CodeBlockActions>
+          <CodeBlockCopyButton value={output} label={gt`Copy output`} />
+        </CodeBlockActions>
+      ) : null}
+      {children != null ? (
+        <CodeBlockContent
+          className={typeof output === "string" ? "max-h-64" : undefined}
+          wrap
+          role="region"
+          aria-label={m(msg("Output"))}
+        >
+          {children}
+        </CodeBlockContent>
+      ) : null}
     </CodeBlock>
+  );
+  return failed && output && !code ? (
+    <ToolStackTrace text={typeof output === "string" ? output : output()} fallback={block}>
+      {children}
+    </ToolStackTrace>
+  ) : (
+    block
   );
 }
