@@ -256,7 +256,7 @@ const resolveTailscaleLocalTarget = (
   | {
       readonly localPort: number;
       readonly localHost?: string;
-      readonly names: ReadonlyArray<string>;
+      readonly names?: ReadonlyArray<string>;
     }
   | DevServerNotProxiableError => {
   if (state.devUrl !== undefined) {
@@ -265,10 +265,9 @@ const resolveTailscaleLocalTarget = (
       return new DevServerNotProxiableError({ devUrl: state.devUrl });
     }
     const localPort = devUrl.port.length > 0 ? Number.parseInt(devUrl.port, 10) : 80;
-    const names = [devUrl.hostname];
     return devUrl.hostname !== "[::1]" && isLoopbackHost(devUrl.hostname)
-      ? { localPort, names }
-      : { localPort, localHost: devUrl.hostname, names };
+      ? { localPort }
+      : { localPort, localHost: devUrl.hostname };
   }
   const names = namesReachingBindHost(state.host);
   if (state.host !== undefined && !isWildcardHost(state.host)) {
@@ -530,7 +529,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     const holder = yield* readTailscaleServeRootHolder(input.servePort, {
       host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
       port: localTarget.localPort,
-      names: localTarget.names,
+      ...(localTarget.names !== undefined ? { names: localTarget.names } : {}),
     }).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });

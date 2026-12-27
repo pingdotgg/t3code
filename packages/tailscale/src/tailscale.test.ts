@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { namesReachingBindHost } from "@t3tools/shared/hostClassification";
 import * as NetService from "@t3tools/shared/Net";
 
 import {
@@ -279,9 +280,12 @@ describe("tailscale", () => {
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10006, target), [
       { ours: true, rival: { host: "::1", port: 3773 } },
     ]);
-    // Bound to `::`, this server is the listener at the other loopback address.
+    // Bound to `::`, however it is spelled, this server is the listener at the other loopback address.
     assert.deepEqual(
-      parseTailscaleServeRootHolders(status, 10006, { ...target, names: ["localhost"] }),
+      parseTailscaleServeRootHolders(status, 10006, {
+        ...target,
+        names: namesReachingBindHost("0:0:0:0:0:0:0:0"),
+      }),
       [{ ours: true }],
     );
     // `t3 pair` publishes a named bind host by name; startup looks it up by address.

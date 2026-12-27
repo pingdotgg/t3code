@@ -774,16 +774,18 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
   function* (servePort: number, target: ServeRootTarget) {
     const net = yield* NetService.NetService;
     const isLive = ({ host, port }: LoopbackListener) => net.hasListenerOnHost(port, host);
-    const holders = yield* Effect.forEach(
-      yield* readTailscaleServeRootHolders(servePort, target),
-      Effect.fnUntraced(function* (holder) {
-        if (holder.ours) {
-          return holder.rival !== undefined && (yield* isLive(holder.rival)) ? "other" : "ours";
-        }
-        return holder.loopback === undefined || (yield* isLive(holder.loopback)) ? "other" : "dead";
-      }),
+    const holders = yield* readTailscaleServeRootHolders(servePort, target);
+    if (holders.length === 0) return "none" as const;
+    // Every rival is the one other loopback address, so the first speaks for all.
+    const rivals = holders.flatMap((holder) => (holder.ours ? [holder.rival] : []));
+    if (rivals.includes(undefined)) return "ours" as const;
+    if (rivals[0] !== undefined) {
+      return (yield* isLive(rivals[0])) ? ("other" as const) : ("ours" as const);
+    }
+    const live = yield* Effect.forEach(holders, (holder) =>
+      holder.ours || holder.loopback === undefined ? Effect.succeed(true) : isLive(holder.loopback),
     );
-    return (["ours", "other", "dead"] as const).find((kind) => holders.includes(kind)) ?? "none";
+    return live.includes(true) ? ("other" as const) : ("dead" as const);
   },
 );
 
@@ -841,19 +843,20 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const platform = yield* HostProcess.Platform;
   // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
   let mayOwnRoute = false;
-  const readHolder = readTailscaleServeRootHolder(route.servePort, {
-    ...target,
-    ...(input.names === undefined ? {} : { names: input.names }),
-  }).pipe(
-    Effect.tap((holder) =>
-      Effect.sync(() => {
-        if (holder !== "other") mayOwnRoute = true;
-      }),
-    ),
-  );
+  const readHolder = (names: ReadonlyArray<string>) =>
+    readTailscaleServeRootHolder(route.servePort, { ...target, names }).pipe(
+      Effect.tap((holder) =>
+        Effect.sync(() => {
+          if (holder !== "other") mayOwnRoute = true;
+        }),
+      ),
+    );
+  const names = input.names ?? [];
   const configured = yield* Effect.acquireRelease(
     Effect.gen(function* () {
-      const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
+      const holder = yield* readHolder(names).pipe(
+        Effect.orElseSucceed(() => "unreadable" as const),
+      );
       if (holder === "other" || holder === "unreadable") {
         yield* Effect.logWarning(
           holder === "other"
@@ -945,9 +948,10 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   if (configured === null) return false;
 
   // Startup can fail to publish and the route can go stale later, so whoever finds the port
-  // empty or held by a dead port takes it.
+  // empty or held by a dead port takes it. A `localhost` route stays as it is whoever it reaches,
+  // so counting it as ours saves connecting to a rival every time.
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
-    Effect.andThen(readHolder),
+    Effect.andThen(readHolder([...names, "localhost"])),
     Effect.flatMap((holder) =>
       holder === "none" || holder === "dead"
         ? ensureTailscaleServe({

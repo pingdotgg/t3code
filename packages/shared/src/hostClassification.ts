@@ -195,7 +195,9 @@ export const listensOnLoopback = (host: string | undefined): boolean =>
  */
 export const namesReachingBindHost = (host: string | undefined): ReadonlyArray<string> => {
   if (host === undefined) return [];
-  if (host === "" || normalizeHostname(host) === "::") return ["localhost"];
+  // By value: 0:0:0:0:0:0:0:0 is `::` too.
+  const url = `http://[${normalizeHostname(host)}]`;
+  if (host === "" || (URL.canParse(url) && new URL(url).hostname === "[::]")) return ["localhost"];
   return isWildcardHost(host) ? [] : [host];
 };
 
