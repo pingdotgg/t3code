@@ -52,9 +52,7 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
   let disabled = 0;
   let deferred = 0;
   let failed = 0;
-  let rateLimited =
-    (yield* Clock.currentTimeMillis) <
-    (yield* pause.pausedUntilMillis) + Duration.toMillis(RATE_LIMIT_QUIET_PERIOD);
+  let rateLimited = false;
 
   // Cloudflare keeps the first ack/retry decision; decide before Alchemy acknowledges the batch.
   yield* Effect.forEach(
@@ -77,6 +75,12 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
         message.ack();
         disabled += 1;
         return;
+      }
+      // Reread for every deletion: a batch can outlast a pause that another isolate recorded.
+      if (!rateLimited) {
+        const quietUntil =
+          (yield* pause.pausedUntilMillis) + Duration.toMillis(RATE_LIMIT_QUIET_PERIOD);
+        if ((yield* Clock.currentTimeMillis) < quietUntil) rateLimited = true;
       }
       // Drop rather than retry: sweeps queue the same tunnel again every minute, so retries pile up
       // into duplicates that all run once the limit lifts.

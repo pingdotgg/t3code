@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { and, eq } from "drizzle-orm";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import * as CloudflareApiPause from "../src/environments/CloudflareApiPause.ts";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
@@ -634,7 +636,31 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.advance("11 minutes"),
         Story.reap({ enqueued: 12, deleted: 0, failed: 0, deferred: 12, retried: 0 }),
         Story.advance("2 minutes"),
-        Story.reap({ enqueued: 12, deleted: 12, deferred: 0 }),
+        // The pause is already over, so only the quiet period can stop the rest of the batch.
+        Story.do("another isolate is rate limited partway through the batch", ({ ctx }) => {
+          ctx.cloudflare.onTunnelOp = (op) =>
+            op === "tunnel.delete"
+              ? Effect.gen(function* () {
+                  const pause = yield* CloudflareApiPause.CloudflareApiPause;
+                  yield* pause.pauseUntil(yield* Clock.currentTimeMillis);
+                }).pipe(ctx.run, Effect.orDie)
+              : undefined;
+        }),
+        Story.reap({ enqueued: 12, failed: 0, retried: 0, rateLimited: true }),
+        Story.expect("held the deletions that had not started", (state) => {
+          expect(state.lastSweep!.deleted).toBeGreaterThanOrEqual(1);
+          expect(state.lastSweep!.deferred).toBeGreaterThanOrEqual(1);
+          expect(state.lastSweep!.deleted + state.lastSweep!.deferred).toBe(12);
+        }),
+        Story.Cloudflare.clearFailures(),
+        Story.advance("11 minutes"),
+        Story.reap({ failed: 0, deferred: 0, retried: 0 }),
+        Story.expect("deleted every tunnel in the end", (state) => {
+          const { tunnels } = state.ctx.cloudflare;
+          for (let idx = 1; idx <= 12; idx++) {
+            expect(tunnels.get(`rl-${idx}`)?.deletedAt).not.toBeNull();
+          }
+        }),
       ),
   );
 
