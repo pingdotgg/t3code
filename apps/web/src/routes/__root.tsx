@@ -9,7 +9,6 @@ import {
   createRootRoute,
   type ErrorComponentProps,
   useLocation,
-  useMatches,
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
@@ -23,7 +22,6 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPaletteHost";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
-import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
@@ -41,7 +39,7 @@ import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAp
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
-import { isAppModalPage, isShellLessPage } from "../components/sidebar/mainAppLocation";
+import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { DesktopHostRequestNotice } from "../components/cloud/HostRequests";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
@@ -178,10 +176,6 @@ function RootRouteView() {
 
 function RootRouteBranch() {
   const pathname = useLocation({ select: (location) => location.pathname });
-  // Matches, not location, so the indicator here hides just as the modal mounts its own.
-  const modalOpen = useMatches({
-    select: (matches) => matches.some((match) => isAppModalPage(match.pathname)),
-  });
   const { authGateState } = Route.useRouteContext();
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
@@ -273,8 +267,6 @@ function RootRouteBranch() {
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
-      {/* Holds the voice session, so a dictation and its queued send survive leaving the chat layout. */}
-      <GlobalVoiceInputIndicator hidden={modalOpen} />
     </>
   );
 }

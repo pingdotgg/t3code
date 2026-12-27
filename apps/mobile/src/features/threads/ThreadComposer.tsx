@@ -230,6 +230,7 @@ export interface ThreadComposerProps {
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    offScreen?: boolean,
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
@@ -769,11 +770,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  const handleSend = async (followUp?: ActiveTurnComposerAction) => {
-    if (isSubmissionLocked || sendBlockedReason !== null) return;
+  // `offScreen` sends the stored draft from the render that queued it, without the editor.
+  const handleSend = async (followUp?: ActiveTurnComposerAction, offScreen = false) => {
+    if ((isSubmissionLocked && !offScreen) || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
-    if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
+    if (
+      !offScreen &&
+      usageLimitsOffered &&
+      isUsageLimitsCommand(draftMessage) &&
+      draftAttachments.length === 0
+    ) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return;
     }
@@ -781,7 +788,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
     const stillOnSourcePage = watchShownPage();
-    const flushed = await inputRef.current?.flushPendingInput();
+    const flushed = offScreen || (await inputRef.current?.flushPendingInput());
     if (
       !flushed ||
       !ownsActiveDraft() ||
@@ -831,7 +838,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
+    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable, offScreen));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
@@ -859,7 +866,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
-    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+    voiceInput.queueSend(
+      nativePasteSubmit.afterDictation(followUp, (action) => void handleSend(action, true)),
+    );
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
 

@@ -59,11 +59,19 @@ function createPasteQueue() {
         finish(1, success);
       };
     },
-    afterDictation: (followUp?: ActiveTurnComposerAction) => {
+    afterDictation: (
+      followUp: ActiveTurnComposerAction | undefined,
+      sendOffScreen: (followUp?: ActiveTurnComposerAction) => void,
+    ) => {
       // An accepted paste can start and fail entirely between the tap and transcription.
       const previousFailures = failures;
-      return () => {
+      return (offScreen: boolean) => {
         if (failures !== previousFailures) return;
+        // No render is left to release a held send. An unfinished paste keeps the draft unsent.
+        if (offScreen) {
+          if (!pending) sendOffScreen(followUp);
+          return;
+        }
         held = { followUp };
         update();
       };

@@ -133,6 +133,8 @@ export class VoiceInputSession {
     readonly submit: (text: string) => void;
     text?: string;
   } | null = null;
+  // A queued send keeps the session, so it outlives every view that holds one.
+  private releaseSubmissionHold: (() => void) | null = null;
   private snapshot: VoiceInputSessionSnapshot = {
     state: IDLE_VOICE_STATE,
     target: null,
@@ -318,13 +320,14 @@ export class VoiceInputSession {
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
-          this.pendingSubmission = null;
+          this.dropSubmission();
           return;
         }
         if (state.phase === "idle" && this.pendingSubmission !== null) {
           const pending = this.pendingSubmission;
           this.pendingSubmission = null;
           if (pending.text !== undefined) pending.submit(pending.text);
+          if (this.pendingSubmission === null) this.dropSubmission();
         }
       },
     });
@@ -371,7 +374,7 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
-    this.pendingSubmission = null;
+    this.dropSubmission();
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
@@ -399,6 +402,7 @@ export class VoiceInputSession {
       return false;
     }
     this.pendingSubmission = { ownerKey, submit };
+    this.releaseSubmissionHold ??= retainVoiceInputSession(this.key);
     this.publish({ ...this.snapshot, sendPending: true });
     if (this.controller.currentState.phase === "recording") {
       void this.controller.stop();
@@ -411,7 +415,7 @@ export class VoiceInputSession {
   }
 
   cancel(): void {
-    this.pendingSubmission = null;
+    this.dropSubmission();
     this.controller.cancel();
   }
 
@@ -423,7 +427,7 @@ export class VoiceInputSession {
   ownerChanged(ownerKey: string): void {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
-    this.pendingSubmission = null;
+    this.dropSubmission();
     this.controller.ownerChanged();
   }
 
@@ -433,6 +437,13 @@ export class VoiceInputSession {
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
+  }
+
+  private dropSubmission(): void {
+    this.pendingSubmission = null;
+    const release = this.releaseSubmissionHold;
+    this.releaseSubmissionHold = null;
+    release?.();
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {

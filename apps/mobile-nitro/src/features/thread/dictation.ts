@@ -10,6 +10,7 @@ import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
 import {
   globalVoiceSession,
+  type OffScreenSend,
   useGlobalVoiceInput,
   type VoiceInputTarget,
 } from "../voice/voiceSession.ts";
@@ -30,7 +31,7 @@ export type Dictation = {
   /** The queued send's transcript is in the draft; claim it with `takeQueuedSend`. */
   readonly sendReady: boolean;
   /** Stops recording and sends once the transcript is committed; false when it cannot queue. */
-  readonly queueSend: () => boolean;
+  readonly queueSend: (offScreenSend: OffScreenSend) => boolean;
   readonly takeQueuedSend: () => boolean;
 };
 
@@ -86,7 +87,7 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
     sendReady:
       pendingSend !== null &&
       resolvePendingVoiceSend(state.phase, pendingSend.committed) === "fire",
-    queueSend: () => globalVoiceSession.queueSend(draft.ownerKey),
+    queueSend: (offScreenSend) => globalVoiceSession.queueSend(draft.ownerKey, offScreenSend),
     takeQueuedSend: () => globalVoiceSession.takePendingSend(draft.ownerKey),
   };
 }

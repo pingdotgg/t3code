@@ -54,15 +54,15 @@ function setup() {
 
 it("keeps the draft unsent when an accepted paste fails", async () => {
   using state = setup();
-  const release = state.queue.afterDictation("queue");
+  const release = state.queue.afterDictation("queue", vi.fn());
   const finishContext = state.queue.beginContextPaste();
   act(() => finishContext(false));
-  act(release);
+  act(() => release(false));
   expect(state.onSubmit).not.toHaveBeenCalled();
-  const releaseText = state.queue.afterDictation();
+  const releaseText = state.queue.afterDictation(undefined, vi.fn());
   await act(async () => {
     const finishText = state.queue.beginTextPaste();
-    releaseText();
+    releaseText(false);
     finishText(false);
   });
   expect(state.onSubmit).not.toHaveBeenCalled();
@@ -93,16 +93,16 @@ it("keeps the draft unsent when an accepted paste fails", async () => {
 
 it("sends once when dictation and pastes finish on the original draft", async () => {
   using state = setup();
-  const release = state.queue.afterDictation("steer");
+  const release = state.queue.afterDictation("steer", vi.fn());
   const finishContext = state.queue.beginContextPaste();
-  act(release);
+  act(() => release(false));
   expect(state.onSubmit).not.toHaveBeenCalled();
   act(() => finishContext(true));
   expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
   state.onSubmit.mockClear();
-  const stale = state.queue.afterDictation();
+  const stale = state.queue.afterDictation(undefined, vi.fn());
   const finishStale = state.queue.beginContextPaste();
-  act(stale);
+  act(() => stale(false));
   state.reset();
   expect(state.queue.deferSend()).toBe(false);
   const next = state.queue.beginContextPaste();
@@ -127,4 +127,15 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   state.setBlocked(true);
   state.setBlocked(false);
   expect(state.onSubmit).toHaveBeenCalledOnce();
+});
+
+// regression: #66795
+it("hands a dictated send to the off-screen sender once its composer unmounted", () => {
+  const sendOffScreen = vi.fn();
+  const state = setup();
+  const release = state.queue.afterDictation("steer", sendOffScreen);
+  state[Symbol.dispose]();
+  release(true);
+  expect(sendOffScreen).toHaveBeenCalledExactlyOnceWith("steer");
+  expect(state.onSubmit).not.toHaveBeenCalled();
 });

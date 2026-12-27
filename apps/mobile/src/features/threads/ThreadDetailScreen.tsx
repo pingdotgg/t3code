@@ -1596,8 +1596,11 @@ function ThreadDetailBody(
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    offScreen = false,
   ) => {
     const scope = threadScope.current.signal;
+    // Leaving aborts the scope, but a dictated send was queued to outlive it.
+    const abandoned = () => scope.aborted && !offScreen;
     const targetThreadKey = selectedThreadKey;
     const hasUserMessage =
       selectedThreadFeed !== undefined
@@ -1617,7 +1620,7 @@ function ThreadDetailBody(
     const declineBeforeDispatch =
       approvalsToDecline.length > 0 && props.activePendingUserInput === null
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
-            if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
+            if (abandoned() || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
             const feedbackTarget = approvalsToDecline[0];
             if (feedbackTarget?.supportsFeedback) {
@@ -1635,7 +1638,7 @@ function ThreadDetailBody(
             return (
               props.respondingApprovalId === null &&
               (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&
-              !scope.aborted &&
+              !abandoned() &&
               // A draft edited or pasted into during the decline isn't what the user sent.
               stillSendable?.() !== false &&
               // An approval that arrived during the decline would block the redirect; the draft
@@ -1650,6 +1653,7 @@ function ThreadDetailBody(
     let dismissingKeyboard = false;
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
       if (
+        offScreen ||
         scope.aborted ||
         Platform.OS !== "ios" ||
         !hasUserMessage ||
@@ -1660,7 +1664,7 @@ function ThreadDetailBody(
       setSendingWithKeyboard(true);
       dismissingKeyboard = true;
     });
-    if (messageId === null || scope.aborted) {
+    if (messageId === null || offScreen || scope.aborted) {
       return messageId;
     }
 

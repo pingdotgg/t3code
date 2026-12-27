@@ -393,13 +393,13 @@ describe("global voice input", () => {
         }),
       );
       if (outcome === "cancelled") session.cancel("first");
-      // Leaving the draft's screen drops the queued send but keeps the transcript.
+      // regression: #66795, leaving the draft's screen keeps the queued send.
       if (outcome === "left") session.setOwnerFocused("first", false);
       finishTranscript(outcome === "silent" ? "" : "spoken text");
       await settled;
 
       const transcribed = outcome === "spoken" || outcome === "left";
-      expect(sentDrafts).toEqual(outcome === "spoken" ? ["hello spoken text"] : []);
+      expect(sentDrafts).toEqual(transcribed ? ["hello spoken text"] : []);
       expect(draft).toBe(transcribed ? "hello spoken text" : "hello");
       expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
     },
@@ -434,7 +434,7 @@ describe("global voice input", () => {
       saved.resolve();
       await settled;
       expect(recorder.stop).toHaveBeenCalledOnce();
-      expect(send).toHaveBeenCalledTimes(outcome === "attached" ? 1 : 0);
+      expect(send).toHaveBeenCalledTimes(outcome === "attached" || outcome === "left" ? 1 : 0);
       expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
     },
   );

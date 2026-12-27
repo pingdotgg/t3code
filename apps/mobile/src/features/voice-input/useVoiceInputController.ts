@@ -162,8 +162,22 @@ export function useVoiceInputController(input: {
     cancel: global.cancel,
     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),
     sendPending,
-    /** Finishes dictation and calls `send` once the transcript is in the draft. */
-    queueSend: (send: () => void) =>
-      input.ownerKey !== null && session.queueSend(input.ownerKey, send),
+    /**
+     * Finishes dictation and calls `send` once the transcript is in the draft. `offScreen` means
+     * this composer can no longer send it: it was left, unmounted or moved to another draft.
+     */
+    queueSend: (send: (offScreen: boolean) => void) => {
+      const { ownerKey } = input;
+      return (
+        ownerKey !== null &&
+        session.queueSend(ownerKey, () =>
+          send(
+            !mounted.current ||
+              latestInput.current.ownerKey !== ownerKey ||
+              !session.getSnapshot().focusedOwners.has(ownerKey),
+          ),
+        )
+      );
+    },
   };
 }

@@ -132,6 +132,15 @@ export type VoiceInputTarget = {
   readonly recordingHandler: VoiceRecordingHandler | null;
 };
 
+/** Sends the stored draft when the composer that queued the send can no longer do it. */
+export type OffScreenSend = {
+  /** The composer still shows the draft it queued. */
+  readonly isMounted: () => boolean;
+  readonly send: () => Promise<void>;
+  /** Runs once the send settles or is dropped. */
+  readonly release: () => void;
+};
+
 export type VoiceInputSnapshot = {
   readonly state: VoiceInputState;
   readonly ownerKey: string | null;
@@ -176,6 +185,7 @@ class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
+  private offScreenSend: OffScreenSend | null = null;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -206,12 +216,9 @@ class GlobalVoiceSession {
     const focusedOwners = new Set(this.snapshot.focusedOwners);
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
-    // A send never fires into a draft the user has left.
-    const pendingSend =
-      !focused && this.snapshot.pendingSend?.ownerKey === ownerKey
-        ? null
-        : this.snapshot.pendingSend;
-    this.publish({ ...this.snapshot, focusedOwners, pendingSend });
+    this.publish({ ...this.snapshot, focusedOwners });
+    // The composer left before it could claim a send that was ready.
+    if (!focused && this.takePendingSend(ownerKey, false)) this.sendOffScreen();
   }
 
   start(target: VoiceInputTarget): Promise<void> {
@@ -230,7 +237,7 @@ class GlobalVoiceSession {
   }
 
   /** Finish recording and hold the send until the audio or transcript reaches the draft. */
-  queueSend(ownerKey: string): boolean {
+  queueSend(ownerKey: string, offScreenSend: OffScreenSend): boolean {
     const phase = this.controller?.currentState.phase;
     if (
       this.target?.ownerKey !== ownerKey ||
@@ -240,12 +247,13 @@ class GlobalVoiceSession {
       return false;
     }
     this.setPendingSend({ ownerKey, committed: false });
+    this.offScreenSend = offScreenSend;
     if (phase === "recording") void this.controller?.stop();
     return true;
   }
 
   /** Claims the owner's queued send once it may fire; the caller then sends the draft. */
-  takePendingSend(ownerKey: string): boolean {
+  takePendingSend(ownerKey: string, onScreen = true): boolean {
     const pending = this.snapshot.pendingSend;
     if (
       pending?.ownerKey !== ownerKey ||
@@ -253,7 +261,8 @@ class GlobalVoiceSession {
     ) {
       return false;
     }
-    this.setPendingSend(null);
+    if (onScreen) this.setPendingSend(null);
+    else this.publish({ ...this.snapshot, pendingSend: null });
     return true;
   }
 
@@ -267,8 +276,20 @@ class GlobalVoiceSession {
     this.controller?.cancel();
   }
 
+  private sendOffScreen(): void {
+    const offScreenSend = this.offScreenSend;
+    this.offScreenSend = null;
+    void offScreenSend?.send().finally(offScreenSend.release);
+  }
+
+  private releaseOffScreenSend(): void {
+    this.offScreenSend?.release();
+    this.offScreenSend = null;
+  }
+
   private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {
     if (pendingSend === this.snapshot.pendingSend) return;
+    this.releaseOffScreenSend();
     this.publish({ ...this.snapshot, pendingSend });
   }
 
@@ -361,11 +382,16 @@ class GlobalVoiceSession {
         elapsedSeconds = 0;
       }
     }
-    const pendingSend =
-      this.snapshot.pendingSend !== null &&
-      resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend.committed) === "clear"
-        ? null
-        : this.snapshot.pendingSend;
+    const queued = this.snapshot.pendingSend;
+    const sendStep =
+      queued === null ? "wait" : resolvePendingVoiceSend(state.phase, queued.committed);
+    // Claimed before publishing, so a reopened composer cannot send it too.
+    const sendsOffScreen =
+      queued !== null &&
+      sendStep === "fire" &&
+      !(this.snapshot.focusedOwners.has(queued.ownerKey) && this.offScreenSend?.isMounted());
+    if (sendStep === "clear") this.releaseOffScreenSend();
+    const pendingSend = sendStep === "clear" || sendsOffScreen ? null : queued;
     this.publish({
       ...this.snapshot,
       state,
@@ -376,6 +402,7 @@ class GlobalVoiceSession {
       elapsedSeconds,
       levels,
     });
+    if (sendsOffScreen) this.sendOffScreen();
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
     }

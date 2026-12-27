@@ -359,7 +359,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         }
         return result.failure;
       }
-      if (result.queued || environmentId === null) {
+      if (!navigation.isFocused()) {
+        // A dictated send can finish after the user left; the screen shown now is not this one.
+      } else if (result.queued || environmentId === null) {
         navigation.goBack();
       } else {
         // The stack holds the replace while the draft's editor keeps the keyboard up.

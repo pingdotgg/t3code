@@ -1497,10 +1497,12 @@ export const Composer = memo(function Composer(props: {
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);
   };
-  const send = async (followUp?: ActiveTurnComposerAction) => {
-    if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
-    const sending = attachments;
-    const typed = draftRef.current;
+  // `offScreen` sends the stored draft from the render that queued it, without the editor.
+  const send = async (followUp?: ActiveTurnComposerAction, offScreen = false) => {
+    if (sendInFlightRef.current) return;
+    if (offScreen ? draftImportsPending(draftKey) : !canSend || !attachmentsCurrent()) return;
+    const sending = offScreen ? readDraftAttachments(draftKey) : attachments;
+    const typed = offScreen ? readComposerDraft(draftKey).text : draftRef.current;
     const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     const sendingReviewCommentIds = new Set(
@@ -1536,9 +1538,18 @@ export const Composer = memo(function Composer(props: {
     readonly followUp: ActiveTurnComposerAction | undefined;
   } | null>(null);
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
-    if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
-      queuedFollowUp.current = { draftKey, followUp };
-    }
+    if (!canSendDictation || !attachmentsCurrent()) return;
+    // Sending reads the thread, which unloads with its screen.
+    const release = props.run
+      ? appAtomRegistry.mount(environmentThreadDetails.threadAtom(props.threadRef))
+      : () => {};
+    const queued = dictation.queueSend({
+      isMounted: () => latestDraftKey.current === draftKey,
+      send: () => send(followUp, true),
+      release,
+    });
+    if (queued) queuedFollowUp.current = { draftKey, followUp };
+    else release();
   };
   // Cancel only the queued send so the transcript can still reach the editable draft.
   useEffect(() => {
