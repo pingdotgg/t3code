@@ -112,7 +112,20 @@ const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
 // Gradle source sets such as `src/androidTest/kotlin`. `src/speedTest/index.ts` can be product code.
 const GRADLE_TEST_PATH =
   /(^|\/)src\/[a-z]\w*Test\/(?:(?:assets|groovy|java|kotlin|res|resources|scala)\/|AndroidManifest\.xml$)/;
-const TEST_DIRS = new Set(["__tests__", "__test__", "cypress", "e2e", "evals", "test", "tests"]);
+const TEST_DIRS = new Set([
+  "__tests__",
+  "__test__",
+  "cypress",
+  "e2e",
+  "e2e-tests",
+  "evals",
+  "integration-test",
+  "integration-tests",
+  "integration_test",
+  "integration_tests",
+  "test",
+  "tests",
+]);
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc)$/i;
