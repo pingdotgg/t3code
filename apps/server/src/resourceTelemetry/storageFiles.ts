@@ -9,12 +9,14 @@ import {
   type HostStorageEntry,
   type HostStorageManageInput,
 } from "@t3tools/contracts/resourceTelemetry";
+import { isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import { isNetworkPath } from "@t3tools/shared/path";
 
 export interface Volume {
   readonly mount: string;
   readonly platform: NodeJS.Platform;
   readonly home: string;
+  readonly fullDiskAccess?: boolean;
   readonly privatePaths: readonly string[];
   readonly protectedRoots: readonly string[];
   readonly mounts: readonly string[];
@@ -98,8 +100,10 @@ export async function canChange(volume: Volume, file: string, info: NodeFS.BigIn
 async function walk(volume: Volume, dir: string, signal: AbortSignal) {
   const key = (file: string) => (volume.platform === "win32" ? file.toLowerCase() : file);
   const excluded = new Set([...volume.mounts, ...volume.privatePaths].map(key));
+  const skipTcc = volume.platform === "darwin" && volume.fullDiskAccess === false;
   const pending = [dir];
   let bytes = 0;
+  let partial = false;
   let remaining = 100_000;
   while (pending.length) {
     const current = pending.pop()!;
@@ -108,16 +112,21 @@ async function walk(volume: Volume, dir: string, signal: AbortSignal) {
       if (--remaining < 0) return { bytes, partial: true };
       const file = NodePath.join(current, entry.name);
       if (entry.isSymbolicLink() || excluded.has(key(file))) continue;
+      if (skipTcc && file !== dir && isMacTccProtectedPath(file, volume.home)) {
+        partial = true;
+        continue;
+      }
       if (entry.isDirectory()) pending.push(file);
       else if (entry.isFile()) bytes += Number((await metadata(file))?.size ?? 0n);
     }
   }
-  return { bytes, partial: false };
+  return { bytes, partial };
 }
 
 export async function folderSize(volume: Volume, dir: string, signal: AbortSignal) {
   if (
     volume.platform === "win32" ||
+    (volume.platform === "darwin" && volume.fullDiskAccess === false) ||
     volume.mounts.some((mount) => within(dir, mount)) ||
     volume.privatePaths.some((root) => within(dir, root))
   ) {
@@ -220,6 +229,14 @@ export async function analyzeDirectory(
     }
     const file = NodePath.join(root, item.name);
     if (item.isSymbolicLink() || !item.name.trim() || !insideVolume(volume, file)) continue;
+    if (
+      volume.platform === "darwin" &&
+      volume.fullDiskAccess === false &&
+      isMacTccProtectedPath(file, volume.home)
+    ) {
+      partial = true;
+      continue;
+    }
     const info = await metadata(file).catch(() => null);
     if (!info || (!info.isFile() && !info.isDirectory())) {
       partial = true;

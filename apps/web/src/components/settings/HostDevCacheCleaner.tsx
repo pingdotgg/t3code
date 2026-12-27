@@ -26,13 +26,19 @@ import {
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
-import { useSettingsScope } from "./SettingsScopeContext";
+import { useEnvironments } from "../../state/environments";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 
 export function HostDevCacheCleaner({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
   const registry = useContext(RegistryContext);
-  const host = useSettingsScope().environment?.label ?? environmentId;
+  const settingsScope = useOptionalSettingsScope();
+  const { environments } = useEnvironments();
+  const host =
+    settingsScope?.environment?.label ??
+    environments.find((entry) => entry.environmentId === environmentId)?.label ??
+    environmentId;
   const canScan = useAtomValue(serverEnvironment.scanHostDevCaches.permissionAtom(environmentId));
   const canClean = useAtomValue(serverEnvironment.cleanHostDevCaches.permissionAtom(environmentId));
   const [cleaner] = useState(() =>
@@ -47,7 +53,7 @@ export function HostDevCacheCleaner({ environmentId }: { environmentId: Environm
   return (
     <section
       data-broadcast-private
-      className="mx-3 my-3 space-y-3 rounded-xl border bg-muted/15 p-3 sm:mx-4 sm:p-4"
+      className="space-y-3 border-t border-border/60 px-3 py-3 sm:px-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
@@ -119,7 +125,7 @@ export function HostDevCacheCleaner({ environmentId }: { environmentId: Environm
               </div>
             )}
           </div>
-          <div className="max-h-[min(68vh,42rem)] overflow-auto rounded-lg border">
+          <div className="max-h-[min(68vh,42rem)] overflow-auto border-t border-border/60">
             {review.groups.map(({ category, rows }) => (
               <div key={category}>
                 <h4 className="bg-muted px-3 py-1.5 text-xs font-semibold text-muted-foreground">

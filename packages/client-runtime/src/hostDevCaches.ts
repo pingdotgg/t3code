@@ -8,7 +8,7 @@ import { formatBytes } from "@t3tools/shared/formatBytes";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
 import { atomCommandFailureMessage, runAtomCommand } from "./state/runtime.ts";
-import type { createServerEnvironmentAtoms } from "./state/server.ts";
+import { isUnknownRequestTag, type createServerEnvironmentAtoms } from "./state/server.ts";
 
 export const devCacheTitle = msg("Host dev caches, Xcode & Docker");
 export const devCacheFilters = [
@@ -120,7 +120,17 @@ export function createDevCacheCleaner(
     update(
       result._tag === "Success"
         ? { result: result.value, scanning: false }
-        : { result: null, scanning: false, error: atomCommandFailureMessage(result, m) },
+        : {
+            result: null,
+            scanning: false,
+            error: isUnknownRequestTag(result.cause)
+              ? m(
+                  msg(
+                    "Host developer cache scanning requires an AK Code server on this host. Update or migrate this host to AK Code to scan it.",
+                  ),
+                )
+              : atomCommandFailureMessage(result, m),
+          },
     );
   }
   const visible = () =>

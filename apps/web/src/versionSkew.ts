@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { isAkCodeForkVersion } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
@@ -59,14 +60,15 @@ export function resolveVersionMismatch(
 
   const clientCore = versionCore(normalizedClientVersion);
   const serverCore = versionCore(normalizedServerVersion);
-  const compareNightlyBuilds =
-    parseSemver(normalizedClientVersion)?.prerelease[0] === "nightly" &&
-    parseSemver(normalizedServerVersion)?.prerelease[0] === "nightly";
+  const comparePrereleaseBuilds =
+    (parseSemver(normalizedClientVersion)?.prerelease[0] === "nightly" &&
+      parseSemver(normalizedServerVersion)?.prerelease[0] === "nightly") ||
+    (isAkCodeForkVersion(normalizedClientVersion) && isAkCodeForkVersion(normalizedServerVersion));
   const serverIsBehind =
     parseSemver(clientCore) && parseSemver(serverCore)
       ? compareSemverVersions(
-          compareNightlyBuilds ? normalizedServerVersion : serverCore,
-          compareNightlyBuilds ? normalizedClientVersion : clientCore,
+          comparePrereleaseBuilds ? normalizedServerVersion : serverCore,
+          comparePrereleaseBuilds ? normalizedClientVersion : clientCore,
         ) < 0
       : normalizedServerVersion !== normalizedClientVersion;
   if (!serverIsBehind) {

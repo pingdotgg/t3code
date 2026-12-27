@@ -12,6 +12,7 @@ import {
   type HostScanBuildArtifactsInput,
   type HostScanBuildArtifactsResult,
 } from "@t3tools/contracts/resourceTelemetry";
+import { isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import * as Effect from "effect/Effect";
 import {
   canChange,
@@ -223,6 +224,15 @@ export async function scanBuildArtifacts(
           continue;
         const file = NodePath.join(dir, entry.name);
         if (boundaries.has(key(file, volume))) continue;
+        if (
+          volume.platform === "darwin" &&
+          volume.fullDiskAccess === false &&
+          file !== root &&
+          isMacTccProtectedPath(file, volume.home)
+        ) {
+          skippedCount++;
+          continue;
+        }
         try {
           if (names.has(entry.name)) {
             const project = await match(file, root, enabled);

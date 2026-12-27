@@ -79,14 +79,19 @@ export function DesktopToolsSettings() {
           }
         />
       ) : null}
-      {island?.supported ? (
+      {island?.supported || (mac && bridge?.notchIsland) ? (
         <SettingsRow
           {...setting("notch-island")}
-          description={gt`Show active chats at the top of the screen. Right-click a chat to reply or pop it out.`}
+          description={
+            island?.supported
+              ? gt`Show active chats at the top of the screen. Right-click a chat to reply or pop it out.`
+              : gt`Requires macOS 13 or newer with the Notch Island helper bundled in this desktop build.`
+          }
           control={
             <Switch
               aria-label={gt`Notch island`}
-              checked={island.enabled}
+              checked={Boolean(island?.supported && island.enabled)}
+              disabled={!island?.supported}
               onCheckedChange={(enabled) =>
                 void bridge?.notchIsland
                   ?.setEnabled(enabled)

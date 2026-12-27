@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hasMacFullDiskAccess } from "@t3tools/shared/macFullDiskAccess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -110,6 +111,7 @@ type ProcessesReading = Awaited<ReturnType<typeof import("systeminformation").pr
 export const HostSystemProbes = Context.Reference<{
   readonly statfs: (path: string) => Promise<HostStatfsSample>;
   readonly realpath: (path: string) => Promise<string>;
+  readonly fullDiskAccess?: (homeDir: string, platform: NodeJS.Platform) => Promise<boolean>;
   readonly cpus: () => ReadonlyArray<HostCpuSample>;
   readonly totalmem: () => number;
   readonly freemem: () => number;
@@ -127,6 +129,7 @@ export const HostSystemProbes = Context.Reference<{
   defaultValue: () => ({
     statfs: (path) => NodeFSP.statfs(path),
     realpath: (path) => NodeFSP.realpath(path),
+    fullDiskAccess: (homeDir, platform) => hasMacFullDiskAccess(homeDir, platform),
     cpus: () => NodeOS.cpus(),
     totalmem: () => NodeOS.totalmem(),
     freemem: () => NodeOS.freemem(),
@@ -958,6 +961,8 @@ const make = Effect.fn("makeHostResources")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
   const hostEnv = yield* HostProcess.Environment;
+  const homeDirOption = yield* Effect.serviceOption(HostProcess.HomeDirectory);
+  const homeDir = homeDirOption._tag === "Some" ? homeDirOption.value : NodeOS.homedir();
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope.AgentScope;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
@@ -1241,6 +1246,15 @@ const make = Effect.fn("makeHostResources")(function* () {
     return yield* Fiber.join(lookup);
   });
 
+  const macFullDiskAccess = yield* Effect.cachedWithTTL(
+    platform !== "darwin" || probes.fullDiskAccess === undefined
+      ? Effect.succeed(true)
+      : Effect.promise(() => probes.fullDiskAccess!(homeDir, platform)).pipe(
+          Effect.orElseSucceed(() => false),
+        ),
+    "5 seconds",
+  );
+
   const sampleDisks = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
     const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
@@ -1252,7 +1266,10 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Reserve primary slots strictly for `t3DiskDirs`; run all optional discovery and mount probes
     // (T3-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
-      const discovered = yield* discoverMounts;
+      const fdaGranted = yield* macFullDiskAccess;
+      const discovered = (yield* discoverMounts).filter(
+        (entry) => platform !== "darwin" || fdaGranted || entry.isT3Storage || entry.mount === "/",
+      );
       mounts = [
         ...discovered.filter((entry) => entry.isT3Storage),
         ...discovered.filter((entry) => !entry.isT3Storage),

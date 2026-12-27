@@ -91,6 +91,25 @@ describe("resolveFleetTargetVersion", () => {
     expect(resolveFleetTargetVersion(offered, "0.1.15")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, null)).toBe(offered);
   });
+
+  it("skips upstream T3 Code servers when updating a fleet to an AK Code fork release", () => {
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("cachyos-upstream", "0.1.17", "boot-service"),
+        machine("linux-akcode", "0.1.18-fork.3", "boot-service"),
+      ],
+      "0.1.18-fork.5",
+    );
+
+    expect(targets.map((target) => target.serverLabel)).toEqual(["linux-akcode"]);
+    expect(skipped).toEqual([
+      {
+        environmentId: EnvironmentId.make("cachyos-upstream"),
+        label: "cachyos-upstream",
+        reason: "needs one-time migration to AK Code",
+      },
+    ]);
+  });
 });
 
 describe("collectServerUpdateTargets", () => {

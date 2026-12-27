@@ -55,6 +55,7 @@
     "./shell": "./src/shell.ts",
     "./appImageRuntimeEnv": "./src/appImageRuntimeEnv.ts",
     "./archPacman": "./src/archPacman.ts",
+    "./macFullDiskAccess": "./src/macFullDiskAccess.ts",
     "./windowsSystem": "./src/windowsSystem.ts",
     "./envTrampoline": "./src/envTrampoline.ts",
     "./semver": "./src/semver.ts",

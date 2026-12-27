@@ -22,6 +22,7 @@ function makeTestLayer(homeDir: string, baseDir: string) {
     Layer.succeed(HostProcess.HomeDirectory, homeDir),
     Layer.succeed(HostProcess.Environment, {}),
     Layer.succeed(HostProcess.Platform, "linux"),
+    Layer.succeed(HostProcess.Architecture, "x64"),
   );
   return MigrationService.layer.pipe(Layer.provide(Layer.merge(configLayer, hostLayer)));
 }
@@ -36,7 +37,11 @@ describe("MigrationService", () => {
       const baseDir = NodePath.join(tmpHome, ".t3");
       const stateDir = NodePath.join(baseDir, "userdata");
       NodeFS.mkdirSync(stateDir, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(baseDir, "service.env"), "T3CODE_PORT=3773\n", "utf8");
+      NodeFS.writeFileSync(
+        NodePath.join(baseDir, "service.env"),
+        "T3CODE_PORT=3773\nT3CODE_DISABLE_AUTO_UPDATE=true\n",
+        "utf8",
+      );
 
       const layer = makeTestLayer(tmpHome, baseDir);
       const result = yield* Effect.gen(function* () {
@@ -52,10 +57,13 @@ describe("MigrationService", () => {
       assert.strictEqual(result.initial.activeTrack, "t3code");
       assert.strictEqual(result.toAk.activeTrack, "akcode");
       assert.include(result.envAfterAk, "T3CODE_PORT=3773");
-      assert.include(result.envAfterAk, "T3CODE_DISABLE_AUTO_UPDATE=true");
+      assert.notInclude(result.envAfterAk, "T3CODE_DISABLE_AUTO_UPDATE");
       assert.include(result.envAfterAk, "T3CODE_BRAND=akcode");
       assert.strictEqual(result.backToT3.activeTrack, "t3code");
-      assert.strictEqual(result.envAfterBack, "T3CODE_PORT=3773\n");
+      assert.strictEqual(
+        result.envAfterBack,
+        "T3CODE_PORT=3773\nT3CODE_DISABLE_AUTO_UPDATE=true\n",
+      );
     }),
   );
 

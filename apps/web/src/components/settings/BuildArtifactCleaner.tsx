@@ -41,7 +41,8 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
-import { useSettingsScope } from "./SettingsScopeContext";
+import { useEnvironments } from "../../state/environments";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 
 export function BuildArtifactCleaner({
   environmentId,
@@ -53,7 +54,12 @@ export function BuildArtifactCleaner({
   const gt = useGT();
   const m = useMessages();
   const registry = useContext(RegistryContext);
-  const host = useSettingsScope().environment?.label ?? environmentId;
+  const settingsScope = useOptionalSettingsScope();
+  const { environments } = useEnvironments();
+  const host =
+    settingsScope?.environment?.label ??
+    environments.find((entry) => entry.environmentId === environmentId)?.label ??
+    environmentId;
   const canScan = useAtomValue(serverEnvironment.scanBuildArtifacts.permissionAtom(environmentId));
   const canClean = useAtomValue(
     serverEnvironment.cleanBuildArtifacts.permissionAtom(environmentId),
@@ -111,7 +117,7 @@ export function BuildArtifactCleaner({
   return (
     <section
       data-broadcast-private
-      className="mx-3 my-3 space-y-3 rounded-xl border bg-muted/15 p-3 sm:mx-4 sm:p-4"
+      className="space-y-3 border-t border-border/60 px-3 py-3 sm:px-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
@@ -213,7 +219,7 @@ export function BuildArtifactCleaner({
               </div>
             )}
           </div>
-          <div className="max-h-96 overflow-auto rounded-lg border">
+          <div className="max-h-96 overflow-auto border-t border-border/60">
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 z-10 bg-muted text-muted-foreground">
                 <tr className="h-9">

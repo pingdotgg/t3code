@@ -5,8 +5,18 @@ import { compareSemverVersions } from "./semver.ts";
 
 const CLI_RELEASE_REPOSITORY = "akshaynexus/akcode";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
+export const AKCODE_RELEASES_LATEST_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/latest`;
+export const AKCODE_ARCH_INSTALL_COMMAND =
+  "curl -fsSL https://akshaynexus.github.io/akcode/install-arch.sh | bash";
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
+
+/** Whether a version string belongs to the AK Code fork (`*-fork.N`). */
+export function isAkCodeForkVersion(version: string | null | undefined): boolean {
+  const trimmed = version?.trim();
+  if (!trimmed) return false;
+  return /-fork\.\d+$/.test(trimmed.replace(/^(?:personal-|v)(?=\d)/, ""));
+}
 
 // Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,
 // and with the SSH runner's host check in packages/ssh/src/tunnel.ts.

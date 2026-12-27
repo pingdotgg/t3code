@@ -129,7 +129,7 @@ export function ProviderLibrary({
               <Badge variant="secondary">{gt`Read only`}</Badge>
             )}
           </div>
-          <div className="space-y-3 rounded-xl border bg-muted/15 p-4">
+          <div className="space-y-3 border-t border-border/60 pt-3">
             <div className="flex items-center gap-2">
               <Badge variant="info">{m(providerNames[doc.entry.source])}</Badge>
               <strong>{doc.entry.title}</strong>
@@ -258,7 +258,7 @@ export function ProviderLibrary({
                 </Badge>
                 <span className="text-xs text-muted-foreground">{rows.length}</span>
               </h3>
-              <div className="divide-y rounded-xl border bg-muted/10">
+              <div className="divide-y divide-border/50 border-t border-border/60">
                 {rows.map((s) => (
                   <div key={s.id} className="flex items-center gap-3 p-3">
                     <div className="min-w-0 flex-1 space-y-1">
@@ -287,7 +287,7 @@ export function ProviderLibrary({
               <h3 className="font-medium">
                 {scope === "project" ? gt`Project memory` : gt`Global memory`}
               </h3>
-              <div className="divide-y rounded-xl border bg-muted/10">
+              <div className="divide-y divide-border/50 border-t border-border/60">
                 {files.map((e) => (
                   <button
                     type="button"

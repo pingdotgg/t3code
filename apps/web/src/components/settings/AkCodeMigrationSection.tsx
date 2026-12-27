@@ -14,10 +14,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { isUnknownRequestTag } from "@t3tools/client-runtime/state/server";
 import { AuthAccessWriteScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { MigrationTrack } from "@t3tools/contracts/migration";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import {
+  AKCODE_ARCH_INSTALL_COMMAND,
+  AKCODE_RELEASES_LATEST_URL,
+  isAkCodeForkVersion,
+} from "@t3tools/shared/cliRelease";
 import { useGT, useMessages } from "gt-react";
 import {
   ArrowLeftRightIcon,
@@ -626,12 +632,18 @@ function AkCodeMigrationWizardDialog({
   const [step1Status, setStep1Status] = useState<string | null>(null);
 
   const [deviceTrackState, setDeviceTrackState] = useState<
-    Record<string, "idle" | "busy" | "akcode" | "t3code" | "error">
+    Record<string, "idle" | "busy" | "akcode" | "t3code" | "upstream" | "error">
   >({});
+  const [deviceErrors, setDeviceErrors] = useState<Record<string, string>>({});
   const [headlessInstallState, setHeadlessInstallState] = useState<
     Record<string, "idle" | "busy" | "done" | "error">
   >({});
   const [batchBusy, setBatchBusy] = useState(false);
+
+  const { copyToClipboard: copyInstallCommand } = useCopyToClipboard({
+    onCopy: () => toastManager.add({ type: "success", title: gt`Install command copied` }),
+    onError: () => toastManager.add({ type: "error", title: gt`Could not copy install command` }),
+  });
 
   const desktopNetworkAccess = useEnvironmentQuery(
     typeof window !== "undefined" && window.desktopBridge ? desktopNetworkAccessStateAtom : null,
@@ -683,14 +695,43 @@ function AkCodeMigrationWizardDialog({
   };
 
   const migrateOneDevice = async (envId: EnvironmentId, track: MigrationTrack) => {
+    const env = connectedEnvs.find((entry) => entry.environmentId === envId);
+    const serverVersion = env?.serverConfig?.environment.serverVersion;
+    if (serverVersion !== undefined && !isAkCodeForkVersion(serverVersion)) {
+      setDeviceTrackState((prev) => ({ ...prev, [envId]: "upstream" }));
+      setDeviceErrors((prev) => ({
+        ...prev,
+        [envId]: gt`Running upstream T3 Code (${{ version: serverVersion }}). Install AK Code on this host once first.`,
+      }));
+      return "upstream" as const;
+    }
     setDeviceTrackState((prev) => ({ ...prev, [envId]: "busy" }));
+    setDeviceErrors((prev) => {
+      const next = { ...prev };
+      delete next[envId];
+      return next;
+    });
     const res = await migrateTrack({ environmentId: envId, input: { track } });
     if (res._tag === "Success") {
       setDeviceTrackState((prev) => ({ ...prev, [envId]: res.value.activeTrack }));
-      return true;
+      return "ok" as const;
     }
+    if (!isAtomCommandInterrupted(res) && isUnknownRequestTag(res.cause)) {
+      setDeviceTrackState((prev) => ({ ...prev, [envId]: "upstream" }));
+      setDeviceErrors((prev) => ({
+        ...prev,
+        [envId]: gt`This host is running upstream T3 Code without AK Code migration RPCs. Install AK Code on it once first.`,
+      }));
+      return "upstream" as const;
+    }
+    const err = !isAtomCommandInterrupted(res) ? squashAtomCommandFailure(res) : null;
+    const message =
+      err instanceof Error
+        ? (thrownErrorMessage(err, m) ?? err.message)
+        : gt`Could not switch migration track on this host.`;
     setDeviceTrackState((prev) => ({ ...prev, [envId]: "error" }));
-    return false;
+    setDeviceErrors((prev) => ({ ...prev, [envId]: message }));
+    return "error" as const;
   };
 
   const installHeadlessOnDevice = async (envId: EnvironmentId, label: string) => {
@@ -730,18 +771,26 @@ function AkCodeMigrationWizardDialog({
   const migrateAllDevices = async (track: MigrationTrack) => {
     setBatchBusy(true);
     let okCount = 0;
+    let upstreamCount = 0;
     for (const env of connectedEnvs) {
-      const ok = await migrateOneDevice(env.environmentId, track);
-      if (ok) okCount += 1;
+      const outcome = await migrateOneDevice(env.environmentId, track);
+      if (outcome === "ok") okCount += 1;
+      else if (outcome === "upstream") upstreamCount += 1;
     }
     setBatchBusy(false);
+    const failedCount = connectedEnvs.length - okCount - upstreamCount;
     toastManager.add(
       stackedThreadToast({
-        type: okCount === connectedEnvs.length ? "success" : "warning",
+        type: failedCount === 0 && upstreamCount === 0 ? "success" : "warning",
         title:
           track === "akcode"
             ? gt`Migrated ${String(okCount)} of ${String(connectedEnvs.length)} devices to AK Code`
             : gt`Migrated ${String(okCount)} of ${String(connectedEnvs.length)} devices back to T3 Code`,
+        ...(upstreamCount > 0
+          ? {
+              description: gt`${String(upstreamCount)} host(s) are still running upstream T3 Code and need the one-time AK Code installer first.`,
+            }
+          : {}),
       }),
     );
   };
@@ -902,7 +951,7 @@ function AkCodeMigrationWizardDialog({
 
             {step === 1 ? (
               <div className="space-y-4">
-                <div className="rounded-lg border border-border/60 bg-muted/25 p-3 text-xs text-muted-foreground space-y-1">
+                <div className="space-y-1 text-xs text-muted-foreground">
                   <p className="font-medium text-foreground">
                     {gt`Desktop pairing & history carry over automatically`}
                   </p>
@@ -911,7 +960,7 @@ function AkCodeMigrationWizardDialog({
                   </p>
                 </div>
 
-                <div className="space-y-2 rounded-lg border border-border/60 p-3">
+                <div className="space-y-2 border-t border-border/60 pt-3">
                   <label className="flex cursor-pointer items-start gap-2.5">
                     <Checkbox
                       className="mt-0.5"
@@ -1032,63 +1081,106 @@ function AkCodeMigrationWizardDialog({
                   </div>
                 </div>
 
-                <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                <div className="divide-y divide-border/60 border-t border-border/60">
                   {connectedEnvs.map((env) => {
-                    const state = deviceTrackState[env.environmentId] ?? "idle";
+                    const serverVersion = env.serverConfig?.environment.serverVersion;
+                    const isUpstreamHost =
+                      serverVersion !== undefined && !isAkCodeForkVersion(serverVersion);
+                    const state =
+                      deviceTrackState[env.environmentId] ?? (isUpstreamHost ? "upstream" : "idle");
+                    const errorText = deviceErrors[env.environmentId];
                     const headlessState = headlessInstallState[env.environmentId] ?? "idle";
+                    const hostPlatform = env.serverConfig?.environment.platform?.os;
+                    const installCmd =
+                      hostPlatform === "linux"
+                        ? AKCODE_ARCH_INSTALL_COMMAND
+                        : AKCODE_RELEASES_LATEST_URL;
                     return (
                       <div
                         key={env.environmentId}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                        className="flex flex-wrap items-center justify-between gap-2 py-2.5"
                       >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-foreground">
-                            {env.label}
-                          </p>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate text-sm font-medium text-foreground">
+                              {env.label}
+                            </p>
+                            {serverVersion ? (
+                              <span className="font-mono text-2xs text-muted-foreground" dir="ltr">
+                                {serverVersion}
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="truncate font-mono text-xs text-muted-foreground" dir="ltr">
                             {env.displayUrl ?? env.environmentId}
                           </p>
+                          {errorText ? (
+                            <p className="text-xs text-destructive-foreground">{errorText}</p>
+                          ) : isUpstreamHost ? (
+                            <p className="text-xs text-muted-foreground">
+                              {hostPlatform === "linux"
+                                ? gt`Needs one-time AK Code install on this host (Arch/CachyOS one-liner).`
+                                : gt`Needs one-time AK Code install on this host before remote switching.`}
+                            </p>
+                          ) : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {state === "akcode" ? (
                             <Badge variant="default">{gt`AK Code`}</Badge>
                           ) : state === "t3code" ? (
                             <Badge variant="secondary">{gt`T3 Code`}</Badge>
+                          ) : state === "upstream" ? (
+                            <Badge variant="warning">{gt`Upstream T3 Code`}</Badge>
                           ) : state === "error" ? (
                             <Badge variant="destructive">{gt`Failed`}</Badge>
                           ) : null}
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={state === "busy" || batchBusy}
-                            onClick={() => void migrateOneDevice(env.environmentId, "akcode")}
-                          >
-                            {state === "busy" ? <Spinner /> : gt`To AK Code`}
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={headlessState === "busy" || batchBusy}
-                            onClick={() =>
-                              void installHeadlessOnDevice(env.environmentId, env.label)
-                            }
-                          >
-                            {headlessState === "busy" ? (
-                              <Spinner />
-                            ) : headlessState === "done" ? (
-                              gt`Headless installed`
-                            ) : (
-                              gt`Install headless CLI`
-                            )}
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            disabled={state === "busy" || batchBusy}
-                            onClick={() => void migrateOneDevice(env.environmentId, "t3code")}
-                          >
-                            {gt`Back to T3`}
-                          </Button>
+                          {state === "upstream" ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => copyInstallCommand(installCmd)}
+                            >
+                              <CopyIcon />
+                              {hostPlatform === "linux"
+                                ? gt`Copy Arch/Linux installer`
+                                : gt`Copy download link`}
+                            </Button>
+                          ) : (
+                            <>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={state === "busy" || batchBusy}
+                                onClick={() => void migrateOneDevice(env.environmentId, "akcode")}
+                              >
+                                {state === "busy" ? <Spinner /> : gt`To AK Code`}
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={headlessState === "busy" || batchBusy}
+                                onClick={() =>
+                                  void installHeadlessOnDevice(env.environmentId, env.label)
+                                }
+                              >
+                                {headlessState === "busy" ? (
+                                  <Spinner />
+                                ) : headlessState === "done" ? (
+                                  gt`Headless installed`
+                                ) : (
+                                  gt`Install headless CLI`
+                                )}
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                disabled={state === "busy" || batchBusy}
+                                onClick={() => void migrateOneDevice(env.environmentId, "t3code")}
+                              >
+                                {gt`Back to T3`}
+                              </Button>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -1099,7 +1191,7 @@ function AkCodeMigrationWizardDialog({
 
             {step === 3 ? (
               <div className="space-y-3">
-                <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-3">
+                <div className="space-y-3 border-t border-border/60 pt-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="text-sm font-medium text-foreground">
@@ -1170,7 +1262,7 @@ function AkCodeMigrationWizardDialog({
                   ) : null}
                 </div>
 
-                <div className="space-y-2.5 max-h-[38vh] overflow-y-auto pr-1">
+                <div className="max-h-[38vh] divide-y divide-border/60 overflow-y-auto border-t border-border/60 pr-1">
                   {connectedEnvs.map((env) => {
                     const pairing = pairingsByEnv[env.environmentId];
                     const directEndpoint = resolveDirectMobileEndpoint(
@@ -1179,10 +1271,7 @@ function AkCodeMigrationWizardDialog({
                       m,
                     );
                     return (
-                      <div
-                        key={env.environmentId}
-                        className="rounded-lg border border-border/60 p-3 space-y-2.5"
-                      >
+                      <div key={env.environmentId} className="space-y-2.5 py-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">

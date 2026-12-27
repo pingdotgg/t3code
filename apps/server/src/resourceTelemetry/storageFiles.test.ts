@@ -235,4 +235,25 @@ describe("host storage", () => {
       expect(yield* fs.readFileString(item.path)).toBe("different content");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.live("skips macOS TCC-protected folders without Full Disk Access to avoid prompt storms", () =>
+    Effect.gen(function* () {
+      const { at, fs, volume } = yield* fixture;
+      const home = at("home");
+      yield* fs.makeDirectory(at("home", "Documents"), { recursive: true });
+      yield* fs.makeDirectory(at("home", "code"), { recursive: true });
+      yield* fs.writeFileString(at("home", "Documents", "secret.txt"), "private");
+      yield* fs.writeFileString(at("home", "code", "app.ts"), "export const ok = 1;");
+
+      const macNoFda: Volume = {
+        ...volume,
+        home,
+        platform: "darwin",
+        fullDiskAccess: false,
+      };
+      const report = yield* scan(macNoFda, home);
+      expect(report.partial).toBe(true);
+      expect(report.entries.map((entry) => entry.name)).toEqual(["code"]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

@@ -4,12 +4,17 @@ import { percentOf, type HostStorageSummary } from "@t3tools/client-runtime/host
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { HostStorageAnalysis } from "@t3tools/contracts/resourceTelemetry";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { useGT } from "gt-react";
-import { ArrowUpIcon, CopyIcon, FileIcon, FolderIcon } from "lucide-react";
+import { ArrowUpIcon, CopyIcon, FileIcon, FolderIcon, ShieldCheckIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
+import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { formatBytes } from "../../lib/formatBytes";
+import { readLocalApi } from "../../localApi";
+import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -57,6 +62,7 @@ export function SystemStorage({
   );
   return (
     <>
+      <MacFullDiskAccessBanner environmentId={environmentId} />
       {allowed && volume && (
         <StorageGraph
           key={environmentId}
@@ -98,7 +104,7 @@ export function SystemStorage({
       {allowed && volume && (
         <StorageScan key={volume.mount} mount={volume.mount} environmentId={environmentId} />
       )}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4">
+      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-3 py-3 sm:px-4">
         <Button
           render={<Link to="/settings/worktrees" search={search} hash="manage-worktrees" />}
           variant="outline"
@@ -115,6 +121,92 @@ export function SystemStorage({
         </Button>
       </div>
     </>
+  );
+}
+
+function MacFullDiskAccessBanner({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const env = environments.find((entry) => entry.environmentId === environmentId);
+  const isLocalMacDesktop =
+    isElectron &&
+    isMacPlatform(navigator.platform) &&
+    typeof window !== "undefined" &&
+    window.desktopBridge !== undefined &&
+    (env === undefined ||
+      env.entry.target._tag === "PrimaryConnectionTarget" ||
+      isDesktopLocalConnectionTarget(env.entry.target));
+  const [granted, setGranted] = useState<boolean | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const recheck = async () => {
+    const bridge = window.desktopBridge;
+    if (!bridge || !isLocalMacDesktop) return;
+    setChecking(true);
+    const ok = await bridge.checkSystemPermission("full-disk-access").catch(() => false);
+    setGranted(ok);
+    setChecking(false);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Sync macOS TCC Full Disk Access status on mount and when returning from System Settings.
+  useEffect(() => {
+    if (!isLocalMacDesktop) return;
+    let active = true;
+    const probe = () => {
+      void window.desktopBridge
+        ?.checkSystemPermission("full-disk-access")
+        .then((ok) => {
+          if (active) setGranted(ok);
+        })
+        .catch(() => {
+          if (active) setGranted(false);
+        });
+    };
+    probe();
+    window.addEventListener("focus", probe);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", probe);
+    };
+  }, [isLocalMacDesktop]);
+
+  if (!isLocalMacDesktop || granted !== false) return null;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-muted/20 px-3 py-3 sm:px-4">
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 space-y-0.5">
+          <p className="text-sm font-medium text-foreground">
+            {gt`Grant Full Disk Access for Storage Management`}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {gt`Allow Full Disk Access once in macOS Privacy & Security so AK Code can measure external drives, app caches, and backups without repeated folder prompts.`}
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          onClick={() => {
+            void readLocalApi()
+              ?.shell.openSystemSettings("full-disk-access")
+              .catch(() => {
+                toastManager.add({
+                  type: "error",
+                  title: gt`Could not open System Settings`,
+                  description: gt`Open Privacy & Security → Full Disk Access manually.`,
+                });
+              });
+          }}
+        >
+          {gt`Grant Full Disk Access`}
+        </Button>
+        <Button size="sm" variant="outline" disabled={checking} onClick={() => void recheck()}>
+          {checking ? <Spinner /> : gt`Recheck`}
+        </Button>
+      </div>
+    </div>
   );
 }
 

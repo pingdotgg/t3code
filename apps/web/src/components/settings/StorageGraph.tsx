@@ -117,7 +117,7 @@ export function StorageGraph({
           {loading ? gt`Cancel scan` : worktrees ? gt`Rescan` : gt`Scan storage`}
         </Button>
       </div>
-      <div className="space-y-3 rounded-xl border bg-muted/20 p-3 text-xs">
+      <div className="space-y-3 border-t border-border/60 pt-3 text-xs">
         <div className="grid grid-cols-3 gap-2">
           {[
             [gt`App data`, appData ? formatBytes(appData.totalBytes) : null],
@@ -368,7 +368,7 @@ function StorageScene({
   const size = (item: StorageWorktree) =>
     item.bytes === null ? gt`Unknown` : formatBytes(item.bytes);
   return (
-    <div className="rounded-xl border bg-muted/20 text-xs">
+    <div className="border-t border-border/60 pt-2 text-xs">
       <div className="flex flex-wrap items-center gap-3 p-3">
         {step && (
           <Button

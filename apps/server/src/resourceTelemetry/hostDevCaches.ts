@@ -19,6 +19,7 @@ import {
   devCacheMessages,
   dockerContextChanged,
 } from "@t3tools/shared/devCacheMessages";
+import { isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -501,6 +502,15 @@ const files = Effect.fnUntraced(function* (
     const antigravity = item.key.startsWith("antigravity-");
     const volume = cacheVolume(host, item.root, antigravity);
     if (!volume) continue;
+    if (
+      !requested &&
+      volume.platform === "darwin" &&
+      volume.fullDiskAccess === false &&
+      isMacTccProtectedPath(item.root, volume.home)
+    ) {
+      partial = true;
+      continue;
+    }
     if (deadline.aborted) {
       partial = true;
       break;

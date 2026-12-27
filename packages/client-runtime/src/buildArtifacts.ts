@@ -12,7 +12,7 @@ import { formatBytes } from "@t3tools/shared/formatBytes";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
 import { atomCommandFailureMessage, runAtomCommand } from "./state/runtime.ts";
-import type { createServerEnvironmentAtoms } from "./state/server.ts";
+import { isUnknownRequestTag, type createServerEnvironmentAtoms } from "./state/server.ts";
 
 export const artifactProfiles = BuildArtifactProfile.literals;
 export const artifactLabels = {
@@ -127,7 +127,17 @@ export function createArtifactCleaner(
       result._tag === "Success"
         ? // oxlint-disable-next-line effecttsgo/global-date -- Anchor all displayed project ages to the same client wall clock at scan completion.
           { scanning: false, result: result.value, measuredAt: Date.now() }
-        : { scanning: false, result: null, error: atomCommandFailureMessage(result, m) },
+        : {
+            scanning: false,
+            result: null,
+            error: isUnknownRequestTag(result.cause)
+              ? m(
+                  msg(
+                    "Build cache scanning requires an AK Code server on this host. Update or migrate this host to AK Code to scan it.",
+                  ),
+                )
+              : atomCommandFailureMessage(result, m),
+          },
     );
   }
   function select(paths: readonly string[]) {

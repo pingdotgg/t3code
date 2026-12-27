@@ -26,7 +26,8 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { useSettingsScope } from "./SettingsScopeContext";
+import { useEnvironments } from "../../state/environments";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { useSettingsCommandError } from "./useSettingsCommandError";
 
 type StorageAction = HostStorageManageInput["action"];
@@ -121,8 +122,12 @@ function StorageItemDialog({
 }) {
   const gt = useGT();
   const commandError = useSettingsCommandError("system-storage");
-  const { environment } = useSettingsScope();
-  const host = environment?.label ?? environmentId;
+  const settingsScope = useOptionalSettingsScope();
+  const { environments } = useEnvironments();
+  const host =
+    settingsScope?.environment?.label ??
+    environments.find((entry) => entry.environmentId === environmentId)?.label ??
+    environmentId;
   const inputId = useId();
   const [destination, setDestination] = useState(action === "rename" ? entry.name : "");
   const [saving, setSaving] = useState(false);

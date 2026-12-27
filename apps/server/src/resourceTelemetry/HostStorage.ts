@@ -13,6 +13,7 @@ import {
   type HostStorageManageInput,
 } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hasMacFullDiskAccess } from "@t3tools/shared/macFullDiskAccess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
@@ -142,6 +143,9 @@ const make = Effect.gen(function* () {
       real,
     );
     const realHome = yield* real(home);
+    const fullDiskAccess = yield* Effect.promise(() =>
+      hasMacFullDiskAccess(realHome, platform),
+    ).pipe(Effect.orElseSucceed(() => platform !== "darwin"));
     const volumes = disks
       .sort((a, b) => b.mount.length - a.mount.length)
       .map(
@@ -150,6 +154,7 @@ const make = Effect.gen(function* () {
             mount,
             platform,
             home: realHome,
+            fullDiskAccess,
             privatePaths,
             protectedRoots,
             mounts:

@@ -34,8 +34,8 @@ function helperHtml(permission: MacPermission, icon: string) {
     title,
     icon: escapeHtml(icon),
     close: escapeHtml(m(msg("Close permission helper"))),
-    heading: escapeHtml(m(msg("↑ Drag T3 Code into the list above"))),
-    drag: escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder"))),
+    heading: escapeHtml(m(msg("↑ Drag AK Code into the list above"))),
+    drag: escapeHtml(m(msg("Drag AK Code to System Settings, or click to reveal in Finder"))),
   });
 }
 

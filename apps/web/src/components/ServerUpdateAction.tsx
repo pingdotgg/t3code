@@ -41,7 +41,11 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
-import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
+import {
+  AKCODE_ARCH_INSTALL_COMMAND,
+  crossesReleaseTrack,
+  isAkCodeForkVersion,
+} from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -439,10 +443,18 @@ export function ServerUpdateAction({
     return <CrossTrackNote />;
   }
 
-  const manualCommand =
-    selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
-  const actionLabel =
-    manualCommand !== null
+  const requiresAkCodeMigration =
+    isAkCodeForkVersion(targetVersion) &&
+    serverVersion !== undefined &&
+    !isAkCodeForkVersion(serverVersion);
+  const manualCommand = requiresAkCodeMigration
+    ? AKCODE_ARCH_INSTALL_COMMAND
+    : selfUpdate === null
+      ? manualServerUpdateCommand(targetVersion, installation)
+      : null;
+  const actionLabel = requiresAkCodeMigration
+    ? gt`Copy AK Code migrate command`
+    : manualCommand !== null
       ? updatesInstall
         ? gt`Copy update command`
         : gt`Copy relaunch command`

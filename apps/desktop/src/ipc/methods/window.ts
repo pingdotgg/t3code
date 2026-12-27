@@ -14,6 +14,7 @@ import {
   type PickedThemeFile,
 } from "@t3tools/contracts/ipc";
 import { DatabaseMigrationProgress } from "@t3tools/contracts/server";
+import { hasMacFullDiskAccess } from "@t3tools/shared/macFullDiskAccess";
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -578,7 +579,13 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
     const opened = yield* shell.openSystemSettings(pane);
     if (opened && environment.isPackaged) {
       const permissions = yield* MacPermissions.MacPermissions;
-      const isGranted = yield* safariPermissionCheck;
+      const homeDir = yield* HostProcess.HomeDirectory;
+      const safariCheck = yield* safariPermissionCheck;
+      const isGranted =
+        pane === "full-disk-access"
+          ? async () =>
+              (await hasMacFullDiskAccess(homeDir, environment.platform)) || (await safariCheck())
+          : undefined;
       yield* permissions.showHelper(pane, owner, isGranted);
     }
     return opened;
@@ -784,6 +791,10 @@ export const checkSystemPermission = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (environment.platform !== "darwin") return false;
+    const homeDir = yield* HostProcess.HomeDirectory;
+    if (yield* Effect.promise(() => hasMacFullDiskAccess(homeDir, environment.platform))) {
+      return true;
+    }
     const check = yield* safariPermissionCheck;
     return yield* Effect.promise(check);
   }),

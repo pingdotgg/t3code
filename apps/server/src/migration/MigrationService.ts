@@ -376,6 +376,7 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
   const homeDir = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
+  const hostArch = yield* HostProcess.Architecture;
   const httpClient = yield* HttpClient.HttpClient;
   const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
 
@@ -481,7 +482,7 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
             NodeFS.writeFileSync(backupPath, existingEnv, { encoding: "utf8", mode: 0o600 });
           }
           const updatedEnv = updateServiceEnvLines(existingEnv, {
-            T3CODE_DISABLE_AUTO_UPDATE: "true",
+            T3CODE_DISABLE_AUTO_UPDATE: undefined,
             T3CODE_BRAND: "akcode",
           });
           NodeFS.writeFileSync(serviceEnvPath, updatedEnv, { encoding: "utf8", mode: 0o600 });
@@ -784,13 +785,15 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
     };
     const tag = parsedMeta.tag_name ?? rawTag;
     const releaseVersion = tag.replace(/^personal-/, "");
+    const targetArch = hostArch === "arm64" ? "linux-arm64" : "linux-x64";
+    const assetPattern = new RegExp(`^t3-.*-${targetArch}\\.tar\\.gz$`);
     const asset = (parsedMeta.assets ?? []).find(
-      (a) => typeof a.name === "string" && /^t3-.*-linux-x64\.tar\.gz$/.test(a.name),
+      (a) => typeof a.name === "string" && assetPattern.test(a.name),
     );
     if (!asset?.browser_download_url) {
       return yield* new ServerMigrationError({
         operation: "headless-runtime",
-        detail: `Release ${tag} does not include a linux-x64 CLI archive.`,
+        detail: `Release ${tag} does not include a ${targetArch} CLI archive.`,
       });
     }
     const tarballUrl = asset.browser_download_url;
@@ -826,9 +829,9 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
             stdio: "ignore",
             timeout: 120_000,
           });
-          const extractedRoot = NodePath.join(extractDir, "t3-linux-x64");
+          const extractedRoot = NodePath.join(extractDir, `t3-${targetArch}`);
           if (!NodeFS.existsSync(NodePath.join(extractedRoot, "t3"))) {
-            throw new Error("Downloaded archive did not contain t3-linux-x64/t3.");
+            throw new Error(`Downloaded archive did not contain t3-${targetArch}/t3.`);
           }
 
           const runtimeParent = NodePath.join(linuxDataHome(homeDir, env), "akcode");
@@ -850,7 +853,6 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
           const wrapper = [
             "#!/usr/bin/env sh",
             "export T3CODE_BRAND=akcode",
-            "export T3CODE_DISABLE_AUTO_UPDATE=true",
             `exec "${NodePath.join(runtimeDir, "t3").replaceAll('"', '\\"')}" "$@"`,
             "",
           ].join("\n");
@@ -869,7 +871,7 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
             NodeFS.writeFileSync(backupPath, existingEnv, { encoding: "utf8", mode: 0o600 });
           }
           const updatedEnv = updateServiceEnvLines(existingEnv, {
-            T3CODE_DISABLE_AUTO_UPDATE: "true",
+            T3CODE_DISABLE_AUTO_UPDATE: undefined,
             T3CODE_BRAND: "akcode",
           });
           NodeFS.writeFileSync(serviceEnvPath, updatedEnv, { encoding: "utf8", mode: 0o600 });
@@ -892,7 +894,6 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
             "[Service]",
             "Type=simple",
             "Environment=T3CODE_BRAND=akcode",
-            "Environment=T3CODE_DISABLE_AUTO_UPDATE=true",
             "EnvironmentFile=-%h/.t3/service.env",
             `ExecStart="${akcodeBinPath.replaceAll('"', '\\"')}" serve`,
             "Restart=on-failure",
