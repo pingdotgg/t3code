@@ -16,10 +16,12 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { ChildProcessSpawner } from "effect/process";
-import { VcsProcessTimeoutError } from "@t3tools/contracts";
-import { HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
-import { GraphQLClient } from "effect/graphql";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
 
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";

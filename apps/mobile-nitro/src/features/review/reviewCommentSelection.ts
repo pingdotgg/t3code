@@ -1,5 +1,5 @@
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { ReviewInlineComment } from "./nativeReviewDiffAdapter.ts";
 import type { ReviewRenderableLineRow } from "./reviewModel.ts";

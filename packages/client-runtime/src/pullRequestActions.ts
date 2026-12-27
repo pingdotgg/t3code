@@ -1,4 +1,4 @@
-import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 
 export type PullRequestActionSubject = Pick<
   PullRequestDetail,
@@ -6,6 +6,7 @@ export type PullRequestActionSubject = Pick<
   | "isDraft"
   | "mergeability"
   | "autoMergeEnabled"
+  | "unresolvedThreadsBlockMerge"
   | "workflowApprovalsRequired"
   | "baseComparison"
 > & {

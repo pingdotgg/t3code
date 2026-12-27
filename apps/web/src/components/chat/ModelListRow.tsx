@@ -1,4 +1,4 @@
-import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
@@ -9,6 +9,7 @@ import { Badge } from "../ui/badge";
 import { Kbd } from "../ui/kbd";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -33,6 +34,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   providerBadgeText?: string | undefined;
   showNewBadge?: boolean;
   unavailable?: boolean;
+  notice?: string | undefined;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
@@ -74,47 +76,57 @@ export const ModelListRow = memo(function ModelListRow(props: {
         iconClassName="size-4"
         indicatorBackground="var(--popover)"
       />
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <div className="flex min-w-0 text-sm font-normal leading-snug">
-          {/* Custom models often share a long path, so the cut takes the path and keeps the model
-              name whole. Its "…" would be read aloud, so screen readers get the sr-only name below. */}
-          <MiddleTruncate
-            value={displayName}
-            {...(pathTail === undefined ? {} : { tail: pathTail })}
-            showTitle={false}
-            aria-hidden="true"
-            // Names the row in full on hover only when it is cut off.
-            onPointerEnter={(event) => {
-              const name = event.currentTarget;
-              const isCut = Array.from(name.children).some(
-                (part) => part.scrollWidth > part.clientWidth,
-              );
-              name.title = isCut ? displayName : "";
-            }}
-          />
-          {/* The logo is decorative, so name the provider for screen readers. */}
-          <span className="sr-only">
-            {displayName}, {props.providerDisplayName}
-          </span>
+      <div className="min-w-0 flex-1 text-left">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 text-sm font-normal leading-snug">
+            {/* Custom models often share a long path, so the cut takes the path and keeps the model
+                name whole. Its "…" would be read aloud, so screen readers get the sr-only name below. */}
+            <MiddleTruncate
+              value={displayName}
+              {...(pathTail === undefined ? {} : { tail: pathTail })}
+              showTitle={false}
+              aria-hidden="true"
+              // Names the row in full on hover only when it is cut off.
+              onPointerEnter={(event) => {
+                const name = event.currentTarget;
+                const isCut = Array.from(name.children).some(
+                  (part) => part.scrollWidth > part.clientWidth,
+                );
+                name.title = isCut ? displayName : "";
+              }}
+            />
+            {/* The logo is decorative, so name the provider for screen readers. */}
+            <span className="sr-only">
+              {displayName}, {props.providerDisplayName}
+            </span>
+          </div>
+          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+          {props.subProvider ? (
+            <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+              {props.subProvider}
+            </span>
+          ) : null}
+          {props.showNewBadge ? (
+            <span
+              className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
+              aria-label={gt`New model`}
+            >
+              {gt({ context: "badge on a newly added model" })`New`}
+            </span>
+          ) : null}
+          {props.unavailable ? (
+            <Badge variant="outline" size="sm">
+              <T context="badge on a model that cannot be selected">Unavailable</T>
+            </Badge>
+          ) : null}
         </div>
-        {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
-        {props.subProvider ? (
-          <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
-            {props.subProvider}
-          </span>
-        ) : null}
-        {props.showNewBadge ? (
-          <span
-            className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
-            aria-label={gt`New model`}
+        {props.notice ? (
+          <div
+            className="mt-1 text-xs font-normal leading-snug text-muted-foreground wrap-break-word"
+            dir={textDirection(props.notice)}
           >
-            {gt({ context: "badge on a newly added model" })`New`}
-          </span>
-        ) : null}
-        {props.unavailable ? (
-          <Badge variant="outline" size="sm">
-            <T context="badge on a model that cannot be selected">Unavailable</T>
-          </Badge>
+            {props.notice}
+          </div>
         ) : null}
       </div>
 

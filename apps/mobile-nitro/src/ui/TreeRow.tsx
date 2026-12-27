@@ -1,6 +1,9 @@
+import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../i18n/messages.ts";
+import { ContextMenu } from "./ContextMenu.tsx";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
@@ -28,6 +31,7 @@ const STOP_HIT = 44;
 export const TREE_TEXT_INSET = PAD_X + MARK + MARK_GAP;
 
 export interface TreeRowStop {
+  readonly accessibilityTitle: string;
   readonly disabled: boolean;
   readonly onPress: () => void;
 }
@@ -50,6 +54,8 @@ export interface TreeRowProps {
   readonly onPress?: (() => void) | undefined;
   readonly disclosure?: string;
   readonly stop?: TreeRowStop | null;
+  /** Offered by a long press on a row that opens and has no Stop. */
+  readonly onDelete?: { readonly label: string; readonly onPress: () => void } | null;
 }
 
 const indentOf = (level: number) =>
@@ -104,7 +110,8 @@ const ELBOW_LAYOUT = {
  */
 export function TreeRow(props: TreeRowProps) {
   const theme = useTheme();
-  const { level, onPress, stop, branch, stem } = props;
+  const m = useMessages();
+  const { level, onPress, stop, branch, stem, onDelete } = props;
   const indent = indentOf(level);
   const step = indent - indentOf(level - 1);
   const lead = (
@@ -153,6 +160,7 @@ export function TreeRow(props: TreeRowProps) {
               onPress={() => {
                 if (!stop.disabled) stop.onPress();
               }}
+              accessibilityTitle={stop.accessibilityTitle}
               layout={STOP_HIT_LAYOUT}
             >
               <View
@@ -170,7 +178,15 @@ export function TreeRow(props: TreeRowProps) {
               </View>
             </Pressable>
             {onPress === undefined ? null : (
-              <Pressable onPress={onPress} layout={DISCLOSURE_HIT_LAYOUT}>
+              <Pressable
+                onPress={onPress}
+                accessibilityTitle={
+                  props.disclosure === "chevron.up"
+                    ? m(msg`Close ${{ title: props.title }}`)
+                    : m(msg`Open ${{ title: props.title }}`)
+                }
+                layout={DISCLOSURE_HIT_LAYOUT}
+              >
                 {disclosure}
               </Pressable>
             )}
@@ -216,7 +232,20 @@ export function TreeRow(props: TreeRowProps) {
         />
       ) : null}
       {stop == null && onPress !== undefined ? (
-        <Pressable onPress={onPress}>{body}</Pressable>
+        onDelete == null ? (
+          <Pressable onPress={onPress}>{body}</Pressable>
+        ) : (
+          <ContextMenu
+            items={[
+              { id: "delete", title: onDelete.label, systemImage: "trash", destructive: true },
+            ]}
+            onSelect={(id) => {
+              if (id === "delete") onDelete.onPress();
+            }}
+          >
+            <Pressable onPress={onPress}>{body}</Pressable>
+          </ContextMenu>
+        )
       ) : (
         body
       )}
