@@ -341,6 +341,7 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as MigrationService from "./migration/MigrationService.ts";
 import * as ProgressReporterService from "./progress/ProgressReporterService.ts";
+import * as Doctor from "./doctor/EnvironmentDoctorService.ts";
 import * as HostStorage from "./resourceTelemetry/HostStorage.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -3603,6 +3604,7 @@ const layerWsRpc = (
         );
         const processDiagnostics = yield* ProcessDiagnostics.ProcessDiagnostics;
         const triage = yield* TriageService.TriageService;
+        const doctor = yield* Doctor.EnvironmentDoctorService;
         const hostStorage = yield* HostStorage.HostStorage;
         const migration = yield* MigrationService.MigrationService;
         const progressReporter = yield* ProgressReporterService.ProgressReporterService;
@@ -4536,6 +4538,8 @@ const layerWsRpc = (
           [WS_METHODS.serverCleanHostDevCaches]: (input) => hostStorage.cleanHostDevCaches(input),
           [WS_METHODS.serverScanBuildArtifacts]: (input) => hostStorage.scanBuildArtifacts(input),
           [WS_METHODS.serverCleanBuildArtifacts]: (input) => hostStorage.cleanBuildArtifacts(input),
+          [WS_METHODS.doctorRun]: (input) => doctor.run(input),
+          [WS_METHODS.doctorApplyFix]: (input) => doctor.applyFix(input),
           [WS_METHODS.serverAnalyzeStorage]: (input) => hostStorage.analyze(input),
           [WS_METHODS.serverManageStorage]: (input) => hostStorage.manage(input),
           [WS_METHODS.serverGetMigrationStatus]: () => migration.getStatus,

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./environment-doctor": "./src/environmentDoctor.ts",
     "./issueAutoFix": "./src/issueAutoFix.ts",
     "./providerFallback": "./src/providerFallback.ts",
     "./storageGraph.logic": "./src/storageGraph.logic.ts",

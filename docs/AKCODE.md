@@ -176,6 +176,16 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 - **What it displays live:** Per-core CPU grid & sparkline, memory/swap, multi-GPU telemetry (AMD Radeon + NVIDIA utilization, VRAM, temp, power, fan, clocks), network Rx/Tx & disk I/O throughput, and sortable live processes.
 - **Configurable refresh interval (`1s–15s`):** Drives both `/system` and instantaneous host load inside Thread Details across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
 
+### Environment Doctor
+
+Open **Settings → System → Doctor** and choose **Run Diagnostics**. Expand a check to see details, copy a sign-in command or start a stopped Android Debug Bridge. Run copied commands on the machine you checked. The health score excludes skipped checks.
+
+Use `akcode doctor --category mobile` to check just the mobile toolchain, or `akcode doctor --json` for a machine-readable report. `akcode doctor --fix` can start ADB and checks again afterward. Agents can request the same read-only report with `t3_environment_doctor`.
+
+<p align="center">
+  <img src="./screenshots/ak-dark-environment-doctor.png" width="65%" alt="Environment Doctor with status counts, filters and sign-in actions" />
+</p>
+
 ---
 
 ## 13. Unified Storage Footprint, Build Artifact Cleaner (`npkill` · `flutterkill` · AOSP) & Host Dev Caches

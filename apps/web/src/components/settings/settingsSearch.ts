@@ -1336,6 +1336,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("monitor machine load CPU GPU processor graphics RAM memory uptime disks")],
   },
   {
+    id: "environment-doctor",
+    title: msg("Run Environment Doctor"),
+    to: "/settings/system",
+    searchTerms: [
+      msg("diagnostics health checks agent CLI authentication Git Tailscale Android SDK runtime"),
+    ],
+  },
+  {
     id: "system-storage",
     title: msg("Storage analyzer"),
     to: "/settings/system",

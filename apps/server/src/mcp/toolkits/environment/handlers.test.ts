@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import * as Doctor from "../../../doctor/EnvironmentDoctorService.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
@@ -167,6 +168,35 @@ const layerEnvironment = (
     ),
   );
 };
+
+it.effect(
+  "the read-only doctor tool forwards only the requested checks and cannot execute a fix",
+  () =>
+    Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const summary = { ok: 0, warning: 0, error: 0, skipped: 0 };
+      const results = yield* toolkit
+        .handle("t3_environment_doctor", { categories: ["mobile"] })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(Doctor.EnvironmentDoctorService, {
+            run: ({ categories }) => {
+              expect(categories).toEqual(["mobile"]);
+              return Effect.succeed({
+                summary,
+                platform: "linux",
+                arch: "x64",
+                checkedAt: "2026-01-01T00:00:00.000Z",
+                checks: [],
+              });
+            },
+            applyFix: () => Effect.die("Unexpected mutation"),
+          }),
+        );
+      expect(results.at(-1)?.result).toMatchObject({ summary });
+    }).pipe(Effect.provide(layerEnvironment())),
+);
 
 it.effect("environment load skips hardware probes until requested", () =>
   Effect.gen(function* () {

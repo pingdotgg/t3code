@@ -148,6 +148,14 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
   </tr>
 </table>
 
+### Environment Doctor
+
+Open **Settings → System → Doctor** or run `akcode doctor` to check agent sign-in, Git, networking, mobile tools and the runtime on the selected host.
+
+<p align="center">
+  <img src="./docs/screenshots/ak-dark-environment-doctor.png" width="65%" alt="Environment Doctor with an expanded Claude Code sign-in warning" />
+</p>
+
 ### Live btop-style System Performance (`/system`)
 
 <table>

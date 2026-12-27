@@ -17,7 +17,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import * as BootService from "../cloud/bootService.ts";
-import { doctorCommand, runDoctor } from "./doctor.ts";
+import * as Doctor from "../doctor/EnvironmentDoctorService.ts";
+import { diagnose, doctorCommand, runDoctor } from "./doctor.ts";
 import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
@@ -102,7 +103,7 @@ const layerHost = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
-it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
+it.effect("doctor --database --dry-run leaves the data directory and uploads alone", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -123,6 +124,7 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
       "--base-dir",
       baseDir,
       "--fix",
+      "--database",
       "--dry-run",
     ]).pipe(
       Effect.provide(
@@ -162,6 +164,7 @@ it.effect("doctor distinguishes missing, unreadable and invalid settings files",
     const dryRun = Command.runWith(doctorCommand, { version: "0.0.0" })([
       "--base-dir",
       baseDir,
+      "--database",
       "--dry-run",
     ]).pipe(
       Effect.provide(
@@ -340,3 +343,71 @@ it.effect(
       assert.deepEqual(calls, []);
     }).pipe(Effect.provide(layerHost)),
 );
+
+it.effect("doctor --fix applies only executable actions and emits one fresh JSON report", () => {
+  const fixes: string[] = [];
+  return Effect.gen(function* () {
+    yield* diagnose({ categories: ["mobile"] }, { fix: true, json: true });
+    assert.deepEqual(fixes, ["adb/start-server"]);
+    const output = yield* TestConsole.logLines;
+    assert.lengthOf(output, 1);
+    assert.include(output[0] ?? "", '"ok":1');
+  }).pipe(
+    Effect.provideService(Doctor.EnvironmentDoctorService, {
+      applyFix: ({ checkId, fixId }) =>
+        Effect.sync(() => {
+          fixes.push(checkId + "/" + fixId);
+        }),
+      run: ({ categories }) =>
+        Effect.sync(() => {
+          assert.deepEqual(categories, ["mobile"]);
+          const fixed = fixes.length > 0;
+          return {
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            platform: "linux",
+            arch: "x64",
+            summary: { ok: fixed ? 1 : 0, warning: fixed ? 0 : 1, error: 0, skipped: 0 },
+            checks: [
+              {
+                id: "adb",
+                title: "ADB",
+                category: "mobile",
+                status: fixed ? "ok" : "warning",
+                summary: "",
+                detail: "",
+                version: null,
+                fixActions: fixed
+                  ? []
+                  : [
+                      {
+                        id: "start-server",
+                        label: "Start",
+                        kind: "run-command",
+                        command: "adb start-server",
+                        requiresConfirmation: true,
+                        description: "",
+                      },
+                      {
+                        id: "login",
+                        label: "Copy",
+                        kind: "copy-command",
+                        command: "gh auth login",
+                        requiresConfirmation: false,
+                        description: "",
+                      },
+                      {
+                        id: "settings",
+                        label: "Open",
+                        kind: "open-settings",
+                        command: "",
+                        requiresConfirmation: false,
+                        description: "",
+                      },
+                    ],
+              },
+            ],
+          };
+        }),
+    }),
+  );
+});

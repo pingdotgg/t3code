@@ -1,3 +1,9 @@
+import {
+  DoctorRunInput,
+  DoctorReport,
+  DoctorApplyFixInput,
+  DoctorFixError,
+} from "./environmentDoctor.ts";
 import { issueAutoFixOperations, IssueAutoFixError } from "./issueAutoFix.ts";
 import {
   Swarm,
@@ -747,6 +753,8 @@ export const WS_METHODS = {
   serverCleanHostDevCaches: "server.cleanHostDevCaches",
   serverScanBuildArtifacts: "server.scanBuildArtifacts",
   serverCleanBuildArtifacts: "server.cleanBuildArtifacts",
+  doctorRun: "doctor.run",
+  doctorApplyFix: "doctor.applyFix",
   serverAnalyzeStorage: "server.analyzeStorage",
   serverManageStorage: "server.manageStorage",
   serverGetMigrationStatus: "server.getMigrationStatus",
@@ -1442,6 +1450,17 @@ const WsServerCleanBuildArtifactsRpc = Rpc.make(WS_METHODS.serverCleanBuildArtif
   payload: HostCleanBuildArtifactsInput,
   success: HostCleanBuildArtifactsResult,
   error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsDoctorRunRpc = Rpc.make(WS_METHODS.doctorRun, {
+  payload: DoctorRunInput,
+  success: DoctorReport,
+  error: EnvironmentAuthorizationError,
+});
+const WsDoctorApplyFixRpc = Rpc.make(WS_METHODS.doctorApplyFix, {
+  payload: DoctorApplyFixInput,
+  success: Schema.Void,
+  error: Schema.Union([DoctorFixError, EnvironmentAuthorizationError]),
 });
 
 const WsServerAnalyzeStorageRpc = Rpc.make(WS_METHODS.serverAnalyzeStorage, {
@@ -3196,6 +3215,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCleanHostDevCachesRpc,
   WsServerScanBuildArtifactsRpc,
   WsServerCleanBuildArtifactsRpc,
+  WsDoctorRunRpc,
+  WsDoctorApplyFixRpc,
   WsServerAnalyzeStorageRpc,
   WsServerManageStorageRpc,
   WsServerGetMigrationStatusRpc,
