@@ -1,4 +1,3 @@
-import { BACKGROUND_WORK_BLOCKS_SWITCH_CODE } from "@t3tools/shared/orchestrationV2ThreadError";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import type {
@@ -380,21 +379,6 @@ function boundedText(value: string, maxLength: number): string {
 
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);
 
-function causeHasTag(cause: unknown, tag: string): boolean {
-  const seen = new Set<unknown>();
-  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
-    seen.add(cause);
-    if (Cause.isCause(cause)) {
-      cause = Cause.squash(cause);
-      continue;
-    }
-    if (typeof cause !== "object") return false;
-    if ((cause as Record<string, unknown>)._tag === tag) return true;
-    cause = (cause as Record<string, unknown>).cause;
-  }
-  return false;
-}
-
 export function makeProviderFailure(input: {
   readonly cause?: unknown;
   readonly message?: string | undefined;
@@ -418,13 +402,9 @@ export function makeProviderFailure(input: {
     ? REQUEST_TOO_LARGE_MESSAGE
     : (quoted ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode =
-    input.code ??
-    stringField(input.cause, "code") ??
-    // TruCode: a provider switch refused over background work offers Stop and switch.
-    (causeHasTag(input.cause, "ClaudeBackgroundWorkBlocksQueryReplacementError")
-      ? BACKGROUND_WORK_BLOCKS_SWITCH_CODE
-      : (curated.code ?? null));
+  // A session replacement refused over background work carries upstream's
+  // `background_work_running` (curated above), which Stop and switch reads too.
+  const rawCode = input.code ?? stringField(input.cause, "code") ?? curated.code ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));

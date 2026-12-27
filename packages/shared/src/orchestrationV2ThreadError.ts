@@ -4,10 +4,23 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
-/** Failure code of a turn refused because replacing the session would end its background work. */
+/**
+ * The code The Hub wrote on a turn refused because replacing the session would end its
+ * background work, before it took upstream's `background_work_running` for that refusal.
+ * Still read on failures stored with it.
+ */
 export const BACKGROUND_WORK_BLOCKS_SWITCH_CODE = "background_work_blocks_switch";
+
+/** Whether `code` marks a turn background work refused until Stop: upstream's code or the older one. */
+export function isBackgroundWorkStopCode(code: string | null | undefined): boolean {
+  return (
+    code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE ||
+    code === BACKGROUND_WORK_BLOCKS_SWITCH_CODE
+  );
+}
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */

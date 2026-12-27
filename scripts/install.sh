@@ -238,16 +238,17 @@ newer_release() (
   [ "$3" -gt "$6" ]
 )
 # An older t3 cannot open a database the desktop app's newer build has migrated, so the default
-# run keeps the app's t3 command. A chosen version or channel still replaces it.
+# run keeps the app's command (`${cli_name}`, linked to its launcher under the home's bin). A chosen
+# version or channel still replaces it.
 if [ -z "${T3CODE_VERSION:-}${T3CODE_CHANNEL:-}" ] &&
-  [ "$(readlink "${bin_dir}/t3" 2>/dev/null || true)" = "${t3_home}/bin/t3" ]; then
+  [ "$(readlink "${bin_dir}/${cli_name}" 2>/dev/null || true)" = "${t3_home}/bin/${cli_name}" ]; then
   # Under `curl | sh` stdin is this script, so the launcher must not read it.
-  desktop_version="$(NO_COLOR=1 "${bin_dir}/t3" --version </dev/null 2>/dev/null | sed -n 's/^t3 v\([0-9].*\)$/\1/p')"
+  desktop_version="$(NO_COLOR=1 "${bin_dir}/${cli_name}" --version </dev/null 2>/dev/null | sed -n 's/^t3 v\([0-9].*\)$/\1/p')"
   desktop_release="$(printf '%s\n' "$desktop_version" | sed -n 's/^\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)\(-.*\)\{0,1\}$/\1/p')"
   # The default channel only finds plain X.Y.Z, which is newer than its own prereleases.
   if [ -n "$desktop_release" ] && newer_release "$desktop_release" "$version"; then
     if "$interactive"; then printf '\r\033[2K' >&2; fi
-    printf '  Kept the t3 command from your desktop app: it runs %s, newer than %s.\n  To replace it anyway, set T3CODE_CHANNEL=stable and run this again.\n\n' "$desktop_version" "$version" >&2
+    printf '  Kept the %s command from your desktop app: it runs %s, newer than %s.\n  To replace it anyway, set T3CODE_CHANNEL=stable and run this again.\n\n' "$cli_name" "$desktop_version" "$version" >&2
     case ":${PATH}:" in
       *":${bin_dir}:"* | *":${bin_dir}/:"*) ;;
       *) printf '  %s is not on your PATH yet. Add it in the desktop app under Settings > About > t3 command.\n\n' "$bin_dir" ;;
@@ -353,8 +354,13 @@ if [ -e "${bin_dir}/${cli_name}" ] || [ -L "${bin_dir}/${cli_name}" ]; then
     case "$existing" in
       */./* | */../* | */. | */..) ;;
       *)
-        if version_t3 "$existing" "$versions_dir" || version_t3 "$existing" "$real_versions_dir" ||
-          [ "$existing" = "${t3_home}/bin/t3" ]; then owned=true; fi
+        # The desktop app's launcher, under any name it has written: t3, The Hub's, or the legacy one.
+        case "$existing" in
+          "${t3_home}/bin/t3" | "${t3_home}/bin/${cli_name}" | "${t3_home}/bin/${legacy_cli_name}") owned=true ;;
+        esac
+        if version_t3 "$existing" "$versions_dir" || version_t3 "$existing" "$real_versions_dir"; then
+          owned=true
+        fi
         ;;
     esac
     if [ -n "$existing_dir" ] && version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then

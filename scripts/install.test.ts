@@ -243,7 +243,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
       const tools = NodePath.join(root, "tools");
-      const link = NodePath.join(binDir, "t3");
+      const link = NodePath.join(binDir, INSTALL_IDENTITY.cliBinName);
       // Like the real CLI, FORCE_COLOR styles the version even through a pipe.
       const desktop = `#!/bin/sh
 if [ -n "$FORCE_COLOR" ] && [ -z "$NO_COLOR" ]; then printf '\\033[1mt3\\033[0m '; else printf 't3 '; fi
@@ -252,8 +252,10 @@ echo 'v1.2.4-nightly.20261226.1'
       for (const dir of [binDir, tools, NodePath.join(home, "bin")]) {
         await NodeFSP.mkdir(dir, { recursive: true });
       }
-      await NodeFSP.writeFile(NodePath.join(home, "bin/t3"), desktop, { mode: 0o755 });
-      await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
+      await NodeFSP.writeFile(NodePath.join(home, "bin", INSTALL_IDENTITY.cliBinName), desktop, {
+        mode: 0o755,
+      });
+      await NodeFSP.symlink(NodePath.join(home, "bin", INSTALL_IDENTITY.cliBinName), link);
       // Answers the latest stable release lookup; the output file is curl's last argument.
       await NodeFSP.writeFile(
         NodePath.join(tools, "curl"),
@@ -285,11 +287,11 @@ echo 'v1.2.4-nightly.20261226.1'
 
       // A stable release is newer than its own nightlies.
       await NodeFSP.writeFile(
-        NodePath.join(home, "bin/t3"),
+        NodePath.join(home, "bin", INSTALL_IDENTITY.cliBinName),
         "#!/bin/sh\necho 't3 v1.2.3-nightly.20261226.1'\n",
       );
       await NodeFSP.rm(link);
-      await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
+      await NodeFSP.symlink(NodePath.join(home, "bin", INSTALL_IDENTITY.cliBinName), link);
       const upgrade = await installOver({ script: "install.sh", home, binDir, env });
       expect(await NodeFSP.readFile(link, "utf8"), upgrade.output).toBe(
         launcherScript(NodePath.join(upgrade.target, "t3")),

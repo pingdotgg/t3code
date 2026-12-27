@@ -1,7 +1,7 @@
 import {
   latestExecutedRun,
   latestRootProviderFailure,
-  BACKGROUND_WORK_BLOCKS_SWITCH_CODE,
+  isBackgroundWorkStopCode,
   latestRootProviderFailureItem,
   latestUnheldRun,
   threadErrorSummary,
@@ -490,8 +490,9 @@ export function deriveStopAndSwitchRunId(
   projection: Pick<ThreadStructure, "runs" | "turnItems">,
 ): RunId | null {
   const run = latestExecutedRun(projection.runs);
-  return latestRootProviderFailure(run ?? null, projection.turnItems)?.code ===
-    BACKGROUND_WORK_BLOCKS_SWITCH_CODE
+  return isBackgroundWorkStopCode(
+    latestRootProviderFailure(run ?? null, projection.turnItems)?.code,
+  )
     ? (run?.id ?? null)
     : null;
 }
