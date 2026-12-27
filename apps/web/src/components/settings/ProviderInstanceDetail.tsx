@@ -341,11 +341,17 @@ export function ProviderInstanceDetail({
         />
       ) : undefined,
   });
-  const inertWhenLocked = {
-    inert: settingsLocked,
-    "aria-disabled": settingsLocked || undefined,
-    className: settingsLocked ? "opacity-50 select-none" : undefined,
-  };
+  const inertWhen = (locked: boolean) => ({
+    inert: locked,
+    "aria-disabled": locked || undefined,
+    className: locked ? "opacity-50 select-none" : undefined,
+  });
+  const inertWhenLocked = inertWhen(settingsLocked);
+  // Without a form, the section holds text such as the managed runtime's paths, which stay copyable.
+  const hasLaunchForm = !managedRuntime && driverOption !== undefined;
+  const launchLocked = hasLaunchForm ? settingsLocked : readOnly;
+  const environmentLocked =
+    instanceLocks?.wholeEnvironment === true || (settingsLocked && !launchLocked);
 
   return (
     <>
@@ -642,7 +648,7 @@ export function ProviderInstanceDetail({
         ) : null}
       </SettingsSection>
 
-      <SettingsSection title={gt`Launch settings`} {...inertWhenLocked}>
+      <SettingsSection title={gt`Launch settings`} {...inertWhen(launchLocked)}>
         {managedRuntime ??
           (driverOption ? (
             <ProviderSettingsForm
@@ -672,13 +678,13 @@ export function ProviderInstanceDetail({
               }
             />
           ))}
-        <div inert={instanceLocks?.wholeEnvironment}>
+        <div inert={environmentLocked}>
           {instanceLocks?.wholeEnvironment ? (
             <div className="px-3 pt-3 sm:px-4">
               <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
             </div>
           ) : null}
-          <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+          <div className={environmentLocked ? "opacity-50" : undefined}>
             <ProviderEnvironmentSection
               environment={providerEnvironmentWithoutNames(
                 instance.environment,

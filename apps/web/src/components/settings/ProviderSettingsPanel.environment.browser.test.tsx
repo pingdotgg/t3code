@@ -434,6 +434,33 @@ describe("EnvironmentProviderSettings managed policy", () => {
     expect(usable).toEqual([]);
     await expect.element(page.getByText("Managed by Example Corp.").first()).toBeVisible();
   });
+
+  it("keeps the paths of a locked managed Codex selectable", async () => {
+    await setup();
+    state.managedPolicy = {
+      organization: "Example Corp",
+      lockedSettings: ["providerInstances.codex"],
+    };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: { setupMode: "managed" },
+        },
+      },
+    };
+    await setProviders([
+      { ...provider(), runtimePaths: { homePath: "/home/me/.codex", shadowHomePath: null } },
+    ]);
+    await using _screen = await render(panel({ openInstanceId: codexId }));
+
+    const path = page.getByText("/home/me/.codex");
+    await expect.element(path).toBeVisible();
+    expect(path.element().closest("[inert]")).toBeNull();
+    expect(page.getByText("Add variable").element().closest("[inert]")).not.toBeNull();
+  });
 });
 
 describe("EnvironmentProviderSettings instance removal", () => {
