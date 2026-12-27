@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -182,6 +183,110 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  const usageLimitReached = {
+    message: "Usage limit reached",
+    class: "usage_limit",
+    code: "usage_limit",
+    resetInMs: 60 * 60_000,
+  } as const;
+
+  it.effect.each(["after", "before"] as const)(
+    "holds the queue behind a rewound usage-limited turn for an edit sent %s the rewind ends",
+    (sent) => {
+      const story = Story.make({ name: `queue-limit-rewind-${sent}` });
+      const t1 = Thread.ref(`limit-rewind-${sent}`);
+      const sendEdit = Story.when(Thread.send(t1, "edited prompt"));
+      return story(
+        Story.runningTurn(t1, "limited"),
+        Story.when(Thread.queue(t1, "follow-up")),
+        Story.emit(Provider.turnFailed(t1, usageLimitReached)),
+        Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: t1 }),
+        ...(sent === "before"
+          ? [sendEdit, Story.succeed(Provider.rollbackThread)]
+          : [
+              Story.succeed(Provider.rollbackThread),
+              Story.advance("61 minutes"),
+              Story.resumeQueuedRuns(),
+              Story.runs(t1, ["rolled_back", "queued:held"]),
+              sendEdit,
+            ]),
+        Story.turnStarts(t1, "edited prompt"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
+  it.effect("drains a prompt sent after Send now while a usage-limited turn rewinds", () => {
+    const story = Story.make({
+      name: "queue-limit-rewind-send-now",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+    });
+    const { codex, claude } = story.providers;
+    const t1 = Thread.ref("limit-rewind-send-now");
+    return story(
+      Story.runningTurn(t1, "limited"),
+      Story.when(Thread.queue(t1, "plain follow-up")),
+      Story.when(Thread.queue(t1, "claude follow-up", { modelSelection: claudeModel })),
+      Story.emit(Provider.turnFailed(t1, usageLimitReached)),
+      Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+      Story.call(codex.rollbackThread, { threadId: t1 }),
+      Story.when(Thread.startQueued(t1, 1)),
+      Story.when(Thread.send(t1, "fresh prompt")),
+      Story.succeed(codex.rollbackThread),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, "claude follow-up", { provider: claude }),
+      Story.emit(Provider.turnCompleted(t1)),
+      // Neither waits for a second send or Resume. A message that named no model follows the thread.
+      Story.turnStarts(t1, "plain follow-up", { provider: claude }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "fresh prompt", { provider: claude }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
+  it.effect.each([
+    { outcome: "sends the queued message after the limit", name: "once" },
+    { outcome: "sends the queued message after the limit, asked twice,", name: "twice" },
+    { outcome: "keeps a later Stop's hold", name: "stopped" },
+  ] as const)("$outcome when the rewind fails", ({ name }) => {
+    const stopped = name === "stopped";
+    const story = Story.make({
+      name: `queue-limit-rewind-fails-${name}`,
+      expectedFailedEffects: ["provider-thread.rollback"],
+    });
+    const t1 = Thread.ref(`limit-rewind-fails-${name}`);
+    const failedAttempt = [
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.fail(Provider.rollbackThread, Provider.rollbackError("rewind failed")),
+      Story.advance("5 minutes"),
+    ];
+    return story(
+      Story.runningTurn(t1, "limited"),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.emit(Provider.turnFailed(t1, usageLimitReached)),
+      Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+      Story.runs(t1, ["failed", "queued:held"]),
+      ...(stopped ? [Story.when(Thread.stop(t1))] : []),
+      ...(name === "twice" ? [Story.when(Thread.rollback(t1, 0, { restoreFiles: false }))] : []),
+      // The effect worker gives up after five attempts, for each request.
+      ...Array.from({ length: name === "twice" ? 10 : 5 }, () => failedAttempt).flat(),
+      Story.runs(t1, ["failed", stopped ? "queued:held" : "queued"]),
+      Story.advance("61 minutes"),
+      // The automatic continuation is an agent's message, which releases no hold on a user's.
+      Story.when(Thread.send(t1, "continue", { createdBy: "agent", creationSource: "server" })),
+      Story.turnStarts(t1, "continue"),
+      Story.emit(Provider.turnCompleted(t1)),
+      ...(stopped
+        ? [Story.runs(t1, ["failed", "queued:held", "completed"])]
+        : [Story.turnStarts(t1, "follow-up"), Story.emit(Provider.turnCompleted(t1))]),
+    );
+  });
+
   it.effect("places held queued messages after a continuation that started first", () => {
     const story = Story.make({ name: "queue-continuation-order" });
     const t1 = Thread.ref("continuation-order");
@@ -307,6 +412,141 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnRunning(t1)),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed", "cancelled"]),
+    );
+  });
+
+  it.effect("Send now releases a held message when it skips an agent's compaction", () => {
+    const story = Story.make({ name: "send-now-held-over-compaction" });
+    const t1 = Thread.ref("held-over-compaction");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.runs(t1, ["failed", "queued:held"]),
+
+      Story.when(Thread.send(t1, "/compact", { createdBy: "agent", creationSource: "mcp" })),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "interrupted", "completed"]),
+    );
+  });
+
+  it.effect("Send now releases a held command to run after an agent's turn", () => {
+    const story = Story.make({ name: "send-now-held-command" });
+    const t1 = Thread.ref("held-command");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "/compact"), Thread.queue(t1, "still held")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.runs(t1, ["failed", "queued:held", "queued:held"]),
+
+      Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t1, /agent work/),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.runs(t1, ["failed", "queued", "queued:held", "running"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
+    );
+  });
+
+  it.effect.each(["disabled", "limited"] as const)(
+    "Send now keeps a %s provider's command held, so other held work still runs",
+    (reason) => {
+      const story = Story.make({
+        name: `send-now-held-${reason}`,
+        defaultModel: codexModel,
+        providers: {
+          codex: { driver: "codex" },
+          codex_alt: { driver: "codex", enabled: reason !== "disabled" },
+        },
+      });
+      const { codex, codex_alt: alt } = story.providers;
+      const t1 = Thread.ref(`held-${reason}`);
+      const earlier = reason === "limited" ? (["failed"] as const) : [];
+      return story(
+        Story.when(
+          Thread.create(t1, { modelSelection: reason === "limited" ? altModel : codexModel }),
+        ),
+        ...(reason === "limited"
+          ? [
+              Story.when(Thread.send(t1, "limited")),
+              Story.turnStarts(t1, "limited"),
+              Story.emit(
+                Provider.turnFailed(t1, {
+                  message: "Usage limit reached",
+                  class: "usage_limit",
+                  code: "usage_limit",
+                  resetInMs: 60 * 60_000,
+                }),
+              ),
+            ]
+          : []),
+        Story.when(Thread.send(t1, "active", { modelSelection: codexModel })),
+        ...(reason === "limited"
+          ? [Story.call(alt.unloadThread, { threadId: t1 }), Story.succeed(alt.unloadThread)]
+          : []),
+        Story.call(codex.startTurn, { threadId: t1, text: /active/ }),
+        Story.succeed(codex.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.when(
+          Thread.queue(t1, "agent-issue", {
+            createdBy: "agent",
+            creationSource: "server",
+            modelSelection: codexModel,
+          }),
+          Thread.queue(t1, "/compact", { modelSelection: altModel }),
+        ),
+        Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+        Story.runs(t1, [...earlier, "failed", "queued:held", "queued:held"]),
+
+        Story.when(
+          Thread.send(t1, "tick", {
+            createdBy: "agent",
+            creationSource: "server",
+            modelSelection: codexModel,
+          }),
+        ),
+        Story.turnStarts(t1, /tick/),
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.rejected(
+          "OrchestratorDispatchError",
+          reason === "disabled" ? /is disabled for this project/ : /Continue the limited thread/,
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "agent-issue"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, [...earlier, "failed", "queued:held", "completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect("Send now starts only the held message whose target turn just ended", () => {
+    const story = Story.make({ name: "send-now-held-after-target-ended" });
+    const t1 = Thread.ref("held-after-target-ended");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "follow-up"), Thread.queue(t1, "still held")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t1, /agent work/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "queued:held", "completed"]),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
     );
   });
 });

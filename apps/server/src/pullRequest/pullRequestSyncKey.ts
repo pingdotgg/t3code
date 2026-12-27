@@ -1,11 +1,25 @@
-import {
-  ProjectId,
-  type PullRequestRef,
-  type RepositoryIdentity,
-  type ThreadPullRequestKey,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { normalizeThreadPullRequestKey } from "../sourceControl/threadPullRequests.ts";
+
+const canonicalKey = (key: string) =>
+  sourceControlDefinitions.canonicalRepositoryKey(key.toLowerCase());
+
+// Azure serves one organization as `dev.azure.com/{org}/...` and `{org}.visualstudio.com/...`; a
+// host is the project's when either path under it canonicalizes to the project's own key.
+function isProjectHost(refHost: string, host: string | undefined, key: string): boolean {
+  const candidate = refHost.toLowerCase();
+  if (candidate === host) return true;
+  if (candidate.includes("/")) return false;
+  const projectKey = canonicalKey(key);
+  const path = projectKey.split("/").slice(1);
+  return [path, path.slice(1)].some(
+    (parts) => parts.length > 0 && canonicalKey(`${candidate}/${parts.join("/")}`) === projectKey,
+  );
+}
 
 export function pullRequestSyncKey(
   reference: PullRequestRef,
@@ -23,7 +37,7 @@ export function pullRequestSyncKey(
     if (
       reference.repository.toLowerCase() !==
         definition.repositorySelector(identity)?.toLowerCase() ||
-      (reference.host !== undefined && reference.host.toLowerCase() !== host)
+      (reference.host !== undefined && !isProjectHost(reference.host, host, identity.canonicalKey))
     )
       return null;
     const [projectHost, ...repository] = identity.canonicalKey.split("/");

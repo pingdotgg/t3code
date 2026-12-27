@@ -213,6 +213,12 @@ export function setCompiler(
 }
 
 /** @internal */
+export function setCompilerDependency(ast: SchemaAST.AST, compile: Compile): Entry {
+  const cached = cache.get(ast)
+  return cached?.compiled !== undefined ? cached : setCompiler(ast, compile)
+}
+
+/** @internal */
 export function install(compile: CompileSource): void {
   activateCompilerAdapters()
   compiler = compile

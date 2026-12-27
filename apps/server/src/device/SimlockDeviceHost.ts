@@ -1,20 +1,20 @@
 /**
- * Alpha: devices leased from a Simlock gateway the user runs. Opening a device
+ * Devices leased from a Simlock gateway the user runs. Opening a device
  * takes a lease through the gateway's agent-device front, so agents drive it
  * with the same session; closing it returns the device to the pool. A lease
  * left by a crashed server ends one TTL after its last renewal.
  */
 import {
   DeviceBootError,
-  type DeviceHostSummary,
   DeviceHostUnavailableError,
   DeviceOperationError,
+  type DeviceHostSummary,
   type DevicePlatform,
   type DevicePlatformAvailability,
-  type ServerSettingsError,
-  type SettingsSecretValue,
   type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -26,7 +26,10 @@ import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { truncate } from "@t3tools/shared/String";
 import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
@@ -567,7 +570,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const dir = path.join(hostDir, suffix);
     const configPath = path.join(dir, "agent-device.json");
     const agentToken = yield* currentToken;
-    yield* writeAgentDeviceConfig(configPath, {
+    yield* writeAgentDeviceConfig(server.stateDir, configPath, {
       baseUrl: agentDeviceUrl,
       token: agentToken,
       stateDir: dir,

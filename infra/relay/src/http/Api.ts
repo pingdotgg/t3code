@@ -1,4 +1,3 @@
-import { createClerkClient, verifyToken } from "@clerk/backend";
 import { sql as drizzleSql } from "drizzle-orm";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -68,6 +67,7 @@ import {
 import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 import * as AgentActivityRows from "../agentActivity/AgentActivityRows.ts";
 import * as Devices from "../agentActivity/Devices.ts";
+import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
@@ -75,6 +75,7 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
@@ -212,6 +213,8 @@ const relayRequestDeadline = <E, R>(
     ),
   );
 
+const PRIVATE_REQUEST_HEADER =
+  /^(user-agent|cf-connecting-ip|cf-connecting-ipv6|cf-pseudo-ipv4|x-forwarded-for|x-real-ip|true-client-ip|forwarded)$/i;
 const SENDER_TRACE_HEADER = /^(traceparent|tracestate|b3|x-b3-.*)$/i;
 
 // Where the request entered Cloudflare's network. The Worker runs near its
@@ -248,7 +251,7 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
     headers: Headers.removeMany(
       request.headers,
       Object.keys(request.headers).filter(
-        (name) => name.toLowerCase() === "user-agent" || (isHook && SENDER_TRACE_HEADER.test(name)),
+        (name) => PRIVATE_REQUEST_HEADER.test(name) || (isHook && SENDER_TRACE_HEADER.test(name)),
       ),
     ),
     ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
@@ -314,10 +317,11 @@ export const layerClientAuth = Layer.effect(
   RelayClientAuth,
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
+    const identityProvider = yield* IdentityProvider.IdentityProvider;
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
-        const verified = yield* verifyRelayClientBearerToken(config, token).pipe(
+        const verified = yield* verifyRelayClientBearerToken(config, identityProvider, token).pipe(
           Effect.tapError((error) =>
             Effect.annotateCurrentSpan(
               "relay.auth.clerk_verification_failure",
@@ -436,7 +440,16 @@ export const layerMetadataApi = HttpApiBuilder.group(
       RelayEnvironmentStatusScope,
       RelayMobileRegistrationScope,
     ] as const;
+    const cloudMint = yield* CloudMintSigner.CloudMintSigner;
     return handlers
+      .handle(
+        "cloudMintKeys",
+        Effect.fn("relay.api.cloudMintKeys")(function* () {
+          // A cached list could hide a successor or a retirement past a signing cutover.
+          yield* appendRelayCredentialResponseHeaders;
+          return { manifests: yield* cloudMint.manifests };
+        }),
+      )
       .handle("authorizationServer", () =>
         Effect.succeed({
           issuer,
@@ -617,7 +630,7 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     ) {
       return yield* new HttpApiError.Unauthorized({});
     }
-    return;
+    return { dnsMissing: false };
   }
   if (
     verified.action !== "recover" ||
@@ -626,6 +639,7 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
   ) {
     return yield* new HttpApiError.Unauthorized({});
   }
+  return { dnsMissing: verified.dnsMissing === true };
 });
 
 export const registerEnvironmentTunnelRecovery = Effect.fn(
@@ -674,7 +688,9 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
   readonly environmentId: string;
   readonly environmentPublicKey: string;
   readonly origin: RelayManagedEndpointOrigin;
+  readonly dnsMissing: boolean;
 }) {
+  yield* Effect.annotateCurrentSpan({ "relay.managed_endpoint.dns_missing": input.dnsMissing });
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -694,7 +710,8 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     userId: input.userId,
     environmentId: input.environmentId,
     origin: input.origin,
-    reuseReadyTunnel: true,
+    // Reuse trusts the stored DNS record; a full provision restores it on the same tunnel.
+    reuseReadyTunnel: !input.dnsMissing,
   });
   const recoveredTunnelId = recovered.runtime.tunnelId;
   if (
@@ -994,6 +1011,7 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
               return yield* new HostRequests.HostRequestRateLimited({});
             }
             return yield* hostRequests.create({
+              clientIp,
               proof: payload.proof,
               observed: yield* observedHostNetwork,
             });
@@ -1266,6 +1284,7 @@ export const layerTokenApi = HttpApiBuilder.group(
   "token",
   Effect.fnUntraced(function* (handlers) {
     const config = yield* RelayConfiguration.RelayConfiguration;
+    const identityProvider = yield* IdentityProvider.IdentityProvider;
     const random = yield* SecureRandom.SecureRandom;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
     const relayTokens = yield* RelayTokens.RelayTokens;
@@ -1287,9 +1306,10 @@ export const layerTokenApi = HttpApiBuilder.group(
           return yield* new HttpApiError.Unauthorized({});
         }
 
-        const verified = yield* verifyClerkBearerToken(config, args.payload.subject_token).pipe(
-          Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
-        );
+        const verified = yield* verifyClerkBearerToken(
+          identityProvider,
+          args.payload.subject_token,
+        ).pipe(Effect.catch(() => relayAuthInvalidError("invalid_bearer")));
         if (!verified.sub || !hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)) {
           return yield* relayAuthInvalidError("invalid_bearer");
         }
@@ -1465,7 +1485,7 @@ export const layerServerApi = HttpApiBuilder.group(
             );
             return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({});
           }
-          yield* publishSignatures.verify({
+          const proof = yield* publishSignatures.verify({
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
             threadId: params.threadId,
@@ -1476,9 +1496,16 @@ export const layerServerApi = HttpApiBuilder.group(
             environmentPublicKey: principal.environmentPublicKey,
             threadId: params.threadId,
             state: payload.state,
+            proofJti: proof.jti,
           });
         },
         mapErrorTags({
+          AgentActivityPublishReplayed: (_error, traceId) =>
+            new RelayAgentActivityPublishProofInvalidError({
+              code: "agent_activity_publish_proof_invalid",
+              reason: "replayed_nonce",
+              traceId,
+            }),
           AgentActivityPublishRateLimited: (_error, traceId) =>
             new RelayAgentActivityPublishRateLimitedError({
               code: "agent_activity_publish_rate_limited",
@@ -1495,12 +1522,6 @@ export const layerServerApi = HttpApiBuilder.group(
             new RelayAgentActivityPublishProofInvalidError({
               code: "agent_activity_publish_proof_invalid",
               reason: "invalid_signature_or_payload",
-              traceId,
-            }),
-          DpopProofReplayPersistenceError: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "persistence_failed",
               traceId,
             }),
           ApnsDeliveryJobQueuePayloadInvalid: (_error, traceId) =>
@@ -1639,7 +1660,7 @@ export const layerServerApi = HttpApiBuilder.group(
             if (principal.environmentId !== params.environmentId) {
               return yield* new HttpApiError.Unauthorized({});
             }
-            yield* verifyEnvironmentTunnelRecoveryProof({
+            const { dnsMissing } = yield* verifyEnvironmentTunnelRecoveryProof({
               action: "recover",
               proof: payload.proof,
               userId: payload.cloudUserId,
@@ -1653,6 +1674,7 @@ export const layerServerApi = HttpApiBuilder.group(
               environmentId: params.environmentId,
               environmentPublicKey: principal.environmentPublicKey,
               origin: payload.origin,
+              dnsMissing,
             });
           },
           Effect.tapError(appendCloudflareRetryAfter),
@@ -1695,6 +1717,20 @@ export const layerServerApi = HttpApiBuilder.group(
             liveActivitiesEnabled: payload.liveActivitiesEnabled,
           });
           return { ok };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "mintKeyReadiness",
+        Effect.fn("relay.api.server.mintKeyReadiness")(function* ({ params, payload }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          yield* Effect.annotateCurrentSpan({
+            "relay.environment_id": params.environmentId,
+            "relay.mint_key.generation": payload.generation,
+            "relay.mint_key.verifiable": payload.keys.length,
+          });
+          yield* appendRelayCredentialResponseHeaders;
+          // The relay holds one mint key, so there is nothing to retire yet.
+          return { manifests: [] };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
@@ -1747,7 +1783,6 @@ const RelayCommonPersistenceError = Schema.Union([
   LiveActivities.LiveActivityTargetListPersistenceError,
   LiveActivities.LiveActivityEnvironmentTargetListPersistenceError,
   AgentActivityRows.AgentActivityRowUpsertPersistenceError,
-  AgentActivityRows.AgentActivityRowDeletePersistenceError,
   AgentActivityRows.AgentActivityRowListPersistenceError,
   LiveActivities.LiveActivityDeliveryMarkPersistenceError,
   DeliveryAttempts.DeliveryAttemptRecordPersistenceError,
@@ -1941,17 +1976,11 @@ function hasExpectedClerkAudience(audience: unknown, expectedAudience: string): 
 }
 
 function verifyClerkBearerToken(
-  config: RelayConfiguration.RelayConfiguration["Service"],
+  identityProvider: IdentityProvider.IdentityProvider["Service"],
   token: string,
 ) {
-  return Effect.tryPromise({
-    try: () =>
-      verifyToken(token, {
-        secretKey: Redacted.value(config.clerkSecretKey),
-        audience: config.clerkJwtAudience,
-      }),
-    catch: (cause) => new ClerkTokenVerificationFailed({ cause }),
-  }).pipe(
+  return identityProvider.verifySessionToken(token).pipe(
+    Effect.mapError((error) => new ClerkTokenVerificationFailed({ cause: error.cause })),
     Effect.withSpan("verify_clerk_bearer_token", {
       attributes: { "relay.auth.token_length": token.length },
     }),
@@ -1959,43 +1988,27 @@ function verifyClerkBearerToken(
 }
 
 function verifyClerkOAuthBearerToken(
-  config: RelayConfiguration.RelayConfiguration["Service"],
+  identityProvider: IdentityProvider.IdentityProvider["Service"],
   token: string,
 ) {
-  return Effect.tryPromise({
-    try: async () => {
-      const client = createClerkClient({
-        secretKey: Redacted.value(config.clerkSecretKey),
-        publishableKey: config.clerkPublishableKey,
-      });
-      const state = await client.authenticateRequest(
-        new Request(config.relayIssuer, {
-          headers: { authorization: `Bearer ${token}` },
-        }),
-        { acceptsToken: "oauth_token" },
-      );
-      const auth = state.toAuth();
-      if (!state.isAuthenticated || !auth.userId) {
-        throw new Error("Clerk OAuth token is not authenticated.");
-      }
-      return { sub: auth.userId };
-    },
-    catch: (cause) => new ClerkTokenVerificationFailed({ cause }),
-  });
+  return identityProvider
+    .verifyOAuthToken(token)
+    .pipe(Effect.mapError((error) => new ClerkTokenVerificationFailed({ cause: error.cause })));
 }
 
 export function verifyRelayClientBearerToken(
   config: RelayConfiguration.RelayConfiguration["Service"],
+  identityProvider: IdentityProvider.IdentityProvider["Service"],
   token: string,
 ) {
-  return verifyClerkBearerToken(config, token).pipe(
+  return verifyClerkBearerToken(identityProvider, token).pipe(
     Effect.flatMap((verified) =>
       verified.sub && hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)
         ? Effect.succeed({ sub: verified.sub, mode: "clerk_session_bearer" as const })
         : Effect.fail(new ClerkTokenVerificationFailed({ cause: "missing_relay_audience" })),
     ),
     Effect.catch(() =>
-      verifyClerkOAuthBearerToken(config, token).pipe(
+      verifyClerkOAuthBearerToken(identityProvider, token).pipe(
         Effect.map((verified) => ({ ...verified, mode: "clerk_oauth_bearer" as const })),
       ),
     ),

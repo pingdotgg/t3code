@@ -86,11 +86,9 @@ describe("Metrics", () => {
       assert.deepStrictEqual(metric, {
         "dataPointType": 2,
         "descriptor": {
-          "advice": {},
           "name": "rps",
           "description": "",
           "unit": "requests",
-          "type": "OBSERVABLE_GAUGE",
           "valueType": ValueType.DOUBLE
         },
         "aggregationTemporality": 1,
@@ -150,11 +148,9 @@ describe("Metrics", () => {
       assert.deepEqual(metric, {
         "dataPointType": 2,
         "descriptor": {
-          "advice": {},
           "name": "rps-bigint",
           "description": "",
           "unit": "requests",
-          "type": "OBSERVABLE_GAUGE",
           "valueType": ValueType.INT
         },
         "aggregationTemporality": 1,
@@ -214,11 +210,9 @@ describe("Metrics", () => {
       assert.deepEqual(metric, {
         "dataPointType": 3,
         "descriptor": {
-          "advice": {},
           "name": "counter",
           "description": "Example",
           "unit": "requests",
-          "type": "UP_DOWN_COUNTER",
           "valueType": ValueType.DOUBLE
         },
         "isMonotonic": false,
@@ -282,11 +276,9 @@ describe("Metrics", () => {
       assert.deepEqual(metric, {
         "dataPointType": 3,
         "descriptor": {
-          "advice": {},
           "name": "counter-inc",
           "description": "Example",
           "unit": "requests",
-          "type": "COUNTER",
           "valueType": ValueType.DOUBLE
         },
         "isMonotonic": true,
@@ -351,11 +343,9 @@ describe("Metrics", () => {
       assert.deepEqual(metric, {
         "dataPointType": 3,
         "descriptor": {
-          "advice": {},
           "name": "counter-bigint",
           "description": "Example",
           "unit": "requests",
-          "type": "COUNTER",
           "valueType": ValueType.INT
         },
         "isMonotonic": true,
@@ -396,6 +386,61 @@ describe("Metrics", () => {
       const firstValue = (firstResult.resourceMetrics.scopeMetrics[0]!.metrics[0] as any).dataPoints[0].value
       const secondValue = (secondResult.resourceMetrics.scopeMetrics[0]!.metrics[0] as any).dataPoints[0].value
       assert.deepStrictEqual([firstValue, secondValue], [1, 1])
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
+  it.effect("keeps series of one metric apart by their attributes across collections", () =>
+    Effect.gen(function*() {
+      const services = yield* Effect.context<never>()
+      const producer = new internal.MetricProducerImpl(resourceFromAttributes({}), services, "delta")
+      const collect = Effect.map(
+        Effect.promise(() => producer.collect()),
+        (result) => findMetric(result, "requests").dataPoints.map((point: any) => [point.attributes, point.value])
+      )
+      const requests = Metric.counter("requests", { incremental: true })
+      // untyped callers can pass numeric values, which are reported as strings
+      const ok = Metric.withAttributes(requests, { route: "/users", status: 200 } as any)
+      const failed = Metric.withAttributes(requests, { route: "/users", status: 500 } as any)
+
+      yield* Metric.update(ok, 3)
+      yield* Metric.update(failed, 1)
+      const first = yield* collect
+      assert.deepStrictEqual(first, [
+        [{ route: "/users", status: "200" }, 3],
+        [{ route: "/users", status: "500" }, 1]
+      ])
+
+      // an exporter mutating reported attributes must not affect later collections
+      Reflect.set(first[0][0], "status", "mutated")
+      yield* Metric.update(failed, 4)
+      assert.deepStrictEqual(yield* collect, [
+        [{ route: "/users", status: "200" }, 0],
+        [{ route: "/users", status: "500" }, 4]
+      ])
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
+  it.effect("keeps counter deltas across a failed collection", () =>
+    Effect.gen(function*() {
+      const services = yield* Effect.context<never>()
+      const producer = new internal.MetricProducerImpl(resourceFromAttributes({}), services, "delta")
+      const requests = Metric.counter("requests", { incremental: true })
+      let fail = false
+      Metric.registerUnsafe(Metric.gauge("flaky"), services, {
+        get: () => {
+          if (fail) throw new Error("read failed")
+          return { value: 0 }
+        },
+        update: () => {},
+        modify: () => {}
+      })
+      yield* Metric.update(requests, 5)
+      yield* Effect.promise(() => producer.collect())
+
+      yield* Metric.update(requests, 3)
+      fail = true
+      assert.throws(() => producer.collect())
+      fail = false
+      const result = yield* Effect.promise(() => producer.collect())
+      assert.strictEqual(findMetric(result, "requests").dataPoints[0].value, 3)
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("reports a removed and recreated series from zero with delta temporality", () =>

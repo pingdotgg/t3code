@@ -12,6 +12,33 @@ const item = (fields: Partial<MuseItem>): MuseItem => ({
 });
 
 describe("Muse item presentation", () => {
+  it("keeps requested fetch URLs separate from links in the response", () => {
+    const call = item({
+      tool: "web_fetch",
+      args: JSON.stringify({
+        urls: [
+          " https://one.example/docs ",
+          null,
+          "file:///private",
+          "https://user:pass@two.example/news?token=secret#section",
+        ],
+      }),
+    });
+    const patterns = ["https://one.example/docs", "https://two.example/news"];
+    const visibleOutput = "Related link: https://other.example/post";
+    expect(museToolPresentation({ ...call, status: "inProgress" })).toMatchObject({
+      type: "web_search",
+      patterns,
+    });
+    expect(museToolPresentation({ ...call, visibleOutput })).toEqual({
+      title: "web_fetch",
+      status: "completed",
+      type: "web_search",
+      patterns,
+      results: [{ snippet: visibleOutput }],
+    });
+  });
+
   it("preserves an edit's file and exact old/new text for the shared diff UI", () => {
     expect(
       museToolPresentation(

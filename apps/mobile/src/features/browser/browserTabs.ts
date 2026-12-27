@@ -1,4 +1,4 @@
-import type { PreviewSessionSnapshot } from "@t3tools/contracts";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { mSource, msg } from "gt-react-native";
 

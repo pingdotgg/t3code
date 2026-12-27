@@ -5,9 +5,11 @@ import * as KeyAgreement from "effect/crypto/KeyAgreement"
 import * as KeyFormat from "effect/crypto/KeyFormat"
 import * as KeyWrap from "effect/crypto/KeyWrap"
 import * as Mac from "effect/crypto/Mac"
+import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as Signature from "effect/crypto/Signature"
 import * as Effect from "effect/Effect"
 import * as Base64Url from "effect/encoding/Base64Url"
+import * as Layer from "effect/Layer"
 import * as Result from "effect/Result"
 import { Buffer } from "node:buffer"
 import * as NodeCrypto from "node:crypto"
@@ -20,6 +22,16 @@ const p384 = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-384" })
 const ed25519 = NodeCrypto.generateKeyPairSync("ed25519")
 const x25519 = NodeCrypto.generateKeyPairSync("x25519")
 const rsa = NodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 })
+
+// RFC 9881 ML-DSA-44 PKCS#8 for the seed 00…1f. The expanded key's contents
+// are ignored, so zeros stand in for them.
+const mlDsa44Seed = Uint8Array.from({ length: 32 }, (_, i) => i)
+const mlDsa44Expanded = Uint8Array.of(...bytes("04820a00"), ...new Uint8Array(2560))
+const mlDsa44Both = Uint8Array.of(
+  ...bytes("30820a3e020100300b060960864801650304031104820a2a30820a260420"),
+  ...mlDsa44Seed,
+  ...mlDsa44Expanded
+)
 
 const der = (key: NodeCrypto.KeyObject, type: "spki" | "pkcs8" | "pkcs1" | "sec1") =>
   new Uint8Array(key.export({ format: "der", type }))
@@ -104,6 +116,71 @@ describe("KeyFormat", () => {
         Result.getOrThrow(Base64Url.decode(jwk(ed25519.privateKey).d!))
       )
     }))
+
+  // Deno's node:crypto has no ML-DSA, so the expected encodings come from
+  // RFC 9881 and from node:crypto (OpenSSL) on Node.
+  it.effect("decodes and encodes ML-DSA, reducing a PKCS#8 key holding the expanded key to its seed", () =>
+    Effect.gen(function*() {
+      const seedForm = Uint8Array.of(...bytes("3034020100300b0609608648016503040311042280"), 32, ...mlDsa44Seed)
+      const privateKey = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, mlDsa44Both)
+      assert.deepStrictEqual(yield* Signature.toBytes(privateKey), mlDsa44Seed)
+      assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.pkcs8, privateKey), seedForm)
+      const fromSeedForm = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, seedForm)
+      assert.deepStrictEqual(yield* Signature.toBytes(fromSeedForm), mlDsa44Seed)
+      assertReason(
+        yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa65, seedForm)),
+        "InvalidKey",
+        "decodePrivate"
+      )
+
+      const publicKey = yield* (yield* Signature.Signature).publicKeyOf(privateKey)
+      const encoded = yield* KeyFormat.encode(KeyFormat.spki, publicKey)
+      assert.strictEqual(
+        NodeCrypto.createHash("sha256").update(encoded).digest("hex"),
+        "837832708c5236d951581f1fddf2b79991b3424a0486d16da1ddad0fd69701be"
+      )
+      const decoded = yield* KeyFormat.decodePublic(KeyFormat.spki, Signature.mlDsa44, encoded)
+      assert.deepStrictEqual(yield* Signature.toBytes(decoded), encoded.subarray(22))
+
+      // A sequence holding the seed without the expanded key is neither form.
+      const seedOnly = Uint8Array.of(...bytes("3036020100300b06096086480165030403110424302204"), 32, ...mlDsa44Seed)
+      assertReason(
+        yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, seedOnly)),
+        "InvalidKey",
+        "decodePrivate"
+      )
+
+      const expandedOnly = Uint8Array.of(
+        ...bytes("30820a18020100300b060960864801650304031104820a04"),
+        ...mlDsa44Expanded
+      )
+      assertReason(
+        yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, expandedOnly)),
+        "Unsupported",
+        "decodePrivate"
+      )
+      // An expanded key of the wrong length is corrupt rather than unsupported.
+      assertReason(
+        yield* Effect.flip(
+          KeyFormat.decodePrivate(
+            KeyFormat.pkcs8,
+            Signature.mlDsa44,
+            bytes("3014020100300b060960864801650304031104020400")
+          )
+        ),
+        "InvalidKey",
+        "decodePrivate"
+      )
+
+      assertReason(yield* Effect.flip(KeyFormat.encode(KeyFormat.jwk, privateKey)), "Unsupported", "encode")
+      assertReason(
+        yield* Effect.flip(
+          KeyFormat.decodePublic(KeyFormat.jwk, Signature.mlDsa44, { kty: "AKP", alg: "ML-DSA-44", pub: "" } as never)
+        ),
+        "Unsupported",
+        "decodePublic"
+      )
+    }).pipe(Effect.provide(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)))))
 
   it.effect("rejects malformed DER and keys for another algorithm", () =>
     Effect.gen(function*() {

@@ -213,7 +213,12 @@ export function resolveComposerTextRole(
   os: string,
 ) {
   if (os !== "ios") return role;
-  return { fontSize: role.fontSize * fontScale, lineHeight: role.lineHeight * fontScale };
+  // At fractional line heights, the hint can make a one-line suggestion look
+  // multiline to the iOS editor. It then reports zero width and the composer loops.
+  return {
+    fontSize: role.fontSize * fontScale,
+    lineHeight: Math.ceil(role.lineHeight * fontScale),
+  };
 }
 
 export function resolveNativeMarkdownTypography(baseFontSize: number): NativeMarkdownTypography {

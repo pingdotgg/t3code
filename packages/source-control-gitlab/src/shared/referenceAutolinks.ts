@@ -6,7 +6,7 @@ import type { ReferenceAutolink } from "@t3tools/source-control-core/shared/defi
 // optionally qualified the same way with `@`; `@user` and `@group/subgroup`.
 const PROJECT = String.raw`[\w.-]+(?:\/[\w.-]+)*`;
 const REFERENCE = new RegExp(
-  String.raw`(?<![\w./\\-])(?:(${PROJECT})?([#!])([1-9]\d*)|(?:(${PROJECT})@)?([a-f\d]{7,40})(?![\w/\\@-]|\.{1,3}\w)|@([\w](?:[\w.-]*[\w])?(?:\/[\w](?:[\w.-]*[\w])?)*)|GL-([1-9]\d*)|\[issue:(?:(${PROJECT})\/)?([1-9]\d*)\])(?![\w])`,
+  String.raw`(?<![\w./\\-])(?:(${PROJECT})?([#!])([1-9]\d*)|(?:(${PROJECT})@|(?<!#))([a-f\d]{7,40})(?![\w/\\@-]|\.{1,3}\w)|@([\w](?:[\w.-]*[\w])?(?:\/[\w](?:[\w.-]*[\w])?)*)|GL-([1-9]\d*)|\[issue:(?:(${PROJECT})\/)?([1-9]\d*)\])(?![\w])`,
   "giu",
 );
 gitLabReferenceAutolinks.candidate = /[#!]\d|@|GL-\d|\[issue:|[a-f\d]{7}/iu;
@@ -70,6 +70,8 @@ export function gitLabReferenceAutolinks(
         kind: "commit",
       });
     } else if (mention && mention.toLowerCase() !== "all") {
+      // Bot emails like `renovate[bot]@users.noreply.github.com` are not GitLab user mentions.
+      if (text.slice(Math.max(0, match.index - 5), match.index).toLowerCase() === "[bot]") continue;
       links.push({
         index: match.index,
         text: matched,

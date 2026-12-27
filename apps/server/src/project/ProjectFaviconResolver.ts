@@ -70,8 +70,15 @@ const FAVICON_CANDIDATES = [
   "AppIcon.icns",
 ] as const;
 
-// Flutter's default favicon ranks below icons a project declares in its source.
-const FALLBACK_FAVICON_CANDIDATES = ["web/favicon.png"] as const;
+// Flutter's default favicon ranks below icons a project declares in its source. SvelteKit's
+// `static/` and template `src/lib/assets/` icons come last so no earlier winner changes.
+const FALLBACK_FAVICON_CANDIDATES = [
+  "web/favicon.png",
+  "static/favicon.svg",
+  "static/favicon.ico",
+  "static/favicon.png",
+  "src/lib/assets/favicon.svg",
+] as const;
 
 const ICON_SOURCE_FILES = [
   "index.html",
@@ -528,9 +535,11 @@ const make = Effect.gen(function* () {
       return null;
     }
     const source = yield* optionOnMissing(
-      fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
-        Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
-        Effect.scoped,
+      WorkspacePaths.projectFileProbe(
+        fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
+          Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
+          Effect.scoped,
+        ),
       ),
     ).pipe(
       Effect.mapError(
@@ -592,7 +601,17 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const projectFile = yield* projectFileLoader.load(projectCwd);
+    const projectFile = yield* projectFileLoader.load(projectCwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectFaviconResolutionError({
+            operation: "read-source",
+            workspaceRoot: projectCwd,
+            absolutePath: cause.filePath,
+            cause,
+          }),
+      ),
+    );
     if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
       const existing = yield* findExistingFile(
         projectCwd,

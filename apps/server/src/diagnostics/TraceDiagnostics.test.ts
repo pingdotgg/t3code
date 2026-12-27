@@ -211,4 +211,38 @@ describe("TraceDiagnostics", () => {
       );
     }),
   );
+
+  it.effect("keeps unix-nano edge cases and slow-span ties", () =>
+    Effect.sync(() => {
+      const span = (spanId: string, start: string, end: string, durationMs = 1) =>
+        JSON.stringify({
+          name: "a",
+          traceId: "t",
+          spanId,
+          startTimeUnixNano: start,
+          endTimeUnixNano: end,
+          durationMs,
+        });
+      const iso = (value: Option.Option<DateTime.Utc>) =>
+        Option.match(value, { onNone: () => null, onSome: DateTime.formatIso });
+      const diagnostics = aggregateLines([
+        span("zero", "0", "1999999"),
+        span("signed", "-1500000", "-1500000"),
+        span("bad-start", "12a", "5000000"),
+        span("max", "8640000000000000999999", "8640000000000000999999"),
+        span("too-late", "0", "8640000000000001000000"),
+        span("bad-end", "0", "1e9"),
+        ...Array.from({ length: 11 }, (_, index) => span(`tie-${index}`, "0", "1000000", 7)),
+      ]);
+
+      assert.equal(diagnostics.recordCount, 15);
+      assert.equal(diagnostics.parseErrorCount, 2);
+      assert.equal(iso(diagnostics.firstSpanAt), "1969-12-31T23:59:59.999Z");
+      assert.equal(iso(diagnostics.lastSpanAt), "+275760-09-13T00:00:00.000Z");
+      assert.deepStrictEqual(
+        diagnostics.slowestSpans.map((item) => item.spanId),
+        Array.from({ length: 10 }, (_, index) => `tie-${index}`),
+      );
+    }),
+  );
 });

@@ -1,14 +1,19 @@
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
+  IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
 } from "@t3tools/shared/imageDimensions";
+import type { ImageManipulatorContext } from "expo-image-manipulator";
 import { estimateBase64ByteSize } from "./base64";
+import { SerializedAsyncQueue } from "./serialized-async-queue";
 
+const photoRenders = new SerializedAsyncQueue();
+const decodeBounds = { maxWidth: IMAGE_ATTACHMENT_MAX_EDGE, maxHeight: IMAGE_ATTACHMENT_MAX_EDGE };
 const PHOTO_JPEG_QUALITY = 0.85;
 const MAX_BYTE_LIMIT_SHRINKS = 3;
 // Round up to a multiple of three so binary prefix reads match the previous base64 header boundary.
@@ -58,6 +63,15 @@ function shrinkToByteLimit(
   return next.width < size.width || next.height < size.height ? next : null;
 }
 
+// The context retains the bitmap separately from the ImageRef returned by renderAsync.
+async function renderAndRelease(context: ImageManipulatorContext) {
+  try {
+    return await context.renderAsync();
+  } finally {
+    context.release();
+  }
+}
+
 async function renderPhotoLoop(
   uri: string,
   format: "jpeg" | "png",
@@ -65,12 +79,14 @@ async function renderPhotoLoop(
   options?: { readonly resize?: boolean },
 ): Promise<{ base64: string | undefined; sizeBytes: number; uri: string }> {
   const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
-  let image = await ImageManipulator.manipulate(uri).renderAsync();
+  const bounds = options?.resize === false ? undefined : decodeBounds;
+  let image = await renderAndRelease(ImageManipulator.manipulate(uri, bounds));
   try {
-    let size = options?.resize === false ? null : fitImageAttachmentSize(image);
+    // Some native loaders fall back to a full decode when downsampling fails.
+    let size = bounds ? fitImageAttachmentSize(image) : null;
     for (let shrinks = 0; ; shrinks += 1) {
       if (size !== null) {
-        const resized = await ImageManipulator.manipulate(image).resize(size).renderAsync();
+        const resized = await renderAndRelease(ImageManipulator.manipulate(image).resize(size));
         image.release();
         image = resized;
       }
@@ -110,7 +126,7 @@ export async function renderPhoto(
   format: "jpeg" | "png" = "jpeg",
   options?: { readonly resize?: boolean },
 ): Promise<{ base64: string; uri: string }> {
-  const rendered = await renderPhotoLoop(uri, format, true, options);
+  const rendered = await photoRenders.run(() => renderPhotoLoop(uri, format, true, options));
   return { base64: rendered.base64!, uri: rendered.uri };
 }
 
@@ -119,7 +135,7 @@ export async function renderPhotoFile(
   format: "jpeg" | "png" = "jpeg",
   options?: { readonly resize?: boolean },
 ): Promise<{ sizeBytes: number; uri: string }> {
-  const rendered = await renderPhotoLoop(uri, format, false, options);
+  const rendered = await photoRenders.run(() => renderPhotoLoop(uri, format, false, options));
   return { sizeBytes: rendered.sizeBytes, uri: rendered.uri };
 }
 
@@ -175,7 +191,9 @@ export async function fitComposerImageFile(image: {
   if (dimensions === null) {
     // Metadata can push a valid JPEG's dimensions past the header window, so decode before rejecting.
     const { ImageManipulator } = await import("expo-image-manipulator");
-    (await ImageManipulator.manipulate(image.uri).renderAsync()).release();
+    await photoRenders.run(async () => {
+      (await renderAndRelease(ImageManipulator.manipulate(image.uri, decodeBounds))).release();
+    });
     return null;
   }
   if (image.resize === false) return null;

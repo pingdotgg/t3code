@@ -33,6 +33,10 @@
  *   uncompressed points.
  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
  *   `d` alone, and other runtimes reject it.
+ * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
+ *   expanded key, as OpenSSL writes by default, is reduced to the seed without
+ *   checking the expanded key. One without the seed fails with an
+ *   `Unsupported` reason.
  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
  *   material.
@@ -287,12 +291,15 @@ const invalidKey = (method: string, description: string) => internal.invalidKey(
 const unsupported = (method: string, description: string) =>
   internal.fail("KeyFormat", method, new CryptoError.Unsupported({ description }))
 
+const mlDsaJwk = "ML-DSA keys are not read or written as JWK"
+
 const familyOf = (algorithm: AsymmetricAlgorithm | SecretAlgorithm): Asymmetric.Family | undefined => {
   switch ("_tag" in algorithm ? algorithm._tag : undefined) {
     case "Ed25519":
     case "Ecdsa":
     case "RsaPss":
     case "RsaPkcs1v15":
+    case "MlDsa":
       return Signature.family
     case "X25519":
     case "Ecdh":
@@ -411,6 +418,48 @@ const checkEcPkcs8 = (pkcs8: Uint8Array, curve: Asymmetric.Curve): Problem | und
   return ecFields.some((field) => field.tag === 0xa1) ? undefined : missingPoint
 }
 
+const mlDsaExpandedLengths = { 44: 2560, 65: 4032, 87: 4896 } as const
+
+// RFC 9881 private keys are the `[0]` seed, the expanded key, or both. Bun
+// cannot import "both", so only its private key field is replaced by the seed.
+// WebCrypto cannot import the expanded key alone.
+const mlDsaPkcs8 = (pkcs8: Uint8Array, algorithm: Signature.MlDsa, spec: Asymmetric.Spec): Uint8Array | Problem => {
+  const outer = Der.readOnly(pkcs8, Der.sequence)
+  const fields = outer === undefined ? undefined : Der.children(pkcs8, outer)
+  // Malformed DER is left to the runtime's import.
+  if (fields === undefined || fields.length < 3 || fields[2].tag !== Der.octetString) return pkcs8
+  // The AlgorithmIdentifier is bytes 5 to 18 of the seed form.
+  if (!Der.equals(Der.slice(pkcs8, fields[1]), spec.seedPrefix!.subarray(5, 18))) {
+    return { reason: "InvalidKey", description: `Expected an ${spec.name} private key` }
+  }
+  const key = Der.read(pkcs8, fields[2].start, fields[2].end)
+  if (key === undefined || key.end !== fields[2].end) return pkcs8
+  const expandedLength = mlDsaExpandedLengths[algorithm.parameterSet]
+  const malformed: Problem = { reason: "InvalidKey", description: `Malformed ${spec.name} private key` }
+  if (key.tag === Der.octetString) {
+    return key.end - key.start === expandedLength
+      ? { reason: "Unsupported", description: `${spec.name} private keys must include the seed` }
+      : malformed
+  }
+  if (key.tag !== Der.sequence) return pkcs8
+  const both = Der.children(pkcs8, key)
+  if (
+    both?.length !== 2 ||
+    both.some((part) => part.tag !== Der.octetString) ||
+    both[0].end - both[0].start !== 32 ||
+    both[1].end - both[1].start !== expandedLength
+  ) {
+    return malformed
+  }
+  const seed = Der.encode(Der.octetString, Uint8Array.of(0x80, 32), pkcs8.subarray(both[0].start, both[0].end))
+  return Der.encode(
+    Der.sequence,
+    pkcs8.subarray(outer!.start, fields[2].offset),
+    seed,
+    pkcs8.subarray(fields[2].end, outer!.end)
+  )
+}
+
 interface Jose {
   readonly kty: string
   readonly crv: string | undefined
@@ -438,7 +487,9 @@ const secretAlgs: Record<SecretAlgorithm["name"], string> = {
   aes256Kw: "A256KW"
 }
 
-const joseOf = (algorithm: AsymmetricAlgorithm | SecretAlgorithm): Jose => {
+type JoseAlgorithm = Exclude<AsymmetricAlgorithm, Signature.MlDsa> | SecretAlgorithm
+
+const joseOf = (algorithm: JoseAlgorithm): Jose => {
   if (!("_tag" in algorithm) || algorithm._tag === "AesKw") {
     return { kty: "oct", crv: undefined, algs: [secretAlgs[algorithm.name]] }
   }
@@ -478,7 +529,7 @@ const pick = (jwk: JsonWebKey, members: ReadonlyArray<string>): JsonWebKey => {
 
 // Validate the algorithm and role, then drop JOSE metadata that could reject
 // an otherwise valid import (`use`, `key_ops`, `ext`).
-const checkJwk = (data: unknown, algorithm: AsymmetricAlgorithm | SecretAlgorithm, role: Role): JsonWebKey | string => {
+const checkJwk = (data: unknown, algorithm: JoseAlgorithm, role: Role): JsonWebKey | string => {
   if (!Predicate.isObject(data)) return "Expected a JWK object"
   const expected = joseOf(algorithm)
   if (data.kty !== undefined && data.kty !== expected.kty) {
@@ -519,6 +570,7 @@ const decodeAsymmetric = <K>(
 
     let input: { readonly format: "spki" | "pkcs8" | "jwk"; readonly data: BufferSource | JsonWebKey }
     if (format._tag === "jwk") {
+      if (algorithm._tag === "MlDsa") return unsupported(method, mlDsaJwk)
       const checked = checkJwk(data, algorithm, role)
       if (typeof checked === "string") return invalidKey(method, checked)
       input = { format: "jwk", data: checked }
@@ -535,7 +587,7 @@ const decodeAsymmetric = <K>(
       }
       let converted: Uint8Array | Problem = der
       if (format._tag === "pkcs1") {
-        converted = spec.publicFormat === "spki"
+        converted = algorithm._tag === "RsaPss" || algorithm._tag === "RsaPkcs1v15" || algorithm._tag === "RsaOaep"
           ? pkcs1ToPkcs8(der)
           : { reason: "InvalidKey", description: "PKCS#1 holds RSA private keys only" }
       } else if (format._tag === "sec1") {
@@ -544,6 +596,8 @@ const decodeAsymmetric = <K>(
           : { reason: "InvalidKey", description: "SEC1 holds EC private keys only" }
       } else if (format._tag === "pkcs8" && (algorithm._tag === "Ecdsa" || algorithm._tag === "Ecdh")) {
         converted = checkEcPkcs8(der, algorithm.namedCurve) ?? der
+      } else if (format._tag === "pkcs8" && algorithm._tag === "MlDsa") {
+        converted = mlDsaPkcs8(der, algorithm, spec)
       }
       if (!(converted instanceof Uint8Array)) {
         return converted.reason === "Unsupported"
@@ -609,7 +663,8 @@ export const decodePublic = <A extends AsymmetricAlgorithm, Data>(
  * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
  * An EC private key without its public point fails with an `Unsupported`
  * reason on every runtime, because Safari and Firefox before 132 cannot import
- * it.
+ * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
+ * without the seed fails with an `Unsupported` reason.
  *
  * @stability unstable
  * @category decoding
@@ -665,13 +720,14 @@ const encodeAsymmetric = (
       return internal.notExtractable("KeyFormat", "encode")
     }
     const target = format._tag === "jwk" ? "jwk" : format._tag === "spki" ? "spki" : "pkcs8"
+    if (target === "jwk" && key.algorithm._tag === "MlDsa") return unsupported("encode", mlDsaJwk)
     if (stored._tag === "Bytes") {
-      // RSA keys and EC private keys are stored in the format asked for.
-      if (target === "pkcs8" && role === "private" && spec.seedPrefix === undefined) {
-        return Effect.succeed(KeyModel.copyBytes(stored.bytes))
+      // Stored keys are PKCS#8 or SPKI after the spec's prefix, if any.
+      if (target === "pkcs8" && role === "private") {
+        return Effect.succeed(Asymmetric.concat(spec.seedPrefix, stored.bytes))
       }
       if (target === "spki" && role === "public" && spec.publicFormat === "spki") {
-        return Effect.succeed(KeyModel.copyBytes(stored.bytes))
+        return Effect.succeed(Asymmetric.concat(spec.publicPrefix, stored.bytes))
       }
     }
     return internal.runWithReference("KeyFormat", "encode", key.algorithm.name, async (subtle) => {

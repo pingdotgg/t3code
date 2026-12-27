@@ -1,0 +1,25 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": ["src/**/*.ts"],
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "outDir": "./lib",
+    "rootDir": "./src",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "target": "ESNext",
+    "lib": ["DOM", "DOM.Iterable", "ES2023"]
+  },
+  "references": [
+    { "path": "../alchemy/tsconfig.json" },
+    { "path": "../archil/tsconfig.json" },
+    { "path": "../boat/tsconfig.json" },
+    { "path": "../cloudflare/tsconfig.json" },
+    { "path": "../daytona/tsconfig.json" },
+    { "path": "../e2b/tsconfig.json" },
+    { "path": "../effect-cluster/tsconfig.json" },
+    { "path": "../modal/tsconfig.json" },
+    { "path": "../rivet/tsconfig.json" }
+  ]
+}
