@@ -3134,8 +3134,9 @@ it.each([false, true])(
         streaming: false,
       },
     });
-    const present = (intervening: TimelineEntry[] = []) =>
+    const present = (intervening: TimelineEntry[] = [], foldBackgroundUpdates = false) =>
       deriveMessagesTimelineRows({
+        foldBackgroundUpdates,
         timelineEntries: [
           work("launch-tools", "initial", 1),
           ...["wake-a", "wake-b"].map((subagentId) => ({
@@ -3193,10 +3194,26 @@ it.each([false, true])(
       expect(separated).toContain("unrelated");
       expect(separated).toContain("summary");
     }
+
+    const watch = [work("watch", "watch", 28, "monitor"), answer("watch-update", "watch", 29)];
+    expect(present(watch).map((row) => row.id)).toEqual(
+      expect.arrayContaining(["watch", "watch-update"]),
+    );
+    // With the Labs toggle on, pull request updates join too, and only replaced ones fold.
+    const folded = present(watch, true).map((row) => row.id);
+    expect(folded.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
+    expect(folded).toContain("launched");
+    expect(folded).toContain(isWorking ? "watch-update" : "summary");
+    for (const hidden of ["ack-a", "watch", ...(isWorking ? [] : ["watch-update"])]) {
+      expect(folded).not.toContain(hidden);
+    }
   },
 );
 
-it("keeps a long answer visible when a delegated task wakes the thread after it", () => {
+it.each([
+  ["before", 2],
+  ["after", 10],
+])("keeps a long answer visible when a delegated task's row lands %s it", (_, childSecond) => {
   const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
   const work = (id: string, run: string, second: number, wake = false): TimelineEntry => ({
     kind: "work",
@@ -3236,23 +3253,25 @@ it("keeps a long answer visible when a delegated task wakes the thread after it"
       streaming: false,
     },
   });
+  const child: TimelineEntry = {
+    kind: "event",
+    id: "child-review",
+    createdAt: time(childSecond),
+    projectedItem: {
+      item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
+    } as never,
+  };
   const ids = deriveMessagesTimelineRows({
     timelineEntries: [
       work("delegate", "initial", 1),
-      {
-        kind: "event",
-        id: "child-review",
-        createdAt: time(2),
-        projectedItem: {
-          item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
-        } as never,
-      },
+      ...(childSecond < 5 ? [child] : []),
       answer(
         "summary",
         "initial",
         5,
         "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
       ),
+      ...(childSecond > 5 ? [child] : []),
       work("review", "wake", 20, true),
       work("check-size", "wake", 21),
       work("read-logs", "wake", 22),

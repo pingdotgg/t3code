@@ -125,6 +125,76 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("reclaims index refresh files a crashed server left behind", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-stale-refresh-" });
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    yield* runGit(cwd, ["init"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "content\n");
+    yield* runGit(cwd, ["add", "file.txt"]);
+    const now = 1_800_000_000;
+    yield* TestClock.setTime(now * 1000);
+    // No process can have this id, so its server is gone.
+    const copy = path.join(cwd, ".git", "index.t3-refresh-4294967295-1");
+    for (const file of [copy, `${copy}.lock`]) {
+      yield* fileSystem.writeFileString(file, "");
+      yield* fileSystem.utimes(file, now - 48 * 3600, now - 48 * 3600);
+    }
+
+    yield* driver.statusDetailsLocal(cwd);
+    yield* (yield* GitVcsDriver.makeVcsDriverShape()).checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: CheckpointRef.make("refs/t3/checkpoints/stale-refresh/turn/1"),
+    });
+
+    const names = yield* fileSystem.readDirectory(path.join(cwd, ".git"));
+    assert.deepStrictEqual(
+      names.filter((name) => name.includes("t3-refresh")),
+      [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("reclaims only abandoned index refresh files beside a linked worktree's index", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-stale-refresh-linked-" });
+    const repository = path.join(root, "repository");
+    const cwd = path.join(root, "linked");
+    yield* fileSystem.makeDirectory(repository);
+    yield* runGit(repository, ["init"]);
+    yield* runGit(repository, ["config", "user.email", "test@test.com"]);
+    yield* runGit(repository, ["config", "user.name", "Test"]);
+    yield* runGit(repository, ["commit", "--allow-empty", "-m", "initial"]);
+    yield* runGit(repository, ["worktree", "add", "--detach", cwd]);
+    const now = 1_800_000_000;
+    yield* TestClock.setTime(now * 1000);
+    const adminDir = path.join(repository, ".git", "worktrees", "linked");
+    // A copy in use has the index's old mtime, so only its name says that it is new.
+    const inUse = `index.t3-refresh-${now * 1000 - 1000}-1-1`;
+    const crashed = `index.t3-refresh-${(now - 48 * 3600) * 1000}-1-1`;
+    for (const name of [inUse, crashed, `${crashed}.lock`, "index.t3-refresh"]) {
+      const file = path.join(adminDir, name);
+      yield* fileSystem.writeFileString(file, "");
+      yield* fileSystem.utimes(file, now - 48 * 3600, now - 48 * 3600);
+    }
+
+    yield* (yield* GitVcsDriver.makeVcsDriverShape()).checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: CheckpointRef.make("refs/t3/checkpoints/stale-refresh-linked/turn/1"),
+    });
+
+    const names = yield* fileSystem.readDirectory(adminDir);
+    assert.deepStrictEqual(
+      names.filter((name) => name.includes("t3-refresh")),
+      [inUse],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("repository detection waits as long as any other Git command for a slow Git", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -2913,4 +2983,90 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
+);
+
+const countGitObjects = Effect.fn("test.countGitObjects")(function* (cwd: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const walk = (dir: string): Effect.Effect<number> =>
+    Effect.gen(function* () {
+      let count = 0;
+      for (const name of yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []))) {
+        const full = path.join(dir, name);
+        const stat = yield* fs.lstat(full).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null) continue;
+        if (stat.type === "Directory") count += yield* walk(full);
+        else if (stat.type === "File") count++;
+      }
+      return count;
+    });
+  return yield* walk(path.join(cwd, ".git", "objects"));
+});
+
+it.effect.each(["committed", "unborn"] as const)(
+  "checkpoint capture skips churned oversized data on every capture after the first (%s HEAD)",
+  (head) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape({
+        checkpointNewObjectsMaxBytes: 8_192,
+      });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-budget-" });
+      yield* runGit(cwd, ["init", "-b", "main"]);
+      yield* runGit(cwd, ["config", "user.email", "test@test.com"]);
+      yield* runGit(cwd, ["config", "user.name", "Test"]);
+      if (head === "committed") {
+        yield* fs.writeFileString(path.join(cwd, "README.md"), "hello\n");
+        yield* runGit(cwd, ["add", "."]);
+        yield* runGit(cwd, ["commit", "-m", "init"]);
+      }
+      const cacheFile = path.join(cwd, "cache.bin");
+      let state = 0x12345678;
+      const writeIncompressible = () => {
+        const bytes = new Uint8Array(32_768);
+        for (let i = 0; i < bytes.length; i++) {
+          state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+          bytes[i] = state >>> 24;
+        }
+        return fs.writeFile(cacheFile, bytes);
+      };
+      const ref = (ordinal: number) =>
+        CheckpointRef.make(`refs/t3/checkpoints/budget/turn/${ordinal}`);
+
+      // The scope's first checkpoint records a large file; unchanged, it costs nothing again.
+      yield* writeIncompressible();
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(0) });
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+      const objectsBefore = yield* countGitObjects(cwd);
+
+      for (let ordinal = 2; ordinal < 5; ordinal++) {
+        yield* writeIncompressible();
+        const exit = yield* Effect.exit(
+          driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal) }),
+        );
+        assert.isTrue(Exit.isFailure(exit));
+        if (Exit.isFailure(exit)) {
+          const error = Cause.findErrorOption(exit.cause);
+          assert.isTrue(Option.isSome(error) && error.value._tag === "VcsCheckpointSizeLimitError");
+        }
+        assert.isFalse(
+          yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(ordinal) }),
+        );
+      }
+      // A refusal is marked without storing anything, also before a first commit.
+      const markRef = CheckpointRef.make("refs/t3/checkpoints/budget/refused");
+      yield* driver.checkpoints.markCheckpointScope({ cwd, checkpointRef: ref(4), markRef });
+      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: markRef }));
+      assert.strictEqual(yield* countGitObjects(cwd), objectsBefore);
+
+      // A rewind's own snapshot shares the scope and is kept at any size.
+      const preRewind = CheckpointRef.make("refs/t3/checkpoints/budget/pre-rewind");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: preRewind,
+        anySize: true,
+      });
+      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: preRewind }));
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
