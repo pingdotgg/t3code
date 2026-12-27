@@ -2104,40 +2104,8 @@ function isMessageRow(row: MessagesTimelineRow) {
 
 // LegendList recycles a row's container once it leaves the draw buffer, which
 // moves a native selection's ends onto other rows. Pin the selected rows.
-// Mounting those pins can move the ends too, so put them back afterwards.
 function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
   const [rowIds, setRowIds] = useState<ReadonlyArray<string>>([]);
-  const pendingSelection = useRef<{
-    range: Range;
-    anchor: Node;
-    anchorOffset: number;
-    focus: Node;
-    focusOffset: number;
-  } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the native selection after the list mounts newly pinned rows
-  useLayoutEffect(() => {
-    const saved = pendingSelection.current;
-    pendingSelection.current = null;
-    if (!saved || !viewport || rowIds.length === 0) return;
-    const { range, anchor, anchorOffset, focus, focusOffset } = saved;
-    // LegendList mounts the new pins in a nested layout update. Restore the endpoints after it.
-    queueMicrotask(() => {
-      const selection = viewport.ownerDocument.getSelection();
-      // Another range means the user has selected something else since.
-      if (selection?.rangeCount !== 1 || selection.getRangeAt(0) !== range) return;
-      if (
-        selection.anchorNode === anchor &&
-        selection.anchorOffset === anchorOffset &&
-        selection.focusNode === focus &&
-        selection.focusOffset === focusOffset
-      )
-        return;
-      const canHold = (node: Node, offset: number) =>
-        viewport.contains(node) && offset <= (node.nodeValue?.length ?? node.childNodes.length);
-      if (canHold(anchor, anchorOffset) && canHold(focus, focusOffset))
-        selection.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset);
-    });
-  }, [rowIds, viewport]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
   useEffect(() => {
     if (!viewport) return;
@@ -2148,16 +2116,6 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
       const range =
         selection && !selection.isCollapsed && selection.rangeCount > 0
           ? selection.getRangeAt(0)
-          : null;
-      pendingSelection.current =
-        range && selection?.rangeCount === 1 && selection.anchorNode && selection.focusNode
-          ? {
-              range,
-              anchor: selection.anchorNode,
-              anchorOffset: selection.anchorOffset,
-              focus: selection.focusNode,
-              focusOffset: selection.focusOffset,
-            }
           : null;
       const next: string[] = [];
       if (range?.intersectsNode(viewport)) {
@@ -2173,7 +2131,6 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
     viewportDocument.addEventListener("selectionchange", update);
     return () => {
       viewportDocument.removeEventListener("selectionchange", update);
-      pendingSelection.current = null;
       setRowIds([]);
     };
   }, [viewport]);
