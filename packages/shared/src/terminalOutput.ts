@@ -47,10 +47,34 @@ const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b]|[^\\r\\b${E
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
 /** How far past a line's end the cursor can move. */
 const MAX_COLUMN = 256;
+/** Anything but Latin, punctuation, arrows, bars and braille spinners, which all take one column. */
+const MEASURED = /[^\0-\u02ff\u2010-\u2027\u2190-\u2319\u2500-\u25fc\u2800-\u28ff]/u;
 /** Characters that take two columns, as programs assume when they pad or back up over a line. */
 const WIDE =
   /[\u1100-\u115f\u2e80-\u3029\u302e-\u303e\u3041-\u3247\u3250-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe1f\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1f200}-\u{1f2ff}\u{20000}-\u{3fffd}]|(?![\u{1f1e6}-\u{1f1ff}])\p{Emoji_Presentation}/u;
 const ZERO_WIDTH = /[\p{Mn}\p{Me}\u200b-\u200d\u2060]/u;
+const EMOJI_STYLE = "\ufe0f";
+const JOINER = "\u200d";
+const SKIN_TONE_BASE = /\p{Emoji_Modifier_Base}\ufe0f?$/u;
+/** Redraws repeat the same few characters, and the Unicode lookups would dominate. */
+const widths = new Map<number, number>();
+
+function characterWidth(character: string, code: number): number {
+  let width = widths.get(code);
+  if (width === undefined) {
+    width = ZERO_WIDTH.test(character) ? 0 : WIDE.test(character) ? 2 : 1;
+    if (widths.size >= 4_096) widths.clear();
+    widths.set(code, width);
+  }
+  return width;
+}
+
+/** Whether a character shares the cell before it: marks, skin tones and joined emoji. */
+function joinsCell(cell: string, character: string, code: number, width: number): boolean {
+  if (width === 0) return true;
+  if (cell.endsWith(JOINER)) return /\p{Extended_Pictographic}/u.test(character);
+  return code >= 0x1f3fb && code <= 0x1f3ff && SKIN_TONE_BASE.test(cell);
+}
 
 function simplifyControl(sequence: string, unfinishedString?: string, escape = ""): string {
   if (unfinishedString !== undefined) return unfinishedString + escape;
@@ -70,8 +94,7 @@ function foldLine(line: string, linePen: Pen) {
   let style = penSgr(pen);
   let written = style;
   let column = 0;
-  // Few lines need their characters measured, and progress bars redraw often.
-  const measured = WIDE.test(line) || ZERO_WIDTH.test(line);
+  const measured = MEASURED.test(line);
   // The second column of a wide character holds "". Changing one half blanks the other.
   const splitWide = (at: number) => {
     if (characters[at] === "") characters[at - 1] = characters[at] = " ";
@@ -108,16 +131,29 @@ function foldLine(line: string, linePen: Pen) {
           column += 1;
           continue;
         }
-        if (character > "\u02ff" && ZERO_WIDTH.test(character) && column > 0) {
-          characters[column - (characters[column - 1] === "" ? 2 : 1)] += character;
-          continue;
+        const code = character.codePointAt(0)!;
+        const width = code < 0x300 ? 1 : characterWidth(character, code);
+        if (code >= 0x300 && column > 0) {
+          const base = column - (characters[column - 1] === "" ? 2 : 1);
+          if (joinsCell(characters[base]!, character, code, width)) {
+            characters[base] += character;
+            // An emoji sequence takes two columns even when its first character takes one.
+            const widens = width === 2 || character === EMOJI_STYLE;
+            if (widens && column - base === 1 && characters[column] !== "") {
+              splitWide(column + 1);
+              characters[column] = "";
+              styles[column] = styles[base]!;
+              column += 1;
+            }
+            continue;
+          }
         }
-        const end = column + (character > "\u02ff" && WIDE.test(character) ? 2 : 1);
+        const end = column + (width === 2 ? 2 : 1);
         splitWide(column);
         splitWide(end);
         characters[column] = character;
         styles[column] = style;
-        if (end - column === 2) {
+        if (width === 2) {
           characters[column + 1] = "";
           styles[column + 1] = style;
         }
