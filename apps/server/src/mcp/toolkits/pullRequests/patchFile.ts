@@ -1,5 +1,6 @@
 import type { PullRequestOmittedFileStat } from "@t3tools/contracts/pullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { PULL_REQUEST_DIFFS_FOLDER } from "@t3tools/provider-core/server/ProviderHost";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -78,8 +79,9 @@ const removeOldPatches = Effect.fn("PullRequestsToolkit.removeOldPatches")(funct
 
 /**
  * Saves a patch where the agent's own tools can read it. The folder is inside `attachmentsDir`
- * because that is the folder outside the workspace that T3 already lets Claude and Antigravity read
- * without an approval; attachment URLs only resolve files directly in it, so none reaches a patch.
+ * because T3 already lets Claude and Antigravity read that without an approval; OpenCode 2 is
+ * allowed this folder separately. Attachment URLs only resolve files directly in `attachmentsDir`,
+ * so none reaches a patch.
  */
 export const savePatch = Effect.fn("PullRequestsToolkit.savePatch")(function* (
   attachmentsDir: string,
@@ -87,7 +89,7 @@ export const savePatch = Effect.fn("PullRequestsToolkit.savePatch")(function* (
   patch: string,
 ) {
   const path = yield* Path.Path;
-  const dir = path.join(attachmentsDir, "pull-request-diffs");
+  const dir = path.join(attachmentsDir, PULL_REQUEST_DIFFS_FOLDER);
   const filePath = path.join(dir, fileName);
   yield* writeFileStringAtomically({ filePath, contents: patch });
   yield* removeOldPatches(dir).pipe(Effect.ignore({ log: true }));
