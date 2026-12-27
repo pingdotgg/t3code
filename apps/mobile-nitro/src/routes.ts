@@ -62,6 +62,9 @@ export type AddProjectRoutes = {
 
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
+  IssueAutoFix: undefined;
+  IssueAutoFixEditor: import("./features/issueAutoFix/controls.ts").EditorParams;
+  IssueAutoFixTest: import("./features/issueAutoFix/controls.ts").TestParams;
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
@@ -338,6 +341,7 @@ export type DetailRoutes = AddProjectRoutes & {
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
 export type SettingsRoutes = {
+  IssueAutoFix: DetailRoutes["IssueAutoFix"];
   InfinityCanvas: DetailRoutes["InfinityCanvas"];
   SystemMonitor: DetailRoutes["SystemMonitor"];
   ManageWorktrees: DetailRoutes["ManageWorktrees"];

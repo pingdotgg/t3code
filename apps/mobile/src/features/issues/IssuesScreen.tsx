@@ -1,3 +1,4 @@
+import { autoFixSelection } from "../../../../mobile-nitro/src/features/issueAutoFix/selection";
 import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/issue-fix";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
@@ -40,7 +41,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { serverEnvironment } from "../../state/server";
+import { issueAutoFix, serverEnvironment } from "../../state/server";
 import { uuidv4 } from "../../lib/uuid";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -269,6 +270,17 @@ export function IssuesScreen(
     });
   });
   const openThread = useOpenThread();
+  const enqueue = autoFixSelection({
+    entries,
+    writable,
+    selection,
+    setSelection,
+    registry: appAtomRegistry,
+    enqueue: issueAutoFix.enqueueIssues,
+    m: messages,
+    checked: fixes.checked,
+    supported: (id) => configs.get(id)?.environment.capabilities.issueAutoFix === true,
+  });
   const startFixes = async () => {
     const result = await fixes.start({
       registry: appAtomRegistry,
@@ -460,6 +472,15 @@ export function IssuesScreen(
               onPress={fixes.clear}
             />
           </View>
+          {enqueue ? (
+            <Button
+              fullWidth
+              label={gt`Auto-Fix`}
+              onPress={() =>
+                void enqueue().then((message) => Alert.alert(gt`Issue Auto-Fix`, message))
+              }
+            />
+          ) : null}
           <Button
             size="compact"
             fullWidth

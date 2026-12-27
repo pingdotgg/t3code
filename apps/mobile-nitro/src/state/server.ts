@@ -1,3 +1,4 @@
+import { createIssueAutoFixEnvironmentAtoms } from "@t3tools/client-runtime/issueAutoFix";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createOutdatedServerDescriptionCommand,
@@ -105,3 +106,5 @@ export function useScheduledTaskTitle(
     },
   );
 }
+
+export const issueAutoFix = createIssueAutoFixEnvironmentAtoms(connectionAtomRuntime);
