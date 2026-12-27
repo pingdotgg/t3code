@@ -293,8 +293,15 @@ export type AgentSessionRecentThread =
       readonly _tag: "Importable";
       readonly thread: AgentSessionThread;
       readonly source: AgentSessionImportSource;
-      /** A linked worktree or assigned secondary folder. Null uses the project root. */
-      readonly worktree: { readonly path: string; readonly branch: string | null } | null;
+      /**
+       * The root's linked worktree the session ran in, or the user's own secondary folder
+       * (`shared`). Null when it ran in the root.
+       */
+      readonly worktree: {
+        readonly path: string;
+        readonly branch: string | null;
+        readonly shared?: true;
+      } | null;
     }
   | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
@@ -2864,7 +2871,7 @@ export const make = Effect.gen(function* () {
           const folder = assignment?.workingFolder;
           const worktree =
             folder && !(yield* belongsToRoot(folder))
-              ? { path: folder, branch: null }
+              ? { path: folder, branch: null, shared: true as const }
               : yield* rootWorktree(folder ?? path.resolve(expandedCwd));
 
           const historyBase =

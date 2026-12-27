@@ -2,6 +2,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { newThreadOnBranchWorkspace } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -93,8 +94,7 @@ export function WorkspaceThreadSidebar() {
             requestId: uuidv4(),
             environmentId: String(thread.environmentId),
             projectId: String(thread.projectId),
-            branch: thread.branch,
-            worktreePath: thread.worktreePath,
+            ...newThreadOnBranchWorkspace(thread),
           },
         })
       }

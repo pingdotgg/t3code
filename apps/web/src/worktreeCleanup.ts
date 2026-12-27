@@ -1,9 +1,10 @@
+import { ownedWorktreePath } from "@t3tools/contracts/orchestrationV2";
 import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 
 import type { Project, ThreadShell } from "./types";
 
 export function getOrphanedWorktreePathForThread(
-  threads: ReadonlyArray<Pick<ThreadShell, "id" | "worktreePath">>,
+  threads: ReadonlyArray<Pick<ThreadShell, "id" | "worktreePath" | "sharedCheckoutPath">>,
   threadId: ThreadShell["id"],
   projects: ReadonlyArray<Pick<Project, "workspaceRoot">> = [],
 ): string | null {
@@ -12,7 +13,7 @@ export function getOrphanedWorktreePathForThread(
     return null;
   }
 
-  const targetWorktreePath = targetThread.worktreePath?.trim();
+  const targetWorktreePath = ownedWorktreePath(targetThread)?.trim();
   if (!targetWorktreePath) {
     return null;
   }

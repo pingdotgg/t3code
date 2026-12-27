@@ -97,6 +97,13 @@ describe("getOrphanedWorktreePathForThread", () => {
     expect(getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-2"))).toBeNull();
   });
 
+  it("never offers an imported thread's own folder for deletion", () => {
+    const threads = [
+      { ...makeThread({ worktreePath: "/code/server" }), sharedCheckoutPath: "/code/server" },
+    ];
+    expect(getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"))).toBeNull();
+  });
+
   it("ignores threads linked to different worktrees", () => {
     const threads = [
       makeThread({

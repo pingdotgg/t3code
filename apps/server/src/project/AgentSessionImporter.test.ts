@@ -101,7 +101,7 @@ function candidate(
         { role: "assistant" as const, text: "Fixed", createdAt: timestamp },
       ],
     },
-    worktree: null as { path: string; branch: string | null } | null,
+    worktree: null as { path: string; branch: string | null; shared?: true } | null,
   } satisfies AgentSessionScanner.AgentSessionRecentThread;
 }
 
@@ -442,6 +442,7 @@ it.effect(
       const unowned = candidate(CODEX_MODEL_SELECTION, "unowned");
       unowned.thread.omittedMessageCount = 1;
       unowned.worktree = { path: "/workspace/project/.claude/worktrees/feat ", branch: "feat" };
+      otherInstance.worktree = { path: "/workspace/server", branch: null, shared: true };
       const unownedPi = candidate(PI_MODEL_SELECTION, "unowned-pi", "pi");
       const importer = yield* makeImporter([
         active,
@@ -496,6 +497,11 @@ it.effect(
         expect(records.thread.historyOrigin).toBe("v1_import");
         expect(records.thread.worktreePath).toBe(source.worktree?.path ?? null);
         expect(records.thread.branch).toBe(source.worktree?.branch ?? null);
+        const sharedCheckoutPath = source.worktree?.shared ? source.worktree.path : undefined;
+        expect(records.thread.sharedCheckoutPath).toBe(sharedCheckoutPath);
+        expect((yield* projections.getThreadShell(threadId))?.sharedCheckoutPath).toBe(
+          sharedCheckoutPath,
+        );
         expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);
         expect(records.providerThreads[0]?.nativeThreadRef?.nativeId).toBe(nativeId(source));
         expect(yield* runtimeOf(threadId)).toMatchObject({

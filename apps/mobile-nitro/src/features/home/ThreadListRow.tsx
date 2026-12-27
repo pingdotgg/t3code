@@ -6,6 +6,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
+  newThreadOnBranchWorkspace,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
   workingDurationShownMs,
@@ -1330,16 +1331,18 @@ function ThreadListRowView(props: ThreadRowData) {
       case "select":
         context.onStartMultiSelect(thread);
         return;
-      case "new-thread-on-branch":
+      case "new-thread-on-branch": {
+        const workspace = newThreadOnBranchWorkspace(thread);
         beginNewChat();
         updateNewChat({
           environmentId: thread.environmentId,
           projectId: thread.projectId,
-          workspaceMode: thread.worktreePath == null ? "local" : "worktree",
-          baseBranch: thread.branch,
+          workspaceMode: workspace.worktreePath === null ? "local" : "worktree",
+          baseBranch: workspace.branch,
         });
         selectSplitDetail<DetailRoutes, "NewChat">(navigation, splitRole, "NewChat", undefined);
         return;
+      }
       case "copy-thread":
         copyText(
           threadChipCopyTarget(

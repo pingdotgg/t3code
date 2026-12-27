@@ -1,6 +1,7 @@
 import {
   isLiveSubagentShell,
   isProviderNativeSubagentThread,
+  ownedWorktreePath,
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ProviderThread,
@@ -24,7 +25,7 @@ export const SHARED_WORKSPACE_RESTORE_MESSAGE =
 // Check isolation at admission and rollback; checkpoints restore whole checkouts, which may become shared.
 export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpointRestoreIsolated")(
   function* (
-    thread: Pick<OrchestrationV2AppThread, "id" | "worktreePath">,
+    thread: Pick<OrchestrationV2AppThread, "id" | "worktreePath" | "sharedCheckoutPath">,
     scope: Pick<OrchestrationV2CheckpointScope, "cwd">,
     /** The task folder the thread works in: a file restore reaches its repository worktrees too. */
     taskFolder: Pick<TaskFolder, "repositories"> | null,
@@ -43,7 +44,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
         (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
       );
     };
-    const worktreePath = thread.worktreePath;
+    const worktreePath = ownedWorktreePath(thread);
     let shared = worktreePath == null;
     if (!shared && worktreePath !== null) {
       // Storage cleanup may have removed the worktree; rollback recreates it.

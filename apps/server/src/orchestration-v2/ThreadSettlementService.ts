@@ -10,6 +10,7 @@ import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSch
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+  ownedWorktreePath,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -937,7 +938,7 @@ export const make = Effect.gen(function* () {
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
       const queued = yield* projections.getThread(threadId);
       if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
-      const worktreePath = queued.worktreePath;
+      const worktreePath = ownedWorktreePath(queued);
       if (worktreePath === null) return yield* dequeue;
       // A held script tears down the worktree that held it, never the one its thread moved to.
       if (heldIn !== undefined && heldIn !== worktreePath) return yield* dequeue;
@@ -1103,7 +1104,7 @@ export const make = Effect.gen(function* () {
       const settled = yield* projections.getThread(threadId);
       if (settled.deletedAt !== null || settled.settledOverride !== "settled") return;
       const settledAt =
-        settled.worktreePath !== null &&
+        ownedWorktreePath(settled) !== null &&
         settled.settledAt !== null &&
         // Even a claimed sibling needs a waiter in case the covering shell fails to write.
         (yield* pendingSettleScripts.enqueue(threadId, settled.settledAt))

@@ -1660,7 +1660,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             runRecentThreadOutcomes({ ...homes, workspaceRoot }).pipe(withHome);
           expect(yield* recent(projectDir)).toMatchObject([
             { thread: { providerSessionId: assignedId }, worktree: null },
-            { thread: { providerSessionId: sharedId }, worktree: { path: shared, branch: null } },
+            {
+              thread: { providerSessionId: sharedId },
+              worktree: { path: shared, branch: null, shared: true },
+            },
           ]);
           expect(yield* recent(shared)).toMatchObject([
             { thread: { providerSessionId: backendId }, worktree: null },
