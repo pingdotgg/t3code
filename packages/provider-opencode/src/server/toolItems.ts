@@ -1,11 +1,7 @@
-import type {
-  OrchestrationV2FileChangeDetail,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { normalizeFileMetadataPath } from "@t3tools/shared/path";
 import {
   commandDescription,
   formatReadToolLabel,
@@ -98,44 +94,22 @@ function recordText(input: Record<string, unknown>, ...keys: ReadonlyArray<strin
 }
 
 // OpenCode 1's apply_patch and OpenCode 2's patch take only patch text, not paths.
-function patchTargets(input: Record<string, unknown>): Array<OrchestrationV2FileChangeDetail> {
-  const patch = recordText(input, "patchText") ?? "";
-  const headers = patch.matchAll(
-    /^\*\*\* (Update|Add|Delete) File:(.*)(?:\r?\n\*\*\* Move to:(.*))?/gm,
-  );
-  return [...headers].flatMap(([, operation = "", file = "", destination = ""]) => {
-    const path = file.trim();
-    const movePath = destination.trim();
-    if (!path) return [];
-    return [
-      movePath
-        ? { operation: "move", path: movePath, oldPath: path }
-        : { operation: operation.toLowerCase(), path },
-    ];
-  });
-}
-
-function patchChanges(
-  metadata: unknown,
-  targets: ReadonlyArray<OrchestrationV2FileChangeDetail>,
-): Array<OrchestrationV2FileChangeDetail> {
+function patchChanges(metadata: unknown) {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
-  // OpenCode 2 reports a move as its modified destination, so the old path comes from the patch.
-  const moves = new Map(
-    targets.flatMap((target) =>
-      target.oldPath ? [[normalizeFileMetadataPath(target.path), target.oldPath]] : [],
-    ),
-  );
   return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
     const operation = recordString(file, "type", "status")?.trim();
     const path = recordString(file, "filePath", "file")?.trim();
     if (operation === undefined || path === undefined) return [];
     const movePath = recordString(file, "movePath")?.trim();
-    if (movePath) return [{ operation, path: movePath, oldPath: path }];
-    const oldPath =
-      operation === "modified" ? moves.get(normalizeFileMetadataPath(path)) : undefined;
-    return [oldPath ? { operation: "move", path, oldPath } : { operation, path }];
+    return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
   });
+}
+
+function firstPatchPath(input: Record<string, unknown>) {
+  const header = /^\*\*\* (?:Update|Add|Delete) File:(.*)/m.exec(
+    recordText(input, "patchText") ?? "",
+  );
+  return header?.[1]?.trim() || undefined;
 }
 
 function openCodeFileOperation(status: string | undefined) {
@@ -398,16 +372,13 @@ export function openCodeToolTurnItem(
     case "file_change": {
       const filePatches = openCodeFilePatches(tool.completedMetadata);
       const isPatch = tool.name === "apply_patch" || tool.name === "patch";
-      const targets = isPatch ? patchTargets(input) : [];
-      const reported = isPatch ? patchChanges(tool.completedMetadata, targets) : [];
-      // A lone add or delete stays unlisted until OpenCode reports it: a failed one has no contents.
-      const planned = targets.length > 1 || targets[0]?.oldPath ? targets : [];
-      const files = reported.length > 0 ? reported : planned;
+      const files = isPatch ? patchChanges(tool.completedMetadata) : [];
+      // Name only the first planned file: clients read `changes` beside an error as file contents.
       const fileName =
         recordString(input, "filePath", "path", "file") ??
         files[0]?.path ??
         filePatches.path ??
-        targets[0]?.path;
+        (isPatch ? firstPatchPath(input) : undefined);
       // The first frame has no input yet, and a resource URI is not a workspace file.
       if (fileName === undefined || /^(?!file:)[a-z][a-z\d+.-]+:\/\//i.test(fileName)) break;
       const oldStr = recordText(input, "oldString", "oldText");
@@ -423,10 +394,8 @@ export function openCodeToolTurnItem(
         ? files[0]?.operation === "add"
           ? "create"
           : "delete"
-        : files.length === 1 && files[0]?.oldPath
-          ? "move"
-          : (filePatches.operation ??
-            statuslessFileOperation(tool.name, input, tool.completedMetadata));
+        : (filePatches.operation ??
+          statuslessFileOperation(tool.name, input, tool.completedMetadata));
       return {
         ...base,
         type: "file_change",

@@ -126,6 +126,7 @@ describe("openCodeToolTurnItem", () => {
     ["running", "patch", "*** Update File: src/my file.ts\r\n@@\r\n-old\r\n+new", "src/my file.ts"],
     ["failed", "patch", "*** Add File: new.ts\n+new", "new.ts"],
     ["running", "apply_patch", "*** Delete File: old.ts", "old.ts"],
+    ["failed", "patch", "*** Add File: a.ts\n+a\n*** Update File: b.ts\n@@\n-x\n+y", "a.ts"],
   ] as const)("labels a %s %s without file metadata for %s", (status, name, body, fileName) => {
     const base = {
       id: TurnItemId.make("patch-item"),
@@ -153,30 +154,30 @@ describe("openCodeToolTurnItem", () => {
     expect(item).toEqual({ ...base, type: "file_change", fileName, diffStr: output });
   });
 
-  it("lists the files of an OpenCode 2 patch, with the move it reports as modified", () => {
+  it("lists the files of an OpenCode 2 patch", () => {
     const patch = (name: string) =>
       `Index: ${name}\n${"=".repeat(67)}\n--- ${name}\n+++ ${name}\n@@ -1,1 +1,2 @@\n keep\n+${name}\n`;
-    const input = {
-      patchText:
-        "*** Begin Patch\n*** Update File: old.ts\n*** Move to: a.ts\n@@\n keep\n+a.ts\n*** Add File: b.ts\n+b\n*** End Patch",
-    };
-    const move = { operation: "move", path: "a.ts", oldPath: "old.ts" };
-    expect(
-      openCodeToolTurnItem(
-        { ...base, status: "running" },
-        { name: "patch", input, output: undefined, completedMetadata: undefined },
-      ),
-    ).toMatchObject({
-      type: "file_change",
-      fileName: "a.ts",
-      changes: [move, { operation: "add", path: "b.ts" }],
-    });
     const item = openCodeToolTurnItem(
-      { ...base, status: "completed" },
+      {
+        id: TurnItemId.make("patch-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "patch",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
       // Shape of OpenCode 2.5 `patch` metadata.
       {
         name: "patch",
-        input,
+        input: { patchText: "*** Begin Patch" },
         output: "Success.",
         completedMetadata: {
           files: [
@@ -189,7 +190,10 @@ describe("openCodeToolTurnItem", () => {
     expect(item).toMatchObject({
       type: "file_change",
       fileName: "a.ts",
-      changes: [move, { operation: "added", path: "b.ts" }],
+      changes: [
+        { operation: "modified", path: "a.ts" },
+        { operation: "added", path: "b.ts" },
+      ],
     });
   });
 
