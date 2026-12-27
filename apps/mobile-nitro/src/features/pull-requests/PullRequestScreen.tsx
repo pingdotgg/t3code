@@ -797,7 +797,7 @@ export function PullRequestScreen() {
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequest"];
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const repository = repositoryLabel(params.host, params.repository);
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));

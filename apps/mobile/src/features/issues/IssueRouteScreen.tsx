@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
@@ -242,7 +243,7 @@ function LinkedPullRequests(props: {
   const m = useMessages();
   const gt = useGT();
   const navigation = useNavigation();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(EnvironmentId.make(props.params.environmentId));
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(props.params.tracker) !== undefined;
   return (
@@ -597,7 +598,10 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
   const url = issue?.url ?? params.url;
-  const scopeName = useRepositoryLabel()(params.host, params.scope);
+  const scopeName = useRepositoryLabel(EnvironmentId.make(params.environmentId))(
+    params.host,
+    params.scope,
+  );
   return (
     <PullRequestMarkdownRepository
       params={{

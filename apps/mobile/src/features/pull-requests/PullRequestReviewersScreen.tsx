@@ -66,10 +66,10 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
-  const repositoryLabel = useRepositoryLabel();
   const contentTopInset = useContentTopInset();
   const listRef = useRef<LegendListRef>(null);
   const target = pullRequestTarget(route.params);
+  const repositoryLabel = useRepositoryLabel(target.environmentId);
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const pr = detail.data;
   const term = changeRequestTermKind(

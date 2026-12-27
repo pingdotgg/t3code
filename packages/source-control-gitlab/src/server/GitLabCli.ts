@@ -35,6 +35,9 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
 /** An API route below a project named by its encoded path rather than its id. */
 const PROJECT_ROUTE = /^projects\/([^/?]+%2F[^/?]+)/iu;
+/** A `subfolder`, or an `api_host` with a path, in glab's YAML settings. */
+const PATH_SETTING =
+  /^[^#\n]*\b(?:subfolder["']?:[^\S\n]*(?!["']{2})[^\s#]|api_host["']?:[^\S\n]*["']?(?:https?:\/\/)?[^\s"'/#]+\/[^\s"'#])/imu;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -177,6 +180,7 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
       VcsProcessOutputLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessMissingExitCodeError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsRepositoryDetectionError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsCheckpointSizeLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsCheckpointStorageError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsUnsupportedOperationError: (cause) => new GitLabCliCommandError({ ...context, cause }),
     });
@@ -637,19 +641,44 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Most servers have no path, and a look into glab's settings file tells so without starting glab.
+  // Only glab knows which of its settings apply to a host, so it is asked in every other case.
+  const mayHavePath = Effect.gen(function* () {
+    const { GITLAB_SUBFOLDER, GITLAB_API_HOST, GLAB_CONFIG_DIR, XDG_CONFIG_HOME } = environment;
+    if (GITLAB_SUBFOLDER || GITLAB_API_HOST || GLAB_CONFIG_DIR) return true;
+    const read = (directory: string) =>
+      fileSystem.readFileString(`${directory}/glab-cli/config.yml`).pipe(
+        Effect.map((text) => (PATH_SETTING.test(text) ? "path" : "none")),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("missing")),
+        Effect.orElseSucceed(() => "path"),
+      );
+    const settings = yield* Effect.forEach(
+      [
+        XDG_CONFIG_HOME || `${homeDirectory}/.config`,
+        `${homeDirectory}/Library/Application Support`,
+      ],
+      read,
+    );
+    return !settings.includes("none") || settings.includes("path");
+  });
+
   // glab needs the path a server is mounted below for every request, so its settings have it. They
   // are read without asking the server: no outage can change which project a name means.
   const serverPaths = yield* Cache.makeWith(
     Effect.fnUntraced(function* (host: string) {
+      if (!(yield* mayHavePath)) return "";
       const setting = (key: string) =>
         // Inside a checkout, glab would add that checkout's own settings.
         runCommand({ cwd: homeDirectory, host, args: ["config", "get", key, "--host", host] }).pipe(
           Effect.map(({ stdout }) => stdout.trim()),
         );
-      let path = yield* setting("subfolder");
+      // Most servers have no path and need both answers, so neither read waits for the other.
+      const [subfolder, apiHost] = yield* Effect.all([setting("subfolder"), setting("api_host")], {
+        concurrency: 2,
+      });
+      let path = subfolder;
       if (path === "") {
         // Before glab 1.87 only `api_host` could have the path. It can also name another server.
-        const apiHost = yield* setting("api_host");
         const hostname = (value: string) => hostOf(value).replace(/:\d+$/, "");
         if (hostname(apiHost) === hostname(host)) {
           path = apiHost.replace(/^(?:[a-z]+:\/\/)?[^/]*/iu, "");

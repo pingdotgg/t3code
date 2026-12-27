@@ -25,7 +25,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
   readonly sidebar: boolean;
 }) {
   const gt = useGT();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(props.item.environmentId);
   const { item } = props;
   const foreground = props.selected
     ? selectedThreadRowColors.foregroundClassName

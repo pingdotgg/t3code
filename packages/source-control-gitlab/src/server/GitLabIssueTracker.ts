@@ -658,7 +658,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               related,
               awardPage,
               issueAwards,
-              apiPath,
+              projectApiPath,
             ]) => {
               const closingKeys = new Set(
                 closing.map((link) => `${link.repository}!${link.number}`),
@@ -676,7 +676,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                 commentsCursor: commentsCursor(notes.nextCursor, awardPage?.nextCursor ?? null),
                 events: [
                   ...systemEvents.map((event) =>
-                    withMentionReference(event, issue.url, apiPath, input.scope),
+                    withMentionReference(event, issue.url, projectApiPath, input.scope),
                   ),
                   ...labelEvents,
                   ...stateEvents,

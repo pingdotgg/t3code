@@ -309,6 +309,10 @@ export const make = Effect.gen(function* () {
         const identity = yield* confirmGitLabIdentity(input);
         const { displayName: path, locator, provider = "unknown" } = identity;
         if (!path) return identity;
+        const isSsh = isSshRemoteUrl(locator.remoteUrl);
+        // Only a name of three parts can contain a path or read like one below it. A shorter one
+        // needs the path only to get its web name, so glab is not asked for it on any other host.
+        if ((!isSsh || provider === "unknown") && path.split("/").length < 3) return identity;
         const host = projectChangeRequestHost(identity, "gitlab.com");
         const serverPath = yield* serverPathOf(host);
         if (!serverPath) return identity;
@@ -316,7 +320,7 @@ export const make = Effect.gen(function* () {
         // saved without a host is returned for every host and does not tell.
         if (provider === "unknown" && (yield* serverPathOf(""))) return identity;
         const confirmed = { ...identity, provider: discovery.kind, serverPath };
-        if (!isSshRemoteUrl(locator.remoteUrl)) return confirmed;
+        if (!isSsh) return confirmed;
         const displayName = `${serverPath}/${path}`;
         return { ...confirmed, displayName, webUrl: `https://${host}/${displayName}` };
       },

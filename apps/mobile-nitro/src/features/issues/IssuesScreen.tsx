@@ -110,7 +110,7 @@ function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(props.entry.environmentId);
   const { entry } = props;
   const status = issueStatus(entry.state);
   const keyNamesScope = issueKeyIncludesScope(entry);

@@ -99,7 +99,7 @@ function watchGuideRun(
     const body =
       watch.title ??
       observedPullRequestTitle(registry, watch.environmentId, watch.reference) ??
-      `${registry.get(environmentProjects.repositoryLabelAtom)(watch.reference.host, watch.reference.repository)} #${watch.reference.number}`;
+      `${registry.get(environmentProjects.repositoryLabelAtom(watch.environmentId))(watch.reference.host, watch.reference.repository)} #${watch.reference.number}`;
     const open = () => {
       useGuideRunStore.getState().showPageDetailTab(runKey, "guide");
       void router.navigate({

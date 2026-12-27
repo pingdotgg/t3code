@@ -1756,7 +1756,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     if (issues.length === 1) return openIssue(firstIssue);
     const labels = issueChoiceLabels(
       issues,
-      appAtomRegistry.get(environmentProjects.repositoryLabelAtom),
+      appAtomRegistry.get(environmentProjects.repositoryLabelAtom(thread.environmentId)),
     );
     void Dialog.choose(
       issueBadgeLabel,

@@ -290,7 +290,7 @@ export function buildComposerModelItems(
       driverKind: option.providerDriver,
       providerDisplayName: option.providerLabel,
     }),
-  ).map((option) => ({
+  ).map(({ candidate: option, searchText }) => ({
     id: `model:${option.key}`,
     type: "model",
     option,
@@ -298,6 +298,7 @@ export function buildComposerModelItems(
     description: option.subtitle
       ? `${option.providerLabel} · ${option.subtitle}`
       : option.providerLabel,
+    modelSearchText: searchText,
   }));
 }
 
@@ -386,7 +387,7 @@ export function useComposerCommandMenu({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const repositoryLabel = useAtomValue(environmentProjects.repositoryLabelAtom);
+  const repositoryLabel = useAtomValue(environmentProjects.repositoryLabelAtom(environmentId));
   const [localSelection, setLocalSelection] = useState(() => ({
     ownerKey,
     ...composerSelectionAtEnd(draftMessage),

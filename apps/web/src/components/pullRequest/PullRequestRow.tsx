@@ -209,7 +209,7 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const m = useMessages();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(entry.environmentId);
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
   return (

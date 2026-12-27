@@ -364,18 +364,20 @@ type TimelineItem =
   | { kind: "event"; at: number; event: IssueEvent };
 
 function LinkedPullRequestRow({
+  environmentId,
   link,
   host,
   scope,
   onSelect,
 }: {
+  environmentId: EnvironmentId;
   link: IssueLinkedPullRequest;
   host: string;
   /** The issue's own repository, left off a pull request that lives in it. */
   scope: string;
   onSelect: (() => void) | null;
 }) {
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const repository = repositoryLabel(host, link.repository);
   const body = (
     <>
@@ -476,7 +478,7 @@ export function IssueDetailPanel({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
@@ -547,7 +549,7 @@ export function IssueDetailPanel({
         />
       );
     }
-    return <IssueDetailGhost seed={listEntry} />;
+    return <IssueDetailGhost environmentId={environmentId} seed={listEntry} />;
   }
 
   const markdownContext = {
@@ -989,6 +991,7 @@ export function IssueDetailPanel({
               {detail.linkedPullRequests.map((link) => (
                 <LinkedPullRequestRow
                   key={`${link.repository}#${link.number}`}
+                  environmentId={environmentId}
                   link={link}
                   host={detail.host}
                   scope={detail.scope}

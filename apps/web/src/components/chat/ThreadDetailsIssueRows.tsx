@@ -49,7 +49,7 @@ function LinkedIssueRow({
   const gt = useGT();
   const locale = useLocale();
   const formattingLocale = useFormattingLocale();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(threadRef.environmentId);
   const offersIssues = useAtomValue(
     environmentPresentations.serverConfigsAtom,
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities.issues === true,

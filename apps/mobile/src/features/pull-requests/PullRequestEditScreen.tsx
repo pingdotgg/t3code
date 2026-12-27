@@ -37,11 +37,11 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   const params = route.params;
   const navigation = useNavigation();
   const target = pullRequestTarget(params);
+  const repositoryLabel = useRepositoryLabel(target.environmentId);
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const pr = detail.data;
   const permissions = usePullRequestPermissions(params, pr);
   const gt = useGT();
-  const repositoryLabel = useRepositoryLabel();
   const update = useAtomCommand(composerPullRequests.update, { reportFailure: false });
   const updateComment = useAtomCommand(composerPullRequests.updateComment, {
     reportFailure: false,

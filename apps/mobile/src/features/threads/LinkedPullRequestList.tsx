@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -57,6 +58,7 @@ export function linkedPullRequestKey(line: PullRequestListLine) {
 }
 
 export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
+  readonly environmentId: EnvironmentId | null;
   readonly line: PullRequestListLine;
   readonly separator: boolean;
   readonly surfaceClassName: string;
@@ -66,7 +68,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const { link, depth, stack } = props.line;
-  const repository = useRepositoryLabel()(link.host, link.repository);
+  const repository = useRepositoryLabel(props.environmentId)(link.host, link.repository);
   const snapshot = link.snapshot;
   const status = snapshot === null ? null : pullRequestStatus(snapshot, messages);
   const conflict = snapshot === null ? null : pullRequestConflict(snapshot, messages);

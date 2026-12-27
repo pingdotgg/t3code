@@ -75,7 +75,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(props.entry.environmentId);
   const { entry } = props;
   const status = pullRequestStatus(entry);
   const checks = pullRequestListChecks(entry.checksState);

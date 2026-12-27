@@ -429,7 +429,7 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = useIssueContext();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(params.tracker) !== undefined;
   return (
@@ -735,7 +735,10 @@ export function IssueScreen() {
 
 function IssueRoute(props: { readonly params: IssueParams }) {
   const m = useMessages();
-  const scopeName = useRepositoryLabel()(props.params.host, props.params.scope);
+  const scopeName = useRepositoryLabel(props.params.environmentId)(
+    props.params.host,
+    props.params.scope,
+  );
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
   const bottomInset = useBottomInset();

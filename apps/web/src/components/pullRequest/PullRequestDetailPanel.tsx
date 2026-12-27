@@ -476,7 +476,7 @@ export function PullRequestDetailPanel({
   const reference = internPullRequestReference(
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
   const referenceHost = pullRequestReferenceHostTarget(reference, repositoryIdentity);
   const unavailableHostUrl = referenceHost.url;
@@ -1285,7 +1285,7 @@ export function PullRequestDetailPanel({
       acting?.projectId ?? handoffSummary.projectId,
     );
     // Checkout setup requires the thread to exist first.
-    const opened = await newThread(projectRef).then(
+    const opened = await newThread(projectRef, { environmentSelection: "manual" }).then(
       (session) => session,
       () => null,
     );
@@ -1774,6 +1774,7 @@ export function PullRequestDetailPanel({
   if (detailQuery.isPending && !detail) {
     return (
       <PullRequestDetailGhost
+        environmentId={environmentId}
         seed={matchingListEntry}
         host={host}
         summary={sharedSummary}

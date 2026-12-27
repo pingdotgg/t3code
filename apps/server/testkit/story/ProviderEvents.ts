@@ -80,6 +80,7 @@ const providerTurn = (
     status,
     startedAt: turn.startedAt,
     completedAt,
+    ...(turn.contextDeferred === true ? { contextDeferred: true } : {}),
     ...(usedTokens === undefined
       ? {}
       : { tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(turn.startedAt) } }),
@@ -185,6 +186,19 @@ export const ProviderEvents = {
       Effect.succeed({
         events: [providerTurn(turn, "running", null, usedTokens)],
         ingested: providerTurnIs(turn, "running"),
+      }),
+    ),
+
+  turnCompletedSnapshot: (threadId: ThreadId) =>
+    builder(
+      threadId,
+      "turn completed snapshot",
+      Effect.fn("Story.Provider.turnCompletedSnapshot")(function* (turn) {
+        const now = yield* DateTime.now;
+        return {
+          events: [providerTurn(turn, "completed", now)],
+          ingested: providerTurnIs(turn, "completed"),
+        };
       }),
     ),
 

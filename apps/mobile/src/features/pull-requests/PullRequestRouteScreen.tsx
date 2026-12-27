@@ -760,7 +760,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const descriptionY = useRef(0);
   const pendingDescriptionJump = useRef(false);
   const pendingFilesJump = useRef(false);
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(target.environmentId);
   const repository = repositoryLabel(params.host, params.repository);
   const link =
     identity ??

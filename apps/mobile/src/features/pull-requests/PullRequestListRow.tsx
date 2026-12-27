@@ -83,7 +83,7 @@ export const PullRequestListRow = memo(
         : "text-foreground-tertiary";
     const gt = useGT();
     const m = useMessages();
-    const repository = useRepositoryLabel()(item.host, item.repository);
+    const repository = useRepositoryLabel(item.environmentId)(item.host, item.repository);
     const status = pullRequestStatus(item, m);
     const conflict = pullRequestConflict(item, m);
     const review = pullRequestListReviewStatus(item, m);

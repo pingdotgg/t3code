@@ -561,8 +561,16 @@ function unavailableRequirement(
 ): string | undefined {
   const requirement = requirementOf(error.provider);
   if (requirement === undefined) return undefined;
-  if (error.reason === "missing-tool") return requirement.missing;
-  return requirement.unauthenticated ?? error.detail;
+  return (
+    (error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated) ??
+    error.detail
+  );
+}
+
+/** Clients name repositories without it, and know only the identity of a project's own folder. */
+function serverPathOf({ project }: Pick<SupportedProject, "project">) {
+  const serverPath = project.repositoryIdentity?.serverPath;
+  return serverPath === undefined ? {} : { serverPath };
 }
 
 function repositoryReadError(
@@ -1452,6 +1460,23 @@ const make = Effect.gen(function* () {
             (host === undefined || host === candidate.host),
         );
         if (match !== undefined) return Effect.succeed(match);
+        if (
+          supported.some(
+            ({ kind, host: ownHost, project }) =>
+              (host === undefined || host === ownHost) &&
+              project.repositoryIdentity != null &&
+              sourceControlDefinitions
+                .get(kind)
+                .isAmbiguousRepository?.(project.repositoryIdentity, repository),
+          )
+        ) {
+          return Effect.fail(
+            new PullRequestOperationError({
+              operation: "resolveRepository",
+              detail: `${repository} can mean two projects on this server. To use this project's, unlink it and link it again by its number.`,
+            }),
+          );
+        }
         if (host === undefined) {
           if (own === undefined) {
             return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));
@@ -2153,9 +2178,14 @@ const make = Effect.gen(function* () {
         const error = configured
           ? null
           : (forHost.find((result) => result.error !== null)?.error ?? null);
-        const capabilities = projects.find((project) => project.host === host)?.api.capabilities;
+        const onHost = projects.filter((project) => project.host === host);
+        const capabilities = onHost[0]?.api.capabilities;
+        const mounted = onHost.find(
+          ({ project }) => project.repositoryIdentity?.serverPath !== undefined,
+        );
         return {
           host,
+          ...(mounted === undefined ? {} : serverPathOf(mounted)),
           kind: forHost[0]!.kind,
           searchesOnHost: capabilities?.search ?? false,
           actions: capabilities?.actions ?? [],
@@ -2253,16 +2283,16 @@ const make = Effect.gen(function* () {
         .slice(0, DETAIL_CACHE_CAPACITY / 2)
         .map((entry) => {
           // Reads of a repository with its own account are cached under that account.
-          const scope =
-            projects.find(
-              (project) =>
-                project.project.id === entry.projectId &&
-                project.host === entry.host.toLowerCase() &&
-                project.repository.toLowerCase() === entry.repository.toLowerCase(),
-            )?.credentialScope ?? "";
+          const listed = projects.find(
+            (project) =>
+              project.project.id === entry.projectId &&
+              project.host === entry.host.toLowerCase() &&
+              project.repository.toLowerCase() === entry.repository.toLowerCase(),
+          );
+          const scope = listed?.credentialScope ?? "";
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
-            previewFields(entry),
+            previewFields(entry, listed?.project.repositoryIdentity?.serverPath),
           ] as const;
         })
         .toReversed();
@@ -2394,6 +2424,7 @@ const make = Effect.gen(function* () {
     provider: project.api.kind,
     projectId: project.project.id,
     repository: project.repository,
+    ...serverPathOf(project),
     number: changeRequest.number,
     title: changeRequest.title,
     url: changeRequest.url,
@@ -2531,6 +2562,7 @@ const make = Effect.gen(function* () {
             projectTitle: project.project.title,
             workspaceRoot: project.project.workspaceRoot,
             repository: project.repository,
+            ...serverPathOf(project),
             number: changeRequest.number,
             title: changeRequest.title,
             body: changeRequest.body,
@@ -2602,9 +2634,13 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const previewFields = (value: PullRequestPreview): PullRequestPreview => ({
+  const previewFields = (
+    value: PullRequestPreview,
+    serverPath = value.serverPath,
+  ): PullRequestPreview => ({
     projectId: value.projectId,
     repository: value.repository,
+    ...(serverPath === undefined ? {} : { serverPath }),
     number: value.number,
     title: value.title,
     url: value.url,
@@ -2628,6 +2664,7 @@ const make = Effect.gen(function* () {
               ...value,
               projectId: project.project.id,
               repository: project.repository,
+              ...serverPathOf(project),
             }),
           ),
         ),
@@ -4236,6 +4273,7 @@ const make = Effect.gen(function* () {
     provider: detail.provider,
     projectId: detail.projectId,
     repository: detail.repository,
+    ...(detail.serverPath === undefined ? {} : { serverPath: detail.serverPath }),
     number: detail.number,
     title: detail.title,
     url: detail.url,

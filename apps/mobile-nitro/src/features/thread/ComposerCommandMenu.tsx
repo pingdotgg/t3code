@@ -163,6 +163,7 @@ type CommandItem =
       readonly option: ModelOption;
       readonly label: string;
       readonly description: string;
+      readonly modelSearchText: string;
     }
   | {
       readonly id: string;
@@ -473,12 +474,13 @@ function modelItems(
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
-  ).map((option) => ({
+  ).map(({ candidate: option, searchText }) => ({
     id: `model:${option.key}`,
     type: "model",
     option,
     label: option.label,
     description: option.providerLabel,
+    modelSearchText: searchText,
   }));
 }
 
@@ -814,7 +816,7 @@ function MenuPopover(props: {
     query: trigger.kind === "pull-request" ? trigger.query : null,
     resolve: m,
   });
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(environmentId);
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(

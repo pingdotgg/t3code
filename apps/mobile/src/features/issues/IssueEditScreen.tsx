@@ -18,9 +18,9 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const m = useMessages();
   const params = route.params;
   const gt = useGT();
-  const repositoryLabel = useRepositoryLabel();
   const navigation = useNavigation();
   const target = issueTarget(params);
+  const repositoryLabel = useRepositoryLabel(target.environmentId);
   const detailQuery = useEnvironmentQuery(issueEnvironment.detail(target));
   const detail = detailQuery.data;
   const access = useIssueAccess(params, detail);
