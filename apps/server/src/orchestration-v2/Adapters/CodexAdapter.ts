@@ -9513,9 +9513,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (status === "notLoaded" || (status === "notSubscribed" && pending === undefined)) {
               if (threadClosings.get(nativeThreadId) === closing) {
                 threadClosings.delete(nativeThreadId);
+                loadedConfig.delete(nativeThreadId);
                 endMcpStartupLoad(nativeThreadId);
               }
-              loadedConfig.delete(nativeThreadId);
               yield* Deferred.succeed(closing, undefined);
             }
             return closing;

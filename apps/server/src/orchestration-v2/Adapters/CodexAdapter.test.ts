@@ -2689,6 +2689,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       yield* unload(false);
       assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
       yield* controller.emitNotification("thread/closed", { threadId: native });
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map((row) => row.name),
+        ["docs"],
+      );
       assert.deepEqual(yield* failuresAfterSiblingReady, []);
       yield* report(native, "failed");
       assert.deepEqual(yield* sessions.startupFailures, []);
