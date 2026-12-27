@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -10,10 +9,7 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
-import {
-  hasSubagentModelNotice,
-  subagentModelChangeLabel,
-} from "@t3tools/client-runtime/state/subagent-display";
+import { subagentModelNoticeLabel } from "@t3tools/client-runtime/state/subagent-display";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -302,6 +298,7 @@ const COPY_LAYOUT_30 = {
 const FLEX_ONE = { flex: 1 } as const;
 const FLEX_ONE_MIN_ZERO = { flex: 1, minWidth: 0 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
+const AGENT_MODEL_LAYOUT = { maxWidth: "40%", flexShrink: 1 } as const;
 const FLEX_SHRINK_MIN_ZERO = { flexShrink: 1, minWidth: 0 } as const;
 const NO_SHRINK = { flexShrink: 0 } as const;
 const FLEX_GROW = { flexGrow: 1 } as const;
@@ -1953,33 +1950,6 @@ function AgentMark(props: {
   );
 }
 
-function AgentModelChange(props: {
-  item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "subagent" }>;
-}) {
-  const theme = useTheme();
-  const { threadRef } = useActions();
-  const { subagentId, threadId } = props.item;
-  // A fork's inherited row has its task in the thread it came from.
-  const label = useAtomValue(
-    environmentThreadDetails.threadOutlineAtom(scopeThreadRef(threadRef.environmentId, threadId)),
-    (thread) =>
-      subagentModelChangeLabel(
-        thread?.projection.subagents.find((agent) => agent.id === subagentId),
-      ),
-  );
-  return label ? (
-    <Text
-      fontSize={12}
-      color={theme.muted}
-      numberOfLines={1}
-      iosRenderer="label"
-      layout={FLEX_SHRINK}
-    >
-      {label}
-    </Text>
-  ) : null;
-}
-
 function Subagents({
   entry,
 }: {
@@ -2004,6 +1974,7 @@ function Subagents({
           reach.isLinked,
         );
         const presentation = resolveSubagentRowPresentation(agent, target !== null, m);
+        const modelLabel = subagentModelNoticeLabel(agent.result);
         return (
           <Pressable
             key={agent.id}
@@ -2025,7 +1996,17 @@ function Subagents({
             >
               {presentation.title}
             </Text>
-            {hasSubagentModelNotice(agent.result) ? <AgentModelChange item={agent} /> : null}
+            {modelLabel ? (
+              <Text
+                fontSize={12}
+                color={theme.muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={AGENT_MODEL_LAYOUT}
+              >
+                {modelLabel}
+              </Text>
+            ) : null}
             <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
               {presentation.statusLabel}
             </Text>

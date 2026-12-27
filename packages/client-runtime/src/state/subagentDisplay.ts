@@ -258,16 +258,17 @@ function markdownText(markdown: string): string {
   );
 }
 
-/** Whether a result says another model ran, so a row can skip reading its task when none did. */
-export function hasSubagentModelNotice(result: string | null | undefined): boolean {
-  return result?.startsWith("Requested model ") === true;
-}
+const MODEL_NOTICE =
+  /^Requested model [^;\n]+;\s*the provider reported running ([^\n]+?)\.(?=\s|$)\s*/i;
 
 export function withoutSubagentModelNotice(result: string): string {
-  return result.replace(
-    /^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i,
-    "",
-  );
+  return result.replace(MODEL_NOTICE, "");
+}
+
+/** The model a result's own notice names, for a row that does not otherwise read its task. */
+export function subagentModelNoticeLabel(result: string | null | undefined): string | null {
+  const model = result ? MODEL_NOTICE.exec(result)?.[1] : undefined;
+  return model ? formatModelSlugName(model) : null;
 }
 
 export function subagentCardDetail(detail: string | null | undefined): string | null {

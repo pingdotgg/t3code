@@ -15,7 +15,7 @@ import {
   resolveWorkflowOpening,
   workflowMemberModelSelection,
 } from "./subagentRuntime.ts";
-import { resolveSubagentMetadata } from "./subagentDisplay.ts";
+import { resolveSubagentMetadata, subagentModelNoticeLabel } from "./subagentDisplay.ts";
 import { formatSubagentEffort } from "./threadExecution.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
@@ -170,6 +170,8 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
       modelLabel: "claude-code/Claude Sonnet 5.5",
     });
     expect(resolveSubagentMetadata({ ...input, executedModel: "  " }).modelLabel).toBe("Auto");
+    const notice = `Requested model router/auto; the provider reported running ${model}.`;
+    expect(subagentModelNoticeLabel(`${notice} Done.`)).toBe("claude-code/Claude Sonnet 5.5");
   });
 
   it.each(["completed"] as const)(
