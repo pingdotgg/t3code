@@ -1921,6 +1921,25 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("says the upstream branch is gone from the remote when it was deleted or renamed", () =>
+    Effect.gen(function* () {
+      const { cwd, updater } = yield* cloneBehindRemote;
+      yield* git(cwd, ["checkout", "-b", "topic"]);
+      yield* git(cwd, ["push", "-u", "origin", "topic"]);
+      yield* git(updater, ["push", "origin", "HEAD:topic"]);
+      yield* git(cwd, ["fetch", "origin"]);
+      yield* git(updater, ["push", "origin", ":topic"]);
+      const driver = yield* makeGitVcsDriverCore();
+      yield* git(cwd, ["fetch", "origin"]);
+      assert.equal((yield* driver.statusDetails(cwd)).behindCount, 1);
+
+      const error = yield* driver.pullCurrentBranch(cwd).pipe(Effect.flip);
+
+      assert.match(error.detail, /^The upstream branch was not found on the remote\./);
+      assert.notInclude(error.detail, "topic");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
