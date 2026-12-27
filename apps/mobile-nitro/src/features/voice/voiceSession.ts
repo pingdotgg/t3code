@@ -176,6 +176,8 @@ class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
+  /** Sends the queued draft when its composer has closed; an open one claims the send itself. */
+  private sendWithoutComposer: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -206,12 +208,8 @@ class GlobalVoiceSession {
     const focusedOwners = new Set(this.snapshot.focusedOwners);
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
-    // A send never fires into a draft the user has left.
-    const pendingSend =
-      !focused && this.snapshot.pendingSend?.ownerKey === ownerKey
-        ? null
-        : this.snapshot.pendingSend;
-    this.publish({ ...this.snapshot, focusedOwners, pendingSend });
+    // A queued send stays: it goes to the draft it was tapped in, on screen or not.
+    this.publish({ ...this.snapshot, focusedOwners });
   }
 
   start(target: VoiceInputTarget): Promise<void> {
@@ -230,7 +228,7 @@ class GlobalVoiceSession {
   }
 
   /** Finish recording and hold the send until the audio or transcript reaches the draft. */
-  queueSend(ownerKey: string): boolean {
+  queueSend(ownerKey: string, sendWithoutComposer: () => void): boolean {
     const phase = this.controller?.currentState.phase;
     if (
       this.target?.ownerKey !== ownerKey ||
@@ -240,6 +238,7 @@ class GlobalVoiceSession {
       return false;
     }
     this.setPendingSend({ ownerKey, committed: false });
+    this.sendWithoutComposer = sendWithoutComposer;
     if (phase === "recording") void this.controller?.stop();
     return true;
   }
@@ -268,6 +267,7 @@ class GlobalVoiceSession {
   }
 
   private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {
+    if (pendingSend === null) this.sendWithoutComposer = null;
     if (pendingSend === this.snapshot.pendingSend) return;
     this.publish({ ...this.snapshot, pendingSend });
   }
@@ -376,6 +376,9 @@ class GlobalVoiceSession {
       elapsedSeconds,
       levels,
     });
+    if (pendingSend === null) this.sendWithoutComposer = null;
+    else if (resolvePendingVoiceSend(state.phase, pendingSend.committed) === "fire")
+      this.sendWithoutComposer?.();
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
     }

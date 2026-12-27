@@ -226,10 +226,14 @@ export interface ThreadComposerProps {
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
-  /** `stillSendable` reports whether the draft is unchanged after any wait before sending. */
+  /**
+   * `stillSendable` reports whether the draft is unchanged after any wait before sending.
+   * `detached` marks a dictated send that finishes after this composer closed.
+   */
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    detached?: boolean,
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
@@ -856,10 +860,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   };
 
+  // Null once this composer has closed; a dictated send queued in it can still finish after that.
+  const shownDraftKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells a dictated send that finishes later whether this composer still shows its draft
+  useEffect(() => {
+    shownDraftKeyRef.current = composerDraftKey;
+    return () => {
+      shownDraftKeyRef.current = null;
+    };
+  }, [composerDraftKey, shownDraftKeyRef]);
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
-    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+    const sendFromComposer = nativePasteSubmit.afterDictation(followUp);
+    voiceInput.queueSend(() => {
+      if (shownDraftKeyRef.current === composerDraftKey) return sendFromComposer();
+      // The composer closed or shows another thread, so the saved draft is sent as it is. A new
+      // task, a queued-message edit and a command need their screen: those stay in the draft.
+      if (props.isDraft || queuedEdit !== null || nativePasteSubmit.isPending()) return;
+      if (getComposerDraftSnapshot(composerDraftKey).text.trimStart().startsWith("/")) return;
+      void onSendMessage(followUp, undefined, true);
+    });
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
 

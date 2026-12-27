@@ -1598,7 +1598,14 @@ function ThreadDetailBody(
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    detached?: boolean,
   ) => {
+    // A dictated send that finishes after its composer closed. This screen may show another
+    // thread by then, so its keyboard and scroll stay put, and an approval nobody is looking at
+    // is not declined: the text waits in the draft.
+    if (detached) {
+      return props.activePendingApprovals.length > 0 ? null : props.onSendMessage(followUp);
+    }
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
     const hasUserMessage =

@@ -352,6 +352,10 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
+export type LoadedThread = NonNullable<
+  Atom.Type<ReturnType<typeof environmentThreadDetails.threadAtom>>
+>;
+
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "queued",
@@ -382,9 +386,14 @@ export function sendMessage(
     readonly modelSelection?: ModelSelection | null;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
     readonly onSent?: () => void;
+    /**
+     * The thread as its composer last saw it, for a send after the composer closed: reading it
+     * here would subscribe to a thread nobody has open.
+     */
+    readonly thread?: LoadedThread;
   },
 ) {
-  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
+  const thread = input.thread ?? appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;

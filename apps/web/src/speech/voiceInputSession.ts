@@ -505,9 +505,11 @@ function findSession(key: SessionKey): VoiceInputSession | null {
 
 /** Every holder of a destination shares one session; the last release disposes it. */
 function retainVoiceInputSession(key: SessionKey): () => void {
-  const session = findSession(key) ?? new VoiceInputSession(key);
+  const existing = findSession(key);
+  const session = existing ?? new VoiceInputSession(key);
   sessions.set(session, (sessions.get(session) ?? 0) + 1);
-  for (const listener of registryListeners) listener();
+  // Listeners read which sessions exist, which another holder of one does not change.
+  if (!existing) for (const listener of registryListeners) listener();
   let released = false;
   return () => {
     if (released) return;

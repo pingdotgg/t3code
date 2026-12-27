@@ -158,7 +158,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import { environmentThreadDetails, sendMessage, type LoadedThread } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1236,6 +1236,7 @@ export const Composer = memo(function Composer(props: {
     text: string,
     records: ReturnType<typeof composerDraftContext>,
     sendingReviewCommentIds: NonNullable<Parameters<typeof takeReviewComments>[2]>,
+    thread?: LoadedThread,
   ) => {
     setError(null);
     const approvals = props.run?.approvals ?? [];
@@ -1471,6 +1472,7 @@ export const Composer = memo(function Composer(props: {
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
       onSent: messageSent,
+      ...(thread ? { thread } : {}),
     });
     const failure =
       result === null
@@ -1536,9 +1538,43 @@ export const Composer = memo(function Composer(props: {
     readonly followUp: ActiveTurnComposerAction | undefined;
   } | null>(null);
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
-    if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
-      queuedFollowUp.current = { draftKey, followUp };
-    }
+    if (!canSendDictation || !attachmentsCurrent()) return;
+    // Read while this composer has the thread open, so a send after it closed loads nothing.
+    const thread =
+      props.onSend === undefined
+        ? appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))
+        : null;
+    const sendWithoutComposer = () => {
+      // An open composer sends from the render that has the transcript.
+      if (latestDraftKey.current !== null || !globalVoiceSession.takePendingSend(composerKey))
+        return;
+      const typed = readComposerDraft(draftKey).text;
+      const text = trimMessageText(typed);
+      // A new chat, a queued-message edit, a command and an approval to decline need their
+      // screen: those stay in the draft.
+      if (
+        thread === null ||
+        queuedEdit !== null ||
+        (props.run?.approvals.length ?? 0) > 0 ||
+        draftImportsPending(draftKey) ||
+        text.startsWith("/")
+      )
+        return;
+      void performSend(
+        followUp,
+        readDraftAttachments(draftKey),
+        typed,
+        text,
+        composerDraftContext(draftKey, text),
+        new Set(
+          appAtomRegistry
+            .get(pendingReviewCommentsAtom(props.threadRef))
+            .map((comment) => comment.record.contextId),
+        ),
+        thread,
+      );
+    };
+    if (dictation.queueSend(sendWithoutComposer)) queuedFollowUp.current = { draftKey, followUp };
   };
   // Cancel only the queued send so the transcript can still reach the editable draft.
   useEffect(() => {

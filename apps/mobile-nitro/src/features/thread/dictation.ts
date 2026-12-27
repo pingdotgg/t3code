@@ -29,8 +29,11 @@ export type Dictation = {
   readonly sendQueued: boolean;
   /** The queued send's transcript is in the draft; claim it with `takeQueuedSend`. */
   readonly sendReady: boolean;
-  /** Stops recording and sends once the transcript is committed; false when it cannot queue. */
-  readonly queueSend: () => boolean;
+  /**
+   * Stops recording and sends once the transcript is committed; false when it cannot queue.
+   * `sendWithoutComposer` runs then too, for a composer that closed in the meantime.
+   */
+  readonly queueSend: (sendWithoutComposer: () => void) => boolean;
   readonly takeQueuedSend: () => boolean;
 };
 
@@ -86,7 +89,8 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
     sendReady:
       pendingSend !== null &&
       resolvePendingVoiceSend(state.phase, pendingSend.committed) === "fire",
-    queueSend: () => globalVoiceSession.queueSend(draft.ownerKey),
+    queueSend: (sendWithoutComposer) =>
+      globalVoiceSession.queueSend(draft.ownerKey, sendWithoutComposer),
     takeQueuedSend: () => globalVoiceSession.takePendingSend(draft.ownerKey),
   };
 }
