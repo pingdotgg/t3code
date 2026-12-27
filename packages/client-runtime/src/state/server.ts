@@ -1898,8 +1898,12 @@ export function createServerEnvironmentAtoms<R, E>(
           (old.namesRetired !== 1 ||
             ((old.modelNamesVersion ?? 0) < WRAPPED_MODEL_NAMES_VERSION &&
               old.prompts.some(({ m }) => m === undefined)));
-        if (old !== null && !refreshNames && old.fromThreads !== 1 && hasCompleteWrappedSpend(old))
-          return Effect.succeed(old);
+        const isComplete =
+          old !== null &&
+          old.namesRetired === 1 &&
+          old.fromThreads !== 1 &&
+          hasCompleteWrappedSpend(old);
+        if (isComplete && !refreshNames) return Effect.succeed(old);
         const read = request(WS_METHODS.serverGetWrappedHistory, input).pipe(
           Effect.catchCauseIf(
             (cause) => isUnknownRequestTag(cause),
@@ -1936,8 +1940,10 @@ export function createServerEnvironmentAtoms<R, E>(
         if (old === null) return read;
         const refreshed = read.pipe(
           // Spend indexes the original threads and models. Keep the whole year when
-          // a retry still lacks rates or a name refresh drops retired names.
+          // a retry still lacks rates or a name refresh drops retired names. A server without
+          // the new names adds nothing to a complete year, and can have lost names it had.
           Effect.map((next) =>
+            (isComplete && (next.modelNamesVersion ?? 0) < WRAPPED_MODEL_NAMES_VERSION) ||
             (refreshNames && old.namesRetired === 1 && next.namesRetired !== 1) ||
             (old.spend !== undefined && !hasCompleteWrappedSpend(next))
               ? old
