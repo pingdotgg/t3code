@@ -37,7 +37,7 @@ function maxTimestampMs(current: number, iso: string | null | undefined): number
   return parsed !== null && parsed > current ? parsed : current;
 }
 
-function resolveThreadActivityTimestampMs(
+export function resolveThreadActivityTimestampMs(
   thread: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "latestRun" | "updatedAt">,
 ): number {
   let latestMs = maxTimestampMs(Number.NEGATIVE_INFINITY, thread.latestUserMessageAt);

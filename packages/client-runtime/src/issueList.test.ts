@@ -1,3 +1,12 @@
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { mSource } from "gt-i18n";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { emptyIssueSelection, issueFixSelection } from "./issueFix.ts";
+import { v2Project, v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   IssueListEntry,
@@ -301,4 +310,102 @@ describe("groupIssues", () => {
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
     expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
   });
+});
+
+it("starts one fix per scoped project and only retries projects that failed to start", async () => {
+  const remote = "remote" as EnvironmentId;
+  const rows = [
+    { ...entry({ key: "1", labels: [{ name: "regression", color: null }] }), environmentId },
+    { ...entry({ key: "2" }), environmentId },
+    { ...entry({ key: "3" }), environmentId: remote },
+    { ...entry({ key: "4" }), environmentId: "read-only" as EnvironmentId },
+  ];
+  const writable = new Set([environmentId, remote]);
+  let selection = emptyIssueSelection();
+  const actions = (visible = rows) =>
+    issueFixSelection(visible, writable, selection, (next) => {
+      selection = next;
+    });
+  actions().selectAll();
+  expect(actions().count).toBe(3);
+  expect(actions(rows.slice(1)).count).toBe(2);
+  const registry = AtomRegistry.make();
+  const config = Atom.make({
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: v2ThreadShell.modelSelection },
+    providers: [
+      {
+        instanceId: v2ThreadShell.modelSelection.instanceId,
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: v2ThreadShell.modelSelection.model, capabilities: null }],
+      },
+    ],
+  } as unknown as ServerConfig);
+  let id = 0;
+  const bases: (string | undefined)[] = [];
+  const prompts: string[] = [];
+  const links: string[] = [];
+  try {
+    const result = await actions().start({
+      registry,
+      m: mSource,
+      creationSource: "mobile",
+      randomUUID: () => String(++id),
+      configValueAtom: () => config,
+      projects: [...writable].map((environmentId) => ({
+        ...v2Project,
+        environmentId,
+        id: api,
+        defaultThreadEnvMode: "worktree",
+      })),
+      issues: {
+        detail: ({ input }) => Atom.make(AsyncResult.success({ body: "Summary " + input.key })),
+      },
+      threads: {
+        startTurn: {
+          label: "start",
+          run: (_, target) => {
+            bases.push(target.input.bootstrap?.prepareWorktree?.baseBranch);
+            prompts.push(target.input.message.text);
+            return target.environmentId === remote ? Effect.fail("offline") : Effect.void;
+          },
+        },
+        linkIssue: {
+          label: "link",
+          run: (_, target) => {
+            links.push(
+              `${target.environmentId}/${target.input.threadId}/${target.input.displayKey}`,
+            );
+            return target.input.key === "1" ? Effect.fail("unavailable") : Effect.void;
+          },
+        },
+      },
+    });
+    expect(bases).toEqual(["HEAD", "HEAD"]);
+    expect(prompts).toHaveLength(2);
+    for (const detail of [
+      "#1",
+      "#2",
+      "Issue 1",
+      "https://github.com/acme/api/issues/2",
+      "regression",
+      "Summary 2",
+      "link_pull_request",
+      "Closes",
+    ]) {
+      expect(prompts[0]).toContain(detail);
+    }
+    expect(prompts[0]).not.toContain("Issue 3");
+    expect(prompts[1]).toContain("Issue 3");
+    expect(links).toEqual(["env-1/1/#1", "env-1/1/#2"]);
+    expect(result?.errors).toHaveLength(2);
+    expect(actions().count).toBe(1);
+    expect(actions().checked(rows[2]!)).toBe(true);
+    actions().clear();
+    expect(actions().count).toBe(0);
+  } finally {
+    registry.dispose();
+  }
 });

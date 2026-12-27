@@ -1,3 +1,4 @@
+import { ThreadFocusPills } from "../ThreadFocusPills";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import {
   type EnvironmentPullRequestEntry,
@@ -227,6 +228,9 @@ export function PullRequestsPage() {
     () => new Map(),
   );
   const {
+    focus,
+    setFocus,
+    showFocus,
     capableEnvironments,
     scopedEnvironmentId,
     environmentKey,
@@ -1557,7 +1561,12 @@ export function PullRequestsPage() {
     onState: (state: PullRequestListState) => updateListScope({ state }),
     onHost: (host: string | undefined) => updateListScope({ host }),
     searchInput,
-    sortMenu,
+    sortMenu: (
+      <>
+        {showFocus ? <ThreadFocusPills value={focus} onChange={setFocus} /> : null}
+        {sortMenu}
+      </>
+    ),
     filtersMenu,
     savedViewsMenu: (
       <SavedViewsMenu

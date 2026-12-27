@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { recentThreadProjects } from "../recentThreadsFocus.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
@@ -1438,6 +1439,9 @@ export function createEnvironmentThreadShellAtoms(input: {
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
     liveNavigationThreadShellsAtom,
+    recentThreadProjectsAtom: Atom.map(navigationThreadShellsAtom, recentThreadProjects).pipe(
+      Atom.withEquality(arrayElementsEqual<string>),
+    ),
     navigationThreadShellsAtom,
     listedThreadGroupsAtom,
     delegatedUnderParentAtom,

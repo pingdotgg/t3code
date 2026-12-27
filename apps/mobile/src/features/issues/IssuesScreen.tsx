@@ -1,3 +1,11 @@
+import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/issue-fix";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import {
+  focusIssueTargets,
+  focusOptions,
+  visibleIssuePages,
+  type ThreadFocus,
+} from "@t3tools/client-runtime/recent-threads-focus";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
@@ -26,10 +34,17 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Platform, ScrollView, View } from "react-native";
+import { Alert, Pressable, Keyboard, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useNavigation } from "@react-navigation/native";
+import { useEnvironmentsWithScope } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
+import { uuidv4 } from "../../lib/uuid";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -134,12 +149,6 @@ export function IssuesScreen(
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
   const listRef = useRef<LegendListRef>(null);
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("issues"));
-  useSearchScrollRestoration(tab.searchMode, () => {
-    void listRef.current?.scrollToOffset({
-      offset: tab.scrollOffset - contentTopInset,
-      animated: false,
-    });
-  });
   const debouncedQuery = useDebouncedValue(issueSearchQuery(tab.query), 300);
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;
   const [state, setState] = useState<IssueListState>("open");
@@ -172,9 +181,17 @@ export function IssuesScreen(
     project === null
       ? connected
       : connected.filter((environment) => environment.environmentId === project.environmentId);
-  const targets = scopedConnected
+  const [focus, setFocus] = useState<ThreadFocus>(20);
+  const recent = useAtomValue(environmentThreadShells.recentThreadProjectsAtom);
+  const allTargets = scopedConnected
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
+  const { targets, excluded, scopedProjects } = focusIssueTargets(
+    allTargets,
+    projects,
+    recent,
+    focus,
+  );
   const list = useIssueList(targets);
 
   const [pagesAtom] = useState(() =>
@@ -190,10 +207,16 @@ export function IssuesScreen(
     return () => {
       activeListKey.current = null;
     };
-  }, [listKey]);
+  }, [activeListKey, listKey]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
-    const result = await loadPage({ environmentId, input: { ...listInput, cursors } });
+    const result = await loadPage({
+      environmentId,
+      input: {
+        ...(targets.find((t) => t.environmentId === environmentId)?.input ?? listInput),
+        cursors,
+      },
+    });
     if (!AsyncResult.isFailure(result)) return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
@@ -232,16 +255,38 @@ export function IssuesScreen(
     setPages((current) => applyIssueContinuations(current, list.readAnswers(), listKey, loaded));
   };
 
-  const scopedProjects =
-    project === null
-      ? projects
-      : projects.filter(
-          (candidate) =>
-            candidate.environmentId === project.environmentId && candidate.id === project.projectId,
-        );
-  const groups = groupIssues(held, query, scopedProjects, sort);
+  const shown = visibleIssuePages(held, excluded);
+  const groups = groupIssues(shown, query, scopedProjects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
-  const filterScopes = issueFilterScopes(held, scopedProjects);
+  const writable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
+  const [selection, setSelection] = useState(emptyIssueSelection);
+  const fixes = issueFixSelection(entries, writable, selection, setSelection);
+  const listTopInset = fixes.count ? 0 : contentTopInset;
+  useSearchScrollRestoration(tab.searchMode, () => {
+    void listRef.current?.scrollToOffset({
+      offset: tab.scrollOffset - listTopInset,
+      animated: false,
+    });
+  });
+  const openThread = useOpenThread();
+  const startFixes = async () => {
+    const result = await fixes.start({
+      registry: appAtomRegistry,
+      configValueAtom: serverEnvironment.configValueAtom,
+      issues: issueEnvironment,
+      threads: threadEnvironment,
+      projects,
+      randomUUID: uuidv4,
+      creationSource: "mobile",
+      m: messages,
+    });
+    if (!result) return;
+    if (result.errors.length) Alert.alert(gt`Some issues need attention`, result.errors.join("\n"));
+    else if (result.launched.length > 1)
+      Alert.alert(gt`Started ${{ count: result.launched.length }} threads`);
+    else if (result.launched[0]) openThread(result.launched[0]);
+  };
+  const filterScopes = issueFilterScopes(shown, scopedProjects);
   const orderedProjects = useProjectsInSidebarOrder(
     issueProjectChoices(projects, {
       environmentLabels: new Map(
@@ -294,7 +339,7 @@ export function IssuesScreen(
     });
   };
   const scrollToTop = () =>
-    void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: false });
+    void listRef.current?.scrollToOffset({ offset: -listTopInset, animated: false });
 
   const customized =
     state !== "open" ||
@@ -397,10 +442,38 @@ export function IssuesScreen(
 
   const content = (
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
+      {fixes.count > 0 ? (
+        <View className="gap-1 px-3 pb-2" style={{ paddingTop: contentTopInset }}>
+          <View className="flex-row justify-center gap-2">
+            <Button
+              size="compact"
+              tone="text"
+              label={gt`Select all visible`}
+              disabled={selection.pending}
+              onPress={fixes.selectAll}
+            />
+            <Button
+              size="compact"
+              tone="text"
+              label={gt`Clear`}
+              disabled={selection.pending}
+              onPress={fixes.clear}
+            />
+          </View>
+          <Button
+            size="compact"
+            fullWidth
+            tone="primary"
+            label={messages(fixes.label)}
+            loading={selection.pending}
+            onPress={() => void startFixes()}
+          />
+        </View>
+      ) : null}
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={selectedKey}
+        extraData={{ selectedKey, selection, writable }}
         keyExtractor={rowKey}
         estimatedItemSize={84}
         drawDistance={1_000}
@@ -419,9 +492,9 @@ export function IssuesScreen(
         recycleItems
         renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
         contentInsetAdjustmentBehavior="never"
-        contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
+        contentInset={Platform.OS === "ios" ? { top: listTopInset } : undefined}
         initialScrollOffset={
-          initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
+          initialScrollOffset > 0 ? initialScrollOffset - listTopInset : undefined
         }
         contentContainerStyle={{
           paddingBottom: Math.max(bottomSafeArea, workspace.bottomClearance),
@@ -429,18 +502,42 @@ export function IssuesScreen(
         onScroll={(event) => {
           workspace.recordScrollOffset(
             "issues",
-            Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
+            Math.max(0, event.nativeEvent.contentOffset.y + listTopInset),
           );
         }}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         renderItem={({ item }) => (
-          <IssueListRow
-            item={item}
-            onSelect={selectIssue}
-            selected={isSelectedIssueRow(selectedKey, item)}
-            sidebar={sidebar}
-          />
+          <View className="flex-row items-center">
+            {writable.has(item.environmentId) ? (
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: fixes.checked(item), disabled: selection.pending }}
+                accessibilityLabel={gt`Select ${{ issue: item.displayKey }} ${{ title: item.title }}`}
+                disabled={selection.pending}
+                onPress={() => fixes.toggle(item)}
+                className="min-h-11 w-11 items-center justify-center"
+              >
+                {fixes.checked(item) ? (
+                  <SymbolView
+                    name="checkmark.circle.fill"
+                    size={21}
+                    tintColorClassName="accent-primary"
+                  />
+                ) : (
+                  <View className="size-5 rounded-full border border-foreground-muted" />
+                )}
+              </Pressable>
+            ) : null}
+            <View className="min-w-0 flex-1">
+              <IssueListRow
+                item={item}
+                onSelect={selectIssue}
+                selected={isSelectedIssueRow(selectedKey, item)}
+                sidebar={sidebar}
+              />
+            </View>
+          </View>
         )}
         // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
         ListHeaderComponentStyle={{ zIndex: 1 }}
@@ -456,6 +553,16 @@ export function IssuesScreen(
                   : FILTER_ROW_STYLE
               }
             >
+              {recent.length && !project
+                ? focusOptions.map(({ value, label }) => (
+                    <Chip
+                      key={value}
+                      label={messages(label)}
+                      selected={focus === value}
+                      onPress={() => setFocus(value)}
+                    />
+                  ))
+                : null}
               <SavedViewsMenu<IssueSavedViewScope>
                 read={(preferences) => preferences.issueSavedViews}
                 write={(issueSavedViews) => ({ issueSavedViews })}

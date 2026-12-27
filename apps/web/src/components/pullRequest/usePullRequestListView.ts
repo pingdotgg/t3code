@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { focusProjects, type ThreadFocus } from "@t3tools/client-runtime/recent-threads-focus";
+import { environmentThreadShells } from "~/state/threads";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   pullRequestProjectRefKey,
@@ -137,6 +140,10 @@ export function usePullRequestScope(
       UNREACHABLE_PHASES.has(environment.connection.phase) ? [environment.environmentId] : [],
     ),
   );
+  const [focus, setFocus] = useState<ThreadFocus>(20);
+  const recent = useAtomValue(environmentThreadShells.recentThreadProjectsAtom);
+  const listProjects =
+    scopedProjectId === undefined ? focusProjects(projects, recent, focus) : projects;
   const queriesFor = (
     availability?: PullRequestHostAvailability,
   ): ReadonlyArray<{
@@ -145,7 +152,13 @@ export function usePullRequestScope(
   }> => {
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
     if (!projectsKnown || scopedProjectId !== undefined) return plain;
-    return pullRequestProjectQueries(projects, queryEnvironmentIds, availability, unreachable);
+    return pullRequestProjectQueries(
+      listProjects,
+      queryEnvironmentIds,
+      availability,
+      unreachable,
+      projects,
+    );
   };
   const environmentQueries = queriesFor(hostAvailability);
   // What the page reads once a refresh forgets host reads; refresh must refetch these too.
@@ -176,7 +189,7 @@ export function usePullRequestScope(
       : null;
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
-    for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
+    for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : listProjects) {
       const kind = project.repositoryIdentity?.provider;
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);
@@ -188,6 +201,9 @@ export function usePullRequestScope(
   })();
 
   return {
+    focus,
+    setFocus,
+    showFocus: recent.length > 0 && scopedProjectId === undefined,
     capableEnvironments,
     scopedEnvironmentId,
     environmentKey,

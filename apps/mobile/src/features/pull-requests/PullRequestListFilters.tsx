@@ -385,6 +385,7 @@ export function PullRequestListFilters(props: {
   readonly sidebar?: boolean;
   readonly filters: ReturnType<typeof usePullRequestListFilters>;
   readonly savedViewsMenu: ReactNode;
+  readonly focusPills: ReactNode;
 }) {
   const { count, more, reset, select, author, selectedLabelCount } = props.filters;
   const gt = useGT();
@@ -402,6 +403,7 @@ export function PullRequestListFilters(props: {
           : ROW_STYLE
       }
     >
+      {props.focusPills}
       {props.savedViewsMenu}
       {Platform.OS === "android" ? null : (
         <ListFilterMenu

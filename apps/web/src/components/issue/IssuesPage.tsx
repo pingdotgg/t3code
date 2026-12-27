@@ -1,3 +1,10 @@
+import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/issue-fix";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import {
+  focusIssueTargets,
+  visibleIssuePages,
+  type ThreadFocus,
+} from "@t3tools/client-runtime/recent-threads-focus";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   applyIssueContinuations,
@@ -48,6 +55,14 @@ import {
   type ReactNode,
 } from "react";
 
+import { useEnvironmentsWithScope } from "~/state/session";
+import { randomUUID } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import { toastManager } from "../ui/toast";
+import { Checkbox } from "../ui/checkbox";
+import { environmentThreadShells, threadEnvironment } from "~/state/threads";
+import { ThreadFocusPills } from "../ThreadFocusPills";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
@@ -123,7 +138,7 @@ import { issueEnvironment, useIssueList } from "~/state/issues";
 import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 
 export interface IssuesSearch extends IssueListPreferences {
@@ -264,7 +279,15 @@ export function IssuesPage() {
   const leftOut = leftOutEnvironmentIds(
     connections.filter((connection) => targetIds.has(connection.environmentId)),
   );
-  const targets = eligibleTargets.filter((target) => !leftOut.has(target.environmentId));
+  const [focus, setFocus] = useState<ThreadFocus>(20);
+  const recent = useAtomValue(environmentThreadShells.recentThreadProjectsAtom);
+  const { targets, excluded } = focusIssueTargets(
+    eligibleTargets.filter((target) => !leftOut.has(target.environmentId)),
+    filterProjects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
+    recent,
+    focus,
+  );
+  const excludedProjects = new Set([...hiddenProjects, ...excluded]);
   const read = useIssueList(targets);
   // A saved list settles while its machine connects. It counts as loading then, as without one, but
   // not once connecting has failed before the first answer: a machine that is down holds up no other.
@@ -349,48 +372,49 @@ export function IssuesPage() {
   // would be, and each tracker's rows carry on from their own cursors.
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
   const chosenHost = search.host?.toLowerCase();
-  // A server older than `excludeProjectIds` still answers for hidden projects.
-  const shown =
-    chosenHost || hiddenProjects.size > 0
-      ? new Map(
-          [...held].map(([environmentId, page]) => [
-            environmentId,
-            {
-              ...page,
-              entries: page.entries.filter(
-                (entry) =>
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: entry.projectId }),
-                  ),
-              ),
-              errors: page.errors.filter(
-                (error) =>
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: error.projectId }),
-                  ),
-              ),
-              answer: {
-                ...page.answer,
-                scopes: page.answer.scopes?.filter(
-                  (scope) =>
-                    !hiddenProjects.has(
-                      pullRequestProjectKey({ environmentId, id: scope.projectId }),
-                    ),
-                ),
-                trackers: chosenHost
-                  ? page.answer.trackers.filter(
-                      (tracker) => tracker.host.toLowerCase() === chosenHost,
-                    )
-                  : page.answer.trackers,
-              },
-            },
-          ]),
-        )
-      : held;
+  const shown = visibleIssuePages(held, excludedProjects, chosenHost);
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  const writable = useEnvironmentsWithScope(targets, AuthOrchestrationOperateScope);
+  const [selection, setSelection] = useState(emptyIssueSelection);
+  const fixes = issueFixSelection(
+    groups.flatMap((group) => group.rows),
+    writable,
+    selection,
+    setSelection,
+  );
+  const startFixes = async () => {
+    const result = await fixes.start({
+      registry: appAtomRegistry,
+      configValueAtom: serverEnvironment.configValueAtom,
+      issues: issueEnvironment,
+      threads: threadEnvironment,
+      projects,
+      randomUUID,
+      creationSource: "web",
+      m: resolve,
+    });
+    if (!result) return;
+    if (result.errors.length) {
+      toastManager.add({
+        type: "error",
+        title: gt`Some issues need attention`,
+        description: result.errors.join("\n"),
+      });
+    } else if (result.launched.length > 1) {
+      toastManager.add({
+        type: "success",
+        title: gt`Started ${{ count: result.launched.length }} threads`,
+      });
+    } else if (result.launched[0]) {
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(result.launched[0]),
+      });
+    }
+  };
   const filterScopes = issueFilterScopes(
     shown,
-    projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
+    projects.filter((project) => !excludedProjects.has(pullRequestProjectKey(project))),
   );
 
   const hostOptions = hostOptionsFor(
@@ -728,17 +752,32 @@ export function IssuesPage() {
               return (
                 <Fragment key={`${row.environmentId}:${issueEntryKey(row)}`}>
                   {index > 0 ? <Separator /> : null}
-                  <IssueRow
-                    entry={row}
-                    selected={row === panelListEntry}
-                    showScope={showScope}
-                    showTracker={showTracker}
-                    {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
-                      ? { environmentLabel: environmentLabels.get(row.environmentId) }
-                      : {})}
-                    onSelect={selectEntry}
-                    onIntent={prefetchEntry}
-                  />
+                  <div className="flex items-center gap-1">
+                    {writable.has(row.environmentId) ? (
+                      <div className="flex shrink-0 items-center px-2">
+                        <Checkbox
+                          aria-label={gt`Select ${{ issue: row.displayKey }} ${{ title: row.title }}`}
+                          checked={fixes.checked(row)}
+                          disabled={selection.pending}
+                          onCheckedChange={() => fixes.toggle(row)}
+                        />
+                      </div>
+                    ) : null}
+                    <div className="min-w-0 flex-1">
+                      <IssueRow
+                        entry={row}
+                        selected={row === panelListEntry}
+                        showScope={showScope}
+                        showTracker={showTracker}
+                        {...(capableEnvironments.length > 1 &&
+                        environmentLabels.has(row.environmentId)
+                          ? { environmentLabel: environmentLabels.get(row.environmentId) }
+                          : {})}
+                        onSelect={selectEntry}
+                        onIntent={prefetchEntry}
+                      />
+                    </div>
+                  </div>
                 </Fragment>
               );
             })}
@@ -834,6 +873,7 @@ export function IssuesPage() {
                     onSubmit={updateQuery}
                   />
                 </div>
+                {recent.length ? <ThreadFocusPills value={focus} onChange={setFocus} /> : null}
                 <PullRequestCompactFilterMenu
                   label={gt`Sort issues`}
                   triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
@@ -896,6 +936,29 @@ export function IssuesPage() {
                   <RefreshIcon size="md" refreshing={list.isPending} />
                 </Button>
               </div>
+              {fixes.count > 0 ? (
+                <div className="sticky top-2 z-10 flex flex-wrap items-center justify-end gap-2 rounded-xl border bg-background p-2 shadow-sm">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={selection.pending}
+                    onClick={fixes.selectAll}
+                  >
+                    <T>Select all visible</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={selection.pending}
+                    onClick={fixes.clear}
+                  >
+                    <T>Clear</T>
+                  </Button>
+                  <Button size="sm" disabled={selection.pending} onClick={() => void startFixes()}>
+                    {selection.pending ? gt`Starting…` : resolve(fixes.label)}
+                  </Button>
+                </div>
+              ) : null}
               {listBody}
             </WorkspacePageContainer>
           </div>

@@ -1,3 +1,10 @@
+import { environmentThreadShells } from "../../state/threads";
+import { Chip } from "../../components/ui/Chip";
+import {
+  focusPullRequestTargets,
+  focusOptions,
+  type ThreadFocus,
+} from "@t3tools/client-runtime/recent-threads-focus";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -9,7 +16,7 @@ import {
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
@@ -156,7 +163,10 @@ export function PullRequestsScreen(
     () => withoutScratchProjectScope(savedControls, allProjects),
     [allProjects, savedControls],
   );
-  const targets = useMemo(
+  const m = useMessages();
+  const [focus, setFocus] = useState<ThreadFocus>(20);
+  const recent = useAtomValue(environmentThreadShells.recentThreadProjectsAtom);
+  const allTargets = useMemo(
     () =>
       environments
         .filter(
@@ -172,6 +182,10 @@ export function PullRequestsScreen(
           input: pullRequestListInput(controls, query),
         })),
     [environments, environmentId, configs, controls, query],
+  );
+  const targets = useMemo(
+    () => focusPullRequestTargets(allTargets, allProjects, recent, focus),
+    [allTargets, allProjects, recent, focus],
   );
   const result = usePullRequestList(targets);
   const connectedTargets = targets.filter((target) =>
@@ -352,6 +366,18 @@ export function PullRequestsScreen(
           <>
             <PullRequestListFilters
               sidebar={sidebar}
+              focusPills={
+                recent.length && !controls.projectId
+                  ? focusOptions.map(({ value, label }) => (
+                      <Chip
+                        key={value}
+                        label={m(label)}
+                        selected={focus === value}
+                        onPress={() => setFocus(value)}
+                      />
+                    ))
+                  : null
+              }
               savedViewsMenu={
                 <SavedViewsMenu
                   read={(preferences) => preferences.pullRequestSavedViews}

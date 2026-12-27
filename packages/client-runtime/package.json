@@ -286,6 +286,8 @@
     "./pull-request-reply": "./src/pullRequestReply.ts",
     "./pull-request-list-merge": "./src/pullRequestListMerge.ts",
     "./issue-presentation": "./src/issuePresentation.ts",
+    "./recent-threads-focus": "./src/recentThreadsFocus.ts",
+    "./issue-fix": "./src/issueFix.ts",
     "./issue-list": "./src/issueList.ts",
     "./pull-request-query": "./src/pullRequestQuery.ts",
     "./pull-request-list": "./src/pullRequestList.ts",

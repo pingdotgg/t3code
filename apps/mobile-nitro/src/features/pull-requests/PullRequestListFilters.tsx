@@ -317,12 +317,14 @@ export function usePullRequestListFilters(props: {
 export function PullRequestListFilters(props: {
   readonly filters: ReturnType<typeof usePullRequestListFilters>;
   readonly savedViewsMenu: ReactNode;
+  readonly focusPills: ReactNode;
 }) {
   const { filters } = props;
   const m = useMessages();
   const { count, select, author, selectedLabelCount } = filters;
   return (
     <ChipRow>
+      {props.focusPills}
       {props.savedViewsMenu}
       {Platform.OS === "android" ? null : (
         <FilterMenuChip

@@ -325,6 +325,7 @@ export function pullRequestProjectQueries(
   environmentIds: ReadonlyArray<EnvironmentId>,
   hostAvailability?: PullRequestHostAvailability,
   unreachableEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  allProjects: ReadonlyArray<AssignableProject> = projects,
 ): ReadonlyArray<{
   readonly environmentId: EnvironmentId;
   readonly projectIds?: ReadonlyArray<ProjectId>;
@@ -337,7 +338,7 @@ export function pullRequestProjectQueries(
     unreachableEnvironmentIds,
   );
   const totals = new Map<EnvironmentId, number>();
-  for (const project of projects)
+  for (const project of allProjects)
     totals.set(project.environmentId, (totals.get(project.environmentId) ?? 0) + 1);
   return environmentIds.flatMap((environmentId) => {
     const projectIds = assignment.get(environmentId);

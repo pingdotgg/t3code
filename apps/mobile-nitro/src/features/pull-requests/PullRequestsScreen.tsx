@@ -1,3 +1,9 @@
+import { ButtonChip } from "../../ui/MenuChips.tsx";
+import {
+  focusPullRequestTargets,
+  focusOptions,
+  type ThreadFocus,
+} from "@t3tools/client-runtime/recent-threads-focus";
 import { useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
@@ -42,7 +48,7 @@ import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts"
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
@@ -220,9 +226,15 @@ export function PullRequestsScreen() {
     [serving],
   );
   const input = useMemo(() => pullRequestListInput(controls, query), [controls, query]);
-  const targets = useMemo(
+  const [focus, setFocus] = useState<ThreadFocus>(20);
+  const recent = useAtomValue(environmentThreadShells.recentThreadProjectsAtom);
+  const allTargets = useMemo(
     () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
     [input, serving],
+  );
+  const targets = useMemo(
+    () => focusPullRequestTargets(allTargets, allProjects, recent, focus),
+    [allTargets, allProjects, recent, focus],
   );
   const list = usePullRequestList(targets, environments);
   const listing = list.listing;
@@ -304,6 +316,21 @@ export function PullRequestsScreen() {
   const filtersNode = (
     <PullRequestListFilters
       filters={filters}
+      focusPills={
+        recent.length && !controls.projectId
+          ? focusOptions.map(({ value, label }) => (
+              <ButtonChip
+                key={value}
+                chip={{
+                  id: String(value),
+                  label: m(label),
+                  active: focus === value,
+                  onPress: () => setFocus(value),
+                }}
+              />
+            ))
+          : null
+      }
       savedViewsMenu={
         <SavedViewsChip
           key="saved-views"

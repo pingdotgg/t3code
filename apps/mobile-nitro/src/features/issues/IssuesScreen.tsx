@@ -1,3 +1,12 @@
+import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/issue-fix";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import * as Atom from "effect/reactivity/Atom";
+import {
+  focusIssueTargets,
+  focusOptions,
+  visibleIssuePages,
+  type ThreadFocus,
+} from "@t3tools/client-runtime/recent-threads-focus";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   continueIssuePage,
@@ -36,6 +45,11 @@ import {
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
+import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
+import { randomUUID } from "../../platform/native.ts";
+import { alert } from "../../ui/uikit.ts";
+import { Button } from "../../ui/Button.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
@@ -49,7 +63,11 @@ import {
   mergedIssueLists,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -104,56 +122,89 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
     "\u0000",
   );
 
-/** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
+const SelectionContext = createContext<{
+  writable: ReadonlySet<EnvironmentId>;
+  fixes: ReturnType<typeof issueFixSelection>;
+  pending: boolean;
+} | null>(null);
+
 function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const { entry } = props;
+  const { writable, fixes, pending } = useContext(SelectionContext)!;
+  const m = useMessages();
+  const checked = fixes.checked(entry);
   const status = issueStatus(entry.state);
   const keyNamesScope = issueKeyIncludesScope(entry);
   return (
-    <ForgeListRow
-      icon={status.icon}
-      iconColor={status.tone === "muted" ? theme.iconMuted : toneColor(theme, status.tone)}
-      author={entry.author}
-      scope={keyNamesScope ? entry.displayKey : entry.scope}
-      {...(keyNamesScope ? {} : { number: entry.displayKey })}
-      updatedAt={entry.updatedAt}
-      title={entry.title}
-      labels={entry.labels}
-      selected={props.selected}
-      trailing={
-        entry.commentCount > 0 ? (
-          <View
-            layout={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 4,
-              flexShrink: 0,
-              marginLeft: 6,
-            }}
-          >
-            <Icon name="bubble.left" size={12} color={theme.iconMuted} />
-            <Text fontSize={11} color={theme.secondary}>
-              {String(entry.commentCount)}
-            </Text>
-          </View>
-        ) : undefined
-      }
-      onPress={() =>
-        selectSplitDetail<DetailRoutes, "Issue">(navigation, splitRole, "Issue", {
-          environmentId: entry.environmentId,
-          projectId: entry.projectId,
-          tracker: entry.tracker,
-          host: entry.host,
-          scope: entry.scope,
-          issueKey: entry.key,
-          title: entry.displayKey,
-          url: entry.url,
-        })
-      }
-    />
+    <View layout={{ flexDirection: "row", alignItems: "center" }}>
+      {writable.has(entry.environmentId) ? (
+        <Pressable
+          layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
+          disabled={pending}
+          accessibilityTitle={
+            checked
+              ? m(msg`Deselect ${{ issue: entry.displayKey }} ${{ title: entry.title }}`)
+              : m(msg`Select ${{ issue: entry.displayKey }} ${{ title: entry.title }}`)
+          }
+          onPress={() => fixes.toggle(entry)}
+        >
+          {checked ? (
+            <Icon name="checkmark.circle.fill" size={21} color={theme.primary} />
+          ) : (
+            <View
+              layout={{ width: 20, height: 20, borderWidth: 1 }}
+              style={{ cornerRadius: 10, borderColor: theme.iconMuted }}
+            />
+          )}
+        </Pressable>
+      ) : null}
+      <View layout={{ flex: 1 }}>
+        <ForgeListRow
+          icon={status.icon}
+          iconColor={status.tone === "muted" ? theme.iconMuted : toneColor(theme, status.tone)}
+          author={entry.author}
+          scope={keyNamesScope ? entry.displayKey : entry.scope}
+          {...(keyNamesScope ? {} : { number: entry.displayKey })}
+          updatedAt={entry.updatedAt}
+          title={entry.title}
+          labels={entry.labels}
+          selected={props.selected}
+          trailing={
+            entry.commentCount > 0 ? (
+              <View
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  flexShrink: 0,
+                  marginLeft: 6,
+                }}
+              >
+                <Icon name="bubble.left" size={12} color={theme.iconMuted} />
+                <Text fontSize={11} color={theme.secondary}>
+                  {String(entry.commentCount)}
+                </Text>
+              </View>
+            ) : undefined
+          }
+          onPress={() =>
+            selectSplitDetail<DetailRoutes, "Issue">(navigation, splitRole, "Issue", {
+              environmentId: entry.environmentId,
+              projectId: entry.projectId,
+              tracker: entry.tracker,
+              host: entry.host,
+              scope: entry.scope,
+              issueKey: entry.key,
+              title: entry.displayKey,
+              url: entry.url,
+            })
+          }
+        />
+      </View>
+    </View>
   );
 }
 
@@ -295,6 +346,7 @@ export function IssuesScreen() {
   const [query, setQuery] = useState("");
   const [pulled, setPulled] = useState(false);
 
+  const splitRole = useSplitRole();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
   const input: IssueListInput = {
@@ -308,13 +360,21 @@ export function IssuesScreen() {
     ...(sort === "updated" ? {} : { sort }),
   };
   const capable = environments.filter((environment) => environment.issues);
-  const targets = capable
+  const [focus, setFocus] = useState<ThreadFocus>(20);
+  const recent = useAtomValue(environmentThreadShells.recentThreadProjectsAtom);
+  const allTargets = capable
     .filter(
       (environment) =>
         environment.connected &&
         (project === null || environment.environmentId === project.environmentId),
     )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
+  const { targets, excluded, scopedProjects } = focusIssueTargets(
+    allTargets,
+    projects,
+    recent,
+    focus,
+  );
   const list = useAtomValue(mergedIssueLists.atom(targets));
   // The pull-to-refresh spinner follows the reads it started.
   if (pulled && !list.isPending) setPulled(false);
@@ -342,11 +402,12 @@ export function IssuesScreen() {
     return () => {
       activeListKey.current = null;
     };
-  }, [listKey]);
-  const held = useMemo(
+  }, [activeListKey, listKey]);
+  const rawPages = useMemo(
     () => holdIssuePages(list.answers, pagesState.map, listKey),
     [list.answers, pagesState.map, listKey],
   );
+  const held = visibleIssuePages(rawPages, excluded);
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
 
   const loadMore = (retry: boolean) => {
@@ -363,7 +424,13 @@ export function IssuesScreen() {
         const result = await runAtomCommand(
           appAtomRegistry,
           issues.listPage,
-          { environmentId, input: { ...input, cursors: page.nextCursors } },
+          {
+            environmentId,
+            input: {
+              ...(targets.find((t) => t.environmentId === environmentId)?.input ?? input),
+              cursors: page.nextCursors,
+            },
+          },
           { reportFailure: false },
         );
         const failure = commandError(result);
@@ -391,17 +458,6 @@ export function IssuesScreen() {
     });
   };
 
-  const scopedProjects = useMemo(
-    () =>
-      project === null
-        ? projects
-        : projects.filter(
-            (candidate) =>
-              candidate.environmentId === project.environmentId &&
-              candidate.id === project.projectId,
-          ),
-    [project, projects],
-  );
   const model = useMemo(
     () =>
       issueListModel({
@@ -417,6 +473,53 @@ export function IssuesScreen() {
     [environments, held, list, m, project, query, scopedProjects, sort],
   );
 
+  const writable = useAtomValue(
+    useMemo(
+      () =>
+        Atom.make(
+          (get) =>
+            new Set(
+              environments.flatMap(({ environmentId }) =>
+                sessionHasScope(
+                  get(environmentSession.sessionStateAtom(environmentId)),
+                  AuthOrchestrationOperateScope,
+                )
+                  ? [environmentId]
+                  : [],
+              ),
+            ),
+        ),
+      [environments],
+    ),
+  );
+  const [selection, setSelection] = useState(emptyIssueSelection);
+  const fixes = issueFixSelection(model.entries, writable, selection, setSelection);
+  const startFixes = async () => {
+    const result = await fixes.start({
+      registry: appAtomRegistry,
+      configValueAtom: serverEnvironment.configValueAtom,
+      issues,
+      threads: threadEnvironment,
+      projects,
+      randomUUID,
+      creationSource: "mobile",
+      m,
+    });
+    if (!result) return;
+    if (result.errors.length) alert(m(msg("Some issues need attention")), result.errors.join("\n"));
+    else if (result.launched.length > 1)
+      alert(
+        m(msg`Started ${{ count: result.launched.length }} threads`),
+        m(msg("Open the linked threads from each issue.")),
+      );
+    else if (result.launched[0])
+      selectSplitDetail<DetailRoutes, "Thread">(
+        navigation,
+        splitRole,
+        "Thread",
+        result.launched[0],
+      );
+  };
   const resetPages = () =>
     setPagesState((current) => ({
       generation: current.generation + 1,
@@ -494,6 +597,19 @@ export function IssuesScreen() {
   // apps/mobile's issue filter row: saved views, state, involvement, project, labels, assignee, sort.
   const filtersNode = (
     <ChipRow>
+      {recent.length && !project
+        ? focusOptions.map(({ value, label }) => (
+            <ButtonChip
+              key={value}
+              chip={{
+                id: String(value),
+                label: m(label),
+                active: focus === value,
+                onPress: () => setFocus(value),
+              }}
+            />
+          ))
+        : null}
       <SavedViewsChip<IssueSavedViewScope>
         list="issue"
         matches={issueViewMatches}
@@ -593,7 +709,6 @@ export function IssuesScreen() {
       }),
   );
 
-  const splitRole = useSplitRole();
   const route = useRoute();
   const selectedSplitDetail = useSelectedSplitDetail(
     route.name === "IssueList" ? "IssuesTab" : "PullRequests",
@@ -666,19 +781,55 @@ export function IssuesScreen() {
             },
           }}
         />
-        <List
-          dataSource={rows}
-          renderers={renderers}
-          estimatedItemSize={86}
-          contentPadding={{
-            left: insets.left,
-            right: insets.right,
-            top: 0,
-            bottom: listBottomPadding,
-          }}
-          refreshControl={{ refreshing: pulled, onRefresh: refresh }}
-          layout={{ flex: 1 }}
-        />
+        {fixes.count > 0 ? (
+          <View
+            layout={{
+              paddingLeft: insets.left + 12,
+              paddingRight: insets.right + 12,
+              paddingBottom: 8,
+            }}
+          >
+            <View layout={{ flexDirection: "row", justifyContent: "center" }}>
+              <Button
+                compact
+                tone="text"
+                label={m(msg("Select all visible"))}
+                disabled={selection.pending}
+                onPress={fixes.selectAll}
+              />
+              <Button
+                compact
+                tone="text"
+                label={m(msg("Clear"))}
+                disabled={selection.pending}
+                onPress={fixes.clear}
+              />
+            </View>
+            <Button
+              compact
+              fullWidth
+              tone="primary"
+              label={selection.pending ? m(msg("Starting…")) : m(fixes.label)}
+              disabled={selection.pending}
+              onPress={() => void startFixes()}
+            />
+          </View>
+        ) : null}
+        <SelectionContext.Provider value={{ writable, fixes, pending: selection.pending }}>
+          <List
+            dataSource={rows}
+            renderers={renderers}
+            estimatedItemSize={86}
+            contentPadding={{
+              left: insets.left,
+              right: insets.right,
+              top: 0,
+              bottom: listBottomPadding,
+            }}
+            refreshControl={{ refreshing: pulled, onRefresh: refresh }}
+            layout={{ flex: 1 }}
+          />
+        </SelectionContext.Provider>
       </View>
     </LoadMoreContext.Provider>
   );
