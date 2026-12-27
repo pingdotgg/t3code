@@ -452,7 +452,9 @@ export function WorkspaceBrowserPreview(props: {
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
       documentKey={`${documentId}:${revision}${pdf ? "" : `:${renewal}:${frame?.reconnects}`}`}
-      offerStandaloneReload={standaloneHtml && !grantEnding && !assetUrl.waiting}
+      standaloneReload={
+        standaloneHtml ? (grantEnding || assetUrl.waiting ? "pending" : "ready") : undefined
+      }
       documentId={documentId}
       reconnects={reconnects}
       title={props.title}

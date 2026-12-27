@@ -185,7 +185,7 @@ export function BrowserDocumentFrame(props: {
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
   readonly documentKey?: string | undefined;
   /** Standalone HTML can offer a fresh grant without replacing a live document. */
-  readonly offerStandaloneReload?: boolean | undefined;
+  readonly standaloneReload?: "pending" | "ready" | undefined;
   /** Resource identity without its revision, so PDF reloads can retain the reading position. */
   readonly documentId?: string | undefined;
   /** Raised when the connection came back: a PDF that had not loaded by then loads from `src`. */
@@ -218,7 +218,7 @@ export function BrowserDocumentFrame(props: {
     />
   ) : (
     <FileDocument
-      offerStandaloneReload={props.offerStandaloneReload}
+      standaloneReload={props.standaloneReload}
       key={props.documentId ?? key}
       documentKey={key}
       src={props.src}
@@ -277,7 +277,7 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
 // revision loads beneath the page on screen, takes its scroll position and replaces it once
 // painted, so no blank frame shows and the reader keeps their place.
 function FileDocument(props: {
-  readonly offerStandaloneReload?: boolean | undefined;
+  readonly standaloneReload?: "pending" | "ready" | undefined;
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
@@ -296,8 +296,8 @@ function FileDocument(props: {
     });
   }
   // The sandbox cannot reliably tell us whether this page contains unsaved input.
-  const canReload =
-    props.offerStandaloneReload && frames.shown.src !== props.src && frames.shown.key === key;
+  const stale =
+    props.standaloneReload && frames.shown.src !== props.src && frames.shown.key === key;
   const view = useOwnerWindow();
   const { next } = frames;
   const shownFrame = useRef<HTMLIFrameElement>(null);
@@ -375,13 +375,18 @@ function FileDocument(props: {
   );
   return (
     <>
-      {canReload ? (
+      {stale ? (
         <div
           role="status"
           className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
         >
           {gt`May be stale`}
-          <button type="button" className="underline" onClick={() => setReload((value) => value + 1)}>
+          <button
+            type="button"
+            disabled={props.standaloneReload !== "ready"}
+            className="underline disabled:opacity-50"
+            onClick={() => setReload((value) => value + 1)}
+          >
             {gt`Reload`} · {gt`Discard changes`}
           </button>
         </div>

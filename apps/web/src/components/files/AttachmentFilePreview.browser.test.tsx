@@ -1494,20 +1494,25 @@ it.each(["reload", "refresh"] as const)("keeps standalone HTML until explicit %s
 
   expect(screen.container.querySelector('[role="status"] button')).not.toBeNull();
   await act(() => vi.advanceTimersByTime(30 * 60_000));
-  expect(screen.container.querySelector('[role="status"] button')).toBeNull();
+  expect(screen.container.querySelector('[role="status"] button:disabled')).not.toBeNull();
   expect(screen.container.querySelector("iframe")).toBe(opened);
   grant("latest", 150);
   await screen.rerender(preview("third"));
   expect(screen.container.querySelector("iframe")).toBe(opened);
   const reload = screen.container.querySelector<HTMLButtonElement>('[role="status"] button');
-  expect(reload).not.toBeNull();
+  expect(reload?.disabled).toBe(false);
   if (action === "reload") {
     if (!reload) throw new Error("Missing standalone reload action");
     await act(() => reload.click());
   } else {
     await screen.rerender(preview("third", 1));
   }
-  expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,latest/);
+  await act(() => vi.advanceTimersByTime(5_000));
+  expect(opened?.isConnected).toBe(false);
+  expect(screen.container.querySelectorAll("iframe")).toHaveLength(1);
+  expect(screen.container.querySelector<HTMLIFrameElement>("iframe:not([inert])")?.src).toMatch(
+    /^data:text\/html,latest/,
+  );
   expect(screen.container.querySelector('[role="status"]')).toBeNull();
 });
 
