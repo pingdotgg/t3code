@@ -27,7 +27,7 @@ function maskRanges(text: string, ranges: ReadonlyArray<SourceRange>, character:
   return parts.join("") + text.slice(offset);
 }
 
-// Android needs the code block boundaries before the first RTL character arrives.
+// Native editors need the code block boundaries before the first RTL character arrives.
 export function needsComposerParagraphDirections(text: string) {
   return hasRightToLeftLetter(text) || /```|~~~|\$\$/.test(text);
 }

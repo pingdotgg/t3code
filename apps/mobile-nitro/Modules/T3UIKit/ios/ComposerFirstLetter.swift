@@ -1,0 +1,1 @@
+../../../../mobile/modules/t3-composer-editor/ios/ComposerFirstLetter.swift

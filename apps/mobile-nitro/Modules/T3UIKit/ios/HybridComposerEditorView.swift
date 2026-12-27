@@ -642,6 +642,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     let start: Int
     let end: Int
     let direction: String
+    let block: String?
   }
   private var paragraphs: [Paragraph] = []
   private var styledText = ""
@@ -1102,6 +1103,14 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
 
   func textViewDidChange(_ textView: UITextView) {
     guard !isApplyingDocument else { return }
+    textView.resolveComposerFirstLetter { location, direction in
+      if paragraphs.isEmpty {
+        return direction == .rightToLeft ? paragraphStyle(direction) : nil
+      }
+      let offset = self.textView.sourceOffset(forDisplayOffset: location)
+      let paragraph = paragraphs.last { $0.start <= offset }
+      return paragraph?.block == nil ? paragraphStyle(direction) : nil
+    }
     let state = currentState()
     value = state.text
     // Edits move the chips after them; until JS answers, keep their offsets in step.

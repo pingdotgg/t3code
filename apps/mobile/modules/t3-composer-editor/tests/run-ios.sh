@@ -33,5 +33,5 @@ Path(sys.argv[2]).write_text(source + "\n" + stubs + "\n" + (module / "tests/ios
 PYTHON
 "$compiler" -target "$(uname -m)-apple-ios16.1-macabi" -sdk "$sdk" \
   -F "$sdk/System/iOSSupport/System/Library/Frameworks" \
-  "$output/main.swift" -o "$output/editor-tests"
+  "$module_dir/ios/ComposerFirstLetter.swift" "$output/main.swift" -o "$output/editor-tests"
 "$output/editor-tests"

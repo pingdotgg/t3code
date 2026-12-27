@@ -40,6 +40,7 @@ private struct ComposerParagraphDirectionPayload: Decodable {
   let start: Int
   let end: Int
   let direction: Direction
+  let block: String?
 }
 
 private struct ComposerControlledDocumentPayload: Decodable {
@@ -1515,6 +1516,14 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private func emitTextChange() {
     guard !isApplyingControlledValue else {
       return
+    }
+    textView.resolveComposerFirstLetter { location, direction in
+      if paragraphDirections.isEmpty {
+        return direction == .rightToLeft ? paragraphStyle(direction) : nil
+      }
+      let offset = self.textView.sourceOffset(forDisplayOffset: location)
+      let paragraph = paragraphDirections.last { $0.start <= offset }
+      return paragraph?.block == nil ? paragraphStyle(direction) : nil
     }
     value = textView.serializedText()
     revealSelectionAfterLayout()

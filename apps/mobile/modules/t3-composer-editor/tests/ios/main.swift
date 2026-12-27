@@ -56,6 +56,32 @@ do {
   check(typingStyle?.baseWritingDirection == .leftToRight, "The empty trailing paragraph must inherit English")
 }
 
+for (prefix, inherited, letter) in [("", "ltr", "נ"), ("שלום\n", "rtl", "H"), ("שלום\nHello\n", "ltr", "נ")] {
+  let view = T3ComposerEditorView()
+  view.frame = CGRect(x: 0, y: 0, width: 350, height: 200)
+  let length = prefix.utf16.count
+  var ranges: [[String: Any]] = [["start": 0, "end": 5, "direction": "rtl"]]
+  if length > 5 {
+    ranges.append(["start": 5, "end": length, "direction": inherited])
+  }
+  ranges.append(["start": length, "end": length, "direction": inherited])
+  let payload: [String: Any] = [
+    "value": prefix, "tokensJson": "[]", "mostRecentEventCount": 0, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": length, "end": length],
+    "paragraphDirections": length == 0 ? [] : ranges,
+  ]
+  view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
+  let input = view.editor
+  input.frame = view.bounds
+  input.insertText(letter)
+  let style = input.textStorage.attribute(.paragraphStyle, at: length, effectiveRange: nil) as! NSParagraphStyle
+  let caret = input.caretRect(for: input.endOfDocument)
+  let rtl = letter == "נ"
+  check(style.baseWritingDirection == (rtl ? .rightToLeft : .leftToRight), "First letter used the previous line's direction before JS replied")
+  check(rtl ? caret.minX > input.bounds.midX : caret.minX < input.bounds.midX, "First letter appeared on the wrong side")
+  check(view.text == prefix + letter && input.selectedRange.location == length + 1, "First letter changed the draft or selection")
+}
+
 func replace(_ view: T3ComposerEditorView, _ target: String, with replacement: String) {
   let editor = view.editor
   let location = (editor.text as NSString).range(of: target).location
