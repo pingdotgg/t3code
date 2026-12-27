@@ -10,6 +10,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   knownConnectDeviceKeys,
   mergeUnseenConnectDevices,
+  partitionQuietConnectHosts,
   unseenConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { useAtomValue } from "@effect/atom-react";
@@ -149,9 +150,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       watched.filter((host) => !host.approvalRequired),
       { knownProofKeyThumbprints: knownKeys },
     );
-    const quiet = watched.filter(
-      (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
-    );
+    const { quiet, deferred } = partitionQuietConnectHosts(watched, notice);
     if (quiet.length > 0) markSeen(quiet);
     const close = () => {
       if (shown.current) toastManager.close(shown.current.toastId);
@@ -161,10 +160,11 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     const [firstDevice] = notice.devices;
     if (!firstHost || !firstDevice) return close();
     const device = describeConnectDeviceClient(firstDevice, m);
+    const acknowledgeTargets = [...notice.hosts, ...deferred];
     // The watermark is part of the key: Dismiss and Review save the one they were built with.
     // So is the device text: a reconnect can change a known device's details.
     const renderedKey = [
-      ...notice.hosts.map((host) => `${host.environmentId}:${host.newest}`),
+      ...acknowledgeTargets.map((host) => `${host.environmentId}:${host.newest}`),
       ...notice.devices.map(({ proofKeyThumbprint }) => proofKeyThumbprint),
       device,
     ].join(",");
@@ -201,7 +201,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       actionProps: {
         children: m(msg({ context: "verb, opens the device in settings" })`Review`),
         onClick: () => {
-          markSeen(notice.hosts);
+          markSeen(acknowledgeTargets);
           close();
           void navigate({
             to: "/settings/access",
@@ -212,7 +212,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       data: {
         hideCopyButton: true,
         onClose: () => {
-          markSeen(notice.hosts);
+          markSeen(acknowledgeTargets);
           // A dismissed toast is gone, so the next unseen device needs a new one.
           if (shown.current?.renderedKey === renderedKey) shown.current = null;
         },

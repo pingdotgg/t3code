@@ -23,9 +23,9 @@ export function unseenConnectDevices(
 }
 
 /**
- * Keys this client already knows about: its own key plus any key already seen on a watched host.
- * Passing this set to `mergeUnseenConnectDevices` stops adding a new host from re-announcing every
- * existing device that connects to it.
+ * Keys this client already knows about: its own key plus any key already acknowledged on a watched
+ * host. Uninitialized hosts (`seenThrough === undefined`) are skipped so their first baseline
+ * snapshot cannot hide an unacknowledged device on another host.
  */
 export function knownConnectDeviceKeys(
   hosts: ReadonlyArray<{
@@ -37,13 +37,52 @@ export function knownConnectDeviceKeys(
   const known = new Set<string>();
   if (ownProofKeyThumbprint) known.add(ownProofKeyThumbprint);
   for (const { devices, seenThrough } of hosts) {
+    if (seenThrough === undefined) continue;
     for (const device of devices) {
-      if (seenThrough === undefined || device.approvedAt.epochMilliseconds <= seenThrough) {
+      if (device.approvedAt.epochMilliseconds <= seenThrough) {
         known.add(device.proofKeyThumbprint);
       }
     }
   }
   return known;
+}
+
+/**
+ * Splits non-announced hosts whose watermark changed into hosts safe to persist immediately
+ * (`quiet`) and uninitialized hosts (`deferred`) whose first snapshot includes a device currently
+ * pending announcement on another host.
+ */
+export function partitionQuietConnectHosts<
+  Host extends {
+    readonly devices: ReadonlyArray<AuthConnectDevice>;
+    readonly seenThrough: number | undefined;
+    readonly newest: number;
+  },
+>(
+  watched: ReadonlyArray<Host>,
+  notice: {
+    readonly hosts: ReadonlyArray<Host>;
+    readonly devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>;
+  },
+): {
+  readonly quiet: ReadonlyArray<Host>;
+  readonly deferred: ReadonlyArray<Host>;
+} {
+  const announcedKeys = new Set(notice.devices.map((device) => device.proofKeyThumbprint));
+  const quiet: Array<Host> = [];
+  const deferred: Array<Host> = [];
+  for (const host of watched) {
+    if (notice.hosts.includes(host) || host.seenThrough === host.newest) continue;
+    if (
+      host.seenThrough === undefined &&
+      host.devices.some((device) => announcedKeys.has(device.proofKeyThumbprint))
+    ) {
+      deferred.push(host);
+    } else {
+      quiet.push(host);
+    }
+  }
+  return { quiet, deferred };
 }
 
 /**

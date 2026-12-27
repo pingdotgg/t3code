@@ -3,6 +3,7 @@ import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
   knownConnectDeviceKeys,
   mergeUnseenConnectDevices,
+  partitionQuietConnectHosts,
   unseenConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -159,10 +160,9 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
       watched.filter((host) => host.announce),
       { knownProofKeyThumbprints: knownKeys },
     );
-    const quiet = watched.filter(
-      (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
-    );
+    const { quiet, deferred } = partitionQuietConnectHosts(watched, notice);
     if (quiet.length > 0) await markConnectDevicesSeen(quiet);
+    const acknowledgeTargets = [...notice.hosts, ...deferred];
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices.map(({ client: device }) => describeConnectDevice(device));
     if (!firstHost || firstDevice === undefined) return answer("done");
@@ -200,7 +200,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
       ],
     );
     if (choice === 0 || choice === 1) {
-      await markConnectDevicesSeen(notice.hosts);
+      await markConnectDevicesSeen(acknowledgeTargets);
       answer("done");
       if (choice === 0) reviewDevices(notice.devices);
     } else {
@@ -237,11 +237,32 @@ function NewConnectDeviceWatcher(props: {
     const { environmentId, environmentLabel, announce } = latestRef.current;
     void (async () => {
       announcedHosts.set(environmentId, { label: environmentLabel, announce, devices });
-      const seenThrough = readSeenThrough()[environmentId];
+      const seen = readSeenThrough();
+      const seenThrough = seen[environmentId];
       const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
       const { unseen, newest } = unseenConnectDevices(devices, seenThrough, ownDeviceKey);
       if (!announce || unseen.length === 0) {
-        if (seenThrough !== newest) await markConnectDevicesSeen([{ environmentId, newest }]);
+        if (seenThrough !== newest) {
+          const hasPendingOverlap =
+            seenThrough === undefined &&
+            [...announcedHosts].some(
+              ([otherId, other]) =>
+                otherId !== environmentId &&
+                other.announce &&
+                seen[otherId] !== undefined &&
+                unseenConnectDevices(other.devices, seen[otherId], ownDeviceKey).unseen.some(
+                  (item) =>
+                    devices.some((device) => device.proofKeyThumbprint === item.proofKeyThumbprint),
+                ),
+            );
+          if (hasPendingOverlap) {
+            newDeviceNotices.offer([
+              { pairingLinkId: `${environmentId}:${newest}`, environmentId },
+            ]);
+          } else {
+            await markConnectDevicesSeen([{ environmentId, newest }]);
+          }
+        }
         return;
       }
       newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${newest}`, environmentId }]);

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   knownConnectDeviceKeys,
   mergeUnseenConnectDevices,
+  partitionQuietConnectHosts,
   unseenConnectDevices,
 } from "./connectDeviceNotices.ts";
 
@@ -81,5 +82,45 @@ describe("mergeUnseenConnectDevices", () => {
 
     expect(merged.hosts.map((host) => host.label)).toEqual(["Mac Mini"]);
     expect(merged.devices).toEqual([{ proofKeyThumbprint: "windows" }]);
+  });
+
+  it("preserves a pending warning on an existing host when a newly watched host initializes with the same key", () => {
+    const phone = device("phone", 1_500);
+    const stranger = device("stranger", 2_000);
+    const strangerOnNewHost = device("stranger", 2_100);
+    const quietHostDevice = device("existing", 1_200);
+
+    const watched = [
+      {
+        label: "Host A",
+        devices: [phone, stranger],
+        seenThrough: 1_500 as number | undefined,
+        ...unseenConnectDevices([phone, stranger], 1_500, "own"),
+      },
+      {
+        label: "Host B",
+        devices: [phone, strangerOnNewHost],
+        seenThrough: undefined as number | undefined,
+        ...unseenConnectDevices([phone, strangerOnNewHost], undefined, "own"),
+      },
+      {
+        label: "Host C",
+        devices: [quietHostDevice],
+        seenThrough: undefined as number | undefined,
+        ...unseenConnectDevices([quietHostDevice], undefined, "own"),
+      },
+    ];
+
+    const knownKeys = knownConnectDeviceKeys(watched, "own");
+    expect(knownKeys.has("stranger")).toBe(false);
+    expect(knownKeys.has("phone")).toBe(true);
+
+    const notice = mergeUnseenConnectDevices(watched, { knownProofKeyThumbprints: knownKeys });
+    expect(notice.hosts.map((host) => host.label)).toEqual(["Host A"]);
+    expect(notice.devices).toEqual([{ proofKeyThumbprint: "stranger" }]);
+
+    const { quiet, deferred } = partitionQuietConnectHosts(watched, notice);
+    expect(quiet.map((host) => host.label)).toEqual(["Host C"]);
+    expect(deferred.map((host) => host.label)).toEqual(["Host B"]);
   });
 });
