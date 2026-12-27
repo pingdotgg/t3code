@@ -151,7 +151,7 @@ export const make = (
     return { scope, cwd: input.cwd, directory };
   };
   type Location = ReturnType<typeof locate>;
-  let lastSaved: Location | undefined;
+  let lastSaved: (Location & { readonly excludePaths: ReadonlyArray<string> }) | undefined;
 
   /**
    * What decides the blob `git add` records for a file whose stat is unchanged, outside the files
@@ -368,7 +368,7 @@ export const make = (
   });
 
   /**
-   * Links the scope's index (or this folder's last saved one) to `indexFile` and makes it
+   * Links this folder's last saved index (or the scope's own) to `indexFile` and makes it
    * hold what a rebuilt index would before `git add`: HEAD outside the staged pathspec and for
    * changed gitlinks, and otherwise every captured path `git add -A` would still stage.
    * Returns the saved tree and index checksum, or undefined to rebuild.
@@ -392,7 +392,10 @@ export const make = (
         recent.cwd === location.cwd &&
         recent.directory !== location.directory &&
         path.dirname(recent.directory) === path.dirname(location.directory) &&
-        !(yield* fileSystem.exists(path.join(location.directory, "meta.json")))
+        // Saved after the scope's own, so for the same files its stat data is at least as fresh.
+        ((recent.excludePaths.join("\0") === input.excludePaths.join("\0") &&
+          (yield* fileSystem.exists(path.join(recent.directory, "meta.json")))) ||
+          !(yield* fileSystem.exists(path.join(location.directory, "meta.json"))))
           ? recent
           : location;
       const metaFile = path.join(source.directory, "meta.json");
@@ -771,6 +774,7 @@ export const make = (
       readonly indexFile: string;
       readonly tree: string;
       readonly fingerprint: string;
+      readonly excludePaths: ReadonlyArray<string>;
     }) {
       const { directory } = input.location;
       const root = path.dirname(directory);
@@ -801,7 +805,7 @@ export const make = (
       const indexName = `index.${input.tree}`;
       yield* fileSystem.rename(input.indexFile, path.join(directory, indexName));
       yield* fileSystem.rename(`${metaFile}.tmp`, metaFile);
-      lastSaved = input.location;
+      lastSaved = { ...input.location, excludePaths: input.excludePaths };
       yield* Effect.forEach(
         (yield* fileSystem.readDirectory(directory)).filter(
           (entry) => entry.startsWith("index.") && entry !== indexName,
