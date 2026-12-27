@@ -810,8 +810,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, token.accessToken);
       yield* assertSession(identity);
       return {
-        ...authorized(token, socket.socketUrl, descriptor ?? directDescriptor),
+        ...httpAuthorization(token, endpoint.httpBaseUrl),
         ...socket,
+        descriptor: descriptor ?? directDescriptor,
       };
     }
     // A cached token comes without a descriptor. That read needs no ticket, so

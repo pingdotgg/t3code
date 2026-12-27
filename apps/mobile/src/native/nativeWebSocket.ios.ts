@@ -186,7 +186,7 @@ export class Sockets {
   }
 }
 
-export function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketConstructor> {
+function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketConstructor> {
   return Layer.effect(
     Socket.WebSocketConstructor,
     Effect.map(

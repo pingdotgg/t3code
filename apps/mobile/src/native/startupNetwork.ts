@@ -16,9 +16,11 @@ const toResponse = (body: string) =>
 
 /**
  * Any other plain HTTP address can belong to another machine after a network change, and this
- * answer decides whether a token is sent there, so it is read live.
+ * answer decides whether a token is sent there, so it is read live. So is an address with a login
+ * in it ("user:password@host"), because native code saves the URL unencrypted.
  */
-function keepsItsHost(url: string): boolean {
+function mayPrefetch(url: string): boolean {
+  if (url.includes("@")) return false;
   const { protocol, hostname } = new URL(url);
   return protocol === "https:" || isLocalLoopbackHost(hostname);
 }
@@ -59,7 +61,7 @@ export const startupFetch: typeof fetch = (input, init) => {
   if (native === null) return fetch(input, init);
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-  if (method.toUpperCase() !== "GET" || !url.endsWith(DESCRIPTOR_PATH) || !keepsItsHost(url)) {
+  if (method.toUpperCase() !== "GET" || !url.endsWith(DESCRIPTOR_PATH) || !mayPrefetch(url)) {
     return fetch(input, init);
   }
   const ready = native.takePrefetchedGetSync(url);
