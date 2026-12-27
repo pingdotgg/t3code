@@ -42,6 +42,7 @@ import {
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+import { readCustomModelEntries } from "@t3tools/shared/model";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
@@ -271,6 +272,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             draft.models,
             draft.version ?? executable.value.version,
             yield* modelCatalog.current(DRIVER),
+            readCustomModelEntries(config.customModels).map((entry) => entry.slug),
           );
           return { ...draft, ...offered, models: applyPreferredCodexDefaultModel(offered.models) };
         }),

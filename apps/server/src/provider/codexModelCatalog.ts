@@ -70,19 +70,25 @@ export function applyCodexModelCatalog(
 /**
  * A ChatGPT account lists models newer than the installed Codex. Codex runs those on fallback
  * settings that send every tool with each request, so they need an update instead of a picker row.
+ * One the user entered runs anyway. It stays, because T3 sends the right effort only for a model in
+ * this list, but custom and last, so that nothing picks it by default.
  */
 export function withholdModelsUnknownToCodex(
   accountModels: ReadonlyArray<ServerProviderModel>,
   codexModels: ReadonlyArray<ServerProviderModel>,
   codexVersion: string,
   catalog: ModelCatalog.ProviderCatalog | undefined,
+  customSlugs: ReadonlyArray<string> = [],
 ): Pick<ServerProviderDraft, "models" | "updateRequiredModels"> {
   const installed = parseSemver(codexVersion);
   // Without Codex's own list there is nothing to compare, and the picker must not go empty.
   if (codexModels.length === 0 || installed === null) return { models: accountModels };
   const listedSlugs = codexModels.map((model) => model.slug);
-  const models = accountModels.filter((model) => codexKnowsModel(listedSlugs, model.slug));
-  const unknown = accountModels.filter((model) => !models.includes(model));
+  const known = accountModels.filter((model) => codexKnowsModel(listedSlugs, model.slug));
+  const others = accountModels.filter((model) => !known.includes(model));
+  const custom = others.filter((model) => customSlugs.includes(model.slug));
+  const unknown = others.filter((model) => !custom.includes(model));
+  const models = [...known, ...custom.map((model) => ({ ...model, isCustom: true }))];
   if (unknown.length === 0) return { models };
   // The manifest can lag a new model; all that is certain then is that this version lacks it.
   const nextVersion = `${installed.major}.${installed.minor}.${installed.patch + 1}`;

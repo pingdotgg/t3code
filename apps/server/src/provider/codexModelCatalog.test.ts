@@ -83,6 +83,12 @@ it("withholds account models the installed Codex does not list and names the upd
       { slug: "gpt-unversioned", name: "GPT Unversioned", minVersion: "1.1.10" },
     ],
   });
+  // A model the user entered runs anyway: withheld, on an effort it may not support; as an ordinary
+  // or first one, it could be picked by default.
+  assert.deepStrictEqual(
+    withholdModelsUnknownToCodex([next, known], [known], "1.1.9", catalog, ["gpt-next"]),
+    { models: [known, { ...next, isCustom: true }] },
+  );
   // A Codex that returned no list must not empty the picker.
   assert.deepStrictEqual(withholdModelsUnknownToCodex(account, [], "1.1.9", catalog), {
     models: account,
