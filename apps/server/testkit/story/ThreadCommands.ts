@@ -395,6 +395,7 @@ export const Thread = {
     indexOrRunId: number | RunId,
     input: {
       readonly text: string;
+      readonly holdId?: string;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
     },
@@ -413,6 +414,7 @@ export const Thread = {
         threadId: tid,
         runId,
         text: input.text,
+        ...(input.holdId === undefined ? {} : { holdId: input.holdId }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
       };

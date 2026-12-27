@@ -4162,6 +4162,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The editor's hold. Saving over a message another edit holds is refused. */
+    holdId: Schema.optional(TrimmedNonEmptyString),
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),

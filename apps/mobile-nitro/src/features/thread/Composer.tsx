@@ -14,7 +14,6 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { queuedRunEditHoldsIdleAgent } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
@@ -149,6 +148,8 @@ import {
   armLiveActivityForThread,
   composerDraftKey,
   endQueuedRunEdit,
+  isQueuedRunHeldElsewhere,
+  queuedEditHoldsIdleAgent,
   isCurrentQueuedRunEdit,
   keptQueuedEditAttachments,
   readQueuedEditAttachmentCount,
@@ -674,7 +675,11 @@ export const Composer = memo(function Composer(props: {
   const composerKey = draftKeyOf(props.threadRef);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   const queueWorkflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(props.threadRef));
-  const agentAwaitsEdit = queuedRunEditHoldsIdleAgent(queueWorkflow, queuedEdit?.runId ?? null);
+  const editHeldElsewhere =
+    queueWorkflow?.queuedRuns.some(
+      ({ run }) => run.id === queuedEdit?.runId && isQueuedRunHeldElsewhere(run),
+    ) === true;
+  const agentAwaitsEdit = queuedEditHoldsIdleAgent(queueWorkflow, queuedEdit?.runId ?? null);
   // A queued message is edited in a draft of its own, so the thread's unsent one comes back after.
   const draftKey =
     queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
@@ -1206,6 +1211,7 @@ export const Composer = memo(function Composer(props: {
   const presentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
+      queuedEditSendsNow: agentAwaitsEdit,
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
@@ -1959,7 +1965,9 @@ export const Composer = memo(function Composer(props: {
           >
             {agentAwaitsEdit
               ? m(msg("Agent is ready, waiting for your edit"))
-              : m(msg("Editing queued message"))}
+              : editHeldElsewhere
+                ? m(msg("Being edited elsewhere"))
+                : m(msg("Editing queued message"))}
           </Text>
           <Pressable
             onPress={() => {

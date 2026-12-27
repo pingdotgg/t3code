@@ -2696,6 +2696,7 @@
   "3b22f02b2bbd49c2": "Run after the current turn",
   "6522a7e905640488": "Interrupt what the agent is doing",
   "80169c716c793021": "Start the turn over with this message",
+  "38472934c4bcd078": "Save and send to the agent",
   "1c536540feb64924": "Update queued message",
   "9ee59ea32d0005e8": "Working",
   "f138564b2bda6c10": "Waiting",

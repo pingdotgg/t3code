@@ -1,7 +1,7 @@
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   makeQueuedRunEditStore,
@@ -26,6 +26,7 @@ function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
     createHoldId: () => `hold-${++holdCount}`,
   });
   const holds: string[] = [];
+  const arrives = { current: true };
   const sentOriginals: boolean[] = [];
   const exits: Array<{ threadKey: string; text: string }> = [];
   const begin = (runId = RUN) =>
@@ -34,14 +35,17 @@ function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
       { runId, text: "draft" },
       {
         runs,
-        setHold: (holdId, held) => holds.push(`${held ? "hold" : "release"} ${runId} ${holdId}`),
+        setHold: async (holdId, held) => {
+          holds.push(`${held ? "hold" : "release"} ${runId} ${holdId}`);
+          return arrives.current;
+        },
         onRunLeftQueue: (threadKey, edit, originalSent) => {
           exits.push({ threadKey, text: edit.text });
           sentOriginals.push(originalSent);
         },
       },
     );
-  return { registry, runs, store, exits, holds, sentOriginals, begin };
+  return { registry, runs, store, exits, holds, arrives, sentOriginals, begin };
 }
 
 describe("resolveQueuedEditExit", () => {
@@ -80,6 +84,7 @@ describe("makeQueuedRunEditStore", () => {
   it.each([
     ["starting", true],
     ["cancelled", false],
+    ["failed", false],
   ])("tells a sent message from a removed one (%s)", (status, sent) => {
     const { registry, runs, sentOriginals, begin } = setup();
     begin();
@@ -149,6 +154,23 @@ describe("the hold on an edited message", () => {
     expect(holds.slice(2)).toEqual(["release run-1 hold-1"]);
   });
 
+  it("asks again when the request never reached the server", async () => {
+    vi.useFakeTimers();
+    try {
+      const { registry, runs, holds, arrives, begin } = setup();
+      arrives.current = false;
+      begin();
+      arrives.current = true;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(holds).toEqual(["hold run-1 hold-1", "hold run-1 hold-1"]);
+      registry.set(runs, queued("queued", "hold-1"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(holds).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for another device's hold to end instead of competing for it", () => {
     const { registry, runs, store, holds, begin } = setup(queued("queued", "other"));
     begin();
@@ -202,7 +224,7 @@ describe("makeQueuedRunsAtom", () => {
     store.begin(
       "env:thread",
       { runId: RUN },
-      { runs, setHold: () => {}, onRunLeftQueue: (key) => exits.push(key) },
+      { runs, setHold: async () => true, onRunLeftQueue: (key) => exits.push(key) },
     );
     return {
       registry,

@@ -141,7 +141,7 @@ import {
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
-import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { ComposerQueuedEditAttachments, useQueuedEditStatus } from "./ComposerQueuedEdit";
 import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
@@ -432,9 +432,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
+  const { agentReady: queuedEditSendsNow } = useQueuedEditStatus(
+    { environmentId: props.environmentId, threadId: props.selectedThread.id },
+    queuedEdit?.edit.runId ?? null,
+  );
   const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
+      queuedEditSendsNow,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
       followUpBehavior: props.followUpBehavior,
@@ -573,7 +578,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               capabilities: props.serverConfig?.environment.capabilities,
               durationMillis,
               // A queued edit can close under its recording, which goes on in the thread's draft.
-              draftKey: queuedEditIsOpen() ? composerDraftKey : composerOwnerKey,
+              draftKey:
+                queuedEdit !== null && !queuedEditIsOpen() ? composerOwnerKey : composerDraftKey,
               uri,
               signal,
               maxBytes: maxAudioBytes,

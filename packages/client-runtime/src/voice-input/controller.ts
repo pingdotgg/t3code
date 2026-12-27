@@ -735,7 +735,7 @@ export class VoiceInputController {
           ) {
             this.retryRecording = {
               uri: recordingUri,
-              ownerKey: capturedDraft.ownerKey,
+              ownerKey: (this.capturedDraft ?? capturedDraft).ownerKey,
               transcription,
             };
           }

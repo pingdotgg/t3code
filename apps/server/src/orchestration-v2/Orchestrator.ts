@@ -10115,7 +10115,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    // A message being edited keeps its place, so a new one waits behind it.
+    const nextInQueue = queuedRunsInDeliveryOrder(projection).find((run) => run.queueHeld !== true);
+    const editHeldRun =
+      nextInQueue?.editHoldId === undefined || command.restartContinuationOfRunId !== undefined
+        ? undefined
+        : nextInQueue;
+    const queueBehindRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? editHeldRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -15443,6 +15450,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageRoles: ["user"],
       firstUserMessageItemForMessageId: queuedRun.userMessageId,
     });
+    if (queuedRun.editHoldId !== undefined && queuedRun.editHoldId !== command.holdId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} is being edited elsewhere.`,
+      });
+    }
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );

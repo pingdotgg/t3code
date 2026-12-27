@@ -12,7 +12,6 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { collectModelMentionsOutsideCodeBlocks } from "@t3tools/client-runtime/composer-model-mentions";
-import { queuedRunEditHoldsIdleAgent } from "@t3tools/client-runtime/queued-run-edit";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -54,7 +53,7 @@ import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
-import { isQueuedRunHeldElsewhere } from "./useQueuedRunEdit";
+import { isQueuedRunHeldElsewhere, queuedEditHoldsIdleAgent } from "./useQueuedRunEdit";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -143,7 +142,7 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  const agentAwaitsEdit = queuedRunEditHoldsIdleAgent(workflow, props.editingRunId);
+  const agentAwaitsEdit = queuedEditHoldsIdleAgent(workflow, props.editingRunId);
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
@@ -328,6 +327,9 @@ export function QueuedRunsControl({
             other: part`${{ count: items.length }} queued`,
           },
         )}`}
+        {items.some((item) => item.heldElsewhere)
+          ? ` ${gt`Another window or device is editing this message`}`
+          : null}
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
@@ -465,6 +467,8 @@ export function QueuedRunsControl({
                           <span aria-hidden className="size-1.5 rounded-full bg-success" />
                           <T>Agent is ready, waiting for your edit</T>
                         </>
+                      ) : item.heldElsewhere ? (
+                        <T>Being edited elsewhere</T>
                       ) : (
                         <T>Editing in the composer</T>
                       )}

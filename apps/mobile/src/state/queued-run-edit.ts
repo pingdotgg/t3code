@@ -64,22 +64,16 @@ export interface QueuedRunEdit {
   readonly removedExistingAttachment?: true;
 }
 
-// A hold outlives its edit until the server answers, so an ended edit's id is still ours.
-const ownHoldIds = new Set<string>();
-
-/** Another window or device is editing this queued message. */
-export const isQueuedRunHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
-  run.editHoldId !== undefined && !ownHoldIds.has(run.editHoldId);
-
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
   registry: appAtomRegistry,
   label: "mobile-queued-run-edits",
-  createHoldId: () => {
-    const holdId = uuidv4();
-    ownHoldIds.add(holdId);
-    return holdId;
-  },
+  createHoldId: uuidv4,
 });
+
+/** Another window or device is editing this queued message. */
+export const isQueuedRunHeldElsewhere = queuedRunEdits.isHeldElsewhere;
+/** The agent is free and waits for the edit open here, so saving it sends it. */
+export const queuedEditHoldsIdleAgent = queuedRunEdits.holdsIdleAgent;
 
 export { queuedEditDraftKey } from "./queued-edit-draft-key";
 
@@ -142,7 +136,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit, originalSent:
   const editedText = withoutStarted(editDraft.text);
   const addition =
     originalSent && edit.removedExistingAttachment !== true
-      ? queuedEditAddition(withoutStarted(edit.originalText), editedText)
+      ? queuedEditAddition(edit.originalText, editDraft.text, startedIds)
       : null;
   const importing = hasComposerAttachmentImports(editDraftKey);
   const addsNothing = addition === "" && editDraft.attachments.length === 0 && !importing;
@@ -274,6 +268,8 @@ export function endQueuedRunEdit(
  * edit's fate. Null when there is no edit or a save is already in flight.
  */
 export const startQueuedRunEditSave = queuedRunEdits.startSave;
+
+export const queuedRunEditHoldId = queuedRunEdits.holdId;
 
 const attachmentIdsInContext = (context: OrchestrationMessageContext | undefined) =>
   new Set(

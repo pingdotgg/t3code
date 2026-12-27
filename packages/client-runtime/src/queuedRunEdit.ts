@@ -5,11 +5,19 @@ import type { M } from "gt-i18n";
  * The store also owns the edit's save, which outlives the view that started it, and the server-side
  * hold that keeps the queue from sending the message mid-edit.
  */
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
+import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import type { HoldQueuedRunForEditInput } from "./operations/commands.ts";
+import { EnvironmentRpcUnavailableError, isLostTransportCause } from "./rpc/client.ts";
+import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
 
 export interface QueuedRunStatus {
   readonly id: RunId;
@@ -87,9 +95,25 @@ export function queuedRunEditBlockedReason(
  * offer that text again. Null when it must stay whole: a fragment of a rewrite, or words put before
  * or inside the message, make no sense alone, and an addition can lean on a chip in the original.
  */
-export function queuedEditAddition(originalText: string, editedText: string): string | null {
-  const original = originalText.trim();
-  const edited = editedText.trim();
+export function queuedEditAddition(
+  originalText: string,
+  editedText: string,
+  /** Chips of attachments that went with the original; removing one changes the message. */
+  sentChipIds: ReadonlySet<string> = new Set(),
+): string | null {
+  const keptChipIds = new Set(
+    collectComposerContextReferences(editedText).map((reference) => reference.contextId as string),
+  );
+  const withoutSentChips = (text: string) =>
+    replaceComposerContextReferences(text, (reference) =>
+      sentChipIds.has(reference.contextId) ? "" : reference.source,
+    ).trim();
+  const removedChip = collectComposerContextReferences(originalText).some(
+    ({ contextId }) => sentChipIds.has(contextId) && !keptChipIds.has(contextId),
+  );
+  if (removedChip) return null;
+  const original = withoutSentChips(originalText);
+  const edited = withoutSentChips(editedText);
   if (original.length === 0 || !edited.startsWith(original)) return null;
   if (edited === original) return "";
   if (collectComposerContextReferences(original).length > 0) return null;
@@ -115,23 +139,43 @@ export function withoutRemovedScreenshots(
   });
 }
 
-/** True once the agent is free and only the open edit keeps its message from being sent. */
-export function queuedRunEditHoldsIdleAgent(
-  workflow: {
-    readonly activeRun: unknown;
-    readonly queuedRuns: ReadonlyArray<{
-      readonly run: QueuedRunStatus & { readonly queueHeld?: boolean | undefined };
-    }>;
-  } | null,
-  editingRunId: RunId | null,
-): boolean {
-  if (workflow === null || editingRunId === null || workflow.activeRun !== null) return false;
-  const next = workflow.queuedRuns.find(({ run }) => run.queueHeld !== true)?.run;
-  return next?.id === editingRunId && next.editHoldId !== undefined;
-}
+/** Resolves false when the request never reached the server, so it is worth asking again. */
+export type SetQueuedRunEditHold = (holdId: string, held: boolean) => Promise<boolean>;
 
-/** Asks the server to hold the edited message, or to let the hold named `holdId` go. */
-export type SetQueuedRunEditHold = (holdId: string, held: boolean) => void;
+const HOLD_RETRY_MS = 2_000;
+const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+
+/** Holds or releases one queued message through the client's own command. */
+export function makeSetQueuedRunEditHold<E>(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly command: AtomCommand<
+    {
+      readonly environmentId: EnvironmentId;
+      readonly input: Omit<HoldQueuedRunForEditInput, "commandId">;
+    },
+    boolean,
+    E
+  >;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+}): SetQueuedRunEditHold {
+  const { registry, command, environmentId, threadId, runId } = input;
+  return async (holdId, held) => {
+    const result = await runAtomCommand(
+      registry,
+      command,
+      { environmentId, input: { threadId, runId, holdId, held } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") return true;
+    // Anything else was answered, by a refusal or by a server too old to know holds.
+    return !(
+      isLostTransportCause(result.cause) ||
+      result.cause.reasons.some((reason) => reason._tag === "Fail" && isUnavailable(reason.error))
+    );
+  };
+}
 
 interface HoldState {
   readonly id: string;
@@ -170,6 +214,8 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     Atom.keepAlive,
     Atom.withLabel(`${options.label}-saving`),
   );
+  // A hold outlives its edit until the server answers, so an ended edit's id is still ours.
+  const ownHoldIds = new Set<string>();
   // Each begin creates a new watch, so the watch is the edit's identity.
   const watches = new Map<string, ExitWatch<E>>();
 
@@ -204,8 +250,18 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     watch.cancel = null;
   };
 
-  // Asks once, then again only when a hold it saw is gone, so a server without holds or one that
-  // refused is not asked on every update.
+  const newHold = (): HoldState => {
+    const id = options.createHoldId();
+    ownHoldIds.add(id);
+    return { id, requested: false, seen: undefined };
+  };
+
+  /** Another window or device is editing this queued message. */
+  const isHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
+    run.editHoldId !== undefined && !ownHoldIds.has(run.editHoldId);
+
+  // Asks once, then again only when a hold it saw is gone or the request never arrived, so a server
+  // without holds or one that refused is not asked on every update.
   const keepHold = (runs: ReadonlyArray<QueuedRunStatus> | null, watch: ExitWatch<E>) => {
     const run = runs?.find((candidate) => candidate.id === watch.runId);
     if (run === undefined) return;
@@ -214,11 +270,20 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     hold.seen = run.editHoldId;
     if (!wants) return;
     hold.requested = true;
-    watch.setHold(hold.id, true);
+    void watch.setHold(hold.id, true).then((arrived) => {
+      if (arrived) return;
+      // oxlint-disable-next-line effecttsgo/global-timers -- the store is a plain registry object that runs outside an Effect fiber
+      setTimeout(() => {
+        if (hold.seen !== undefined) return;
+        hold.requested = false;
+        // A save or an ended edit has no subscription; a save that fails asks when it resumes.
+        if (watch.cancel !== null) keepHold(registry.get(watch.runs), watch);
+      }, HOLD_RETRY_MS);
+    });
   };
 
   const releaseHold = (watch: ExitWatch<E>) => {
-    if (watch.hold.requested) watch.setHold(watch.hold.id, false);
+    if (watch.hold.requested) void watch.setHold(watch.hold.id, false);
   };
 
   const subscribe = (threadKey: string, watch: ExitWatch<E>) => {
@@ -234,7 +299,10 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       if (edit === null || edit.runId !== watch.runId) return;
       write(threadKey, null);
       const left = runs?.find((run) => run.id === watch.runId);
-      watch.onRunLeftQueue(threadKey, edit, left !== undefined && left.status !== "cancelled");
+      // A failed run may have ended before the agent read it, so it does not count as sent.
+      const originalSent =
+        left !== undefined && left.status !== "cancelled" && left.status !== "failed";
+      watch.onRunLeftQueue(threadKey, edit, originalSent);
     };
     watch.cancel = registry.subscribe(watch.runs, check);
     check(registry.get(watch.runs));
@@ -252,6 +320,25 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     /** Thread keys whose edit has a save in flight. */
     savingAtom,
     get,
+    /** Names the open edit's hold, which a save must own when the message is held. */
+    holdId: (threadKey: string) => watches.get(threadKey)?.hold.id,
+    isHeldElsewhere,
+    /** True once the agent is free and only the edit open here keeps its message from being sent. */
+    holdsIdleAgent(
+      workflow: {
+        readonly activeRun: unknown;
+        readonly usageLimited: boolean;
+        readonly queuedRuns: ReadonlyArray<{
+          readonly run: QueuedRunStatus & { readonly queueHeld?: boolean | undefined };
+        }>;
+      } | null,
+      runId: RunId | null,
+    ): boolean {
+      if (workflow === null || runId === null) return false;
+      if (workflow.activeRun !== null || workflow.usageLimited) return false;
+      const next = workflow.queuedRuns.find(({ run }) => run.queueHeld !== true)?.run;
+      return next?.id === runId && next.editHoldId !== undefined && !isHeldElsewhere(next);
+    },
     /**
      * Starts an edit in place of any open one and holds its message in the queue. False, changing
      * nothing, while a save is in flight. If the run leaves the queue anyway, now or later, the
@@ -263,7 +350,7 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       watch: {
         readonly runs: QueuedRunsAtom;
         readonly setHold: SetQueuedRunEditHold;
-        /** `originalSent` is false when the run was removed, or steered into another run. */
+        /** `originalSent` is false when the run was removed, failed, or steered into another run. */
         readonly onRunLeftQueue: (threadKey: string, edit: E, originalSent: boolean) => void;
       },
     ): boolean {
@@ -275,9 +362,7 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       const next: ExitWatch<E> = {
         ...watch,
         runId: edit.runId,
-        hold: reopened
-          ? previous.hold
-          : { id: options.createHoldId(), requested: false, seen: undefined },
+        hold: reopened ? previous.hold : newHold(),
         cancel: null,
       };
       watches.set(threadKey, next);

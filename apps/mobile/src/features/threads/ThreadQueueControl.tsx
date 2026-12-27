@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
+  makeSetQueuedRunEditHold,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
@@ -51,7 +52,6 @@ import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   beginQueuedRunEdit,
   isQueuedRunEditSaving,
@@ -225,13 +225,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
           ),
         }),
-        (holdId, held) =>
-          void runAtomCommand(
-            appAtomRegistry,
-            threadEnvironment.holdQueuedRunForEdit,
-            { ...target, input: { threadId: target.threadId, runId, holdId, held } },
-            { reportFailure: false },
-          ),
+        makeSetQueuedRunEditHold({
+          registry: appAtomRegistry,
+          command: threadEnvironment.holdQueuedRunForEdit,
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+          runId,
+        }),
       );
       navigation.goBack();
       return;

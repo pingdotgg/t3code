@@ -7,10 +7,9 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
-  queuedRunEditHoldsIdleAgent,
+  makeSetQueuedRunEditHold,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
@@ -114,23 +113,17 @@ interface EditingQueuedRun {
 
 const NO_WORKFLOW = Atom.make(null);
 
-// A hold outlives its edit until the server answers, so an ended edit's id is still ours.
-const ownHoldIds = new Set<string>();
-
 // Keyed by the route thread, so an edit survives navigating away and back.
 const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   registry: appAtomRegistry,
   label: "web-queued-run-edits",
-  createHoldId: () => {
-    const holdId = randomUUID();
-    ownHoldIds.add(holdId);
-    return holdId;
-  },
+  createHoldId: randomUUID,
 });
 
 /** Another window or device is editing this queued message. */
-export const isQueuedRunHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
-  run.editHoldId !== undefined && !ownHoldIds.has(run.editHoldId);
+export const isQueuedRunHeldElsewhere = queuedRunEdits.isHeldElsewhere;
+/** The agent is free and waits for the edit open here, so saving it sends it. */
+export const queuedEditHoldsIdleAgent = queuedRunEdits.holdsIdleAgent;
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
@@ -171,6 +164,7 @@ async function submitQueuedRunEdit(input: {
   readonly editing: EditingQueuedRun;
   readonly content: QueuedRunEditContent;
   readonly modelSelection?: ModelSelection;
+  readonly holdId: string | undefined;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
@@ -249,6 +243,7 @@ async function submitQueuedRunEdit(input: {
       input: {
         threadId: editing.threadId,
         runId: editing.runId,
+        holdId: input.holdId,
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
@@ -472,13 +467,12 @@ export function useQueuedRunEdit(input: {
               get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection.runs ?? null,
           ),
         }),
-        setHold: (holdId, held) =>
-          void runAtomCommand(
-            appAtomRegistry,
-            threadEnvironment.holdQueuedRunForEdit,
-            { environmentId, input: { ...threadRef, runId: request.runId, holdId, held } },
-            { reportFailure: false },
-          ),
+        setHold: makeSetQueuedRunEditHold({
+          registry: appAtomRegistry,
+          command: threadEnvironment.holdQueuedRunForEdit,
+          ...threadRef,
+          runId: request.runId,
+        }),
         // Sent or cancelled from another client, or sent after this one lost
         // its connection and with it the hold. What was typed or is still being
         // said goes on in the thread's own draft. Edits outlive navigation, so
@@ -744,6 +738,7 @@ export function useQueuedRunEdit(input: {
       ...(!editing.followsThreadSelection || draftBeforeSave?.modelSelectionExplicit
         ? { modelSelection: content.modelSelection }
         : {}),
+      holdId: queuedRunEdits.holdId(editKey),
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
     });
@@ -799,7 +794,7 @@ export function useQueuedRunEdit(input: {
 
   return {
     /** The agent is free and waits for this edit, so saving it sends it. */
-    holdsIdleAgent: queuedRunEditHoldsIdleAgent(workflow, editing?.runId ?? null),
+    holdsIdleAgent: queuedEditHoldsIdleAgent(workflow, editing?.runId ?? null),
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
     isSaving,

@@ -3291,14 +3291,16 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   Effect.orDie,
                   Effect.map((id) => CommandId.make(`server:release-edit-hold:${id}`)),
                   Effect.flatMap((commandId) =>
-                    orchestrationEngine.dispatch({
-                      type: "queued-run.edit-hold",
-                      commandId,
-                      threadId,
-                      runId,
-                      holdId,
-                      held: false,
-                    }),
+                    startup.enqueueCommand(
+                      orchestrationEngine.dispatch({
+                        type: "queued-run.edit-hold",
+                        commandId,
+                        threadId,
+                        runId,
+                        holdId,
+                        held: false,
+                      }),
+                    ),
                   ),
                   Effect.ignore,
                 ),
@@ -3346,12 +3348,11 @@ export const layerOrchestrationDispatchWsRpc = (options: {
             // Before the dispatch, so a socket that closes during it still releases the hold.
             // Releasing one that was refused or already ended changes nothing.
             Effect.andThen(
-              command.type === "queued-run.edit-hold"
+              command.type === "queued-run.edit-hold" && command.held
                 ? Ref.update(editHolds, (holds) => {
                     const next = new Map(holds);
                     const { threadId, runId, holdId } = command;
-                    if (command.held) next.set(holdId, { threadId, runId });
-                    else next.delete(holdId);
+                    next.set(holdId, { threadId, runId });
                     return next;
                   })
                 : Effect.void,
@@ -3384,6 +3385,16 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                 .pipe(
                   Effect.tap((result) =>
                     result.replayed ? Effect.void : recordClientCommandAnalytics(command),
+                  ),
+                  // Only once it succeeded: a failed release is tried again when the socket closes.
+                  Effect.tap(() =>
+                    command.type === "queued-run.edit-hold" && !command.held
+                      ? Ref.update(editHolds, (holds) => {
+                          const next = new Map(holds);
+                          next.delete(command.holdId);
+                          return next;
+                        })
+                      : Effect.void,
                   ),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {

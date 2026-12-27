@@ -367,7 +367,6 @@ export function recoverQueuedMessageEdit(input: {
   const contextChanged =
     input.originalContextRecords !== undefined &&
     !Equal.equals(draft ? draftContextRecords(draft) : [], input.originalContextRecords);
-  const sentText = withoutSentAttachments(input.originalText);
   // Chips and a changed reply or attachment belong to the whole message, so those edits stay whole.
   const addition =
     input.originalSent === true &&
@@ -375,7 +374,11 @@ export function recoverQueuedMessageEdit(input: {
     input.removedExistingAttachment !== true &&
     Equal.equals(draft.replyTo, input.originalReplyTo) &&
     draftContextRecords(draft).length === 0
-      ? queuedEditAddition(sentText, withoutSentAttachments(draft.prompt))
+      ? queuedEditAddition(
+          input.originalText,
+          draft.prompt,
+          new Set(input.existingAttachmentContextIds),
+        )
       : null;
   const addsNothing =
     addition === "" &&

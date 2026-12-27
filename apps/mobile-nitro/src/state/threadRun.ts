@@ -3,6 +3,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  makeSetQueuedRunEditHold,
   queuedEditAddition,
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
@@ -269,22 +270,16 @@ export interface QueuedRunEdit {
   readonly followsThreadSelection: boolean;
 }
 
-// A hold outlives its edit until the server answers, so an ended edit's id is still ours.
-const ownHoldIds = new Set<string>();
-
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
   registry: appAtomRegistry,
   label: "nitro-queued-run-edits",
-  createHoldId: () => {
-    const holdId = randomUUID();
-    ownHoldIds.add(holdId);
-    return holdId;
-  },
+  createHoldId: randomUUID,
 });
 
 /** Another window or device is editing this queued message. */
-export const isQueuedRunHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
-  run.editHoldId !== undefined && !ownHoldIds.has(run.editHoldId);
+export const isQueuedRunHeldElsewhere = queuedRunEdits.isHeldElsewhere;
+/** The agent is free and waits for the edit open here, so saving it sends it. */
+export const queuedEditHoldsIdleAgent = queuedRunEdits.holdsIdleAgent;
 
 const NO_EDIT = Atom.make<QueuedRunEdit | null>(null);
 const editAtomFamily = Atom.family((key: string) =>
@@ -387,7 +382,15 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit, originalSent: bo
   const editedText = withoutAttachmentChips(draft.text, edit);
   const pasting = draftPastePending(editKey);
   const addition = originalSent
-    ? queuedEditAddition(withoutAttachmentChips(edit.originalText, edit), editedText)
+    ? queuedEditAddition(
+        edit.originalText,
+        draft.text,
+        new Set(
+          edit.context?.records.flatMap((record) =>
+            "attachmentId" in record ? [record.contextId] : [],
+          ),
+        ),
+      )
     : null;
   const addsNothing = addition === "" && attachments.length === 0 && !pasting;
   // The agent has the original text, so only what the edit added to it goes back.
@@ -502,16 +505,13 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
         (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
       ),
     }),
-    setHold: (holdId, held) =>
-      void runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.holdQueuedRunForEdit,
-        {
-          environmentId: ref.environmentId,
-          input: { threadId: ref.threadId, runId: edit.runId, holdId, held },
-        },
-        { reportFailure: false },
-      ),
+    setHold: makeSetQueuedRunEditHold({
+      registry: appAtomRegistry,
+      command: threadEnvironment.holdQueuedRunForEdit,
+      environmentId: ref.environmentId,
+      threadId: ref.threadId,
+      runId: edit.runId,
+    }),
     onRunLeftQueue: (_key, left, originalSent) => exitQueuedRunEdit(ref, left, originalSent),
   });
 }
@@ -593,6 +593,7 @@ export async function saveQueuedRunEdit(
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
+      holdId: queuedRunEdits.holdId(key),
       text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
       edit: {

@@ -140,7 +140,7 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs, () => {});
+    beginQueuedRunEdit(threadKey, edit([]), runs, async () => true);
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
 
@@ -157,7 +157,7 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs, () => {});
+    beginQueuedRunEdit(threadKey, edit([]), runs, async () => true);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "revised");
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
@@ -178,7 +178,7 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs, () => {});
+    beginQueuedRunEdit(threadKey, edit([]), runs, async () => true);
     const paste = startComposerDraftOperation(queuedEditDraftKey(threadKey, runId));
     paste.startAttachmentImport();
 
@@ -199,7 +199,7 @@ describe("beginQueuedRunEdit", () => {
       { id: runId, status: "queued" },
     ]);
     setComposerDraftText(threadKey, "other work");
-    beginQueuedRunEdit(threadKey, edit([]), runs, () => {});
+    beginQueuedRunEdit(threadKey, edit([]), runs, async () => true);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);

@@ -570,7 +570,7 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "queued", "completed"]),
 
-      Story.when(Thread.editQueued(t1, 0, { text: "edited" })),
+      Story.when(Thread.editQueued(t1, 0, { text: "edited", holdId: "editor" })),
       Story.turnStarts(t1, "edited"),
       Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHoldId)),
       Story.emit(Provider.turnCompleted(t1)),
@@ -586,11 +586,16 @@ describe("Spec: Queue and Holds", () => {
       Story.when(Thread.queue(t1, "original"), Thread.holdQueued(t1, 0)),
       Story.when(Thread.holdQueued(t1, 0, true, "second")),
       Story.rejected("OrchestratorDispatchError", /already being edited/),
+      Story.when(Thread.editQueued(t1, 0, { text: "overwritten", holdId: "second" })),
+      Story.rejected("OrchestratorCommandRejectedError", /being edited elsewhere/),
       // Nor can closing it release the hold the first editor still has.
       Story.when(Thread.holdQueued(t1, 0, false, "second")),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "queued"]),
       Story.projection(t1, (p) => assert.equal(p.runs[1]?.editHoldId, "editor")),
+      // The agent is idle, but a new message still waits for the one being edited.
+      Story.when(Thread.send(t1, "later")),
+      Story.runs(t1, ["completed", "queued", "queued"]),
     );
   });
 
@@ -646,7 +651,7 @@ describe("Spec: Queue and Holds", () => {
           : ending === "save as a command"
             ? [
                 // A command does not steer, so saving one drops its target; the steer behind it joins.
-                Story.when(Thread.editQueued(t1, 0, { text: "/review" })),
+                Story.when(Thread.editQueued(t1, 0, { text: "/review", holdId: "editor" })),
                 ...steerJoins("later steer"),
                 Story.runs(t1, ["running", "queued", "cancelled"]),
                 Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.steerWhenReadyRunId)),
@@ -655,6 +660,7 @@ describe("Spec: Queue and Holds", () => {
                 // The turn refuses the long text, so the steer stays queued until an edit fixes it.
                 Story.when(
                   Thread.editQueued(t1, 0, {
+                    holdId: "editor",
                     text: "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1),
                   }),
                 ),
