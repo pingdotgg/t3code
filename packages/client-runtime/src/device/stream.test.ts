@@ -311,6 +311,10 @@ describe("iOS key protocol", () => {
       expect(key("press", "KeyE", "\u00ea")).toEqual(["-e3", "+e2", "+c", "-c", "-e2", "+8", "-8"]);
       expect(key("up", "KeyE", "e")).toEqual([]);
 
+      expect(key("down", "KeyE", "e")).toEqual(["+8"]);
+      expect(tap("Digit2", "\u00ea")).toEqual(["+e2", "+c", "-c", "-8", "-e2", "+8", "-8"]);
+      expect(key("up", "KeyE", "e")).toEqual([]);
+
       key("down", "ShiftLeft", "Shift", ["Shift"]);
       expect(key("down", "Comma", ".", ["Shift"])).toEqual(["-e1", "+37"]);
       expect(key("up", "Comma", ".", ["Shift"])).toEqual(["-37", "+e1"]);
