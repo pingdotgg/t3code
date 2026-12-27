@@ -1,3 +1,4 @@
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { markdownWithNativeDollarUnits } from "@t3tools/shared/markdownMath";
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
@@ -14,7 +15,7 @@ import {
 } from "./markdownDocument";
 
 export interface NativeMarkdownOptions {
-  readonly fileLink: RegExp;
+  readonly fileLink: RegExp | undefined;
   readonly math: boolean;
   readonly fileEmbedLabel?: ((href: string, standalone: boolean) => string | null) | undefined;
 }
@@ -31,13 +32,14 @@ const NO_FILE_HREFS: ReadonlySet<string> = new Set();
  * longer document passes that document's file link checks.
  */
 export function wholeNativeMarkdown(
-  markdown: string,
+  source: string,
   { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
+  const markdown = math ? markdownWithWholeDisplayMath(source, true) : source;
   const finish = (rendered: string) =>
     markdownWithTextDirection(math ? markdownWithNativeDollarUnits(rendered) : rendered, math);
-  if (!fileEmbedLabel) {
+  if (!fileLink || !fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
     return { markdown: finish(rendered), fileHrefs: NO_FILE_HREFS };
   }
@@ -74,8 +76,9 @@ function byChecks(prepare: (documentChecks: FileLinkChecks) => NativeMarkdown) {
 }
 
 function streamedNativeMarkdown(options: NativeMarkdownOptions) {
-  const checksOf = (source: string) =>
-    fileLinkChecks(markdownForNativeParsing(source), options.fileLink);
+  const { fileLink } = options;
+  if (!fileLink) return (markdown: string) => wholeNativeMarkdown(markdown, options);
+  const checksOf = (source: string) => fileLinkChecks(markdownForNativeParsing(source), fileLink);
   const fold = createMarkdownBlockFold(
     // Raw HTML can turn into Markdown that reaches other blocks, like a `<p>` before a definition.
     (source) => {

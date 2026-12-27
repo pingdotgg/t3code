@@ -102,10 +102,13 @@ const paintedIn = (element: Element) =>
 
 it("registers a row's matches only while it is near the viewport, and again after its text changes", async () => {
   using timeline = mountTimeline(
-    `<div data-timeline-row-id="near"><div data-thread-find-text>e e e</div></div>
-     <div style="height: 5000px"></div>
-     <div data-timeline-row-id="far"><div data-thread-find-text>e e</div></div>`,
+    `<div data-list style="height: 100%; overflow: auto">
+       <div data-timeline-row-id="near"><div data-thread-find-text>e e e</div></div>
+       <div style="height: 5000px"></div>
+       <div data-timeline-row-id="far"><div data-thread-find-text>e e</div></div>
+     </div>`,
   );
+  const list = timeline.container.querySelector("[data-list]")!;
   const [near, far] = [...timeline.container.querySelectorAll("[data-thread-find-text]")];
   const onActiveRange = vi.fn<(range: Range | null) => void>();
   await using _screen = await render(
@@ -125,7 +128,7 @@ it("registers a row's matches only while it is near the viewport, and again afte
   near!.append(" e");
   await vi.waitFor(() => expect(paintedIn(near!)).toBe(4));
 
-  timeline.container.scrollTop = timeline.container.scrollHeight;
+  list.scrollTop = list.scrollHeight;
   await vi.waitFor(() => expect([paintedIn(near!), paintedIn(far!)]).toEqual([0, 1]));
 });
 
