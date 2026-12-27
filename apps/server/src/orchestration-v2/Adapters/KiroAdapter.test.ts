@@ -733,6 +733,77 @@ describe("KiroAdapter", () => {
         }),
     }).pipe(Effect.provide(testLayer)),
   );
+
+  it.effect("keeps the MCP server Kiro names in a form whose fields have descriptions", () =>
+    runKiroScript({
+      scenario: "mcp-form-server-name",
+      frames: [
+        ...openSessionFrames({
+          initialize: KIRO_V3_INITIALIZE,
+          configOptions: [modeOption, autopilotOption("on")],
+        }),
+        turnPrompt,
+        {
+          type: "emit_inbound",
+          label: "elicitation/create",
+          frame: {
+            kind: "request",
+            method: "elicitation/create",
+            params: {
+              sessionId: SESSION_ID,
+              mode: "form",
+              message: 'The MCP server "deploy" asks: Which region?',
+              requestedSchema: {
+                type: "object",
+                properties: {
+                  region: {
+                    type: "string",
+                    title: "Region",
+                    description: "Kiro needs the region.",
+                    enum: ["us-east-1", "eu-west-1"],
+                  },
+                },
+                required: ["region"],
+              },
+            },
+          },
+        },
+        {
+          type: "expect_outbound",
+          label: "elicitation/create.result",
+          frame: { kind: "response", method: "elicitation/create", result: { action: "cancel" } },
+        },
+        answer("session/prompt", { stopReason: "end_turn" }),
+        ...closeSession,
+      ],
+      drive: ({ events, startTurn, respond }) =>
+        Effect.gen(function* () {
+          const asked = yield* Deferred.make<{
+            readonly requestId: RuntimeRequestId;
+            readonly questions: ReadonlyArray<string>;
+          }>();
+          const turn = yield* collectTurn(
+            events.pipe(
+              Stream.tap((event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+                  ? Deferred.succeed(asked, {
+                      requestId: event.turnItem.requestId,
+                      questions: event.turnItem.questions.map((question) => question.question),
+                    })
+                  : Effect.void,
+              ),
+            ),
+          ).pipe(Effect.forkChild);
+          yield* startTurn;
+          const { requestId, questions } = yield* Deferred.await(asked);
+          assert.deepStrictEqual(questions, [
+            'The MCP server "deploy" asks: Which region?\n\nKiro needs the region.',
+          ]);
+          yield* respond(requestId, "cancel");
+          assert.equal(terminalStatus(yield* Fiber.join(turn)), "completed");
+        }),
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 describe("KiroAdapter agents", () => {
