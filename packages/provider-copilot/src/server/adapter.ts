@@ -553,10 +553,18 @@ const initSuppressCall = <A>(
  * A skill or one of Copilot's commands is a prompt only its runtime can write out, so it is asked to.
  * T3 composers insert `$name`; `/name` is Copilot's own form and counts only at the start.
  */
-const expandCommands = Effect.fnUntraced(function* (session: CopilotSessionHandle, text: string) {
+const expandCommands = Effect.fnUntraced(function* (
+  session: CopilotSessionHandle,
+  text: string,
+  inlineContextLength = 0,
+) {
   const command = /^\s*\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text);
+  // Mentions in inline handoff history are history, not this turn's skill.
   const mentioned = new Set(
-    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => match[2] ?? ""),
+    Array.from(
+      text.slice(inlineContextLength).matchAll(SKILL_MENTION_PATTERN),
+      (match) => match[2] ?? "",
+    ),
   );
   if (command === null && mentioned.size === 0) return text;
   const known = yield* copilotCall("commands.list", () => session.commandNames()).pipe(
@@ -2579,8 +2587,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const resolveMessage = Effect.fnUntraced(function* (
         session: CopilotSessionHandle,
         message: ProviderAdapter.ProviderAdapterTurnMessage,
+        inlineContextLength?: number,
       ) {
-        const text = yield* expandCommands(session, message.text);
+        const text = yield* expandCommands(session, message.text, inlineContextLength);
         const prompt = yield* providerMessageTextWithAttachmentPaths({
           text,
           attachments: message.attachments,
@@ -2646,6 +2655,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             : yield* resolveMessage(
                 session,
                 turnInput.resume === true ? { ...message, text: RESUME_PROMPT } : message,
+                turnInput.inlineContextLength,
               );
         const { wake } = state;
         // Only stored events can be rewound to, so an ephemeral one cannot name the turn.
