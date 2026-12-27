@@ -5258,7 +5258,11 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         // A cancel after the restart can only stop the turn its step knows.
         if (!cancelled) {
           assert.deepEqual(yield* store.runningThreads(runId), [
-            { name: "step", turn: { threadId, turnId: turn.turnId } },
+            {
+              name: "step",
+              turn: { threadId, turnId: turn.turnId },
+              messageId: agentMessageId(step.key),
+            },
           ]);
         }
         assert.deepEqual(yield* agents.start(step), turn);
