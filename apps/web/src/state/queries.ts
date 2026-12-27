@@ -377,6 +377,14 @@ function areProjectPathSearchTargetsEqual(
   );
 }
 
+// Clearing ends a search immediately, even if the next keystroke cancels the debounce for the blank value.
+function useSearchReset(cleared: boolean, isDebouncing: boolean) {
+  const [wasCleared, setWasCleared] = useState(cleared);
+  const reset = cleared || (wasCleared && isDebouncing);
+  if (reset !== wasCleared) setWasCleared(reset);
+  return reset;
+}
+
 export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
@@ -394,9 +402,13 @@ export function useProjectPathSearch(
     imageOnly: target.imageOnly,
   };
   const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
+  const cleared = !allowEmptyQuery && !normalizedTarget.query;
+  const isDebouncing = !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget);
+  const reset = useSearchReset(cleared, isDebouncing);
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const searchTarget =
+    !reset &&
     debouncedTarget.environmentId !== null &&
     debouncedTarget.cwd !== null &&
     debouncedTarget.query !== null &&
@@ -432,7 +444,9 @@ export function useProjectPathSearch(
     readonly data: NonNullable<typeof result.data>;
     readonly target: typeof debouncedTarget;
   } | null>(null);
-  if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
+  if (cleared && settled !== null) {
+    setSettled(null);
+  } else if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
     setSettled({ sourceKey, data: result.data, target: debouncedTarget });
   }
   const kept =
@@ -441,7 +455,7 @@ export function useProjectPathSearch(
       : null;
   const shownData = kept?.data ?? result.data;
   // Kept entries answer the earlier query, so stale picks stay rejectable by their target.
-  const shownTarget = kept?.target ?? debouncedTarget;
+  const shownTarget = reset ? normalizedTarget : (kept?.target ?? debouncedTarget);
 
   return {
     entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
@@ -452,8 +466,7 @@ export function useProjectPathSearch(
           ? result.error
           : (fileAccess.error ?? resolve(msg("This connection cannot search host files."))),
     isPending:
-      !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget) ||
-      (hasTarget && (fileAccess.isPending || result.isPending)),
+      (!cleared && isDebouncing) || (hasTarget && (fileAccess.isPending || result.isPending)),
     searchedTarget: shownTarget,
     searchedQuery: shownTarget.query ?? "",
     truncated: shownData?.truncated ?? false,
@@ -499,11 +512,12 @@ export function useProjectContentSearch(
   const hasQuery = query.trim().length > 0;
   const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
   const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
+  const reset = useSearchReset(!hasQuery, query !== debouncedQuery);
   const result = useEnvironmentQuery(
     canReadFiles &&
       target.environmentId !== null &&
       target.cwd !== null &&
-      hasQuery &&
+      !reset &&
       !queryTooLong &&
       debouncedQuery.trim().length > 0 &&
       debouncedQuery.length <= PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH
@@ -533,7 +547,9 @@ export function useProjectContentSearch(
     readonly sourceKey: string;
     readonly data: NonNullable<typeof result.data>;
   } | null>(null);
-  if (result.data !== null && settled?.data !== result.data) {
+  if (!hasQuery && settled !== null) {
+    setSettled(null);
+  } else if (result.data !== null && settled?.data !== result.data) {
     setSettled({ sourceKey, data: result.data });
   }
   const shownData =
