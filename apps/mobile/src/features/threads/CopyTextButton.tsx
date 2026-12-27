@@ -18,6 +18,7 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
   /** Lets a long-press menu wrap the button (`Menu` injects it on Android). */
   readonly onLongPress?: () => void;
   readonly tintColor?: ColorValue;
+  readonly tintColorClassName?: string;
   readonly copiedTintColor?: ColorValue;
   readonly backgroundColor?: ColorValue;
   readonly borderColor?: ColorValue;
@@ -76,7 +77,9 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
         }
         size={props.iconSize ?? 13}
         tintColor={copied ? (props.copiedTintColor ?? props.tintColor) : props.tintColor}
-        tintColorClassName={props.tintColor ? undefined : "accent-foreground"}
+        tintColorClassName={
+          props.tintColor ? undefined : (props.tintColorClassName ?? "accent-foreground")
+        }
         type="monochrome"
       />
     </Pressable>

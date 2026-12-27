@@ -22,6 +22,7 @@ export function approvalHeader(
 ) {
   const category = categories[approval.requestKind];
   return {
+    caption: m(msg("Needs approval")),
     icon: approval.pushHooks ? "terminal" : category.icon,
     title: approval.pushHooks
       ? m(PUSH_HOOKS_APPROVAL_QUESTION)

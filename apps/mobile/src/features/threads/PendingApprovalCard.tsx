@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
-import { type ComponentRef, useRef, useState } from "react";
+import { type ComponentRef, Fragment, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import {
@@ -58,20 +58,20 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { pushHooks } = approval;
   const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
   return (
-    <View className="gap-[10px] rounded-2xl border border-border bg-card-alt p-[12px]">
-      <View className="flex-row items-center gap-2">
-        <View className="size-[28px] items-center justify-center rounded-lg bg-foreground/[0.07]">
-          <SymbolView name={header.icon} size={16} tintColorClassName="accent-foreground" />
+    <View className="gap-[12px] rounded-[24px] border-continuous bg-grouped-card p-[16px] ios:border-[0.5px] ios:border-foreground/10">
+      <View className="flex-row items-center gap-[10px]">
+        <View className="size-[32px] items-center justify-center rounded-full bg-foreground/[0.07]">
+          <SymbolView name={header.icon} size={17} tintColorClassName="accent-foreground" />
         </View>
-        <Text accessibilityRole="header" className="flex-1 font-t3-bold text-base text-foreground">
-          {header.title}
-        </Text>
-        <View className="rounded-full bg-foreground/[0.07] px-2 py-1">
-          <Text className="font-t3-medium text-3xs text-foreground-secondary">{gt`Approval`}</Text>
+        <View className="flex-1">
+          <Text accessibilityRole="header" className="font-t3-semibold text-base text-foreground">
+            {header.title}
+          </Text>
+          <Text className="text-xs text-foreground-muted">{header.caption}</Text>
         </View>
       </View>
       {pushHooks ? (
-        <View className="gap-1.5">
+        <View className="gap-2 rounded-[16px] bg-input p-[12px]">
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
             <View key={index} className="gap-0.5">
@@ -85,7 +85,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </View>
       ) : detail ? (
         <>
-          <ApprovalTextScroll parts={detail.parts} />
+          <ApprovalTextScroll parts={detail.parts} command={approval.requestKind === "command"} />
           {detail.hiddenLength > 0 ? (
             <>
               <Text className="font-sans text-xs leading-normal text-warning-foreground">
@@ -103,11 +103,14 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </>
       ) : null}
       {approval.reason || warning ? (
-        <View className="gap-1 rounded-lg border border-warning-border bg-warning px-3 py-2">
+        <View
+          className={cn(
+            "gap-1 rounded-xl px-3 py-2",
+            warning ? "bg-warning-foreground/[0.06]" : "bg-foreground/[0.04]",
+          )}
+        >
           {approval.reason ? (
-            <Text className="text-xs leading-normal text-warning-foreground">
-              {approval.reason}
-            </Text>
+            <Text className="text-xs leading-normal text-foreground/80">{approval.reason}</Text>
           ) : null}
           {warning ? (
             <Text className="text-xs leading-normal text-warning-foreground">{warning}</Text>
@@ -117,11 +120,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {approval.fullAccessOverride ? (
         <Pressable
           accessibilityRole="button"
-          hitSlop={6}
           accessibilityState={{ expanded: explanationOpen }}
           onPress={() => setExplanationOpen((open) => !open)}
         >
-          <View className="min-h-[32px] flex-row items-center gap-2">
+          <View className="min-h-[44px] flex-row items-center gap-2">
             <Text className="flex-1 font-t3-medium text-xs text-foreground-secondary">
               {m(FULL_ACCESS_OVERRIDE_QUESTION)}
             </Text>
@@ -146,43 +148,47 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </T>
         </Text>
       ) : null}
-      <View className="gap-[8px]">
+      <View className="gap-1">
         {rows.map((row) => (
-          <View key={row[0]!.decision} className="flex-row gap-[8px]">
-            {row.map(({ decision, label, tone }) => (
-              <Pressable
-                key={decision}
-                accessibilityRole="button"
-                accessibilityState={{ disabled }}
-                disabled={disabled}
-                onPress={() =>
-                  void submitApproval(submitting, approval.requestId, disabled, () =>
-                    props.onRespond(approval.requestId, decision),
-                  )
-                }
-                className={cn(
-                  "min-h-[44px] flex-1 items-center justify-center rounded-xl border px-2 py-1.5 active:opacity-70",
-                  tone === "primary"
-                    ? "border-transparent bg-primary"
-                    : tone === "danger"
-                      ? "border-danger-border bg-danger"
-                      : "border-foreground/15",
-                  disabled && "opacity-50",
-                )}
-              >
-                <Text
+          <View key={row[0]!.decision} className="flex-row justify-center gap-[10px]">
+            {row.map(({ decision, label, tone }, index) => (
+              <Fragment key={decision}>
+                {index > 0 && row[0]?.tone === "secondary" && tone === "secondary" ? (
+                  <View className="size-[3px] self-center rounded-full bg-dot-separator" />
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled }}
+                  disabled={disabled}
+                  onPress={() =>
+                    void submitApproval(submitting, approval.requestId, disabled, () =>
+                      props.onRespond(approval.requestId, decision),
+                    )
+                  }
                   className={cn(
-                    "text-center font-t3-medium text-sm",
+                    "min-h-[44px] items-center justify-center rounded-full px-2 py-1.5 active:opacity-70 android:min-h-[48px]",
                     tone === "primary"
-                      ? "text-primary-foreground"
+                      ? "flex-1 bg-prominent-action"
                       : tone === "danger"
-                        ? "text-danger-foreground"
-                        : "text-foreground",
+                        ? "flex-1 bg-foreground/[0.08]"
+                        : "shrink",
+                    disabled && "opacity-50",
                   )}
                 >
-                  {label}
-                </Text>
-              </Pressable>
+                  <Text
+                    className={cn(
+                      "text-center",
+                      tone === "primary"
+                        ? "font-t3-semibold text-sm text-prominent-action-foreground"
+                        : tone === "danger"
+                          ? "font-t3-medium text-sm text-foreground"
+                          : "font-t3-medium text-xs text-foreground/70",
+                    )}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              </Fragment>
             ))}
           </View>
         ))}
@@ -202,31 +208,34 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
  */
 function ApprovalTextScroll(props: {
   readonly parts: ReadonlyArray<ApprovalTextPart>;
+  readonly command?: boolean;
   readonly fromEnd?: boolean;
 }) {
   const gt = useGT();
   const box = useRef<ComponentRef<typeof ScrollView>>(null);
   return (
-    <View className="flex-row items-start overflow-hidden rounded-xl border border-foreground/15 bg-[#0d1016]">
+    <View className="flex-row items-start overflow-hidden rounded-[16px] bg-input">
       <ScrollView
         ref={box}
         className="max-h-[160px] flex-1"
-        contentContainerClassName="pl-[12px] py-[11px]"
+        contentContainerClassName="flex-row pl-[12px] py-[13px]"
         nestedScrollEnabled
         alwaysBounceVertical={false}
         onContentSizeChange={
           props.fromEnd ? () => box.current?.scrollToEnd({ animated: false }) : undefined
         }
       >
+        {props.command ? (
+          <Text className="font-mono text-xs leading-[19px] text-foreground-muted">{"$ "}</Text>
+        ) : null}
         <ApprovalTextParts parts={props.parts} />
       </ScrollView>
       <CopyTextButton
         accessibilityLabel={props.fromEnd ? gt`Copy ending` : gt`Copy details`}
         text={approvalSectionText(props.parts)}
-        tintColor="#cbd5e1"
-        copiedTintColor="#86efac"
+        tintColorClassName="accent-icon-muted"
         iconSize={16}
-        buttonSize={40}
+        buttonSize={44}
       />
     </View>
   );
@@ -234,13 +243,13 @@ function ApprovalTextScroll(props: {
 
 function ApprovalTextParts(props: { readonly parts: ReadonlyArray<ApprovalTextPart> }) {
   return (
-    <Text selectable className="font-mono text-xs leading-[19px] text-[#f1f5f9]">
+    <Text selectable className="flex-1 font-mono text-xs leading-[19px] text-foreground">
       {props.parts.map((part, index) =>
         part.named ? (
           // Tinted only: a second font inside wrapped lines makes Android lay the text out shorter
           // than it draws, which cuts off its last lines.
           // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
-          <Text key={index} className="font-mono text-[#ffbd74]">
+          <Text key={index} className="font-mono text-warning-foreground">
             {part.text}
           </Text>
         ) : (
