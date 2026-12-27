@@ -138,6 +138,15 @@ describe("turnFoldReplies", () => {
       expect(retained(longAnswer, edit, edit)).toEqual([]);
       expect(retained(answer, edit)).toEqual([]);
     });
+    it("leaves large intermediate replies deferred across consecutive commands", () => {
+      const command = { kind: "work" } as const;
+      const replies = Array.from({ length: 4 }, (_, i) => ({
+        ...answer,
+        id: String(i),
+        text: "x".repeat(1024),
+      }));
+      expect(retained(...replies, command, command)).toEqual([]);
+    });
     it("keeps a detailed answer across a read, edit and build status without a wake", () => {
       const status = "Build succeeded. ".padEnd(443, "x");
       const keep = (text: string, update = status, count = 3) =>
@@ -152,7 +161,7 @@ describe("turnFoldReplies", () => {
       expect(keep(detailed)).toBe(true);
       const withWake: TurnFoldReplyEntry[] = [
         { ...answer, text: detailed },
-        { kind: "work" },
+        { kind: "work", toolName: "Read" },
         { kind: "work" },
         { kind: "work" },
         { ...answer, id: "status", text: status },

@@ -370,7 +370,15 @@ function answerBeforeSignOff(
   if (reply === null || reply.phase !== undefined) return null;
   const text = reply.text.trim();
   if (!shortSignOff || workItems > MAX_WORK_AFTER_LONG_ANSWER) {
-    return workItems > 0 && text.length >= DETAILED_ANSWER_LENGTH ? reply : null;
+    if (workItems === 0 || text.length < DETAILED_ANSWER_LENGTH) return null;
+    // A series of long outputs before more work belongs in deferred history.
+    // Only promote a standalone answer, not the last chunk of that series.
+    const previous = replyBefore(
+      entries,
+      entries.lastIndexOf(reply, signOffIndex),
+      isAsyncAssistantReply,
+    );
+    return previous !== null && isSubstantiveReply(previous) ? null : reply;
   }
   if (workItems > 0 && text.length < LONG_REPLY_LENGTH) return null;
   return text.length >= signOffText.length * 1.5 && !isShortInterimNarration(text) ? reply : null;
