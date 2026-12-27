@@ -491,7 +491,6 @@ function SubagentRowItem(props: {
     {
       model: subagent?.model ?? null,
       executedModel: subagent?.executedModel,
-      driver,
       modelSelection: metadataSelection,
       provider,
       parentThread: ctx.currentThread,

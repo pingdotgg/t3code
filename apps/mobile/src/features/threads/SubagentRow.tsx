@@ -343,7 +343,6 @@ function ResolvedSubagentMetadataSegments(props: {
     {
       model: subagent.model,
       executedModel: subagent.executedModel,
-      driver: subagentProvider.driver,
       modelSelection: selection,
       provider,
       parentThread: parent,

@@ -18865,9 +18865,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const resultRunIds = [childRun.id, ...reportRuns.map((run) => run.id)];
-      const resultAttemptIds = [childRun, ...reportRuns].flatMap(
-        (run) => run.activeAttemptId ?? [],
-      );
       const childResult = yield* projectionStore.getThreadRecords(
         childThreadId,
         ["messages", "turnItems", "providerTurns", "attempts"],
@@ -18876,24 +18873,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageRunIds: resultRunIds,
           turnItemRunIds: resultRunIds,
           turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "run_interrupt_request"],
-          providerTurnAttemptIds: resultAttemptIds,
-          attemptIds: resultAttemptIds,
+          providerTurnAttemptIds: [childRun, ...reportRuns].flatMap(
+            (run) => run.activeAttemptId ?? [],
+          ),
+          attemptIds: childRun.activeAttemptId === null ? [] : [childRun.activeAttemptId],
         },
       );
       // A steered run's attempt can point at a provider turn that another attempt started.
-      const steeredTurnIds = childResult.attempts.flatMap((attempt) =>
-        attempt.providerTurnId !== null &&
-        !childResult.providerTurns.some(
-          (turn) => turn.runAttemptId === attempt.id || turn.id === attempt.providerTurnId,
-        )
-          ? [attempt.providerTurnId]
-          : [],
-      );
+      const attemptTurnId = childResult.attempts[0]?.providerTurnId;
       const steeredTurns =
-        steeredTurnIds.length === 0
+        attemptTurnId == null ||
+        childResult.providerTurns.some((turn) => turn.runAttemptId === childRun.activeAttemptId)
           ? []
           : (yield* projectionStore.getThreadRecords(childThreadId, ["providerTurns"], {
-              providerTurnIds: steeredTurnIds,
+              providerTurnIds: [attemptTurnId],
             })).providerTurns;
       const childProjection = {
         ...childControls,

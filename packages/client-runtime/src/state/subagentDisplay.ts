@@ -5,7 +5,6 @@ import type {
   OrchestrationV2TurnItemStatus,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   differingExecutedModel,
@@ -89,7 +88,6 @@ export function formatSubagentDisplayTitle(title: string): string {
 type SubagentModel = {
   readonly model: string | null;
   readonly executedModel?: string | undefined;
-  readonly driver?: ProviderDriverKind | undefined;
   readonly modelSelection?: Pick<ModelSelection, "model"> | undefined;
 };
 
@@ -97,16 +95,11 @@ function requestedModel(input: SubagentModel) {
   return input.model?.trim() || input.modelSelection?.model.trim();
 }
 
-function executedModelLabel(model: string, driver: ProviderDriverKind | undefined) {
-  const name = driver === "pi" ? model.slice(model.lastIndexOf("/") + 1) : model;
-  return formatModelSlugName(name || model);
-}
-
 /** Compact rows have no provider catalog and only need a label when a different model ran. */
 export function subagentModelChangeLabel(agent: OrchestrationV2Subagent | null | undefined) {
   if (!agent?.executedModel || !isTerminalSubagentStatus(agent.status)) return null;
   const model = differingExecutedModel(requestedModel(agent), agent.executedModel);
-  return model ? executedModelLabel(model, agent.driver) : null;
+  return model ? formatModelSlugName(model) : null;
 }
 
 export function resolveSubagentMetadata(
@@ -145,11 +138,9 @@ export function resolveSubagentMetadata(
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
   const reportedLabel = catalogModel
     ? (resolveModelShortName(catalogModel, input.provider?.driver) ?? catalogModel.name)
-    : executed
-      ? executedModelLabel(executed, input.provider?.driver ?? input.driver)
-      : model
-        ? formatModelSlugName(model)
-        : resolve(msg("Not reported"));
+    : model
+      ? formatModelSlugName(model)
+      : resolve(msg("Not reported"));
   const qualifier = catalogModel?.subProvider?.trim();
   const modelLabel = qualifier
     ? reportedLabel
@@ -265,6 +256,11 @@ function markdownText(markdown: string): string {
       )
       .join("")
   );
+}
+
+/** Whether a result says another model ran, so a row can skip reading its task when none did. */
+export function hasSubagentModelNotice(result: string | null | undefined): boolean {
+  return result?.startsWith("Requested model ") === true;
 }
 
 export function withoutSubagentModelNotice(result: string): string {

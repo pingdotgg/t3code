@@ -10,7 +10,10 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
-import { subagentModelChangeLabel } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  hasSubagentModelNotice,
+  subagentModelChangeLabel,
+} from "@t3tools/client-runtime/state/subagent-display";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -2022,7 +2025,7 @@ function Subagents({
             >
               {presentation.title}
             </Text>
-            <AgentModelChange item={agent} />
+            {hasSubagentModelNotice(agent.result) ? <AgentModelChange item={agent} /> : null}
             <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
               {presentation.statusLabel}
             </Text>

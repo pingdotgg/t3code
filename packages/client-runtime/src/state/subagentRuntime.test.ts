@@ -167,7 +167,7 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     const model = "claude-code/claude-sonnet-5-5";
     expect(resolveSubagentMetadata({ ...input, executedModel: model })).toMatchObject({
       modelSlug: model,
-      modelLabel: "Claude Sonnet 5.5",
+      modelLabel: "claude-code/Claude Sonnet 5.5",
     });
     expect(resolveSubagentMetadata({ ...input, executedModel: "  " }).modelLabel).toBe("Auto");
   });
