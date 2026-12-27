@@ -483,6 +483,12 @@ export interface AcpApprovalPresentation {
   readonly prompt?: string;
 }
 
+interface AcpSubagentModel {
+  /** The model ID the agent reports, kept apart from the catalog `modelSelection`. */
+  readonly model: string;
+  readonly modelSelection?: ModelSelection | undefined;
+}
+
 export interface AcpAdapterFlavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -658,6 +664,7 @@ export interface AcpAdapterFlavor {
    * Subagents that outlive the prompt with no end update; asked when a prompt or reply ends. `atWork`
    * holds the turn open, `parked` are idle but alive and polled (`parkedChildrenOnly`) until they wake
    * or show in `ended`, which needs proof of a kill or stop. Known `parkedTaskIds` wake only by roster.
+   * `models` names the model an agent reports for a subagent, which can change while it is idle.
    */
   readonly subagentsOutlivingPrompt?: (input: {
     readonly sessionId: string;
@@ -670,6 +677,7 @@ export interface AcpAdapterFlavor {
     readonly parked: ReadonlyArray<string>;
     readonly ended: ReadonlyArray<string>;
     readonly workerIds?: ReadonlyMap<string, ReadonlyArray<string>>;
+    readonly models?: ReadonlyMap<string, AcpSubagentModel>;
   }>;
   /** Tool calls that can wake, park, or kill an outliving subagent (e.g. Antigravity swarm tools). */
   readonly toolMayChangeOutlivingSubagents?: (toolCall: AcpToolCallState) => boolean;
@@ -2071,6 +2079,7 @@ interface ActiveAcpTurn {
   readonly startedAt: DateTime.Utc;
   readonly completed: Deferred.Deferred<void, never>;
   readonly itemOrdinals: Map<string, number>;
+  readonly contextDeferred?: true;
   readonly outgoingPrompt?: ReadonlyArray<EffectAcpSchema.ContentBlock> | undefined;
   appContextOffered?: ReadonlyMap<string, string> | undefined;
   readonly appContextCommittedSequence: Map<string, number>;
@@ -5380,6 +5389,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return siblings;
         });
 
+        const setSubagentModel = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          { model, modelSelection }: AcpSubagentModel,
+          sessionScoped: boolean,
+        ) {
+          const previous = subagent.task.modelSelection;
+          const selectionChanged =
+            previous && modelSelection
+              ? !modelSelectionsEqual(previous, modelSelection)
+              : previous !== modelSelection;
+          if (model === subagent.task.model && !selectionChanged) return;
+          subagent.task = {
+            ...subagent.task,
+            model,
+            modelSelection,
+            updatedAt: yield* DateTime.now,
+          };
+          yield* emitProviderEvent({
+            type: "subagent.updated",
+            driver,
+            subagent: subagent.task,
+            ...(sessionScoped ? { sessionScoped: true } : {}),
+          });
+        });
+
         const drainSubagentTranscript = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           finalize: boolean,
@@ -5406,23 +5440,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
               );
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
-              const previous = subagent.task.modelSelection;
-              const selectionChanged =
-                previous && modelSelection
-                  ? !modelSelectionsEqual(previous, modelSelection)
-                  : previous !== modelSelection;
-              if (model !== undefined && (model !== subagent.task.model || selectionChanged)) {
-                subagent.task = {
-                  ...subagent.task,
-                  model,
-                  modelSelection,
-                  updatedAt: yield* DateTime.now,
-                };
-                yield* emitProviderEvent({
-                  type: "subagent.updated",
-                  driver,
-                  subagent: subagent.task,
-                });
+              if (model !== undefined) {
+                yield* setSubagentModel(subagent, { model, modelSelection }, false);
               }
               const previousReply = subagent.assistantText;
               let changed = false;
@@ -6562,6 +6581,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             const workers = reported.workerIds?.get(taskId);
             if (workers !== undefined) subagent.workerIds = workers;
+            const reportedModel = reported.models?.get(taskId);
+            if (reportedModel !== undefined) {
+              yield* setSubagentModel(
+                subagent,
+                reportedModel,
+                subagent.task.runId !== context.input.runId,
+              );
+            }
             // A worker can finish and park again before the queued wake starts. No running
             // transcript follower will pick up its reply in that case.
             if (
@@ -10862,6 +10889,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           status,
           startedAt: context.startedAt,
           completedAt,
+          ...(context.contextDeferred === true ? { contextDeferred: true } : {}),
           ...(status === "running" || status === "pending"
             ? {}
             : {
@@ -12018,7 +12046,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             resolveAttachmentPath: host.resolveAttachmentPath,
             resolveExtractedTextPath: host.resolveExtractedTextPath,
           });
-          const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(userText.trimStart());
+          // A name with a second slash reads as a path unless the session advertises it.
+          const firstWord = /^\/(\S+)/u.exec(userText.trimStart())?.[1]?.toLowerCase();
+          const isNativeSlashCommand =
+            SLASH_COMMAND_PATTERN.test(userText.trimStart()) ||
+            (firstWord !== undefined &&
+              (yield* SubscriptionRef.get(advertisedCommandNames))
+                .get(sessionId)
+                ?.has(firstWord) === true);
           const attachmentBlocks = yield* promptAttachmentBlocks(
             messageText,
             turnInput.message.attachments,
@@ -12677,9 +12712,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return wasRequested;
               }),
             );
+            // A session opened for this turn advertises its commands shortly after it opens.
+            const bareCommand = isContinuationTurn ? undefined : turnInput.bareCommand;
+            const bareCommandName = /^\/(\S+)/u.exec(bareCommand?.text.trimStart() ?? "")?.[1];
+            const runsBareCommand =
+              bareCommand !== undefined &&
+              bareCommandName !== undefined &&
+              Option.exists(
+                yield* SubscriptionRef.changes(advertisedCommandNames).pipe(
+                  Stream.map((names) => names.get(requestedSessionId)),
+                  Stream.filter((names) => names !== undefined),
+                  Stream.runHead,
+                  Effect.timeoutOption(ACP_LOADED_COMMANDS_WAIT),
+                  Effect.map(Option.flatten),
+                ),
+                (names) => names.has(bareCommandName.toLowerCase()),
+              );
             const promptParts = isContinuationTurn
               ? null
-              : yield* resolvePromptParts(turnInput, requestedSessionId);
+              : yield* resolvePromptParts(
+                  runsBareCommand
+                    ? {
+                        ...turnInput,
+                        message: { ...turnInput.message, text: bareCommand.text, attachments: [] },
+                      }
+                    : turnInput,
+                  requestedSessionId,
+                );
             if (!isContinuationTurn) {
               const freshlyResumed = yield* Ref.modify(
                 resumedSessionAwaitingFirstPrompt,
@@ -12709,7 +12768,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }
               }
               // Before the turn is installed, so a failure leaves no active turn behind.
-              yield* turnInput.onPromptOffer ?? Effect.void;
+              yield* runsBareCommand
+                ? bareCommand.onSend
+                : (turnInput.onPromptOffer ?? Effect.void);
             }
             const startedAt = yield* DateTime.now;
             const nativeTurnId = `${requestedSessionId}:turn:${turnInput.providerTurnOrdinal}`;
@@ -12759,6 +12820,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               startedAt,
               completed,
               itemOrdinals: new Map(),
+              ...(runsBareCommand ? { contextDeferred: true as const } : {}),
               outgoingPrompt:
                 (yield* Ref.get(activeSessionSetup))?.initializeResult.protocolVersion === 2
                   ? promptParts?.prompt
