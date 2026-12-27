@@ -439,6 +439,24 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("names the Enterprise Server variables when its host has no credential", () => {
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", "git@github.example.com:acme/web.git"]),
+      credential: (host) => Effect.fail(new GitHubCredentials.GitHubCliMissingError({ host })),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const read = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open", limit: 1 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const error = yield* Fiber.join(read);
+      assert.strictEqual(error.reason, "missing-tool");
+      assert.include(error.detail, "GH_ENTERPRISE_TOKEN and GH_HOST");
+      assert.include(error.detail, "gh auth login --hostname github.example.com");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("maps API failures onto the errors callers handle", () => {
     let signedIn = false;
     const { layer } = harness({
