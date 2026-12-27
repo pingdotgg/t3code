@@ -299,6 +299,15 @@ function markInputRuleOutsideCode(find: RegExp, type: MarkType) {
       if (touchesMarkdownSource(state, range.from, range.to)) return null;
       // CommonMark, and pasted text, leave delimiters that touch whitespace inside literal.
       if (/^\s|\s$/.test(content)) return null;
+      // A code span still being typed holds the closing delimiter, and restyling text that already
+      // has this style would drop the delimiters it was typed with.
+      const backticksBefore = (pos: number) => literalBackticksBefore(state.doc.resolve(pos)) % 2;
+      if (
+        backticksBefore(textStart) !== backticksBefore(range.to) ||
+        state.doc.rangeHasMark(textStart, textEnd, type)
+      ) {
+        return null;
+      }
       if (
         code &&
         (state.doc.rangeHasMark(range.from + match[0].search(/\S/), textStart, code) ||
