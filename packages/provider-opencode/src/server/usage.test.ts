@@ -583,7 +583,11 @@ describe("openCodeUsageReader", () => {
         },
         {
           id: "opencode-list",
-          environment: { OPENCODE_DATA_DIR: ` ${instanceRoot}, ${alias}, ${defaultRoot}, , ` },
+          environment: {
+            HOME: otherHome,
+            USERPROFILE: otherHome,
+            OPENCODE_DATA_DIR: ` ~/instance, ${alias}, ${defaultRoot}, , `,
+          },
           configured: true,
         },
         {
