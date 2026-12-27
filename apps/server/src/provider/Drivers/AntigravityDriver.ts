@@ -88,7 +88,7 @@ import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adap
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
-  hasAntigravityModels,
+  buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
@@ -1291,7 +1291,7 @@ export const AntigravityDriver: ProviderDriver<
               const runtime = yield* makeDisposableRuntime({});
               const started = yield* runtime.start();
               // Local sign-in can succeed even when agy times out fetching models.
-              if (!hasAntigravityModels(started.sessionSetupResult)) {
+              if (buildAntigravityModelsFromSession(started.sessionSetupResult).length === 0) {
                 return yield* new ProviderDriverError({
                   driver: DRIVER,
                   instanceId,

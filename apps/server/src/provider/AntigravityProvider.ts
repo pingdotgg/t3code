@@ -121,24 +121,6 @@ function sessionModelSlug(setup: SessionSetupResult): string | undefined {
   return config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
 }
 
-function sessionModelEntries(setup: SessionSetupResult) {
-  const config = setup.configOptions?.find(
-    (option) => option.id === "model" || option.category === "model",
-  );
-  return config?.type === "select"
-    ? config.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options))
-    : config === undefined
-      ? (setup.models?.availableModels.map((model) => ({
-          value: model.modelId,
-          name: model.name,
-        })) ?? [])
-      : [];
-}
-
-export function hasAntigravityModels(setup: SessionSetupResult): boolean {
-  return sessionModelEntries(setup).some((entry) => entry.value.trim() !== "");
-}
-
 export function buildAntigravityModelsFromSession(
   setup: SessionSetupResult,
   thinkingLevels: AntigravityThinkingLevels = new Map(),
@@ -148,8 +130,20 @@ export function buildAntigravityModelsFromSession(
     readonly supportsAudioInput?: boolean;
   },
 ): ReadonlyArray<ServerProviderModel> {
-  const currentValue = sessionModelSlug(setup);
-  const entries = sessionModelEntries(setup);
+  const config = setup.configOptions?.find(
+    (option) => option.id === "model" || option.category === "model",
+  );
+  const currentValue =
+    config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
+  const entries =
+    config?.type === "select"
+      ? config.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options))
+      : config === undefined
+        ? (setup.models?.availableModels.map((model) => ({
+            value: model.modelId,
+            name: model.name,
+          })) ?? [])
+        : [];
   const authoritative = options?.authoritative ?? true;
   const defaultModel =
     options?.defaultModel !== undefined
@@ -727,7 +721,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
-    if (authoritative && !hasAntigravityModels({ configOptions })) return;
     observeThinkingLevels(configOptions, authoritative);
     yield* SubscriptionRef.updateSome(metadata, (state) => {
       if (state.draft.auth.status !== "authenticated") return Option.none();
@@ -736,6 +729,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         authoritative,
         supportsAudioInput: state.supportsAudioInput,
       });
+      // agy reports no models when it cannot reach its model service.
+      if (authoritative && models.length === 0) return Option.none();
       if (Equal.equals(state.draft.models, models)) return Option.none();
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });
