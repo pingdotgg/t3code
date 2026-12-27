@@ -25,7 +25,10 @@ import {
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
+import {
+  SideThreadsOpenContext,
+  WorkflowRunEnvironmentsContext,
+} from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -462,8 +465,10 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
           {specialRow}
           {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
         </>
-      ) : attribution === "automation" || attribution === "workflow" ? (
+      ) : attribution === "automation" ? (
         <AutomationMessageRow row={row} note={note} />
+      ) : attribution === "workflow" ? (
+        <FoldedPromptRow row={row} note={note} />
       ) : (
         <UserTimelineRow row={row} note={note} />
       )}
@@ -524,13 +529,25 @@ function ThreadMovedRow(props: {
   );
 }
 
+function AutomationMessageRow(props: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  note: ReactNode;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const { scheduledTaskId } = resolveUserMessagePresentation(props.row.message);
+  const taskTitle = useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId);
+  return <FoldedPromptRow {...props} taskTitle={taskTitle} />;
+}
+
 /** Automation and workflow prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-function AutomationMessageRow({
+function FoldedPromptRow({
   row,
   note,
+  taskTitle,
 }: {
   row: Extract<TimelineRow, { kind: "message" }>;
   note: ReactNode;
+  taskTitle?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -538,11 +555,7 @@ function AutomationMessageRow({
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId, workflowRun } = resolveUserMessagePresentation(row.message);
   const openRun = useOpenWorkflowRun(workflowRun);
-  const canOpenThreads = use(SideThreadsOpenContext);
-  const summary =
-    useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
+  const summary = taskTitle ?? text.trim().split(/\r?\n/, 1)[0] ?? "";
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -568,7 +581,7 @@ function AutomationMessageRow({
           icon={workflowRun ? WorkflowIcon : CalendarClockIcon}
           label={workflowRun?.workflow ?? gt`Automation`}
           fitLabel={workflowRun === undefined}
-          {...(workflowRun && canOpenThreads
+          {...(workflowRun && openRun
             ? {
                 onOpenLabel: openRun,
                 openLabelTooltip: gt`Open workflow run: ${{ title: workflowRun.workflow }}`,
@@ -633,8 +646,11 @@ function AutomationMessageRow({
 
 function useOpenWorkflowRun(run: OrchestrationV2WorkflowOrigin | undefined) {
   const navigate = useNavigate();
+  const canOpenThreads = use(SideThreadsOpenContext);
+  const environments = use(WorkflowRunEnvironmentsContext);
+  if (run === undefined) return undefined;
+  if (!canOpenThreads && !environments.includes(run.environmentId)) return undefined;
   return () => {
-    if (run === undefined) return;
     void navigate({ to: "/workflows", search: { env: run.environmentId, run: run.runId } });
   };
 }

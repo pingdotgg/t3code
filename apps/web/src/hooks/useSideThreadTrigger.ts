@@ -2,6 +2,7 @@ import {
   type SideThreadOpenIntent,
   sideThreadOpenIntentOf,
 } from "@t3tools/client-runtime/side-thread";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { createContext, use, type KeyboardEvent, type MouseEvent } from "react";
 
@@ -15,6 +16,9 @@ import { readLocalApi } from "../localApi";
  * with no environment behind it. Nothing that would open one is offered there.
  */
 export const SideThreadsOpenContext = createContext(true);
+
+/** Where threads cannot be opened, the environments whose workflow runs still can. */
+export const WorkflowRunEnvironmentsContext = createContext<ReadonlyArray<EnvironmentId>>([]);
 
 /**
  * The handlers every row, card and chip that opens a subagent, a side chat or a linked thread

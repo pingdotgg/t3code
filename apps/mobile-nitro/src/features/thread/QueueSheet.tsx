@@ -68,18 +68,20 @@ const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
 function QueuedAutomationSender(props: {
   readonly environmentId: EnvironmentId;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
-  readonly workflow: string | undefined;
 }) {
-  const theme = useTheme();
   const m = useMessages();
   const taskTitle = useScheduledTaskTitle(props.environmentId, props.scheduledTaskId);
+  return <QueuedSender icon="calendar.badge.clock" label={taskTitle ?? m(msg("Automation"))} />;
+}
+
+function QueuedSender(props: {
+  readonly icon: "calendar.badge.clock" | "point.3.connected.trianglepath.dotted";
+  readonly label: string;
+}) {
+  const theme = useTheme();
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Icon
-        name={props.workflow ? "point.3.connected.trianglepath.dotted" : "calendar.badge.clock"}
-        size={11}
-        color={theme.muted}
-      />
+      <Icon name={props.icon} size={11} color={theme.muted} />
       <Text
         fontSize={11}
         fontWeight="medium"
@@ -88,7 +90,7 @@ function QueuedAutomationSender(props: {
         iosRenderer="label"
         layout={{ flexShrink: 1 }}
       >
-        {props.workflow ?? taskTitle ?? m(msg("Automation"))}
+        {props.label}
       </Text>
     </View>
   );
@@ -292,11 +294,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "automation" || attribution === "workflow" ? (
+                  {presentation?.workflowRun ? (
+                    <QueuedSender
+                      icon="point.3.connected.trianglepath.dotted"
+                      label={presentation.workflowRun.workflow}
+                    />
+                  ) : attribution === "automation" ? (
                     <QueuedAutomationSender
                       environmentId={target.environmentId}
                       scheduledTaskId={presentation?.scheduledTaskId}
-                      workflow={presentation?.workflowRun?.workflow}
                     />
                   ) : attribution === "t3code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>

@@ -653,12 +653,23 @@ function DeliveryBadge(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-const AutomationMessage = memo(function AutomationMessage(props: {
+interface FoldedPromptProps {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly expanded: boolean;
   readonly continuesSteer: boolean;
-}) {
+}
+
+function AutomationMessage(props: FoldedPromptProps) {
+  const { threadRef } = useActions();
+  const { scheduledTaskId } = resolveUserMessagePresentation(props.entry.message);
+  const taskTitle = useScheduledTaskTitle(threadRef.environmentId, scheduledTaskId);
+  return <FoldedPromptMessage {...props} taskTitle={taskTitle} />;
+}
+
+/** Automation and workflow prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+const FoldedPromptMessage = memo(function FoldedPromptMessage(
+  props: FoldedPromptProps & { readonly taskTitle?: string | undefined },
+) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
@@ -671,7 +682,6 @@ const AutomationMessage = memo(function AutomationMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
-  const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
   const body = splitUserMessageFileQuotes(
     withSecretNames(presentation.text),
     message.context?.records,
@@ -688,7 +698,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
   const inlineAttachmentIds = inlineReferencedAttachmentIds(message);
-  const summary = (taskTitle ?? text.split(/\r?\n/, 1)[0] ?? "").normalize("NFC");
+  const summary = (props.taskTitle ?? text.split(/\r?\n/, 1)[0] ?? "").normalize("NFC");
   const hasBody =
     text.length > 0 || attachments.length > 0 || citations.length > 0 || body.quotes.length > 0;
   const rowId = automationRowId(message.id);
@@ -2149,8 +2159,10 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
       }
       if (isAutomationMessage(entry.message)) {
+        const { attribution } = resolveUserMessagePresentation(entry.message);
+        const PromptMessage = attribution === "workflow" ? FoldedPromptMessage : AutomationMessage;
         return (
-          <AutomationMessage
+          <PromptMessage
             entry={entry}
             expanded={props.row.expandedRowIds.includes(automationRowId(entry.message.id))}
             continuesSteer={props.row.continuesSteer === true}

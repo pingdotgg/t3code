@@ -5,9 +5,10 @@ import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { SubagentPaneHeader } from "./SideThreadPane";
 
+import { WorkflowRunEnvironmentsContext } from "../../hooks/useSideThreadTrigger";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
-import { useEnvironmentLabel } from "../../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentLabel } from "../../state/environments";
 import {
   linkedThreadItemSource,
   useConnectLinkedEnvironment,
@@ -175,6 +176,7 @@ export function LinkedThread(props: {
       {gt`Open this thread on ${{ label }} to see this visual.`}
     </p>
   ));
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const working = projection !== null && isLinkedThreadWorking(projection);
   const historyControls: MessagesTimelineHistoryControls | undefined =
     view === null || view.thread.historyCursor === null
@@ -226,42 +228,44 @@ export function LinkedThread(props: {
           />
         </>
       ) : (
-        <ReadOnlyThreadTimeline
-          // No ":" so the timeline finds no environment thread behind the key.
-          threadKey={`linked-${encodeURIComponent(surface.id)}`}
-          projection={projection}
-          historyControls={historyControls}
-          turnItemSource={turnItemSource}
-          attachmentUrls={noAttachmentUrls}
-          onImageExpand={ignore}
-          onFileOpen={ignore}
-          renderHtmlRender={renderHtmlRender}
-        >
-          {() => (
-            <>
-              {failure === null ? null : (
-                <div className="chat-composer-lane shrink-0 pb-2">
-                  <div className="chat-content-lane">
-                    <Alert variant="warning">
-                      <AlertTitle>{failure.title}</AlertTitle>
-                      <AlertDescription>
-                        {failure.detail} <T>Showing what was read before.</T>
-                      </AlertDescription>
-                      {retryAction}
-                    </Alert>
+        <WorkflowRunEnvironmentsContext value={connectedEnvironmentIds}>
+          <ReadOnlyThreadTimeline
+            // No ":" so the timeline finds no environment thread behind the key.
+            threadKey={`linked-${encodeURIComponent(surface.id)}`}
+            projection={projection}
+            historyControls={historyControls}
+            turnItemSource={turnItemSource}
+            attachmentUrls={noAttachmentUrls}
+            onImageExpand={ignore}
+            onFileOpen={ignore}
+            renderHtmlRender={renderHtmlRender}
+          >
+            {() => (
+              <>
+                {failure === null ? null : (
+                  <div className="chat-composer-lane shrink-0 pb-2">
+                    <div className="chat-content-lane">
+                      <Alert variant="warning">
+                        <AlertTitle>{failure.title}</AlertTitle>
+                        <AlertDescription>
+                          {failure.detail} <T>Showing what was read before.</T>
+                        </AlertDescription>
+                        {retryAction}
+                      </Alert>
+                    </div>
                   </div>
-                </div>
-              )}
-              <LinkedThreadComposer
-                label={label}
-                via={via}
-                working={working}
-                notice={connectNotice}
-                action={connectAction}
-              />
-            </>
-          )}
-        </ReadOnlyThreadTimeline>
+                )}
+                <LinkedThreadComposer
+                  label={label}
+                  via={via}
+                  working={working}
+                  notice={connectNotice}
+                  action={connectAction}
+                />
+              </>
+            )}
+          </ReadOnlyThreadTimeline>
+        </WorkflowRunEnvironmentsContext>
       )}
     </div>
   );

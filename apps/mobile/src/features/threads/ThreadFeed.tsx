@@ -185,6 +185,7 @@ import {
   type ReactNode,
   type RefObject,
   type SetStateAction,
+  type ComponentProps,
 } from "react";
 import {
   Image,
@@ -1936,12 +1937,23 @@ function ThreadHomeWidgetUnsupported() {
   );
 }
 
+function ThreadAutomationMessageRow(props: ComponentProps<typeof ThreadFoldedPromptRow>) {
+  const tasks = useEnvironmentQuery(
+    props.scheduledTaskId
+      ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
+      : null,
+  );
+  const taskTitle = tasks.data?.tasks.find((task) => task.id === props.scheduledTaskId)?.title;
+  return <ThreadFoldedPromptRow {...props} taskTitle={taskTitle} />;
+}
+
 /** Automation and workflow prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-function ThreadAutomationMessageRow(props: {
+function ThreadFoldedPromptRow(props: {
   readonly environmentId: EnvironmentId;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
+  readonly taskTitle?: string | undefined;
   readonly workflowRun: OrchestrationV2WorkflowOrigin | undefined;
   readonly timestampLabel: string;
   readonly expanded: boolean;
@@ -1962,13 +1974,7 @@ function ThreadAutomationMessageRow(props: {
   const navigation = useNavigation();
   const { workflowRun } = props;
   const label = workflowRun?.workflow ?? gt`Automation`;
-  const tasks = useEnvironmentQuery(
-    props.scheduledTaskId
-      ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
-      : null,
-  );
-  const taskTitle = tasks.data?.tasks.find((task) => task.id === props.scheduledTaskId)?.title;
-  const summary = taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
+  const summary = props.taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
 
   return (
     <View className="mb-2 items-end">
@@ -2861,8 +2867,12 @@ function renderFeedEntry(
       (presentation.attribution === "automation" || presentation.attribution === "workflow")
     ) {
       const rowId = `automation:${message.id}`;
+      const PromptRow =
+        presentation.attribution === "workflow"
+          ? ThreadFoldedPromptRow
+          : ThreadAutomationMessageRow;
       return (
-        <ThreadAutomationMessageRow
+        <PromptRow
           environmentId={props.environmentId}
           text={presentation.text}
           context={message.context}
@@ -5645,10 +5655,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 return "message:assistant-progress";
               }
               const { attribution } = resolveUserMessagePresentation(entry.message);
-              if (attribution === "automation" || attribution === "workflow") {
-                return "message:automation";
-              }
-              return attribution === "agent" ? "message:agent" : `message:${entry.message.role}`;
+              return attribution === "automation" ||
+                attribution === "workflow" ||
+                attribution === "agent"
+                ? `message:${attribution}`
+                : `message:${entry.message.role}`;
             }}
             getFixedItemSize={getFixedItemSize}
             drawDistance={500}
