@@ -526,7 +526,7 @@ export function UsagePage() {
             {/* The right panel button, where the pull request and issue pages put it. Usage has no
                 side panel, so it shows muted, as theirs do before anything is selected. */}
             <div
-              className="absolute top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]"
+              className="fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]"
               data-workspace-titlebar-controls
             >
               <PanelLayoutControls

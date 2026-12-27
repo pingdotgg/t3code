@@ -458,6 +458,40 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   );
 }
 
+// Holds whichever page is open, so the card stays in place while pages change inside it.
+function WorkspaceCard({
+  framed,
+  children,
+}: {
+  readonly framed: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <>
+      {framed && isElectron ? (
+        <div
+          aria-hidden
+          className="drag-region fixed inset-x-0 top-0 hidden h-(--workspace-inset) md:block"
+        />
+      ) : null}
+      <div
+        className={cn(
+          "flex min-w-0 flex-1",
+          framed && [
+            "md:my-(--workspace-inset) md:me-(--workspace-inset) md:overflow-clip md:rounded-xl md:bg-background md:shadow-sm/5 md:ring-1 md:ring-border/60",
+            // An open sidebar is the gap on its side. A drag shows its outcome before release.
+            "md:[[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])_&]:ms-(--workspace-inset) md:[[data-sidebar-drag-state=collapsed]_&]:ms-(--workspace-inset)",
+            "[[data-panel-animations=true]_&]:transition-[margin] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
+          ],
+        )}
+        data-workspace-card={framed ? "" : undefined}
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
 export function AppSidebarLayout({
   children,
   showSidebar = true,
@@ -521,6 +555,7 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        framed={showSidebar}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
@@ -556,7 +591,7 @@ export function AppSidebarLayout({
             </Sidebar>
           </>
         ) : null}
-        {children}
+        <WorkspaceCard framed={showSidebar}>{children}</WorkspaceCard>
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />

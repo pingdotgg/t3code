@@ -62,7 +62,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     <div
       className={cn(
         // The right padding keeps a badge clear of the sidebar toggle, which floats over this row.
-        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3 md:pr-(--sidebar-toggle-clearance)",
+        "relative flex h-[calc(var(--workspace-topbar-height)+2*var(--workspace-inset))] shrink-0 flex-row items-center gap-2 pr-3 md:pr-(--sidebar-toggle-clearance)",
         isElectron && "drag-region",
       )}
     >

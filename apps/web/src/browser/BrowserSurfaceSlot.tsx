@@ -59,6 +59,19 @@ function BrowserInMainWindow({ className }: { readonly className?: string | unde
   );
 }
 
+/** The page paints outside the workspace card, so it rounds the card corners it fills itself. */
+function workspaceCardCornerRadius(slot: Element): number | string {
+  const card = slot.closest("[data-workspace-card]");
+  if (!card) return 0;
+  const cardRect = card.getBoundingClientRect();
+  const rect = slot.getBoundingClientRect();
+  if (Math.abs(cardRect.bottom - rect.bottom) > 1) return 0;
+  const style = getComputedStyle(card);
+  const right = Math.abs(cardRect.right - rect.right) <= 1 ? style.borderBottomRightRadius : "0px";
+  const left = Math.abs(cardRect.left - rect.left) <= 1 ? style.borderBottomLeftRadius : "0px";
+  return right === "0px" && left === "0px" ? 0 : `0px 0px ${right} ${left}`;
+}
+
 function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
   const {
     tabId,
@@ -93,6 +106,7 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
       const rect = element.getBoundingClientRect();
       const presentation = presentationRef.current;
       const zIndex = Math.max(presentation.zIndex, minZIndex);
+      const surfaceCornerRadius = presentation.cornerRadius || workspaceCardCornerRadius(element);
       const presented = lease.present(
         {
           x: Math.round(rect.x),
@@ -101,7 +115,7 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
           height: Math.max(1, Math.round(rect.height)),
         },
         presentation.visible && rect.width > 0 && rect.height > 0,
-        presentation.cornerRadius,
+        surfaceCornerRadius,
         zIndex,
       );
       if (presentation.visible && !presented) {
@@ -115,7 +129,7 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
             height: Math.max(1, Math.round(rect.height)),
           },
           rect.width > 0 && rect.height > 0,
-          presentation.cornerRadius,
+          surfaceCornerRadius,
           zIndex,
         );
       }
