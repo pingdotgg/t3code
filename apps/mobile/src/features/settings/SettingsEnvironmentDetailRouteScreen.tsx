@@ -40,6 +40,7 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
+import { SharedThreadsSection } from "./SharedThreadsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -297,6 +298,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
               />
             </SettingsSection>
+            {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
             {outdated ? (
               <OutdatedServerUpdateSection
                 environmentId={environmentId}

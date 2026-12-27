@@ -603,6 +603,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
     desktopOnly: true,
   },
+  {
+    id: "fold-background-updates",
+    title: msg("Fold background updates"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
+  },
 
   {
     id: "open-threads-at-last-user-message",
@@ -649,6 +655,12 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
+  },
+  {
+    id: "shared-threads",
+    title: msg("Shared threads"),
+    to: "/settings/access",
+    searchTerms: [msg("guest link stop sharing revoke end access")],
   },
   {
     id: "workflows-beta",

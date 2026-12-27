@@ -22,6 +22,7 @@ import {
   ServerUpdateSection,
   ShareAddressesRow,
 } from "./EnvironmentSections.tsx";
+import { SharedThreadsSection } from "./SharedThreadsSection.tsx";
 import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
 /** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
@@ -100,6 +101,7 @@ export function EnvironmentScreen() {
           }}
         />
       </GroupedSection>
+      {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
       {outdated ? (
         <ServerUpdateSection environmentId={environmentId} connected={connected} outdated />
       ) : null}
