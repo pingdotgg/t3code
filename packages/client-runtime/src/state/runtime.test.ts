@@ -40,8 +40,10 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { createIssueEnvironmentAtoms, createMergedIssueListAtoms } from "./issues.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
+import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
@@ -254,6 +256,37 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
       expect(value?.sources[0]!.files).toHaveLength(2);
     }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
     expect((yield* readEnvironmentQuery(registry, atom)).sources[0]!.diffHash).toBe("2");
+  }),
+);
+
+it.effect("an issue list the user refreshed counts as new though it reads the same", () =>
+  Effect.gen(function* () {
+    const rpcSession = {
+      client: {
+        [WS_METHODS.issuesList]: () =>
+          Effect.succeed({ viewers: {}, trackers: [], entries: [], errors: [], nextCursors: {} }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const issues = createIssueEnvironmentAtoms(
+      harness.runtime as Atom.AtomRuntime<
+        EnvironmentRegistry.EnvironmentRegistry | PullRequestRefreshes
+      >,
+    );
+    const listings = createMergedIssueListAtoms(issues);
+    const targets = [
+      { environmentId: QUERY_ENVIRONMENT.environmentId, input: { state: "open" } },
+    ] as const;
+    const registry = yield* mountEnvironmentQuery(listings.atom(targets));
+    const read = () => readEnvironmentQuery(registry, issues.list(targets[0]));
+    const first = yield* read();
+    listings.refresh(registry, targets, "background");
+    expect(yield* read()).toBe(first);
+    listings.refreshEnvironment(registry, QUERY_ENVIRONMENT.environmentId);
+    const written = yield* read();
+    expect(written).not.toBe(first);
+    listings.refresh(registry, targets, "background");
+    expect(yield* read()).toBe(written);
   }),
 );
 

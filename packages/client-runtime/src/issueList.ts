@@ -157,7 +157,7 @@ export async function rereadIssuePage(
  * it shows last is committed, so an older one that answers later cannot overwrite it.
  */
 export function createIssuePageRereader() {
-  const latest = new Map<EnvironmentId, IssueListResult>();
+  const latest = new Map<EnvironmentId, HeldIssuePage>();
   return (
     held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
     load: (
@@ -169,11 +169,14 @@ export function createIssuePageRereader() {
     for (const [environmentId, page] of held) {
       const rereading = page.rereading;
       if (rereading === null) latest.delete(environmentId);
-      if (rereading === null || latest.get(environmentId) === rereading) continue;
-      latest.set(environmentId, rereading);
+      const started = latest.get(environmentId);
+      // Its depth too: a "Load more" that ends with a reread goes deeper under the same first page.
+      if (rereading === null || (started?.rereading === rereading && started.depth === page.depth))
+        continue;
+      latest.set(environmentId, page);
       void rereadIssuePage({ ...page, rereading }, (cursors) => load(environmentId, cursors)).then(
         (next) => {
-          if (latest.get(environmentId) === rereading) commit(environmentId, next);
+          if (latest.get(environmentId) === page) commit(environmentId, next);
         },
       );
     }

@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyIssueContinuations,
   continueIssuePage,
+  createIssuePageRereader,
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
@@ -200,6 +201,25 @@ describe("holdIssuePages", () => {
       ),
     ).toBe(reread);
   });
+});
+
+it("reads the pages again once per new first page, and once more when they went deeper", async () => {
+  const cursors = { "github.com acme/api": "page-2" };
+  const page = continueIssuePage(hold(answer({ nextCursors: cursors })), answer({}), cursors);
+  const rereading = answer({ nextCursors: cursors });
+  let reads = 0;
+  const reread = createIssuePageRereader();
+  const start = (held: typeof page) =>
+    new Promise<void>((ended) => {
+      const load = async () => answer({ entries: [entry({ key: String(++reads) })] });
+      reread(new Map([[environmentId, { ...held, rereading }]]), load, () => ended());
+    });
+  await start(page);
+  // An effect of a render from before the end can still run.
+  void start(page);
+  expect(reads).toBe(1);
+  await start(continueIssuePage(page, answer({}), cursors));
+  expect(reads).toBe(2);
 });
 
 describe("issueFilterScopes", () => {

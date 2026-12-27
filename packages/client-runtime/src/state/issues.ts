@@ -281,7 +281,7 @@ const SIDEBAR_PENDING_DETAILS = 4;
 
 type LinkedIssueMode = "summary" | "detail";
 
-type IssueListRefreshMode = "manual" | "background";
+type IssueListRefreshMode = "manual" | "write" | "background";
 
 /**
  * Every read goes to a tracker API over the environment, so results are reused for a short while
@@ -471,6 +471,9 @@ export function createIssueEnvironmentAtoms<R, E>(
       if (input.tracker === "gitlab") registry.refresh(summary(target));
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
+  // How often the user made a listing read again. The answer carries it, so one that reads the same
+  // still counts as new, and the pages loaded past it are read again. A quiet refresh leaves it.
+  const userRefreshes = new WeakMap<Atom.Atom<unknown>, number>();
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
@@ -479,16 +482,19 @@ export function createIssueEnvironmentAtoms<R, E>(
     execute: Effect.fnUntraced(function* (
       input: IssueListInput,
     ): Effect.fn.Return<
-      IssueListResult,
+      IssueListResult & { readonly userRefreshes?: number },
       Effect.Error<ListRequest>,
       Effect.Services<ListRequest> | AtomRegistry.AtomRegistry
     > {
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(list({ environmentId, input }), (refresh) =>
+      const atom = list({ environmentId, input });
+      const refreshes = userRefreshes.get(atom);
+      const answer = yield* readOwing(atom, (refresh) =>
         request(WS_METHODS.issuesList, refresh ? { ...input, refresh } : input),
       );
+      return refreshes === undefined ? answer : { ...answer, userRefreshes: refreshes };
     }),
   });
   // An issue must carry every label asked for, so their order is not part of the listing's key.
@@ -513,6 +519,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     ) {
       const atom = list(target);
       if (mode === "manual") owe(registry, atom);
+      if (mode !== "background") userRefreshes.set(atom, (userRefreshes.get(atom) ?? 0) + 1);
       registry.refresh(atom);
     },
     /**
@@ -702,7 +709,7 @@ export function createMergedIssueListAtoms<E>({
         refresh(
           registry,
           targets.filter((target) => target.environmentId === environmentId),
-          "background",
+          "write",
         );
       }
     },

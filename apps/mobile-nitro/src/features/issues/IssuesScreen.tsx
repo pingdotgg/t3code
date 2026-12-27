@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
-  continueIssuePage,
+  applyIssueContinuations,
+  createIssuePageRereader,
   type EnvironmentIssueEntry,
   groupIssues,
   type HeldIssuePage,
@@ -18,6 +19,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   IssueInvolvement,
+  IssueListCursors,
   IssueListInput,
   IssueListSort,
   IssueListState,
@@ -204,7 +206,8 @@ function issueListModel(input: {
     project === null
       ? reachable
       : reachable.filter((environment) => environment.environmentId === project.environmentId);
-  const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
+  const failed = [...held.values()].find((page) => page.moreFailed);
+  const moreFailure = failed?.moreFailure ?? failed?.moreErrors.at(-1)?.errors[0]?.message ?? null;
   const groups = groupIssues(held, query, input.projects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
   const error = list.failure === null ? null : formatQueryError(list.failure, m);
@@ -347,43 +350,54 @@ export function IssuesScreen() {
     () => holdIssuePages(list.answers, pagesState.map, listKey),
     [list.answers, pagesState.map, listKey],
   );
+  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      issues.listPage,
+      { environmentId, input: { ...input, cursors } },
+      { reportFailure: false },
+    );
+    return result._tag === "Success"
+      ? result.value
+      : { failure: commandError(result) ?? mNow(msg("The next page failed.")) };
+  };
+  const [rereadPages] = useState(createIssuePageRereader);
+  // A refreshed first page reads the pages "Load more" had reached again, as in apps/mobile.
+  useEffect(() => {
+    rereadPages(held, readPage, (environmentId, next) =>
+      setPagesState((current) =>
+        current.generation === pagesState.generation
+          ? { ...current, map: new Map(current.map).set(environmentId, next) }
+          : current,
+      ),
+    );
+  });
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
+  const loading = pagesState.loadingMore || [...held.values()].some((page) => page.rereading);
 
   const loadMore = (retry: boolean) => {
-    if (pagesState.loadingMore || continuable.length === 0) return;
+    if (loading || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
-    if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
+    if (!retry && model.moreFailure !== null) return;
     const requestListKey = listKey;
     const requestGeneration = pagesState.generation;
     setPagesState((current) =>
       current.generation === requestGeneration ? { ...current, loadingMore: true } : current,
     );
     void Promise.all(
-      continuable.map(async ([environmentId, page]) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          issues.listPage,
-          { environmentId, input: { ...input, cursors: page.nextCursors } },
-          { reportFailure: false },
-        );
-        const failure = commandError(result);
-        return [
-          environmentId,
-          continueIssuePage(
-            page,
-            result._tag === "Success"
-              ? result.value
-              : { failure: failure ?? mNow(msg("The next page failed.")) },
-          ),
-        ] as const;
-      }),
+      continuable.map(async ([environmentId, page]) => ({
+        environmentId,
+        page,
+        result: await readPage(environmentId, page.nextCursors),
+      })),
     ).then((loaded) => {
       if (activeListKey.current !== requestListKey) return;
+      const { answers } = appAtomRegistry.get(mergedIssueLists.atom(targets));
       setPagesState((current) =>
         current.generation === requestGeneration
           ? {
               generation: current.generation,
-              map: new Map([...held, ...loaded]),
+              map: applyIssueContinuations(current.map, answers, listKey, loaded),
               loadingMore: false,
             }
           : current,
@@ -632,9 +646,9 @@ export function IssuesScreen() {
         ? [
             {
               type: "more" as const,
-              // Each page mounts a new footer, so one still in view asks for the next.
-              key: `more:${model.entries.length}:${model.moreFailure === null ? "" : "error"}`,
-              data: { loading: pagesState.loadingMore, failure: model.moreFailure },
+              // A footer asks for the next page once, when it mounts idle: a new one after each read.
+              key: `more:${loading ? "loading" : model.moreFailure === null ? "" : "error"}`,
+              data: { loading, failure: model.moreFailure },
             },
           ]
         : []),
