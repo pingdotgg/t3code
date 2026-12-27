@@ -259,6 +259,7 @@ import {
   emptyProjection,
   isSnoozed,
   threadShellFromProjection,
+  ProjectionStoreThreadNotFoundError,
   ProjectionStoreV2,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
@@ -390,6 +391,16 @@ export class OrchestratorProjectionError extends Schema.TaggedError<Orchestrator
 }
 
 const isOrchestratorProjectionError = Schema.is(OrchestratorProjectionError);
+const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
+
+const isLaunchNoticeRecoverablePlanningError = (
+  command: OrchestrationV2ServerCommand,
+  cause: OrchestratorV2Error,
+) =>
+  command.type === "message.dispatch" &&
+  isLaunchCompletion(command) &&
+  cause._tag === "OrchestratorProjectionError" &&
+  !isProjectionStoreThreadNotFoundError(cause.cause);
 
 export class OrchestratorDomainEventStreamError extends Schema.TaggedError<OrchestratorDomainEventStreamError>()(
   "OrchestratorDomainEventStreamError",
@@ -20575,9 +20586,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               organization,
             });
           }
-          // The steer was already accepted. Its pending message drives recovery until
-          // a follow-up commits, so a failed plan must not consume its command ID.
-          if (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) {
+          // The steer was already accepted, and launch notices remain persisted until delivered;
+          // transient planning failures must not poison their command IDs with rejected receipts.
+          if (
+            (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
+            isLaunchNoticeRecoverablePlanningError(command, cause)
+          ) {
             return yield* cause;
           }
           const rejectedAt = yield* DateTime.now;

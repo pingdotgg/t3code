@@ -11,6 +11,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -93,6 +94,7 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const serviceScope = yield* Scope.Scope;
   const active = new Set<string>();
+  let restoreRetryActive = false;
 
   const deleteWatch = Effect.fn("LaunchCompletionWatchService.delete")(function* (
     threadId: ThreadId,
@@ -201,11 +203,13 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const watch = Effect.fn("LaunchCompletionWatchService.watch")(
-    function* (input: LaunchCompletionWatch) {
-      const now = yield* DateTime.now;
-      const nowMs = DateTime.toEpochMillis(now);
-      const defaultExpiresAtMs = nowMs + NOTICE_WAIT_MS;
+  const watch = Effect.fn("LaunchCompletionWatchService.watch")(function* (
+    input: LaunchCompletionWatch,
+  ) {
+    const now = yield* DateTime.now;
+    const nowMs = DateTime.toEpochMillis(now);
+    const defaultExpiresAtMs = nowMs + NOTICE_WAIT_MS;
+    const expiresAtMs = yield* Effect.gen(function* () {
       yield* sql`
         INSERT OR IGNORE INTO orchestration_v2_launch_completion_watches (
           thread_id, run_id, caller_thread_id, project_id, link, expires_at, created_at
@@ -225,23 +229,21 @@ const make = Effect.gen(function* () {
         WHERE thread_id = ${input.threadId} AND run_id = ${input.runId}
       `;
       const parsed = row === undefined ? NaN : Date.parse(row.expires_at);
-      const expiresAtMs = Number.isNaN(parsed) ? defaultExpiresAtMs : parsed;
-      yield* startWatch({ ...input, expiresAtMs });
-    },
-    (effect, input) =>
-      effect.pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to persist launch completion watch", {
-            threadId: input.threadId,
-            runId: input.runId,
-            callerId: input.callerId,
-            cause,
-          }),
-        ),
+      return Number.isNaN(parsed) ? defaultExpiresAtMs : parsed;
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to persist launch completion watch; watching in memory only", {
+          threadId: input.threadId,
+          runId: input.runId,
+          callerId: input.callerId,
+          cause,
+        }).pipe(Effect.as(defaultExpiresAtMs)),
       ),
-  );
+    );
+    yield* startWatch({ ...input, expiresAtMs });
+  });
 
-  const restorePending = Effect.gen(function* () {
+  const restoreOnce = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const rows = yield* sql<WatchRow>`
       SELECT thread_id, run_id, caller_thread_id, project_id, link, expires_at
@@ -250,7 +252,15 @@ const make = Effect.gen(function* () {
     for (const row of rows) {
       const expiresAtMs = Date.parse(row.expires_at);
       if (Number.isNaN(expiresAtMs) || expiresAtMs <= nowMs) {
-        yield* deleteWatch(row.thread_id, row.run_id);
+        yield* deleteWatch(row.thread_id, row.run_id).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to delete expired launch completion watch", {
+              threadId: row.thread_id,
+              runId: row.run_id,
+              cause,
+            }),
+          ),
+        );
         continue;
       }
       yield* startWatch({
@@ -262,10 +272,36 @@ const make = Effect.gen(function* () {
         expiresAtMs,
       });
     }
-  }).pipe(
+  });
+
+  const scheduleRestoreRetry = Effect.suspend(() => {
+    if (restoreRetryActive) return Effect.void;
+    restoreRetryActive = true;
+    return Effect.sleep("5 seconds").pipe(
+      Effect.andThen(
+        Effect.retry(restoreOnce, { schedule: Schedule.spaced("5 seconds"), times: 60 }),
+      ),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logWarning("Launch completion watch retry failed unexpectedly", { cause }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          restoreRetryActive = false;
+        }),
+      ),
+      Effect.forkIn(serviceScope),
+      Effect.asVoid,
+    );
+  });
+
+  const restorePending = restoreOnce.pipe(
     Effect.withSpan("LaunchCompletionWatchService.restorePending"),
     Effect.catch((cause) =>
-      Effect.logWarning("Failed to restore launch completion watches", { cause }),
+      Effect.logWarning("Failed to restore launch completion watches; will retry", { cause }).pipe(
+        Effect.andThen(scheduleRestoreRetry),
+      ),
     ),
   );
 

@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -30,12 +31,78 @@ interface WaitCall {
   readonly untilDelegatedWorkSettled: boolean | undefined;
 }
 
+interface DispatchedCommand {
+  readonly commandId: CommandId;
+  readonly text: string;
+  readonly notification?: {
+    readonly outcome?: string;
+  };
+}
+
+function makeObservedSqlLayer(options: {
+  readonly deleted: Queue.Queue<void>;
+  readonly failInsert?: boolean;
+  readonly failSelectOnce?: { value: boolean };
+  readonly failExpiredDelete?: boolean;
+}) {
+  return Layer.effect(
+    SqlClient.SqlClient,
+    Effect.map(SqlClient.SqlClient, (realSql) => {
+      const wrapped = new Proxy(realSql, {
+        apply(target, thisArg, argArray) {
+          const strings = argArray[0] as TemplateStringsArray | undefined;
+          if (strings === undefined) return Reflect.apply(target, thisArg, argArray);
+          const query = strings[0] ?? "";
+          if (
+            options.failInsert &&
+            query.includes("INSERT OR IGNORE INTO orchestration_v2_launch_completion_watches")
+          ) {
+            return Effect.fail(
+              new SqlError.SqlError({
+                reason: new SqlError.UnknownError({ cause: "insert failed" }),
+              }),
+            );
+          }
+          if (
+            options.failSelectOnce?.value &&
+            query.includes("SELECT thread_id, run_id, caller_thread_id")
+          ) {
+            options.failSelectOnce.value = false;
+            return Effect.fail(
+              new SqlError.SqlError({
+                reason: new SqlError.UnknownError({ cause: "select failed" }),
+              }),
+            );
+          }
+          const result = realSql(strings, ...argArray.slice(1));
+          if (query.includes("DELETE FROM orchestration_v2_launch_completion_watches")) {
+            if (options.failExpiredDelete && argArray[2] === RunId.make("run:child:expired")) {
+              return Effect.fail(
+                new SqlError.SqlError({
+                  reason: new SqlError.UnknownError({ cause: "delete failed" }),
+                }),
+              );
+            }
+            return result.pipe(Effect.tap(() => Queue.offer(options.deleted, undefined)));
+          }
+          return result;
+        },
+      });
+      return wrapped;
+    }),
+  );
+}
+
 function makeHarness(input: {
   readonly archivedAt?: DateTime.Utc | null;
   readonly deletedAt?: DateTime.Utc | null;
   readonly waitCalls: Queue.Queue<WaitCall>;
-  readonly dispatched: Queue.Queue<CommandId>;
+  readonly dispatched: Queue.Queue<DispatchedCommand>;
   readonly waitOutcome: Deferred.Deferred<ThreadManagement.ThreadManagementWaitResult>;
+  readonly deleted: Queue.Queue<void>;
+  readonly failInsert?: boolean;
+  readonly failSelectOnce?: { value: boolean };
+  readonly failExpiredDelete?: boolean;
 }) {
   const layerThreads = Layer.succeed(
     ThreadManagement.ThreadManagementService,
@@ -62,12 +129,26 @@ function makeHarness(input: {
           timeoutMs: waitInput.timeoutMs,
           untilDelegatedWorkSettled: waitInput.untilDelegatedWorkSettled,
         }).pipe(Effect.andThen(Deferred.await(input.waitOutcome))),
-      dispatch: (command: { readonly commandId: CommandId }) =>
-        Queue.offer(input.dispatched, command.commandId).pipe(Effect.as({} as never)),
+      dispatch: (command: DispatchedCommand) =>
+        Queue.offer(input.dispatched, command).pipe(Effect.as({} as never)),
     } as unknown as ThreadManagement.ThreadManagementService["Service"]),
   );
 
-  return Layer.provide(LaunchCompletionWatchService.layer, layerThreads);
+  return LaunchCompletionWatchService.layer.pipe(
+    Layer.provide(
+      Layer.merge(
+        layerThreads,
+        makeObservedSqlLayer({
+          deleted: input.deleted,
+          ...(input.failInsert === undefined ? {} : { failInsert: input.failInsert }),
+          ...(input.failSelectOnce === undefined ? {} : { failSelectOnce: input.failSelectOnce }),
+          ...(input.failExpiredDelete === undefined
+            ? {}
+            : { failExpiredDelete: input.failExpiredDelete }),
+        }),
+      ),
+    ),
+  );
 }
 
 describe("LaunchCompletionWatchService", () => {
@@ -78,9 +159,10 @@ describe("LaunchCompletionWatchService", () => {
       const now = DateTime.makeUnsafe(startMs);
       const sql = yield* SqlClient.SqlClient;
       const waitCalls = yield* Queue.unbounded<WaitCall>();
-      const dispatched = yield* Queue.unbounded<CommandId>();
+      const dispatched = yield* Queue.unbounded<DispatchedCommand>();
+      const deleted = yield* Queue.unbounded<void>();
       const waitOutcome = yield* Deferred.make<ThreadManagement.ThreadManagementWaitResult>();
-      const layerWatch = makeHarness({ waitCalls, dispatched, waitOutcome });
+      const layerWatch = makeHarness({ waitCalls, dispatched, waitOutcome, deleted });
 
       const firstScope = yield* Scope.make();
       const firstCtx = yield* Layer.buildWithScope(layerWatch, firstScope);
@@ -148,10 +230,15 @@ describe("LaunchCompletionWatchService", () => {
         timedOut: false,
       });
 
-      const commandId = yield* Queue.take(dispatched);
-      assert.equal(commandId, CommandId.make(`server:launch-notice:here:${childId}:${firstRunId}`));
+      const command = yield* Queue.take(dispatched);
+      assert.equal(
+        command.commandId,
+        CommandId.make(`server:launch-notice:here:${childId}:${firstRunId}`),
+      );
+      assert.equal(command.notification?.outcome, "completed");
+      assert.include(command.text, "ended: completed");
 
-      yield* Effect.yieldNow;
+      yield* Queue.take(deleted);
       const rowsAfterDelivery = yield* sql`
         SELECT 1 FROM orchestration_v2_launch_completion_watches
       `;
@@ -167,7 +254,8 @@ describe("LaunchCompletionWatchService", () => {
       const now = DateTime.makeUnsafe(startMs);
       const sql = yield* SqlClient.SqlClient;
       const waitCalls = yield* Queue.unbounded<WaitCall>();
-      const dispatched = yield* Queue.unbounded<CommandId>();
+      const dispatched = yield* Queue.unbounded<DispatchedCommand>();
+      const deleted = yield* Queue.unbounded<void>();
       const waitOutcome = yield* Deferred.make<ThreadManagement.ThreadManagementWaitResult>();
       yield* Deferred.succeed(waitOutcome, {
         threadId: childId,
@@ -191,6 +279,7 @@ describe("LaunchCompletionWatchService", () => {
           waitCalls,
           dispatched,
           waitOutcome,
+          deleted,
         }),
         scope,
       );
@@ -201,14 +290,93 @@ describe("LaunchCompletionWatchService", () => {
 
       const wait = yield* Queue.take(waitCalls);
       assert.equal(wait.runId, firstRunId);
+      // Both the expired row and the archived-caller row must be deleted.
+      yield* Queue.take(deleted);
+      yield* Queue.take(deleted);
       assert.equal(yield* Queue.size(dispatched), 0);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
       const remaining = yield* sql`
         SELECT 1 FROM orchestration_v2_launch_completion_watches
       `;
       assert.equal(remaining.length, 0);
       yield* Scope.close(scope, Effect.exit(Effect.void) as never);
+    }).pipe(Effect.provide(layerDatabase)),
+  );
+
+  it.effect("starts live waiter when persistence fails and retries failed restore", () =>
+    Effect.gen(function* () {
+      const startMs = Date.parse("2026-12-27T07:42:02.000Z");
+      yield* TestClock.setTime(startMs);
+      const now = DateTime.makeUnsafe(startMs);
+      const sql = yield* SqlClient.SqlClient;
+      const waitCalls = yield* Queue.unbounded<WaitCall>();
+      const dispatched = yield* Queue.unbounded<DispatchedCommand>();
+      const deleted = yield* Queue.unbounded<void>();
+      const waitOutcome = yield* Deferred.make<ThreadManagement.ThreadManagementWaitResult>();
+      yield* Deferred.succeed(waitOutcome, {
+        threadId: childId,
+        run: makeRun(childId, firstRunId, now, { status: "completed", ordinal: 1 }),
+        timedOut: false,
+      });
+
+      // Failed INSERT still registers the live waiter in memory.
+      const insertFailScope = yield* Scope.make();
+      const insertFailCtx = yield* Layer.buildWithScope(
+        makeHarness({ waitCalls, dispatched, waitOutcome, deleted, failInsert: true }),
+        insertFailScope,
+      );
+      const insertFailService =
+        yield* LaunchCompletionWatchService.LaunchCompletionWatchService.pipe(
+          Effect.provideContext(insertFailCtx),
+        );
+      yield* insertFailService.watch({
+        callerId,
+        threadId: childId,
+        projectId,
+        runId: firstRunId,
+        link: undefined,
+      });
+      const liveWait = yield* Queue.take(waitCalls);
+      assert.equal(liveWait.runId, firstRunId);
+      const liveCommand = yield* Queue.take(dispatched);
+      assert.equal(liveCommand.notification?.outcome, "completed");
+      yield* Queue.take(deleted);
+      yield* Scope.close(insertFailScope, Effect.exit(Effect.void) as never);
+
+      // Failed SELECT schedules a retry; failed delete of an expired row does not block live rows.
+      const expiredRunId = RunId.make("run:child:expired");
+      yield* sql`
+        INSERT INTO orchestration_v2_launch_completion_watches (
+          thread_id, run_id, caller_thread_id, project_id, link, expires_at, created_at
+        ) VALUES
+          (${childId}, ${expiredRunId}, ${callerId}, ${projectId}, NULL, ${"2026-12-27T07:00:00.000Z"}, ${"2026-12-26T07:00:00.000Z"}),
+          (${childId}, ${firstRunId}, ${callerId}, ${projectId}, NULL, ${"2026-12-28T07:42:02.000Z"}, ${"2026-12-27T07:42:02.000Z"})
+      `;
+      const failSelectOnce = { value: true };
+      const retryScope = yield* Scope.make();
+      const retryCtx = yield* Layer.buildWithScope(
+        makeHarness({
+          waitCalls,
+          dispatched,
+          waitOutcome,
+          deleted,
+          failSelectOnce,
+          failExpiredDelete: true,
+        }),
+        retryScope,
+      );
+      const retryService = yield* LaunchCompletionWatchService.LaunchCompletionWatchService.pipe(
+        Effect.provideContext(retryCtx),
+      );
+      yield* retryService.restorePending;
+      assert.equal(yield* Queue.size(waitCalls), 0);
+
+      yield* TestClock.adjust("5 seconds");
+      const retriedWait = yield* Queue.take(waitCalls);
+      assert.equal(retriedWait.runId, firstRunId);
+      const retriedCommand = yield* Queue.take(dispatched);
+      assert.equal(retriedCommand.notification?.outcome, "completed");
+      yield* Queue.take(deleted);
+      yield* Scope.close(retryScope, Effect.exit(Effect.void) as never);
     }).pipe(Effect.provide(layerDatabase)),
   );
 });
