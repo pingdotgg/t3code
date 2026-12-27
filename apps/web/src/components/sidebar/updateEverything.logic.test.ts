@@ -92,16 +92,33 @@ describe("resolveFleetTargetVersion", () => {
     expect(resolveFleetTargetVersion(offered, null)).toBe(offered);
   });
 
-  it("skips upstream T3 Code servers when updating a fleet to an AK Code fork release", () => {
+  it("skips upstream T3 Code servers when updating an AK Code fleet to plain or legacy versions", () => {
+    const withAkCode = (base: UpdateEverythingMachine): UpdateEverythingMachine => ({
+      ...base,
+      serverConfig: {
+        ...base.serverConfig!,
+        environment: {
+          ...base.serverConfig!.environment,
+          capabilities: {
+            ...base.serverConfig!.environment.capabilities,
+            akCode: true,
+          },
+        },
+      },
+    });
+    const akCodeLocal = withAkCode(
+      machine("mac-local", "1.0.1", "desktop-managed", { hostedByThisApp: true }),
+    );
+    const akCodeRemote = withAkCode(machine("linux-akcode", "1.0.0", "boot-service"));
+    const legacyForkRemote = machine("legacy-akcode", "0.1.18-fork.4", "boot-service");
+    const upstreamRemote = machine("cachyos-upstream", "0.1.17", "boot-service");
+
     const { targets, skipped } = collectServerUpdateTargets(
-      [
-        machine("cachyos-upstream", "0.1.17", "boot-service"),
-        machine("linux-akcode", "0.1.18-fork.3", "boot-service"),
-      ],
-      "0.1.18-fork.5",
+      [akCodeLocal, akCodeRemote, legacyForkRemote, upstreamRemote],
+      "1.0.1",
     );
 
-    expect(targets.map((target) => target.serverLabel)).toEqual(["linux-akcode"]);
+    expect(targets.map((target) => target.serverLabel)).toEqual(["linux-akcode", "legacy-akcode"]);
     expect(skipped).toEqual([
       {
         environmentId: EnvironmentId.make("cachyos-upstream"),

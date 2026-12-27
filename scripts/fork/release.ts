@@ -460,8 +460,8 @@ export const release = Effect.fn("release.personal")(function* (config: {
 
 const command = Command.make("release:personal", {
   version: Flag.String("build-version").pipe(
-    Flag.withSchema(Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+-fork\.[1-9]\d*$/))),
-    Flag.withDescription(`Personal build version, for example ${server.version}-fork.2`),
+    Flag.withSchema(Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-fork\.[1-9]\d*)?$/))),
+    Flag.withDescription("AK Code release version, for example 1.0.0"),
   ),
   jobs: Flag.Int("jobs").pipe(
     Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: targets.length }))),

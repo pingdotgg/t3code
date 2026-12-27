@@ -13,6 +13,7 @@ import {
   cliReleaseChannelOf,
   desktopUpdateChannelOf,
   isAkCodeForkVersion,
+  isAkCodeServer,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
@@ -117,6 +118,9 @@ export function collectServerUpdateTargets(
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
   let hasRefusal = false;
+  const targetsAkCode =
+    isAkCodeForkVersion(targetVersion) ||
+    machines.some((entry) => isAkCodeServer(entry.serverConfig?.environment));
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
@@ -152,10 +156,7 @@ export function collectServerUpdateTargets(
       skip(resolve(UPDATE_ON_THAT_MACHINE));
       continue;
     }
-    if (
-      isAkCodeForkVersion(targetVersion) &&
-      !isAkCodeForkVersion(config.environment.serverVersion)
-    ) {
+    if (targetsAkCode && !isAkCodeServer(config.environment)) {
       skip(resolve(msg("needs one-time migration to AK Code")));
       continue;
     }

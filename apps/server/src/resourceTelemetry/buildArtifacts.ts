@@ -227,7 +227,7 @@ export async function scanBuildArtifacts(
         if (
           volume.platform === "darwin" &&
           volume.fullDiskAccess === false &&
-          file !== root &&
+          !isMacTccProtectedPath(root, volume.home) &&
           isMacTccProtectedPath(file, volume.home)
         ) {
           skippedCount++;

@@ -254,6 +254,11 @@ describe("host storage", () => {
       const report = yield* scan(macNoFda, home);
       expect(report.partial).toBe(true);
       expect(report.entries.map((entry) => entry.name)).toEqual(["code"]);
+
+      // Explicitly navigating into a protected folder still measures its children.
+      const explicit = yield* scan(macNoFda, at("home", "Documents"));
+      expect(explicit.partial).toBe(false);
+      expect(explicit.entries.map((entry) => entry.name)).toEqual(["secret.txt"]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

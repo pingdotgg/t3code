@@ -43,8 +43,10 @@ import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
 import {
   AKCODE_ARCH_INSTALL_COMMAND,
+  AKCODE_RELEASES_LATEST_URL,
   crossesReleaseTrack,
   isAkCodeForkVersion,
+  isAkCodeServer,
 } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -233,15 +235,21 @@ export function ServerUpdatesAction({
   const serverConfigs = useServerConfigs();
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
-  const eligible = targets.filter(
-    (target) =>
+  const hasAkCodeHost = [...serverConfigs.values()].some((cfg) => isAkCodeServer(cfg.environment));
+  const eligible = targets.filter((target) => {
+    const config = serverConfigs.get(target.environmentId);
+    const isAkCodeTarget = hasAkCodeHost || isAkCodeForkVersion(target.targetVersion);
+    if (isAkCodeTarget && config !== undefined && !isAkCodeServer(config.environment)) {
+      return false;
+    }
+    return (
       target.selfUpdate !== null &&
       (target.selfUpdate !== "desktop-managed" || target.desktopAppUpdate) &&
-      managedUpdatesDenial(serverConfigs.get(target.environmentId)?.managedPolicy, messages) ===
-        undefined &&
-      refusedUpdateReason(serverConfigs.get(target.environmentId), target.targetVersion) === null &&
-      !refusedCrossing(target, serverConfigs.get(target.environmentId)?.environment.serverVersion),
-  );
+      managedUpdatesDenial(config?.managedPolicy, messages) === undefined &&
+      refusedUpdateReason(config, target.targetVersion) === null &&
+      !refusedCrossing(target, config?.environment.serverVersion)
+    );
+  });
   const handleUpdate = async () => {
     if (pending.current) return;
     pending.current = true;
@@ -338,8 +346,15 @@ export function ServerUpdateAction({
   const gt = useGT();
   const messages = useMessages();
   const isDesktopAppUpdate = selfUpdate === "desktop-managed";
-  const serverConfig = useServerConfigs().get(environmentId);
+  const serverConfigs = useServerConfigs();
+  const serverConfig = serverConfigs.get(environmentId);
   const serverVersion = serverConfig?.environment.serverVersion;
+  const isAkCodeTarget =
+    isAkCodeForkVersion(targetVersion) ||
+    [...serverConfigs.values()].some((cfg) => isAkCodeServer(cfg.environment));
+  const requiresAkCodeMigration =
+    isAkCodeTarget && serverConfig !== undefined && !isAkCodeServer(serverConfig.environment);
+  const isLinuxHost = serverConfig?.environment.platform?.os === "linux";
   const refusal = refusedUpdateReason(serverConfig, targetVersion);
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
@@ -348,24 +363,42 @@ export function ServerUpdateAction({
   const updatesInstall =
     installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
   const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
-    target: updatesInstall
+    target: requiresAkCodeMigration
       ? {
-          target: "update command",
-          unavailableMessage: msg("Clipboard API is unavailable while copying update command."),
-          failureMessage: msg("Failed to copy update command to the clipboard."),
+          target: "AK Code migration command",
+          unavailableMessage: msg(
+            "Clipboard API is unavailable while copying AK Code migration command.",
+          ),
+          failureMessage: msg("Failed to copy AK Code migration command to the clipboard."),
         }
-      : {
-          target: "relaunch command",
-          unavailableMessage: msg("Clipboard API is unavailable while copying relaunch command."),
-          failureMessage: msg("Failed to copy relaunch command to the clipboard."),
-        },
+      : updatesInstall
+        ? {
+            target: "update command",
+            unavailableMessage: msg("Clipboard API is unavailable while copying update command."),
+            failureMessage: msg("Failed to copy update command to the clipboard."),
+          }
+        : {
+            target: "relaunch command",
+            unavailableMessage: msg("Clipboard API is unavailable while copying relaunch command."),
+            failureMessage: msg("Failed to copy relaunch command to the clipboard."),
+          },
     onCopy: ({ command }) => {
       toastManager.add({
         type: "success",
-        title: updatesInstall ? gt`Update command copied` : gt`Relaunch command copied`,
-        description: updatesInstall
-          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
-          : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
+        title: requiresAkCodeMigration
+          ? isLinuxHost
+            ? gt`AK Code installer copied`
+            : gt`AK Code download link copied`
+          : updatesInstall
+            ? gt`Update command copied`
+            : gt`Relaunch command copied`,
+        description: requiresAkCodeMigration
+          ? isLinuxHost
+            ? gt`Run \`${{ command }}\` on ${{ serverLabel }} to switch it to AK Code while keeping your data and pairing.`
+            : gt`Open ${{ command }} on ${{ serverLabel }} to install AK Code while keeping your data and pairing.`
+          : updatesInstall
+            ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
+            : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
       });
     },
     onError: (error) => {
@@ -443,17 +476,17 @@ export function ServerUpdateAction({
     return <CrossTrackNote />;
   }
 
-  const requiresAkCodeMigration =
-    isAkCodeForkVersion(targetVersion) &&
-    serverVersion !== undefined &&
-    !isAkCodeForkVersion(serverVersion);
   const manualCommand = requiresAkCodeMigration
-    ? AKCODE_ARCH_INSTALL_COMMAND
+    ? isLinuxHost
+      ? AKCODE_ARCH_INSTALL_COMMAND
+      : AKCODE_RELEASES_LATEST_URL
     : selfUpdate === null
       ? manualServerUpdateCommand(targetVersion, installation)
       : null;
   const actionLabel = requiresAkCodeMigration
-    ? gt`Copy AK Code migrate command`
+    ? isLinuxHost
+      ? gt`Copy AK Code installer`
+      : gt`Copy AK Code link`
     : manualCommand !== null
       ? updatesInstall
         ? gt`Copy update command`
@@ -515,7 +548,40 @@ export function OutdatedServerUpdateAction({
 }) {
   const m = useMessages();
   const gt = useGT();
+  const serverConfigs = useServerConfigs();
+  const serverConfig = serverConfigs.get(environmentId);
+  const isAkCodeTarget =
+    isAkCodeForkVersion(targetVersion) ||
+    [...serverConfigs.values()].some((cfg) => isAkCodeServer(cfg.environment));
+  const requiresAkCodeMigration =
+    isAkCodeTarget && !isAkCodeServer(serverConfig?.environment ?? { serverVersion: fromVersion });
+  const isLinuxHost = serverConfig?.environment.platform?.os === "linux";
   const update = useAtomCommand(updateOutdatedServer, { reportFailure: false });
+  const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
+    target: {
+      target: "AK Code migration command",
+      unavailableMessage: msg(
+        "Clipboard API is unavailable while copying AK Code migration command.",
+      ),
+      failureMessage: msg("Failed to copy AK Code migration command to the clipboard."),
+    },
+    onCopy: ({ command }) => {
+      toastManager.add({
+        type: "success",
+        title: isLinuxHost ? gt`AK Code installer copied` : gt`AK Code download link copied`,
+        description: isLinuxHost
+          ? gt`Run \`${{ command }}\` on ${{ serverLabel }} to switch it to AK Code while keeping your data and pairing.`
+          : gt`Open ${{ command }} on ${{ serverLabel }} to install AK Code while keeping your data and pairing.`,
+      });
+    },
+    onError: (error) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy update command`,
+        description: thrownErrorMessage(error, m) ?? error.message,
+      });
+    },
+  });
   const handleUpdate = async () => {
     if (pendingUpdateEnvironmentIds.has(environmentId)) return;
     pendingUpdateEnvironmentIds.add(environmentId);
@@ -543,6 +609,14 @@ export function OutdatedServerUpdateAction({
         : {}),
     });
   };
+  if (requiresAkCodeMigration) {
+    const command = isLinuxHost ? AKCODE_ARCH_INSTALL_COMMAND : AKCODE_RELEASES_LATEST_URL;
+    return (
+      <Button size="xs" variant="outline" onClick={() => copyToClipboard(command, { command })}>
+        {isLinuxHost ? gt`Copy AK Code installer` : gt`Copy AK Code link`}
+      </Button>
+    );
+  }
   if (fromVersion !== undefined && crossesReleaseTrack(fromVersion, targetVersion)) {
     return <CrossTrackNote />;
   }

@@ -254,6 +254,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server saves and runs scheduled task `gateScript`; older servers ignore it. */
   scheduledTaskGateScripts: Schema.optionalKey(Schema.Boolean),
   scheduledTaskWatchGates: Schema.optionalKey(Schema.Boolean),
+  /** Server runs AK Code (used to distinguish AK Code hosts from upstream T3 Code hosts). */
+  akCode: Schema.optionalKey(Schema.Boolean),
   issueAutoFix: Schema.optionalKey(Schema.Boolean),
   pullRequestAutoFix: Schema.optionalKey(Schema.Boolean),
   /** Server can transcribe 16 kHz mono PCM audio on the environment machine. */

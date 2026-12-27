@@ -11,11 +11,32 @@ export const AKCODE_ARCH_INSTALL_COMMAND =
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
-/** Whether a version string belongs to the AK Code fork (`*-fork.N`). */
+/** Whether a version string belongs to the legacy AK Code `-fork.N` scheme. */
 export function isAkCodeForkVersion(version: string | null | undefined): boolean {
   const trimmed = version?.trim();
   if (!trimmed) return false;
   return /-fork\.\d+$/.test(trimmed.replace(/^(?:personal-|v)(?=\d)/, ""));
+}
+
+/** Whether a server environment is running AK Code (by capability or legacy `-fork.N` version). */
+export function isAkCodeServer(
+  env:
+    | {
+        readonly serverVersion?: string | null | undefined;
+        readonly capabilities?: {
+          readonly akCode?: boolean | undefined;
+          readonly issueAutoFix?: boolean | undefined;
+        };
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!env) return false;
+  return (
+    env.capabilities?.akCode === true ||
+    env.capabilities?.issueAutoFix === true ||
+    isAkCodeForkVersion(env.serverVersion)
+  );
 }
 
 // Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,

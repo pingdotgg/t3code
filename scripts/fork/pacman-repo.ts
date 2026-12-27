@@ -41,7 +41,7 @@ function parseArgs(argv: readonly string[]) {
     }
   }
   if (!version) {
-    console.error("Missing required --version (e.g. --version 0.1.18-fork.3)");
+    console.error("Missing required --version (e.g. --version 1.0.0)");
     process.exit(1);
   }
   return { version, pkgrel, releaseDir, publish, repo };

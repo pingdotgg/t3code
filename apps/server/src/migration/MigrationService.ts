@@ -143,15 +143,19 @@ function updateServiceEnvLines(
   updates: Record<string, string | undefined>,
 ): string {
   const lines = existing.length > 0 ? existing.split(/\r?\n/) : [];
+  const managedKeys = new Set(Object.keys(updates));
   const remaining = new Map(Object.entries(updates));
   const out: Array<string> = [];
   for (const line of lines) {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
-    if (match && remaining.has(match[1]!)) {
-      const value = remaining.get(match[1]!);
-      remaining.delete(match[1]!);
-      if (value !== undefined) {
-        out.push(`${match[1]}=${value}`);
+    const key = match?.[1];
+    if (key && managedKeys.has(key)) {
+      if (remaining.has(key)) {
+        const value = remaining.get(key);
+        remaining.delete(key);
+        if (value !== undefined) {
+          out.push(`${key}=${value}`);
+        }
       }
       continue;
     }
@@ -478,7 +482,11 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
           const existingEnv = NodeFS.existsSync(serviceEnvPath)
             ? NodeFS.readFileSync(serviceEnvPath, "utf8")
             : "";
-          if (existingEnv.length > 0 && !NodeFS.existsSync(backupPath)) {
+          if (
+            previous?.activeTrack !== "akcode" &&
+            existingEnv.length > 0 &&
+            !NodeFS.existsSync(backupPath)
+          ) {
             NodeFS.writeFileSync(backupPath, existingEnv, { encoding: "utf8", mode: 0o600 });
           }
           const updatedEnv = updateServiceEnvLines(existingEnv, {
@@ -862,12 +870,17 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
 
           // Update shared service.env + migration record cleanly
           NodeFS.mkdirSync(config.baseDir, { recursive: true, mode: 0o700 });
+          const previous = readMigrationRecord(config.baseDir);
           const serviceEnvPath = NodePath.join(config.baseDir, SERVICE_ENV_FILE);
           const backupPath = NodePath.join(config.baseDir, SERVICE_ENV_BACKUP_FILE);
           const existingEnv = NodeFS.existsSync(serviceEnvPath)
             ? NodeFS.readFileSync(serviceEnvPath, "utf8")
             : "";
-          if (existingEnv.length > 0 && !NodeFS.existsSync(backupPath)) {
+          if (
+            previous?.activeTrack !== "akcode" &&
+            existingEnv.length > 0 &&
+            !NodeFS.existsSync(backupPath)
+          ) {
             NodeFS.writeFileSync(backupPath, existingEnv, { encoding: "utf8", mode: 0o600 });
           }
           const updatedEnv = updateServiceEnvLines(existingEnv, {

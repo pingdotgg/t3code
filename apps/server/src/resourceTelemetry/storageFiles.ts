@@ -100,7 +100,10 @@ export async function canChange(volume: Volume, file: string, info: NodeFS.BigIn
 async function walk(volume: Volume, dir: string, signal: AbortSignal) {
   const key = (file: string) => (volume.platform === "win32" ? file.toLowerCase() : file);
   const excluded = new Set([...volume.mounts, ...volume.privatePaths].map(key));
-  const skipTcc = volume.platform === "darwin" && volume.fullDiskAccess === false;
+  const skipTcc =
+    volume.platform === "darwin" &&
+    volume.fullDiskAccess === false &&
+    !isMacTccProtectedPath(dir, volume.home);
   const pending = [dir];
   let bytes = 0;
   let partial = false;
@@ -217,6 +220,10 @@ export async function analyzeDirectory(
   signal: AbortSignal,
 ): Promise<HostStorageAnalysis> {
   const root = await directory(volume, value);
+  const skipTcc =
+    volume.platform === "darwin" &&
+    volume.fullDiskAccess === false &&
+    !isMacTccProtectedPath(root, volume.home);
   const entries: HostStorageEntry[] = [];
   let partial = false;
   let scanned = 0;
@@ -229,11 +236,7 @@ export async function analyzeDirectory(
     }
     const file = NodePath.join(root, item.name);
     if (item.isSymbolicLink() || !item.name.trim() || !insideVolume(volume, file)) continue;
-    if (
-      volume.platform === "darwin" &&
-      volume.fullDiskAccess === false &&
-      isMacTccProtectedPath(file, volume.home)
-    ) {
+    if (skipTcc && isMacTccProtectedPath(file, volume.home)) {
       partial = true;
       continue;
     }

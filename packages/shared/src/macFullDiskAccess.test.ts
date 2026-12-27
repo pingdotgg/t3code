@@ -15,6 +15,12 @@ describe("macFullDiskAccess", () => {
     expect(
       isMacTccProtectedPath("/Users/alex/Library/Application Support/MobileSync/Backup", home),
     ).toBe(true);
+    expect(isMacTccProtectedPath("/Users/alex/Library/Containers/com.apple.Safari", home)).toBe(
+      true,
+    );
+    expect(
+      isMacTccProtectedPath("/Users/alex/Library/Group Containers/group.com.apple.notes", home),
+    ).toBe(true);
     expect(isMacTccProtectedPath("/Volumes/ExternalSSD", home)).toBe(true);
     expect(isMacTccProtectedPath("/Volumes/ExternalSSD/Code", home)).toBe(true);
 

@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { percentOf, type HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
@@ -7,7 +7,7 @@ import type { HostStorageAnalysis } from "@t3tools/contracts/resourceTelemetry";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { useGT } from "gt-react";
 import { ArrowUpIcon, CopyIcon, FileIcon, FolderIcon, ShieldCheckIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import { isElectron } from "../../env";
@@ -126,6 +126,7 @@ export function SystemStorage({
 
 function MacFullDiskAccessBanner({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
+  const registry = useContext(RegistryContext);
   const { environments } = useEnvironments();
   const env = environments.find((entry) => entry.environmentId === environmentId);
   const isLocalMacDesktop =
@@ -133,18 +134,28 @@ function MacFullDiskAccessBanner({ environmentId }: { environmentId: Environment
     isMacPlatform(navigator.platform) &&
     typeof window !== "undefined" &&
     window.desktopBridge !== undefined &&
-    (env === undefined ||
-      env.entry.target._tag === "PrimaryConnectionTarget" ||
+    env !== undefined &&
+    (env.entry.target._tag === "PrimaryConnectionTarget" ||
       isDesktopLocalConnectionTarget(env.entry.target));
   const [granted, setGranted] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
+  const previousGranted = useRef<boolean | null>(null);
+
+  const applyProbeResult = (ok: boolean | null) => {
+    const wasDenied = previousGranted.current === false;
+    previousGranted.current = ok;
+    setGranted(ok);
+    if (wasDenied && ok === true) {
+      registry.refresh(serverEnvironment.hostResources({ environmentId, input: {} }));
+    }
+  };
 
   const recheck = async () => {
     const bridge = window.desktopBridge;
     if (!bridge || !isLocalMacDesktop) return;
     setChecking(true);
-    const ok = await bridge.checkSystemPermission("full-disk-access").catch(() => false);
-    setGranted(ok);
+    const ok = await bridge.checkSystemPermission("full-disk-access").catch(() => null);
+    applyProbeResult(ok);
     setChecking(false);
   };
 
@@ -156,10 +167,20 @@ function MacFullDiskAccessBanner({ environmentId }: { environmentId: Environment
       void window.desktopBridge
         ?.checkSystemPermission("full-disk-access")
         .then((ok) => {
-          if (active) setGranted(ok);
+          if (active) {
+            const wasDenied = previousGranted.current === false;
+            previousGranted.current = ok;
+            setGranted(ok);
+            if (wasDenied && ok === true) {
+              registry.refresh(serverEnvironment.hostResources({ environmentId, input: {} }));
+            }
+          }
         })
         .catch(() => {
-          if (active) setGranted(false);
+          if (active) {
+            previousGranted.current = null;
+            setGranted(null);
+          }
         });
     };
     probe();
@@ -168,7 +189,7 @@ function MacFullDiskAccessBanner({ environmentId }: { environmentId: Environment
       active = false;
       window.removeEventListener("focus", probe);
     };
-  }, [isLocalMacDesktop]);
+  }, [environmentId, isLocalMacDesktop, registry]);
 
   if (!isLocalMacDesktop || granted !== false) return null;
 

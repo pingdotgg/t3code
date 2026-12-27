@@ -10,6 +10,8 @@ const MAC_TCC_USER_RELATIVE_PATHS = [
   "Movies",
   "Music",
   "Library/Application Support/MobileSync",
+  "Library/Containers",
+  "Library/Group Containers",
   "Library/Safari",
   "Library/Mail",
   "Library/Messages",

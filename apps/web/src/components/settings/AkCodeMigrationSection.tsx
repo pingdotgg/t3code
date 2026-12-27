@@ -22,7 +22,7 @@ import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import {
   AKCODE_ARCH_INSTALL_COMMAND,
   AKCODE_RELEASES_LATEST_URL,
-  isAkCodeForkVersion,
+  isAkCodeServer,
 } from "@t3tools/shared/cliRelease";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -132,6 +132,16 @@ export function AkCodeMigrationSection({
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
+  const { environments } = useEnvironments();
+  const connectedEnvs = environments.filter((env) => env.connection.phase === "connected");
+  const akCodeHostCount = connectedEnvs.filter((env) =>
+    isAkCodeServer(env.serverConfig?.environment),
+  ).length;
+  const upstreamHostCount = connectedEnvs.length - akCodeHostCount;
+  const { copyToClipboard: copyArchInstaller } = useCopyToClipboard({
+    onCopy: () => toastManager.add({ type: "success", title: gt`Install command copied` }),
+    onError: () => toastManager.add({ type: "error", title: gt`Could not copy install command` }),
+  });
   const statusQuery = useEnvironmentQuery(
     serverEnvironment.migrationStatus({ environmentId, input: {} }),
   );
@@ -371,6 +381,13 @@ export function AkCodeMigrationSection({
                     : ""}
                 </p>
               ) : null}
+              {connectedEnvs.length > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {upstreamHostCount > 0
+                    ? gt`Connected fleet: ${String(akCodeHostCount)} on AK Code · ${String(upstreamHostCount)} on upstream T3 Code`
+                    : gt`Connected fleet: all ${String(akCodeHostCount)} host(s) running AK Code`}
+                </p>
+              ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="default" size="sm" onClick={() => setWizardOpen(true)}>
@@ -502,9 +519,22 @@ export function AkCodeMigrationSection({
                     {gt`Install the AppImage into ~/.local/share/akcode with a GNOME Applications launcher, or install the standalone headless akcode CLI & systemd user service.`}
                   </p>
                   {status.isArchLinux ? (
-                    <p className="font-mono text-2xs text-muted-foreground" dir="ltr">
-                      {gt`Arch / AUR: ${{ cmd: `${status.aurHelper ?? "yay"} -S akcode-bin akcode-cli-bin` }}`}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <code
+                        className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground"
+                        dir="ltr"
+                      >
+                        {AKCODE_ARCH_INSTALL_COMMAND}
+                      </code>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => copyArchInstaller(AKCODE_ARCH_INSTALL_COMMAND)}
+                      >
+                        <CopyIcon />
+                        {gt`Copy`}
+                      </Button>
+                    </div>
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -543,7 +573,7 @@ export function AkCodeMigrationSection({
                   dir="ltr"
                   value={launcherAppImageInput}
                   onChange={(e) => setLauncherAppImageInput(e.target.value)}
-                  placeholder="/path/to/AK-Code-0.1.18-fork.2-x86_64.AppImage"
+                  placeholder="/path/to/AK-Code-1.0.0-x86_64.AppImage"
                   disabled={!canMaintain || launcherBusy}
                   aria-label={gt`AppImage file path`}
                 />
@@ -606,6 +636,7 @@ function AkCodeMigrationWizardDialog({
   const m = useMessages();
   const { environments } = useEnvironments();
   const connectedEnvs = environments.filter((env) => env.connection.phase === "connected");
+  const akCodeEnvs = connectedEnvs.filter((env) => isAkCodeServer(env.serverConfig?.environment));
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   const migrateTrack = useAtomCommand(serverEnvironment.migrateTrack, { reportFailure: false });
@@ -697,11 +728,11 @@ function AkCodeMigrationWizardDialog({
   const migrateOneDevice = async (envId: EnvironmentId, track: MigrationTrack) => {
     const env = connectedEnvs.find((entry) => entry.environmentId === envId);
     const serverVersion = env?.serverConfig?.environment.serverVersion;
-    if (serverVersion !== undefined && !isAkCodeForkVersion(serverVersion)) {
+    if (env?.serverConfig && !isAkCodeServer(env.serverConfig.environment)) {
       setDeviceTrackState((prev) => ({ ...prev, [envId]: "upstream" }));
       setDeviceErrors((prev) => ({
         ...prev,
-        [envId]: gt`Running upstream T3 Code (${{ version: serverVersion }}). Install AK Code on this host once first.`,
+        [envId]: gt`Running upstream T3 Code (${{ version: serverVersion ?? "unknown" }}). Install AK Code on this host once first.`,
       }));
       return "upstream" as const;
     }
@@ -769,23 +800,23 @@ function AkCodeMigrationWizardDialog({
   };
 
   const migrateAllDevices = async (track: MigrationTrack) => {
+    if (akCodeEnvs.length === 0) return;
     setBatchBusy(true);
     let okCount = 0;
-    let upstreamCount = 0;
-    for (const env of connectedEnvs) {
+    for (const env of akCodeEnvs) {
       const outcome = await migrateOneDevice(env.environmentId, track);
       if (outcome === "ok") okCount += 1;
-      else if (outcome === "upstream") upstreamCount += 1;
     }
     setBatchBusy(false);
-    const failedCount = connectedEnvs.length - okCount - upstreamCount;
+    const upstreamCount = connectedEnvs.length - akCodeEnvs.length;
+    const failedCount = akCodeEnvs.length - okCount;
     toastManager.add(
       stackedThreadToast({
         type: failedCount === 0 && upstreamCount === 0 ? "success" : "warning",
         title:
           track === "akcode"
-            ? gt`Migrated ${String(okCount)} of ${String(connectedEnvs.length)} devices to AK Code`
-            : gt`Migrated ${String(okCount)} of ${String(connectedEnvs.length)} devices back to T3 Code`,
+            ? gt`Migrated ${String(okCount)} of ${String(akCodeEnvs.length)} AK Code devices`
+            : gt`Switched ${String(okCount)} of ${String(akCodeEnvs.length)} AK Code devices back to T3 Code`,
         ...(upstreamCount > 0
           ? {
               description: gt`${String(upstreamCount)} host(s) are still running upstream T3 Code and need the one-time AK Code installer first.`,
@@ -925,31 +956,31 @@ function AkCodeMigrationWizardDialog({
 
         <DialogPanel>
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <Button
                 size="xs"
                 variant={step === 1 ? "default" : "outline"}
                 onClick={() => setStep(1)}
               >
-                {gt`1. Profile & folders`}
+                {gt`1. Devices (${String(connectedEnvs.length)})`}
               </Button>
               <Button
                 size="xs"
                 variant={step === 2 ? "default" : "outline"}
                 onClick={() => setStep(2)}
               >
-                {gt`2. Migrate devices (${String(connectedEnvs.length)})`}
+                {gt`2. Folders & data`}
               </Button>
               <Button
                 size="xs"
                 variant={step === 3 ? "default" : "outline"}
                 onClick={() => setStep(3)}
               >
-                {gt`3. Mobile QR pairing`}
+                {gt`3. Mobile QR`}
               </Button>
             </div>
 
-            {step === 1 ? (
+            {step === 2 ? (
               <div className="space-y-4">
                 <div className="space-y-1 text-xs text-muted-foreground">
                   <p className="font-medium text-foreground">
@@ -1055,28 +1086,28 @@ function AkCodeMigrationWizardDialog({
               </div>
             ) : null}
 
-            {step === 2 ? (
+            {step === 1 ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs text-muted-foreground">
-                    {gt`Switch every connected PC/server to AK Code in one go, or roll any device back to official T3 Code.`}
+                    {gt`AK Code hosts can switch tracks and update remotely. Upstream T3 Code hosts need the one-time AK Code installer first.`}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="xs"
-                      disabled={batchBusy || connectedEnvs.length === 0}
+                      disabled={batchBusy || akCodeEnvs.length === 0}
                       onClick={() => void migrateAllDevices("akcode")}
                     >
                       {batchBusy ? <Spinner /> : <ArrowLeftRightIcon />}
-                      {gt`Migrate all to AK Code`}
+                      {gt`Migrate AK Code hosts (${String(akCodeEnvs.length)})`}
                     </Button>
                     <Button
                       size="xs"
                       variant="outline"
-                      disabled={batchBusy || connectedEnvs.length === 0}
+                      disabled={batchBusy || akCodeEnvs.length === 0}
                       onClick={() => void migrateAllDevices("t3code")}
                     >
-                      {gt`Migrate all back to T3 Code`}
+                      {gt`Back to T3`}
                     </Button>
                   </div>
                 </div>
@@ -1085,7 +1116,7 @@ function AkCodeMigrationWizardDialog({
                   {connectedEnvs.map((env) => {
                     const serverVersion = env.serverConfig?.environment.serverVersion;
                     const isUpstreamHost =
-                      serverVersion !== undefined && !isAkCodeForkVersion(serverVersion);
+                      env.serverConfig !== null && !isAkCodeServer(env.serverConfig.environment);
                     const state =
                       deviceTrackState[env.environmentId] ?? (isUpstreamHost ? "upstream" : "idle");
                     const errorText = deviceErrors[env.environmentId];
@@ -1135,16 +1166,27 @@ function AkCodeMigrationWizardDialog({
                             <Badge variant="destructive">{gt`Failed`}</Badge>
                           ) : null}
                           {state === "upstream" ? (
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              onClick={() => copyInstallCommand(installCmd)}
-                            >
-                              <CopyIcon />
-                              {hostPlatform === "linux"
-                                ? gt`Copy Arch/Linux installer`
-                                : gt`Copy download link`}
-                            </Button>
+                            <>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => copyInstallCommand(installCmd)}
+                              >
+                                <CopyIcon />
+                                {hostPlatform === "linux"
+                                  ? gt`Copy Arch/CachyOS installer`
+                                  : gt`Copy download link`}
+                              </Button>
+                              {hostPlatform === "linux" ? (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => copyInstallCommand(AKCODE_RELEASES_LATEST_URL)}
+                                >
+                                  {gt`Other Linux`}
+                                </Button>
+                              ) : null}
+                            </>
                           ) : (
                             <>
                               <Button
@@ -1155,22 +1197,24 @@ function AkCodeMigrationWizardDialog({
                               >
                                 {state === "busy" ? <Spinner /> : gt`To AK Code`}
                               </Button>
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                disabled={headlessState === "busy" || batchBusy}
-                                onClick={() =>
-                                  void installHeadlessOnDevice(env.environmentId, env.label)
-                                }
-                              >
-                                {headlessState === "busy" ? (
-                                  <Spinner />
-                                ) : headlessState === "done" ? (
-                                  gt`Headless installed`
-                                ) : (
-                                  gt`Install headless CLI`
-                                )}
-                              </Button>
+                              {hostPlatform === "linux" ? (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={headlessState === "busy" || batchBusy}
+                                  onClick={() =>
+                                    void installHeadlessOnDevice(env.environmentId, env.label)
+                                  }
+                                >
+                                  {headlessState === "busy" ? (
+                                    <Spinner />
+                                  ) : headlessState === "done" ? (
+                                    gt`Headless installed`
+                                  ) : (
+                                    gt`Install headless CLI`
+                                  )}
+                                </Button>
+                              ) : null}
                               <Button
                                 size="xs"
                                 variant="ghost"

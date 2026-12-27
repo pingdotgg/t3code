@@ -37,7 +37,11 @@ import {
   managedUpdatesDenial,
   managedUpdatesMessage,
 } from "@t3tools/client-runtime/contract-labels";
-import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  desktopDownloadPage,
+  desktopUpdateChannelOf,
+  isAkCodeServer,
+} from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
@@ -100,6 +104,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
@@ -142,7 +147,12 @@ import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
-import { canUpdateServer } from "../ServerUpdateAction";
+import { canUpdateServer, ServerUpdateAction } from "../ServerUpdateAction";
+import {
+  resolveServerSelfUpdateCapability,
+  resolveVersionMismatch,
+  supportsDesktopAppUpdate,
+} from "../../versionSkew";
 import { confirmAndInstallLocalUpdate, downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
@@ -461,6 +471,67 @@ function AboutVersionSection() {
         />
       ) : null}
       {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
+      {environments.some(
+        (env) => env.connection.phase === "connected" && !isHostedByThisApp(env),
+      ) ? (
+        <div className="divide-y divide-border/50 border-t border-border/60">
+          {environments
+            .filter((env) => env.connection.phase === "connected" && !isHostedByThisApp(env))
+            .map((env) => {
+              const config = env.serverConfig;
+              const version = config?.environment.serverVersion;
+              const isAk = isAkCodeServer(config?.environment);
+              const targetVersion = updateState?.availableVersion ?? appVersion;
+              const mismatch = resolveVersionMismatch(version, targetVersion, messages);
+              const selfUpdate = resolveServerSelfUpdateCapability(config);
+              return (
+                <div
+                  key={env.environmentId}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {env.label}
+                      </span>
+                      {version ? (
+                        <span className="font-mono text-2xs text-muted-foreground" dir="ltr">
+                          {version}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {!isAk
+                        ? gt`Running upstream T3 Code. Install AK Code once to enable remote updates.`
+                        : mismatch
+                          ? gt`Update to ${{ version: targetVersion }} available.`
+                          : gt`Up to date on AK Code.`}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!isAk ? (
+                      <Badge variant="warning">{gt`Upstream T3 Code`}</Badge>
+                    ) : mismatch ? (
+                      <Badge variant="secondary">{gt`Update available`}</Badge>
+                    ) : (
+                      <Badge variant="default">{gt`AK Code`}</Badge>
+                    )}
+                    {(!isAk || mismatch) && config ? (
+                      <ServerUpdateAction
+                        environmentId={env.environmentId}
+                        serverLabel={env.label}
+                        selfUpdate={selfUpdate}
+                        installation={config.environment.capabilities.serverInstallation}
+                        desktopAppUpdate={supportsDesktopAppUpdate(config)}
+                        targetVersion={targetVersion}
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+        </div>
+      ) : null}
       {switchChannel === null ? null : (
         <UpdateTrackSwitchDialog channel={switchChannel} onClose={() => setSwitchChannel(null)} />
       )}

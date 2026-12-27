@@ -68,6 +68,41 @@ describe("MigrationService", () => {
   );
 
   it.effect(
+    "preserves clean rollback after repeated AK Code migrations and removes duplicate disable flags",
+    () =>
+      Effect.gen(function* () {
+        const tmpHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-migrate-repeat-"));
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(tmpHome, { recursive: true, force: true })),
+        );
+        const baseDir = NodePath.join(tmpHome, ".t3");
+        NodeFS.mkdirSync(NodePath.join(baseDir, "userdata"), { recursive: true });
+
+        const layer = makeTestLayer(tmpHome, baseDir);
+        const result = yield* Effect.gen(function* () {
+          const svc = yield* MigrationService.MigrationService;
+          yield* svc.migrateTrack({ track: "akcode" });
+          NodeFS.appendFileSync(
+            NodePath.join(baseDir, "service.env"),
+            "T3CODE_DISABLE_AUTO_UPDATE=true\nT3CODE_DISABLE_AUTO_UPDATE=true\n",
+            "utf8",
+          );
+          yield* svc.migrateTrack({ track: "akcode" });
+          const envAfterSecond = NodeFS.readFileSync(NodePath.join(baseDir, "service.env"), "utf8");
+          yield* svc.migrateTrack({ track: "t3code" });
+          const envAfterRollback = NodeFS.readFileSync(
+            NodePath.join(baseDir, "service.env"),
+            "utf8",
+          );
+          return { envAfterSecond, envAfterRollback };
+        }).pipe(Effect.provide(layer));
+
+        assert.notInclude(result.envAfterSecond, "T3CODE_DISABLE_AUTO_UPDATE");
+        assert.notInclude(result.envAfterRollback, "T3CODE_BRAND=akcode");
+      }),
+  );
+
+  it.effect(
     "creates a missing destination folder, copies userdata, saves pointer, and resets cleanly",
     () =>
       Effect.gen(function* () {
