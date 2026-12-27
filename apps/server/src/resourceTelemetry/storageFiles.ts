@@ -153,6 +153,7 @@ export async function folderSize(
     const aggregate = await engine.aggregate(dir, signal);
     signal.throwIfAborted();
     if (aggregate) return aggregate;
+    if (aggregate === null) return walk(volume, dir, signal);
   }
   if (
     volume.platform === "win32" ||
@@ -253,7 +254,7 @@ export async function analyzeDirectory(
   const entries: HostStorageEntry[] = [];
   let partial = false;
   let scanned = 0;
-  const folders: number[] = [];
+  const folders: { index: number; info: NodeFS.BigIntStats }[] = [];
   let linked = false;
   const files: string[] = [];
   for await (const item of await NodeFSP.opendir(root)) {
@@ -278,7 +279,7 @@ export async function analyzeDirectory(
     }
     if (info.isFile() && info.nlink > 1n) linked = true;
     const change = await canChange(volume, file, info).catch(() => false);
-    if (info.isDirectory()) folders.push(entries.length);
+    if (info.isDirectory()) folders.push({ index: entries.length, info });
     entries.push({
       name: NodePath.basename(file),
       path: file,
@@ -294,10 +295,12 @@ export async function analyzeDirectory(
   const deadline = AbortSignal.timeout(120_000);
   const engine = volume.engine?.forVolume(volume);
   if (engine && (folders.length || linked)) {
-    const cached = folders.map((i) => engine.get(entries[i]!.path));
-    if (!linked && !refresh && cached.every((size) => size !== undefined)) {
+    const mount = !linked && !refresh ? await metadata(volume.mount) : null;
+    const cached =
+      mount && folders.map(({ index, info }) => engine.get(entries[index]!.path, info, mount));
+    if (cached && cached.every((size) => size !== undefined)) {
       for (const [index, size] of cached.entries()) {
-        const i = folders[index]!;
+        const i = folders[index]!.index;
         entries[i] = { ...entries[i]!, bytes: size.bytes };
         partial ||= size.partial;
       }
@@ -328,7 +331,7 @@ export async function analyzeDirectory(
   async function measureNext() {
     while (next < folders.length && !deadline.aborted) {
       signal.throwIfAborted();
-      const index = folders[next++]!;
+      const { index } = folders[next++]!;
       const entry = entries[index]!;
       const size = await folderSize(
         volume,

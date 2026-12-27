@@ -140,26 +140,18 @@ const make = Effect.gen(function* () {
     rule: IssueAutoFixRule,
     issue?: ThreadIssueKey,
   ) {
-    if (!allowed(rule)) return false;
-    if (!rule.defaultEnvironmentId && !rule.fallbackEnvironmentIds.length) return true;
+    if (!allowed(rule)) return "blocked";
     const order = issueAutoFixDevices(rule, environmentId);
     const rank = order.indexOf(environmentId);
-    if (order.length === 1 || (!issue && rank === 0)) return true;
+    if (order.length <= 1 || (!issue && rank === 0)) return "local";
     const links = yield* peers.list;
-    // An absent link says nothing about reachability. Only take over a saved rule from known peers.
-    if (order.slice(0, rank).some((id) => !links.some((link) => link.environmentId === id)))
-      return false;
-    const reachable = links.filter(
-      (link) =>
-        link.status === "reachable" &&
-        link.environmentId !== environmentId &&
-        order.includes(link.environmentId) &&
-        (issue || order.indexOf(link.environmentId) < rank),
-    );
-    const blocked = yield* Effect.forEach(
-      reachable,
-      (link) =>
+    const decisions = yield* Effect.forEach(
+      issue ? order : order.slice(0, rank),
+      (id, index) =>
         Effect.gen(function* () {
+          if (id === environmentId) return "local";
+          const link = links.find((candidate) => candidate.environmentId === id);
+          if (link?.status !== "reachable") return "claim";
           const status = yield* client
             .call({
               environmentId: link.environmentId,
@@ -168,16 +160,22 @@ const make = Effect.gen(function* () {
               limits: { runtimeMode: "approval-required", interactionMode: "default" },
               success: IssueAutoFixPeerStatus,
             })
-            .pipe(Effect.timeout("4 seconds"), Effect.option);
-          // An older peer can still own the issue. Do not overtake a reachable host on an unknown response.
-          if (status._tag === "None") return true;
-          return (
-            status.value.claimed || (!status.value.busy && order.indexOf(link.environmentId) < rank)
-          );
+            .pipe(Effect.timeout("4 seconds"), Effect.result);
+          // A transport loss can race the reachability probe. An older peer
+          // answering without a usable status can still own the issue.
+          if (status._tag === "Failure")
+            return status.failure._tag === "TimeoutError" ||
+              PeerMcpClient.isPeerTransportFailure(status.failure)
+              ? "claim"
+              : "blocked";
+          return status.success.claimed || (!status.success.busy && index < rank)
+            ? "blocked"
+            : "local";
         }),
       { concurrency: 4 },
     );
-    return !blocked.some(Boolean);
+    if (decisions.includes("blocked")) return "blocked";
+    return decisions.includes("claim") ? "claim" : "local";
   });
   const issues = yield* Issues.IssueService;
   const links = yield* Links.ThreadIssueService;
@@ -449,7 +447,7 @@ const make = Effect.gen(function* () {
         }),
       { concurrency: 4 },
     );
-    return { matches, environmentAllowed: yield* preferred(rule) };
+    return { matches, environmentAllowed: (yield* preferred(rule)) !== "blocked" };
   }, mapFailure);
 
   const process = Effect.fn("IssueAutoFixService.process")(function* (
@@ -535,13 +533,22 @@ const make = Effect.gen(function* () {
     // A restart can interrupt the peer check after saving our claim. Only a created thread owns it.
     const recovering =
       run.status === "launching" && run.threadId && (yield* workflow.getThreadShell(run.threadId));
-    if (!recovering && !(yield* preferred(rule, run.issue))) {
+    const decision = recovering ? "local" : yield* preferred(rule, run.issue);
+    if (
+      decision === "blocked" ||
+      (decision === "claim" &&
+        (current.branch !== buildAutoFixBranchName(issue, rule.workflow.branchPrefix) ||
+          !(yield* workflow.claimBranch(current, rule))))
+    ) {
       return yield* save(
         {
-          ...run,
+          ...current,
           threadId: null,
           status: "duplicate",
-          error: "Another device has priority or may already be working on this issue.",
+          error:
+            decision === "claim"
+              ? "Could not verify cross-host ownership. The fix branch already exists or could not be created on origin."
+              : "Another device has priority or may already be working on this issue.",
         },
         rule,
       );
@@ -632,7 +639,7 @@ const make = Effect.gen(function* () {
   });
   const poll = Effect.fn("IssueAutoFixService.poll")(function* (rule: IssueAutoFixRule) {
     const runs: IssueAutoFixRun[] = [];
-    if (!(yield* preferred(rule))) return { runs };
+    if ((yield* preferred(rule)) === "blocked") return { runs };
     const entries = yield* openIssues(rule);
     const summaryMatcher = { ...rule.matcher, bodyRegex: null };
     for (const entry of entries.toReversed()) {
@@ -662,7 +669,7 @@ const make = Effect.gen(function* () {
   const enqueueIssues = Effect.fn("IssueAutoFixService.enqueueIssues")(
     function* (input: Input<"enqueueIssues">) {
       const rule = yield* selectRule(input);
-      if (!(yield* preferred(rule)))
+      if ((yield* preferred(rule)) === "blocked")
         return yield* invalid("This host is excluded or a higher priority device is available.");
       const entries = yield* selected(rule, input.issueKeys);
       const runs: IssueAutoFixRun[] = [];
@@ -701,7 +708,7 @@ const make = Effect.gen(function* () {
       const rule = run.ruleId ? yield* requireRule(run.ruleId) : original;
       if (rule.projectId !== run.projectId)
         return yield* invalid("The rule belongs to another project.");
-      if (!(yield* preferred(rule)))
+      if ((yield* preferred(rule)) === "blocked")
         return yield* invalid("This environment is not allowed to retry the run.");
       const issue = yield* issues.detail({ ...run.issue, projectId: run.projectId, refresh: true });
       const retry = yield* enqueue(rule, run.ruleId, issue, true, issue);

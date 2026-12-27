@@ -1,18 +1,28 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import type { HostStorageAnalysis } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { vi } from "vite-plus/test";
+import * as Config from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as HostResources from "./HostResources.ts";
+import * as HostStorage from "./HostStorage.ts";
+import { createStorageEngine } from "./storageEngine.ts";
+import * as StorageFiles from "./storageFiles.ts";
 
-import {
-  analyzeDirectory,
-  analyzeStoragePath,
-  planStorageChange,
-  type Volume,
-} from "./storageFiles.ts";
+const { analyzeDirectory, analyzeStoragePath, planStorageChange } = StorageFiles;
+type Volume = StorageFiles.Volume;
 
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -47,6 +57,135 @@ function editableItem(analysis: HostStorageAnalysis, name: string) {
 }
 
 describe("host storage", () => {
+  it.live("discards an in-flight listing when manage renames a file", () =>
+    Effect.gen(function* () {
+      const { at, volume, fs, root, path } = yield* fixture;
+      const { mount } = volume;
+      yield* fs.writeFileString(at("foo"), "data");
+      const layer = HostStorage.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Config.layerTest(root, path.join(root, "state")),
+            ProcessRunner.layer,
+            Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe(
+              Layer.provide(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
+            ),
+            Layer.succeed(HostResources.HostResources, {
+              read: Effect.succeed({
+                sampledAt: 0,
+                cpuUtilization: null,
+                cpuCount: 1,
+                availableMemoryBytes: 0,
+                totalMemoryBytes: 0,
+                disks: [{ mount, freeBytes: 1, totalBytes: 2 }],
+              }),
+            } as Pick<
+              HostResources.HostResources["Service"],
+              "read"
+            > as HostResources.HostResources["Service"]),
+          ),
+        ),
+      );
+      const service = Context.get(yield* Layer.build(layer), HostStorage.HostStorage);
+      const ready = Promise.withResolvers<HostStorageAnalysis>();
+      const resume = Promise.withResolvers<void>();
+      const spy = vi
+        .spyOn(StorageFiles, "analyzeStoragePath")
+        .mockImplementationOnce(async (...args) => {
+          const result = await analyzeStoragePath(...args);
+          ready.resolve(result);
+          await resume.promise;
+          return result;
+        });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          resume.resolve();
+          spy.mockRestore();
+        }),
+      );
+      const pending = yield* service.analyze({ mount }).pipe(Effect.forkChild);
+      const old = yield* Effect.promise(() => ready.promise);
+      yield* service.manage({ ...editableItem(old, "foo"), action: "rename", destination: "bar" });
+      resume.resolve();
+      const current = yield* Fiber.join(pending);
+      expect(current.entries.map((entry) => entry.name)).toEqual(["bar"]);
+
+      spy.mockClear().mockImplementation(async (...args) => {
+        const result = await analyzeStoragePath(...args);
+        args[0].engine!.invalidate();
+        return result;
+      });
+      expect(yield* Effect.flip(service.analyze({ mount }))).toMatchObject({
+        _tag: "HostStorageError",
+        message: "Folder changed during scan. Try again.",
+      });
+      expect(spy).toHaveBeenCalledTimes(2);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("rejects cached totals after replacement of a directory or its mount", () =>
+    Effect.gen(function* () {
+      const { at, volume, fs, root, path } = yield* fixture;
+      if (volume.platform === "win32") return;
+      const binary = path.join(root, "monitor");
+      const engine = createStorageEngine(binary, path.join(root, "no-dua"));
+      const guarded = { ...volume, engine, privatePaths: [at("parent", "child", "private")] };
+      const child = at("parent", "child");
+      yield* fs.makeDirectory(child, { recursive: true });
+      yield* fs.writeFileString(at("parent", "child", "file"), "x".repeat(10));
+      const identity = (file: string) =>
+        Effect.promise(async () => {
+          const info = (await StorageFiles.metadata(file))!;
+          return { dev: String(info.dev), ino: String(info.ino) };
+        });
+      const report = {
+        engine: "dua-core",
+        totalBytes: 10,
+        partial: false,
+        rootMeta: yield* identity(volume.mount),
+        entries: [{ path: at("parent"), directory: true, bytes: 10 }],
+        dirSizes: { [child]: { ...(yield* identity(child)), bytes: 10 } },
+      };
+      yield* fs.writeFileString(
+        binary,
+        "#!/bin/sh\ncat <<'END'\n" + JSON.stringify(report) + "\nEND\n",
+      );
+      yield* fs.chmod(binary, 0o755);
+      expect((yield* scan(guarded)).totalBytes).toBe(10);
+      yield* fs.remove(binary);
+      const cache = engine.forVolume(guarded);
+      const info = (yield* Effect.promise(() => StorageFiles.metadata(child)))!;
+      const mountInfo = (yield* Effect.promise(() => StorageFiles.metadata(volume.mount)))!;
+      expect(cache.get(child, info, mountInfo)?.bytes).toBe(10);
+      yield* fs.rename(child, path.join(root, "old"));
+      yield* fs.makeDirectory(child);
+      yield* fs.writeFileString(at("parent", "child", "file"), "x".repeat(123));
+      expect((yield* scan(guarded, at("parent"))).totalBytes).toBe(123);
+      yield* fs.rename(volume.mount, path.join(root, "disk-old"));
+      yield* fs.makeDirectory(at("parent"), { recursive: true });
+      yield* fs.rename(path.join(root, "old"), child);
+      yield* fs.writeFileString(at("parent", "child", "file"), "x".repeat(123));
+      expect((yield* scan(guarded, at("parent"))).totalBytes).toBe(123);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("never interprets a newline in a dua filename as another file", () =>
+    Effect.gen(function* () {
+      const { at, volume, fs, root, path } = yield* fixture;
+      if (volume.platform === "win32") return;
+      const dua = path.join(root, "dua");
+      yield* fs.writeFileString(dua, "#!/bin/sh\nprintf '10 b foo\\n123 b ghost\\n'\n");
+      yield* fs.chmod(dua, 0o755);
+      yield* fs.makeDirectory(at("folder"));
+      yield* fs.writeFileString(at("folder", "foo\n123 b ghost"), "0123456789");
+      const disk = { ...volume, engine: createStorageEngine(undefined, dua) };
+      expect((yield* scan(disk)).totalBytes).toBe(10);
+      expect((yield* scan(disk, at("folder"))).entries).toMatchObject([
+        { name: "foo\n123 b ghost", bytes: 10 },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live(
     "only returns totals for private app data and linked worktrees, keeping both out of the disk browser",
     () =>

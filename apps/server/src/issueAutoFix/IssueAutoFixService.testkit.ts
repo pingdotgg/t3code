@@ -84,7 +84,13 @@ export const issue = (key: string, title = "[BUG] Crash on login"): IssueDetail 
   },
   viewerPermissions: { setState: true, comment: true, edit: true, labels: true, assignees: true },
 });
-export function fixture({ failFirstLink = false, failClose = false, realWorkspace = false } = {}) {
+export function fixture({
+  failFirstLink = false,
+  failClose = false,
+  realWorkspace = false,
+  local = "env-local",
+  remote = "away",
+} = {}) {
   const entries = [issue("7")];
   const launches: Launch.ThreadLaunchInput[] = [];
   const linked: ThreadIssues.LinkThreadIssueInput[] = [];
@@ -114,6 +120,13 @@ export function fixture({ failFirstLink = false, failClose = false, realWorkspac
     mergeCapabilities: { squash: true },
   } as unknown as PullRequestDetail;
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
+    environmentDescriptor: {
+      environmentId: EnvironmentId.make(local),
+      label: local,
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
+    },
     settings: {
       providerFallbackByDevice: {
         laptop: { ...DEFAULT_PROVIDER_FALLBACK_POLICY, enabled: true, order: [selection] },
@@ -341,7 +354,7 @@ export function fixture({ failFirstLink = false, failClose = false, realWorkspac
           ...real,
           list: Effect.sync(() => [
             {
-              environmentId: EnvironmentId.make("away"),
+              environmentId: EnvironmentId.make(remote),
               label: "Away",
               urls: [],
               access: "read-only" as const,

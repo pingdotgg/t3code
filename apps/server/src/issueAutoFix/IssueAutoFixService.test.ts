@@ -3,6 +3,7 @@ import { CommandId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSc
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -210,7 +211,16 @@ it.effect("retries a transient issue link failure without starting a second thre
   }).pipe(Effect.provide(f.layer));
 });
 
-it.effect.each(["clean", "dirty", "shared", "running", "pushed", "unpushed"] as const)(
+const deliveryScenarios = [
+  "clean",
+  "dirty",
+  "shared",
+  "running",
+  "pushed",
+  "remote-base",
+  "unpushed",
+] as const;
+it.effect.each(deliveryScenarios)(
   "checks delivery and protects bindings and files in a %s Git worktree",
   (scenario) => {
     const f = fixture({ realWorkspace: true });
@@ -244,19 +254,27 @@ it.effect.each(["clean", "dirty", "shared", "running", "pushed", "unpushed"] as 
         title: "App",
         workspaceRoot: cwd,
       });
-      const direct = scenario === "pushed" || scenario === "unpushed";
+      const pushed = scenario === "pushed" || scenario === "remote-base";
+      const direct = pushed || scenario === "unpushed";
+      if (direct) {
+        const remote = path.join(root, "remote.git");
+        yield* runGit("init", "--bare", remote);
+        yield* runGit("remote", "add", "origin", remote);
+        yield* runGit("push", "origin", "main");
+      }
       const { id: ruleId } = yield* service.upsertRule({
         ...rule,
-        workflow: { openPr: !direct, yoloMode: direct },
+        workflow: {
+          openPr: !direct,
+          yoloMode: direct,
+          baseBranch: scenario === "remote-base" ? "origin/main" : "main",
+        },
       });
       const { runs } = yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
       const threadId = runs[0]!.threadId!;
       const branch = runs[0]!.branch;
       yield* runGit("worktree", "add", "-b", branch, checkout);
       if (direct) {
-        const remote = path.join(root, "remote.git");
-        yield* runGit("init", "--bare", remote);
-        yield* runGit("remote", "add", "origin", remote);
         yield* runGit(
           "-C",
           checkout,
@@ -269,7 +287,7 @@ it.effect.each(["clean", "dirty", "shared", "running", "pushed", "unpushed"] as 
           "-m",
           "fix",
         );
-        if (scenario === "pushed") yield* runGit("-C", checkout, "push", "origin", branch);
+        if (pushed) yield* runGit("-C", checkout, "push", "origin", branch);
       }
       const now = yield* DateTime.now;
       yield* store.apply(
@@ -312,10 +330,8 @@ it.effect.each(["clean", "dirty", "shared", "running", "pushed", "unpushed"] as 
       yield* TestClock.adjust("15 seconds");
       yield* service.sweep();
       const [run] = (yield* service.listRuns({ ruleId })).runs;
-      expect(run?.status).toBe(
-        direct ? (scenario === "pushed" ? "completed" : "failed") : "merged",
-      );
-      const clean = scenario === "clean" || scenario === "pushed";
+      expect(run?.status).toBe(direct ? (pushed ? "completed" : "failed") : "merged");
+      const clean = scenario === "clean" || pushed;
       if (direct) {
         expect(f.changes).toEqual(clean ? ["Done"] : []);
         expect((yield* store.getThreadShell(threadId))?.settledOverride).toBe(
@@ -768,8 +784,89 @@ it.effect(
   },
 );
 
+it.effect.each(["missing", "shared", "existing", "offline"] as const)(
+  "arbitrates isolated hosts before launching YOLO (%s)",
+  (scenario) => {
+    const a = fixture({ realWorkspace: true, local: "A", remote: "B" });
+    const b = fixture({ realWorkspace: true, local: "B", remote: "A" });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "autofix-peers-" }),
+      );
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const runGit = (...args: string[]) =>
+        git.execute({ operation: "autofix-peers", cwd: root, args });
+      yield* runGit("init", "-b", "main", "A");
+      yield* runGit(
+        "-C",
+        "A",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "base",
+      );
+      yield* runGit("clone", "A", "B");
+      yield* runGit("-C", "B", "remote", "remove", "origin");
+      if (scenario !== "missing") {
+        const origin = path.join(root, "shared.git");
+        yield* runGit("init", "--bare", origin);
+        for (const id of ["A", "B"]) yield* runGit("-C", id, "remote", "add", "origin", origin);
+        if (scenario === "existing")
+          yield* runGit("-C", "A", "push", "origin", "HEAD:refs/heads/" + a.pr.headBranch);
+      }
+      const start = Effect.fnUntraced(function* (id: string) {
+        const service = yield* Automation.IssueAutoFixService;
+        const projects = yield* Projects.ProjectService;
+        yield* projects.create({
+          projectId,
+          commandId: CommandId.make("create-project"),
+          title: "App",
+          workspaceRoot: path.join(root, id),
+        });
+        const { id: ruleId } = yield* service.upsertRule({
+          ...rule,
+          defaultEnvironmentId: "A",
+          fallbackEnvironmentIds: ["B"],
+          workflow: { yoloMode: true },
+        });
+        return service
+          .enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true })
+          .pipe(Effect.map(({ runs }) => runs[0]!));
+      });
+      const runA = yield* start("A");
+      const second = yield* Layer.build(Layer.fresh(b.layer));
+      const runB = yield* start("B").pipe(Effect.provide(second));
+      if (scenario === "offline") {
+        expect((yield* runB).status).toBe("running");
+        expect(b.launches).toHaveLength(1);
+        return;
+      }
+      const runs = yield* Effect.all([runA, runB], { concurrency: 2 });
+      const launches = [...a.launches, ...b.launches];
+      expect(launches).toHaveLength(scenario === "shared" ? 1 : 0);
+      expect(runs.map((run) => run.status).sort()).toEqual([
+        "duplicate",
+        scenario === "shared" ? "running" : "duplicate",
+      ]);
+      for (const run of runs) {
+        if (run.status === "duplicate") {
+          expect(run.threadId).toBeNull();
+          expect(run.error).toContain("cross-host ownership");
+        }
+      }
+      if (scenario === "shared") expect(launches[0]?.runtimeMode).toBe("full-access");
+    }).pipe(Effect.provide(a.layer));
+  },
+);
+
 it.effect(
-  "takes an offline host's place once and keeps ownership through a verified YOLO merge",
+  "takes a busy host's place once and keeps ownership through a verified YOLO merge",
   () => {
     const f = fixture();
     return Effect.gen(function* () {
@@ -792,6 +889,8 @@ it.effect(
           runtimeMode: "approval-required",
         },
       });
+      f.peer.reachable = true;
+      f.peer.busy = true;
       yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
       yield* service.triggerRuleNow({ ruleId });
       expect(f.launches).toHaveLength(1);
@@ -799,7 +898,7 @@ it.effect(
         runtimeMode: "full-access",
         interactionMode: "default",
       });
-      f.peer.reachable = true;
+      f.peer.busy = false;
       expect(yield* service.peerStatus({ name: rule.name, issue: issue("7") })).toMatchObject({
         busy: true,
         claimed: true,

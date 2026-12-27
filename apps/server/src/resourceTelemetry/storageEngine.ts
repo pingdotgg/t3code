@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Abortable, shell-free child process at the filesystem traversal boundary.
 import * as NodeChildProcess from "node:child_process";
+import type * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { MAC_TCC_USER_RELATIVE_PATHS } from "@t3tools/shared/macFullDiskAccess";
@@ -9,7 +11,18 @@ const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const valid = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
+interface Identity {
+  dev: string;
+  ino: string;
+}
+
+function matches(id: Identity, live: { dev: bigint; ino: bigint }) {
+  return id.dev === String(live.dev) && id.ino === String(live.ino);
+}
+
 interface CachedSize {
+  directory: Identity;
+  mount: Identity;
   bytes: number;
   partial: boolean;
   expires: number;
@@ -36,9 +49,16 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
       : [];
     const excluded = [...new Set([...volume.mounts, ...volume.privatePaths, ...tcc])].sort();
     const scope = JSON.stringify([volume.mount, volume.fullDiskAccess, excluded]);
-    function get(path: string) {
+    function get(path: string, directory: NodeFS.BigIntStats, mount: NodeFS.BigIntStats) {
       const item = sizes.get(path);
-      if (!item || item.scope !== scope || item.expires <= performance.now()) return;
+      if (
+        !item ||
+        item.scope !== scope ||
+        item.expires <= performance.now() ||
+        !matches(item.directory, directory) ||
+        !matches(item.mount, mount)
+      )
+        return;
       sizes.delete(path);
       sizes.set(path, item);
       return item;
@@ -46,6 +66,8 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
     async function scan(root: string, signal: AbortSignal, listing: boolean) {
       if (!binary || (restricted && root === "/Volumes")) return;
       const version = generation;
+      const mountInfo =
+        root === volume.mount ? null : await NodeFSP.lstat(volume.mount, { bigint: true });
       const ignored = excluded.filter((path) => below(root, path));
       const process = run(
         binary,
@@ -69,7 +91,8 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
         totalBytes: number;
         partial: boolean;
         entries: { path: string; bytes: number; directory: boolean }[];
-        dirSizes: Record<string, number>;
+        rootMeta: Identity;
+        dirSizes: Record<string, Identity & { bytes: number }>;
       };
       if (
         result.engine !== "dua-core" ||
@@ -78,12 +101,16 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
       )
         return;
       const partial = result.partial || tcc.some((path) => below(root, path));
-      if (generation === version && !signal.aborted) {
+      if (generation === version && !signal.aborted && result.rootMeta) {
+        const mount = mountInfo
+          ? { dev: String(mountInfo.dev), ino: String(mountInfo.ino) }
+          : result.rootMeta;
         const expires = performance.now() + 60_000;
-        for (const [path, bytes] of Object.entries(result.dirSizes)) {
+        for (const [path, directory] of Object.entries(result.dirSizes)) {
+          const { bytes } = directory;
           if (!valid(bytes) || !below(root, path)) continue;
           sizes.delete(path);
-          sizes.set(path, { scope, bytes, expires, partial });
+          sizes.set(path, { scope, bytes, expires, partial, directory, mount });
           if (sizes.size > 8000) sizes.delete(sizes.keys().next().value!);
         }
       }
@@ -98,6 +125,8 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
     async function aggregate(root: string, signal: AbortSignal) {
       // dua canonicalizes its ignore list. Never let that probe a TCC location.
       if (restricted || missingCli) return;
+      const ambiguous = (path: string) => /[\r\n]/.test(path) || path.trim() !== path;
+      if (ambiguous(root)) return null;
       const output = await run(
         dua,
         [
@@ -117,21 +146,34 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
         return null;
       });
       if (!output) return;
+      // The CLI prints unescaped paths. Require a bijection with actual children
+      // before accepting any line, including lines that look like extra totals.
+      const lines = output.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+      const expected = new Set<string>();
+      for await (const entry of await NodeFSP.opendir(root)) {
+        signal.throwIfAborted();
+        if (ambiguous(entry.name) || expected.size >= lines.length) return null;
+        expected.add(NodePath.join(root, entry.name));
+      }
       let bytes = 0;
       const entries = new Map<string, number>();
-      for (const line of output.stdout.split(/\r?\n/)) {
-        if (!line) continue;
+      for (const line of lines) {
         const match = /^\s*(\d+)\s+(?:b\s+)?(.+)$/i.exec(line);
-        if (!match) return;
+        if (!match) return null;
+        const name = match[2]!;
+        const path = NodePath.isAbsolute(name) ? name : NodePath.join(root, name);
+        if ((name !== path && name !== NodePath.basename(path)) || !expected.delete(path))
+          return null;
         const value = Number(match[1]);
         bytes += value;
-        if (!valid(bytes)) return;
-        entries.set(NodePath.resolve(root, match[2]!), value);
+        if (!valid(bytes)) return null;
+        entries.set(path, value);
       }
+      if (expected.size) return null;
       return { bytes, partial: false, entries };
     }
     return { scan, get, aggregate };
   }
-  return { invalidate, forVolume };
+  return { invalidate, forVolume, version: () => generation };
 }
 export type StorageEngine = ReturnType<typeof createStorageEngine>;

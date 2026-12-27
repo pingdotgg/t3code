@@ -22,11 +22,73 @@ struct Item {
 #[serde(rename_all = "camelCase")]
 struct Report {
     entries: Vec<Item>,
-    dir_sizes: HashMap<PathBuf, u64>,
+    root_meta: Identity,
+    dir_sizes: HashMap<PathBuf, DirectorySize>,
     total_bytes: u64,
     partial: bool,
     duration_ms: u128,
     engine: &'static str,
+}
+
+#[derive(Serialize)]
+struct Identity {
+    // Inodes may exceed JavaScript's safe integer range.
+    dev: String,
+    ino: String,
+}
+
+impl From<(u64, u64)> for Identity {
+    fn from((dev, ino): (u64, u64)) -> Self {
+        Self {
+            dev: dev.to_string(),
+            ino: ino.to_string(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct DirectorySize {
+    bytes: u64,
+    #[serde(flatten)]
+    identity: Identity,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Directory {
+    parent: usize,
+    bytes: u64,
+    shared: bool,
+}
+
+#[cfg(unix)]
+fn identity(meta: &dua_core::Metadata) -> Option<(u64, u64)> {
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+fn identity(meta: &dua_core::Metadata) -> Option<(u64, u64)> {
+    meta.hard_link_id()
+}
+
+fn same_filesystem(root_device: u64, entry: Option<(u64, u64)>) -> bool {
+    entry.is_some_and(|(device, _)| device == root_device)
+}
+
+fn checked_path(path: PathBuf) -> io::Result<PathBuf> {
+    // Components and absolute() can normalize away a dot before we see it.
+    if !path.is_absolute()
+        || path
+            .as_os_str()
+            .as_encoded_bytes()
+            .split(|&b| b == b'/' || (cfg!(windows) && b == b'\\'))
+            .any(|part| part == b"." || part == b"..")
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected an absolute path without dot components",
+        ));
+    }
+    Ok(path)
 }
 
 struct Scan {
@@ -47,6 +109,12 @@ fn key(path: &Path) -> PathBuf {
 }
 
 pub fn run() -> io::Result<()> {
+    let report = measure(parse_args(std::env::args_os().skip(2))?)?;
+    serde_json::to_writer(io::BufWriter::new(io::stdout().lock()), &report)?;
+    Ok(())
+}
+
+fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<Scan> {
     let mut scan = Scan {
         root: PathBuf::new(),
         ignore: HashSet::new(),
@@ -56,13 +124,12 @@ pub fn run() -> io::Result<()> {
         depth: 4,
     };
     let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "invalid disk usage arguments");
-    let mut args = std::env::args_os().skip(2);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(invalid);
         match arg.to_str() {
-            Some("--root") => scan.root = std::path::absolute(value()?)?,
+            Some("--root") => scan.root = checked_path(value()?.into())?,
             Some("--ignore") => {
-                scan.ignore.insert(key(&std::path::absolute(value()?)?));
+                scan.ignore.insert(key(&checked_path(value()?.into())?));
             }
             Some("--stay-on-filesystem") => scan.stay = true,
             Some("--apparent-size") => scan.apparent = true,
@@ -75,9 +142,7 @@ pub fn run() -> io::Result<()> {
             _ => return Err(invalid()),
         }
     }
-    let report = measure(scan)?;
-    serde_json::to_writer(io::BufWriter::new(io::stdout().lock()), &report)?;
-    Ok(())
+    Ok(scan)
 }
 
 fn measure(scan: Scan) -> io::Result<Report> {
@@ -106,29 +171,25 @@ fn measure(scan: Scan) -> io::Result<Report> {
             ));
         }
     }
-    let info = fs::symlink_metadata(&root)?;
-    if !info.is_dir() {
+    let entry = Entry::from_path(&root, Options::default()).map_err(io::Error::other)?;
+    if !entry.file_type.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "expected a directory",
         ));
     }
-    #[cfg(unix)]
-    let device = info.dev();
-    #[cfg(unix)]
-    let mut links = HashSet::new();
-    #[cfg(windows)]
-    let _ = (stay, apparent);
+    let root_id = identity(&entry.metadata.unwrap()?)
+        .ok_or_else(|| io::Error::other("missing root filesystem identity"))?;
+    let mut links = HashMap::new();
     let parents: HashSet<_> = ignore
         .iter()
         .filter_map(|p| p.parent().map(Path::to_owned))
         .collect();
     let allowed = move |entry: &Entry| {
-        if entry.file_type.is_symlink() || !matches!(&entry.metadata, Some(Ok(_))) {
+        let Some(Ok(meta)) = &entry.metadata else {
             return false;
-        }
-        #[cfg(unix)]
-        if stay && !matches!(&entry.metadata, Some(Ok(m)) if m.dev() == device) {
+        };
+        if entry.file_type.is_symlink() || (stay && !same_filesystem(root_id.0, identity(meta))) {
             return false;
         }
         parents.is_empty()
@@ -146,7 +207,7 @@ fn measure(scan: Scan) -> io::Result<Report> {
     let mut entries = Vec::new();
     // Directory IDs are assigned before scheduling children. Fold each directory into
     // its parent once, retaining paths only for the shallow cache and listing.
-    let mut sizes = vec![(0usize, 0u64)];
+    let mut sizes = vec![Directory::default()];
     let mut paths = Vec::new();
     for result in dua_core::walk(
         &root,
@@ -173,54 +234,79 @@ fn measure(scan: Scan) -> io::Result<Report> {
         if entry.file_type.is_dir() {
             let id = entry.directory_id.unwrap().index();
             if sizes.len() <= id {
-                sizes.resize(id + 1, (0, 0));
+                sizes.resize(id + 1, Directory::default());
             }
-            sizes[id].0 = parent;
+            sizes[id].parent = parent;
             if entry.depth <= depth || (entry.depth == 1 && limit > 0) {
-                paths.push((entry.path(), id, entry.depth));
+                paths.push((entry.path(), id, entry.depth, identity(meta)));
             }
         } else if entry.file_type.is_file() {
-            #[cfg(windows)]
-            let bytes = meta.len();
             #[cfg(unix)]
-            let bytes = if meta.nlink() > 1 && !links.insert((meta.dev(), meta.ino())) {
+            let link = identity(meta).filter(|_| meta.nlink() > 1);
+            #[cfg(windows)]
+            let link = identity(meta);
+            #[cfg(unix)]
+            let allocated = meta.blocks().saturating_mul(512);
+            #[cfg(windows)]
+            let allocated = meta.allocated_size();
+            let bytes = if let Some(first) = link.and_then(|id| links.insert(id, parent)) {
+                if first != parent {
+                    sizes[first].shared = true;
+                    sizes[parent].shared = true;
+                }
                 0
-            } else if !apparent {
-                meta.blocks().saturating_mul(512)
-            } else {
+            } else if apparent {
                 meta.len()
+            } else {
+                allocated
             };
-            sizes[parent].1 = sizes[parent].1.saturating_add(bytes);
+            sizes[parent].bytes = sizes[parent].bytes.saturating_add(bytes);
             if entry.depth == 1 && limit > 0 {
                 add_item(&mut entries, entry.path(), false, bytes, &mut partial);
             }
         }
     }
     for i in (1..sizes.len()).rev() {
-        let (parent, bytes) = sizes[i];
-        sizes[parent].1 = sizes[parent].1.saturating_add(bytes);
+        let Directory {
+            parent,
+            bytes,
+            shared,
+        } = sizes[i];
+        sizes[parent].bytes = sizes[parent].bytes.saturating_add(bytes);
+        sizes[parent].shared |= shared;
     }
     let mut cached = Vec::new();
-    for (path, id, level) in paths {
-        let bytes = sizes[id].1;
+    for (path, id, level, file_id) in paths {
+        let Directory { bytes, shared, .. } = sizes[id];
         if level == 1 && limit > 0 {
             add_item(&mut entries, path.clone(), true, bytes, &mut partial);
         }
-        if level <= depth && path.to_str().is_some() {
-            cached.push((path, bytes));
+        if !shared
+            && level <= depth
+            && path.to_str().is_some()
+            && let Some(id) = file_id
+        {
+            cached.push((
+                path,
+                DirectorySize {
+                    bytes,
+                    identity: id.into(),
+                },
+            ));
         }
     }
     entries.sort_unstable_by_key(|item| std::cmp::Reverse(item.bytes));
     partial |= limit > 0 && entries.len() > limit;
     entries.truncate(limit);
     if cached.len() > 8000 {
-        cached.select_nth_unstable_by_key(8000, |(_, bytes)| std::cmp::Reverse(*bytes));
+        cached.select_nth_unstable_by_key(8000, |(_, item)| std::cmp::Reverse(item.bytes));
         cached.truncate(8000);
     }
     Ok(Report {
         entries,
         dir_sizes: cached.into_iter().collect(),
-        total_bytes: sizes[0].1,
+        root_meta: root_id.into(),
+        total_bytes: sizes[0].bytes,
         partial,
         duration_ms: start.elapsed().as_millis(),
         engine: "dua-core",
@@ -274,10 +360,68 @@ mod tests {
         assert!(!report.partial);
         assert_eq!(report.total_bytes, 63 * 3);
         assert_eq!(report.entries.len(), 64);
-        assert_eq!(report.dir_sizes[&root.join("project2/out")], 3);
-        assert_eq!(report.dir_sizes[&root.join("project1")], 0);
+        assert_eq!(report.dir_sizes[&root.join("project2/out")].bytes, 3);
+        assert_eq!(report.dir_sizes[&root.join("project1")].bytes, 0);
         assert!(!report.dir_sizes.contains_key(&ignored));
         Ok(())
+    }
+
+    #[test]
+    fn filesystem_boundary_uses_the_volume_even_for_matching_file_ids() {
+        assert!(same_filesystem(7, Some((7, 100))));
+        assert!(!same_filesystem(7, Some((8, 100))));
+        assert!(!same_filesystem(7, None));
+    }
+
+    #[test]
+    fn rejects_unresolved_ignore_paths() {
+        let root = std::env::temp_dir();
+        for path in [
+            root.join("dir/../.t3"),
+            root.join("dir/./.t3"),
+            PathBuf::from(".t3"),
+            PathBuf::new(),
+        ] {
+            let args = [
+                "--root".into(),
+                root.clone().into_os_string(),
+                "--ignore".into(),
+                path.into_os_string(),
+            ];
+            assert!(
+                matches!(parse_args(args.into_iter()), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
+            );
+        }
+    }
+
+    #[test]
+    fn excludes_both_hard_link_subtrees_from_cache() -> io::Result<()> {
+        let root = std::env::temp_dir()
+            .canonicalize()?
+            .join(format!("ak-dua-shared-{}", std::process::id()));
+        for dir in ["a/data", "b/data", "other"] {
+            fs::create_dir_all(root.join(dir))?;
+        }
+        fs::write(root.join("a/data/file"), b"1234567890")?;
+        fs::hard_link(root.join("a/data/file"), root.join("b/data/file"))?;
+        let scan = |path: &Path| {
+            measure(Scan {
+                root: path.to_owned(),
+                ignore: HashSet::new(),
+                stay: true,
+                apparent: true,
+                limit: 100,
+                depth: 2,
+            })
+        };
+        let report = scan(&root)?;
+        assert_eq!(report.total_bytes, 10);
+        assert_eq!(report.dir_sizes.len(), 1);
+        assert!(report.dir_sizes.contains_key(&root.join("other")));
+        for dir in ["a", "b"] {
+            assert_eq!(scan(&root.join(dir))?.total_bytes, 10);
+        }
+        fs::remove_dir_all(root)
     }
 
     #[cfg(unix)]

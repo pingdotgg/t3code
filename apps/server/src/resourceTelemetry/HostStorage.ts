@@ -184,11 +184,16 @@ const make = Effect.gen(function* () {
   const analyze: HostStorage["Service"]["analyze"] = Effect.fn("HostStorage.analyze")(function* (
     input,
   ) {
-    const selected = (yield* storage(input.mount)).volumes[0]!;
-    return yield* Effect.tryPromise({
-      try: (signal) => analyzeStoragePath(selected, input.path, config, signal),
-      catch: failed("Could not scan the selected folder. Check access and try again."),
-    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const version = yield* edits.withPermits(1)(Effect.sync(engine.version));
+      const selected = (yield* storage(input.mount)).volumes[0]!;
+      const result = yield* Effect.tryPromise({
+        try: (signal) => analyzeStoragePath(selected, input.path, config, signal),
+        catch: failed("Could not scan the selected folder. Check access and try again."),
+      });
+      if (engine.version() === version) return result;
+    }
+    return yield* new HostStorageError({ message: "Folder changed during scan. Try again." });
   }, scans.withPermits(1));
 
   // A standalone CLI embeds JavaScript only. Use OS trash APIs on platforms where

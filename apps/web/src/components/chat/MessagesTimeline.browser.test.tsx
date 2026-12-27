@@ -58,6 +58,8 @@ import {
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
+import { FileLinkOpenerContext } from "../files/fileLinkOpener";
+import { ToolStackTrace } from "./ToolStackTrace";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
@@ -2140,6 +2142,20 @@ describe("MessagesTimeline attachments", () => {
       void props.listRef.current!.scrollToIndex({ index: 20, animated: false });
     });
     await vi.waitFor(() => expect(one!.isConnected).toBe(false));
+  });
+
+  it("opens a literal tilde directory in a stack frame inside the workspace", async () => {
+    const open = vi.fn();
+    const threadRef = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("trace") };
+    await using screen = await renderElement(
+      <TimelineRowCtx value={{ threadRef, workspaceRoot: "/repo" } as never}>
+        <FileLinkOpenerContext value={open}>
+          <ToolStackTrace text={"Error\n  at /repo/~/notes.ts:12:1"}>{null}</ToolStackTrace>
+        </FileLinkOpenerContext>
+      </TimelineRowCtx>,
+    );
+    await screen.getByRole("button", { name: "~/notes.ts:12" }).click();
+    expect(open).toHaveBeenCalledExactlyOnceWith(threadRef, "./~/notes.ts", 12);
   });
 
   it("opens a viewed image as a gallery of the images beside it", async () => {
