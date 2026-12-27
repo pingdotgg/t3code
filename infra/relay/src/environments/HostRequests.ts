@@ -469,11 +469,14 @@ export const layerAccountAddresses = Layer.effect(
         });
         if (Option.isSome(shared)) return shared.value;
 
-        const share = (digests: ReadonlyArray<string>, expiresAt: string) =>
-          Effect.suspend(() => {
-            const ttl = Math.floor((Date.parse(expiresAt) - now.epochMilliseconds) / 1_000);
-            return ttl > 0 ? sharedCache.put(key, encodeDigests(digests), ttl) : Effect.void;
-          });
+        const share = Effect.fnUntraced(function* (
+          digests: ReadonlyArray<string>,
+          expiresAt: string,
+        ) {
+          const ttlMs = Date.parse(expiresAt) - (yield* Clock.currentTimeMillis);
+          if (ttlMs < 1_000) return;
+          yield* sharedCache.put(key, encodeDigests(digests), Math.floor(ttlMs / 1_000));
+        });
         const [cached] = yield* db
           .select()
           .from(cache)
