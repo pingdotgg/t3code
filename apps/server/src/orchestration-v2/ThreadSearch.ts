@@ -266,15 +266,10 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-// A thread shows the HTML in a user message as typed, so tags are found here only to keep them.
-const USER_SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n|(?<!\\)</g;
-// Tested only at a `<` outside code: a tag in a code span can hold the span's closing backticks.
-const USER_SNIPPET_TAG =
-  /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/y;
 // Script numbers, comments and tags never hold a backtick, so code spans pair as if they were
 // text. Tags are lowercase and on one line, and only HTML's boolean attributes go without a
 // value, which leaves Array<Table> and a <b and c> alone.
-const ASSISTANT_SNIPPET_MARKS =
+const SNIPPET_MARKS =
   /`+|\*\*|\n[^\S\n]*\n|(?<!\\)(?:<(su[bp])>([\d+− -]+)<\/\1>|<!--(?:(?!-->|<!--)[^`\n])*-->|<\/?([a-z][a-z0-9]*)(?:[^\S\n]+(?:autofocus|checked|compact|disabled|hidden|inert|ismap|itemscope|multiple|noshade|nowrap|open|readonly|required|reversed|[a-z][\w:-]*=(?:"[^"`\n]*"|'[^'`\n]*'|[^\s"'=<>`]+)))*[^\S\n]*\/?>)/g;
 const SNIPPET_TAGS = new Set(CHAT_MARKDOWN_SANITIZE_SCHEMA.tagNames);
 // Any other tag separates words, as <br> and <td> do.
@@ -313,8 +308,7 @@ function sliceWithoutMarks(
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
   const to = Math.max(end, Math.min(text.length, ...breaks.filter((index) => index !== -1)));
   const context = text.slice(from, to);
-  const pattern = source === "user" ? USER_SNIPPET_MARKS : ASSISTANT_SNIPPET_MARKS;
-  const marks = Array.from(context.matchAll(pattern), (found) => ({
+  const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
     at: found.index,
     mark: found[0],
     script: found[1] && scriptNumber(found[1], found[2]!),
@@ -362,6 +356,9 @@ function sliceWithoutMarks(
         // A fence may run to the end of a block; an unmatched inline mark is literal text.
         hidden.set(index, "");
       }
+    } else if (source === "user" && mark.startsWith("<")) {
+      // A thread shows the HTML in a user message as typed.
+      continue;
     } else if (tag !== undefined) {
       if (!SNIPPET_TAGS.has(tag)) continue;
       const space = SNIPPET_INLINE_TAG.test(tag) ? "" : " ";
@@ -379,16 +376,7 @@ function sliceWithoutMarks(
       }
       hidden.set(index, space);
     } else if (mark.startsWith("<")) {
-      if (source === "user") {
-        USER_SNIPPET_TAG.lastIndex = at;
-        if (USER_SNIPPET_TAG.test(context)) {
-          while (index + 1 < marks.length && marks[index + 1]!.at < USER_SNIPPET_TAG.lastIndex) {
-            index++;
-          }
-        }
-      } else if (script !== null) {
-        hidden.set(index, script ?? "");
-      }
+      if (script !== null) hidden.set(index, script ?? "");
     } else if (context[at - 1] === "/" && context[at + 2] === "/") {
       // A globstar in a path like src/**/a.ts is literal.
       continue;
