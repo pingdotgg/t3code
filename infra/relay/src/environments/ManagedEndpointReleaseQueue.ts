@@ -36,6 +36,8 @@ const RELEASE_CONCURRENCY = 4;
 // Hosts share the Cloudflare limit and retry at most 5 minutes apart. Deletions wait out this long
 // after a rate limit pause ends, so hosts get their tunnels back first.
 const RATE_LIMIT_QUIET_PERIOD = Duration.minutes(10);
+// Outlasts the longest pause (2 minutes) plus the quiet period, so a held job spends one retry.
+const RATE_LIMITED_RETRY_DELAY_SECONDS = 12 * 60;
 
 const decodeJob = Schema.decodeUnknownOption(ReleaseJob);
 
@@ -82,10 +84,15 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
           (yield* pause.pausedUntilMillis) + Duration.toMillis(RATE_LIMIT_QUIET_PERIOD);
         if ((yield* Clock.currentTimeMillis) < quietUntil) rateLimited = true;
       }
-      // Drop rather than retry: sweeps queue the same tunnel again every minute, so retries pile up
-      // into duplicates that all run once the limit lifts.
       if (rateLimited) {
-        message.ack();
+        // Sweeps queue the same tunnel every minute, so a job that never ran is dropped, or its
+        // duplicates would all run once the limit lifts. One that ran may have deleted the tunnel
+        // without recording it, which no sweep can find again.
+        if (message.attempts > 1) {
+          message.retry({ delaySeconds: RATE_LIMITED_RETRY_DELAY_SECONDS });
+        } else {
+          message.ack();
+        }
         deferred += 1;
         return;
       }
@@ -101,12 +108,9 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
         .pipe(Effect.result);
       if (result._tag === "Failure") {
         failed += 1;
-        if (ManagedEndpointProvider.isCloudflareRateLimited(result.failure)) {
-          rateLimited = true;
-          message.ack();
-        } else {
-          message.retry();
-        }
+        const limited = ManagedEndpointProvider.isCloudflareRateLimited(result.failure);
+        if (limited) rateLimited = true;
+        message.retry(limited ? { delaySeconds: RATE_LIMITED_RETRY_DELAY_SECONDS } : undefined);
         yield* Effect.logWarning("Failed to delete an inactive managed tunnel", {
           tunnelId,
           legacy,
