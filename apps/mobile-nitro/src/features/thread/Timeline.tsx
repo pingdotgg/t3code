@@ -101,6 +101,7 @@ import {
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
+import { ReplyModel } from "./ReplyModel.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
@@ -1047,6 +1048,12 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}
           </Text>
+          {!message.streaming && message.projectedItem?.item.type === "assistant_message" ? (
+            <ReplyModel
+              environmentId={threadRef.environmentId}
+              projectedItem={message.projectedItem}
+            />
+          ) : null}
         </View>
       ) : null}
     </View>

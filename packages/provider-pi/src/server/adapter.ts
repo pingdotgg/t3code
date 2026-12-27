@@ -365,8 +365,31 @@ interface ActivePiTurn {
   /** Steers Pi queued in send order; it reads them at a step boundary, after running tools return. */
   readonly unreadSteers: Array<MessageId>;
   stopTreeRefs?: PiTurnTreeRefs | null;
-  /** The provider/model Pi reported on its latest assistant message. */
-  reportedModel?: string;
+  /** What Pi reported running on its latest assistant message, after any routing. */
+  reported?: PiReportedModel;
+}
+
+interface PiReportedModel {
+  readonly model?: string;
+  readonly effort?: string;
+}
+
+/**
+ * Pi routes a virtual model before the request, so its reply names the physical model; a failed
+ * route leaves the virtual one. OpenRouter routes on its own side: `model` stays the router and
+ * only `responseModel` names what ran. `thinkingLevel` is the level Pi sent after routing, and
+ * `providerThinkingLevel`, where present, the one the provider used.
+ */
+function piReportedModel(message: unknown): PiReportedModel | undefined {
+  const provider = recordString(message, "provider");
+  const sent = recordString(message, "model");
+  if (!provider || !sent || recordString(message, "api") === "pi-virtual") return undefined;
+  const routedRemotely = provider === "openrouter" && sent.startsWith("openrouter/");
+  const model = routedRemotely ? recordString(message, "responseModel") : sent;
+  if (!model) return {};
+  const effort =
+    recordString(message, "providerThinkingLevel") || recordString(message, "thinkingLevel");
+  return { model: `${provider}/${model}`, ...(effort ? { effort } : {}) };
 }
 
 interface PiTurnTreeRefs {
@@ -2350,7 +2373,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             completedAt,
             ...(tokenUsage === undefined ? {} : { tokenUsage }),
             turnTokenUsage: turnTokenUsage(turn, status),
-            ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
+            ...turn.reported,
           },
         });
         yield* updateProviderThread(
@@ -2718,11 +2741,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (recordString(message, "role") !== "assistant") return;
             yield* completeOpenStreamItems(turn);
             turn.streamToolBlocks.clear();
-            const reportedProvider = recordString(message, "provider");
-            const reportedModelId = recordString(message, "model");
-            if (reportedProvider && reportedModelId) {
-              turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
-            }
+            const reported = piReportedModel(message);
+            if (reported !== undefined) turn.reported = reported;
             const stopReason = recordString(message, "stopReason");
             if (stopReason !== undefined && stopReason !== "toolUse") {
               for (const [toolCallId, toolName] of turn.streamedToolCalls) {

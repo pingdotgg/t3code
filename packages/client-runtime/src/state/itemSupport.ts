@@ -3,6 +3,7 @@ import type { ThreadStructure } from "./models.ts";
 
 // Support never needs streamed text, so the structure that holds through it is enough.
 type Projection = ThreadStructure;
+type ProviderTurn = Projection["providerTurns"][number];
 
 export interface V2ItemSupport {
   readonly item: Projection["turnItems"][number] | null;
@@ -11,7 +12,9 @@ export interface V2ItemSupport {
   readonly node: Projection["nodes"][number] | null;
   readonly providerSession: Projection["providerSessions"][number] | null;
   readonly providerThread: Projection["providerThreads"][number] | null;
-  readonly providerTurn: Projection["providerTurns"][number] | null;
+  readonly providerTurn: ProviderTurn | null;
+  /** For a reply whose model was reported, the turn on the same provider that reported one before it. */
+  readonly previousReportedTurn: ProviderTurn | null;
   readonly runtimeRequest: Projection["runtimeRequests"][number] | null;
   readonly checkpoint: Projection["checkpoints"][number] | null;
   readonly subagent: Projection["subagents"][number] | null;
@@ -27,12 +30,55 @@ export const EMPTY_V2_ITEM_SUPPORT: V2ItemSupport = Object.freeze({
   providerSession: null,
   providerThread: null,
   providerTurn: null,
+  previousReportedTurn: null,
   runtimeRequest: null,
   checkpoint: null,
   subagent: null,
   contextHandoff: null,
   contextTransfer: null,
 });
+
+const previousTurnIndexes = new WeakMap<
+  Projection["providerTurns"],
+  {
+    readonly runs: Projection["runs"];
+    readonly previous: ReadonlyMap<ProviderTurn, ProviderTurn>;
+  }
+>();
+
+/** Every visible reply asks, so the history is walked once per change and shared between them. */
+function previousReportedTurns({ runs, providerTurns }: Projection) {
+  const cached = previousTurnIndexes.get(providerTurns);
+  if (cached?.runs === runs) return cached.previous;
+  const runByAttempt = new Map(
+    runs.flatMap((run) =>
+      run.activeAttemptId === null || run.status === "rolled_back"
+        ? []
+        : [[run.activeAttemptId, run] as const],
+    ),
+  );
+  const reported = providerTurns
+    .flatMap((turn) => {
+      const run =
+        turn.model === undefined || turn.runAttemptId === null
+          ? undefined
+          : runByAttempt.get(turn.runAttemptId);
+      return run === undefined ? [] : [{ turn, run }];
+    })
+    .sort(
+      (left, right) =>
+        left.run.ordinal - right.run.ordinal || left.turn.ordinal - right.turn.ordinal,
+    );
+  const previous = new Map<ProviderTurn, ProviderTurn>();
+  const latest = new Map<string, ProviderTurn>();
+  for (const { turn, run } of reported) {
+    const earlier = latest.get(run.providerInstanceId);
+    if (earlier !== undefined) previous.set(turn, earlier);
+    latest.set(run.providerInstanceId, turn);
+  }
+  previousTurnIndexes.set(providerTurns, { runs, previous });
+  return previous;
+}
 
 export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId): V2ItemSupport {
   const item =
@@ -105,6 +151,10 @@ export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId)
     providerSession,
     providerThread,
     providerTurn,
+    previousReportedTurn:
+      item.type === "assistant_message" && providerTurn?.model !== undefined
+        ? (previousReportedTurns(projection).get(providerTurn) ?? null)
+        : null,
     runtimeRequest,
     checkpoint,
     subagent,
@@ -126,6 +176,7 @@ export function v2ItemSupportEqual(left: V2ItemSupport, right: V2ItemSupport): b
     left.providerSession === right.providerSession &&
     left.providerThread === right.providerThread &&
     left.providerTurn === right.providerTurn &&
+    left.previousReportedTurn === right.previousReportedTurn &&
     left.runtimeRequest === right.runtimeRequest &&
     left.checkpoint === right.checkpoint &&
     left.subagent === right.subagent &&
