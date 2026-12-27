@@ -185,12 +185,36 @@ export const makeWorkflow = Effect.gen(function* () {
     if (!run.threadId || !run.modelSelection)
       return yield* new IssueAutoFixError({ message: "Missing thread or model selection." });
     const { modelPolicy, workflow } = rule;
+    const allProviders = yield* providers.getProviders;
+    const selectedProvider = allProviders.find(
+      (provider) => provider.instanceId === run.modelSelection!.instanceId,
+    );
+    const selectedModel = selectedProvider?.models.find(
+      (model) => model.slug === run.modelSelection!.model,
+    );
+    const persistentDescriptor = workflow.goalMode
+      ? selectedModel?.capabilities?.optionDescriptors?.find(
+          (descriptor) =>
+            descriptor.type === "select" &&
+            (descriptor.id === "reasoningEffort" || descriptor.role === "reasoning") &&
+            descriptor.options.some((choice) => choice.id === "persistent"),
+        )
+      : undefined;
+    const modelSelection =
+      persistentDescriptor === undefined
+        ? run.modelSelection
+        : {
+            ...run.modelSelection,
+            options: [
+              ...(run.modelSelection.options ?? []).filter(
+                (entry) => entry.id !== persistentDescriptor.id,
+              ),
+              { id: persistentDescriptor.id, value: "persistent" },
+            ],
+          };
     let runtimeMode = modelPolicy.runtimeMode;
     if (workflow.yoloMode) {
-      const selection = run.modelSelection;
-      const supported = (yield* providers.getProviders).find(
-        (provider) => provider.instanceId === selection.instanceId,
-      )?.supportedRuntimeModes;
+      const supported = selectedProvider?.supportedRuntimeModes;
       const modes: readonly RuntimeMode[] = [
         "full-access",
         "auto",
@@ -208,7 +232,9 @@ export const makeWorkflow = Effect.gen(function* () {
         });
       runtimeMode = allowed;
     }
-    const text = buildAutoFixPrompt(issue, workflow);
+    const text = buildAutoFixPrompt(issue, workflow, {
+      nativePersistent: persistentDescriptor !== undefined,
+    });
     if (text === null)
       return yield* new IssueAutoFixError({
         message:
@@ -220,7 +246,7 @@ export const makeWorkflow = Effect.gen(function* () {
       projectId: run.projectId,
       title: issue.displayKey + " " + issue.title,
       titleRenamed: true,
-      modelSelection: run.modelSelection,
+      modelSelection,
       runtimeMode,
       interactionMode: workflow.yoloMode ? "default" : modelPolicy.interactionMode,
       workspaceStrategy: { type: "worktree", baseRef: workflow.baseBranch, branch: run.branch },
