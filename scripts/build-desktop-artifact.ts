@@ -4480,7 +4480,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "win") {
     yield* validateWindowsPackagedPayload({
       stageDistDir,
-      appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
+      appExecutableName: kepler ? "Kepler.exe" : `${resolveDesktopProductName(appVersion)}.exe`,
+      // Unsigned Kepler previews ship 371 loose files on x64. Keep native probes and a separate size budget.
+      ...(kepler ? { fileLimit: 390 } : {}),
       targetArch: options.arch,
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,

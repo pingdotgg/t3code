@@ -1990,3 +1990,29 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
 });
+it("previews distinct manuscript reviewer roles before launching two independent chats", async () => {
+  using _environment = installFakeEnvironment([], { providers: [CODEX_PROVIDER, CLAUDE_PROVIDER] });
+  const calls: unknown[] = [];
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input) => {
+    calls.push(input);
+    return Effect.never;
+  });
+  await using _app = await openApp("/");
+  await page.getByText("Manuscript studio", { exact: false }).first().click();
+  await page.getByPlaceholder(/Paste your manuscript/).fill("A replication study");
+  const models = page
+    .getByRole("combobox")
+    .filter({ has: page.getByRole("option", { name: "Add a reviewer from Providers" }) });
+  await models.selectOptions(models.getByRole("option", { name: /gpt-5\.4/i }));
+  await models.selectOptions(models.getByRole("option", { name: /claude-opus-4-6/i }));
+  await page.getByRole("button", { name: /Preview · review/ }).click();
+  expect(calls).toHaveLength(0);
+  await page.getByRole("button", { name: "Launch supervised chats" }).click();
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  for (const role of ["Methods and design", "Statistics and uncertainty"])
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        initialMessage: expect.objectContaining({ text: expect.stringContaining("Role: " + role) }),
+      }),
+    );
+});

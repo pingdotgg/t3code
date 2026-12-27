@@ -44,18 +44,19 @@ jobs:
           test -x /opt/kepler/kepler
           ELECTRON_RUN_AS_NODE=1 /opt/kepler/kepler /opt/kepler/resources/app/apps/server/dist/bin.mjs --help
           xvfb-run -a bash -ec '
-            /opt/kepler/kepler --disable-gpu &
+            /opt/kepler/kepler --disable-gpu > "$RUNNER_TEMP/desktop.log" 2>&1 &
             pid=$!
             trap "kill $pid || true" EXIT
             for i in {1..90}; do
               kill -0 "$pid"
-              if xwininfo -root -tree | grep -i Kepler && grep -rq "bootstrap backend start requested" "$HOME/.kepler/desktop/userdata/logs"; then
+              if grep -q "main window created" "$RUNNER_TEMP/desktop.log" && grep -q "backend ready" "$RUNNER_TEMP/desktop.log"; then
                 sleep 5
                 kill -0 "$pid"
                 exit 0
               fi
               sleep 1
             done
+            tail -80 "$RUNNER_TEMP/desktop.log"
             exit 1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

@@ -40,7 +40,21 @@ The browser remembers a discussion per project. It stores prior answers locally 
 - **Citation review** compares the first 100 bracketed source references such as [S1] with the excerpts in the sent message. It shows a nearby claim and the sentence with the most overlapping words. It flags unknown identifiers, weak overlap, missing numbers, quotation mismatches and possible changes of direction or negation. The direction checks target English. This can miss unsupported statements, omit uncited claims and flag correct paraphrases. Verify the source yourself.
 - Source numbers restart on every send. Review the selected evidence on each follow-up. Removing a local excerpt or index leaves sent copies, saved excerpts, earlier transcript content and provider records intact. Browser data is subject to storage quotas and eviction. Keep your own originals.
 
-### Desktop packages
+### Manuscript studio
+
+Open a dedicated project folder, then **Research room → Manuscript studio**. The project is accessible to provider tools. Keep confidential files elsewhere. The working draft, reviews and local sign-off live in the current browser or desktop profile. They do not sync across devices. Clearing site data removes them.
+
+1. Import a text PDF, Markdown or plain text. Pick a structure or paste an example into the outline field, extract its headings and inspect them before replacing a draft. Journal starters and short CONSORT, STROBE and PRISMA prompts are incomplete aids. Check current instructions independently.
+2. In **Source library**, search papers or import public metadata from arXiv, Zenodo, Crossref, OpenAlex, Semantic Scholar, PubMed, ORCID or GitHub. Enter the identifier first, even for saved API responses. Some services restrict browser requests or rate-limit users. Zenodo file lists and GitHub commit references identify artifacts without downloading them. Attach saved sources in the studio. Cite them as [S1], [S2] in attachment order. Recheck all markers after removal.
+3. Pick a workflow and reviewers. Preview exactly what goes to each provider before launching. Swarm uses at least two provider drivers in separate chats. The drivers can still share underlying models, tools and project context. Open each chat for any approval requests. Record completed reports before starting another study. Earlier snapshots are read-only.
+4. Consolidate and verify in separate supervised stages. Check the original source for each claim. Automatic flags cover up to 100 S markers. Exact quotation matching cannot determine support. Resolve each report with evidence, review the checklist and record a local sign-off. This record is editable local data, not a digital signature.
+5. Export the private working ZIP regularly. It includes prior drafts and prompts. Only send individually reviewed files to journals or archives. The Zenodo plan is local. There are no remote writes. Reproduction computes descriptive summaries for simple CSV files and requests a model audit. Other analyses need a separate execution environment.
+
+### Native desktop preview
+
+[Desktop workflow and temporary artifacts](https://github.com/KAVentures/Kepler/actions/workflows/kepler-electron.yml) target Linux x64, Windows x64 and Apple Silicon. Only successful builds have artifacts. These unsigned test builds use the inherited Electron shell, a separate profile under `~/.kepler/desktop` for backend state and manual updates. The Linux native package replaces the browser launcher. On Linux after dependency installation run `vp run build:desktop:bundle`, then `(cd apps/desktop && node scripts/ensure-electron-runtime.mjs)` and `node kepler/package.mjs dist/native --electron`.
+
+### Browser launcher packages
 
 The desktop launcher starts a loopback host and opens the research workspace in your default browser. It includes Node and the built client and host. Configure eligible provider sign-ins on that computer. Keep the profile private. Closing a tab leaves the host running. **Stop Kepler** interrupts active work. On macOS use the stop command inside the app's Contents/MacOS folder.
 

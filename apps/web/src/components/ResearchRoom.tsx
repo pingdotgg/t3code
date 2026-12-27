@@ -1,3 +1,6 @@
+import { ResearchStudio } from "./ResearchStudio";
+import { PlatformImport } from "./PlatformImport";
+import type { StudioSource, Destination } from "./researchStudio";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
@@ -37,7 +40,7 @@ const field = "w-full min-w-0 rounded-lg border bg-background px-2 py-2 text-sm"
 const card = "min-w-0 rounded-xl border bg-background p-3 space-y-2";
 const subtle = "text-xs leading-relaxed text-muted-foreground";
 
-type Source = RoomExcerpt & { id: string };
+type Source = StudioSource;
 function readShelf(key: string): Source[] {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
@@ -283,6 +286,38 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
       return false;
     }
   }
+  async function launch(
+    { modelSelection }: Pick<Destination, "modelSelection">,
+    id: ReturnType<typeof newThreadId>,
+    message: string,
+    name: string,
+  ) {
+    const createdAt = new Date().toISOString();
+    const result = await start({
+      environmentId: project.environmentId,
+      input: {
+        threadId: id,
+        message: { messageId: newMessageId(), role: "user", text: message, attachments: [] },
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        bootstrap: {
+          createThread: {
+            projectId: project.id,
+            title: name.trim().slice(0, 100),
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdAt,
+          },
+        },
+        createdAt,
+      },
+    });
+    return result._tag === "Success";
+  }
   async function send() {
     if (!valid || !preview || lock.current) return;
     if (
@@ -298,31 +333,7 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
     setNotice("");
     const results = await Promise.allSettled(
       team.map(async ({ modelSelection }, index) => {
-        const createdAt = new Date().toISOString();
-        const result = await start({
-          environmentId: project.environmentId,
-          input: {
-            threadId: ids[index]!,
-            message: { messageId: newMessageId(), role: "user", text: prompt, attachments: [] },
-            modelSelection,
-            runtimeMode: "approval-required",
-            interactionMode: "default",
-            bootstrap: {
-              createThread: {
-                projectId: project.id,
-                title: question.trim().slice(0, 100),
-                modelSelection,
-                runtimeMode: "approval-required",
-                interactionMode: "default",
-                branch: null,
-                worktreePath: null,
-                createdAt,
-              },
-            },
-            createdAt,
-          },
-        });
-        return result._tag === "Success";
+        return launch({ modelSelection }, ids[index]!, prompt, question);
       }),
     );
     lock.current = false;
@@ -371,6 +382,14 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
           {notice}
         </p>
       )}
+      <ResearchStudio
+        scope={shelfKey}
+        sources={sources}
+        choices={choices}
+        threads={threads}
+        launch={launch}
+        root={project.workspaceRoot}
+      />
       {preview ? (
         <div className={card}>
           <strong>
@@ -590,6 +609,12 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
               <p className={subtle}>
                 <T>Saved in this browser for this project. Check excerpts to share them.</T>
               </p>
+              <PlatformImport
+                save={(s) => {
+                  if (save([...sources, { ...s, id: newMessageId() }]))
+                    setNotice(gt`Record saved. Add it to the manuscript in the studio.`);
+                }}
+              />
               <ResearchLibrary
                 scope={shelfKey}
                 save={(s) => {
