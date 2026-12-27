@@ -2281,8 +2281,10 @@ const DOLLAR_LINK = /<a [^>]*?href="[^"]*(?:\$|%24)/;
 
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
+  // Most drafts hold none of these, and one scan settles that.
+  if (!/[$\\`~]/.test(text)) return [];
   // Words also reads a `$` formula across a line that ends in a backslash.
-  if (!mayContainMath(text) && !(text.includes("$") && /\\\r?\n/.test(text))) return [];
+  if (!mayContainMath(text) && !(text.includes("$") && /\\[\r\n]/.test(text))) return [];
   const rendered = markdownHtml(text, { math: true, texDelimiters: true });
   const html = rendered.render();
   if (!html.includes("<svg")) return [];
