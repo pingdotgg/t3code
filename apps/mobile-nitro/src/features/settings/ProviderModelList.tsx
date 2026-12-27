@@ -1,8 +1,9 @@
 import { placeInGroups, rowMoves, type RowPlace } from "@t3tools/client-runtime/grouped-row-drag";
 import {
   describeModelCapabilities,
+  droppedModelIndex,
   type ListedModel,
-  type listProviderModels,
+  type ProviderModelListing,
 } from "@t3tools/client-runtime/provider-models";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -33,7 +34,10 @@ type Place = RowPlace<ListedModel>;
 const IOS = Platform.OS === "ios";
 const CARD_RADIUS = IOS ? 24 : 28;
 
-type Rows = { header: ReactNode; title: string; empty: string; model: Place };
+/** With the whole list it was drawn in, which the native List keeps showing during a drag. */
+type DrawnPlace = Place & { readonly rows: ReadonlyArray<ListedModel> };
+
+type Rows = { header: ReactNode; title: string; empty: string; model: DrawnPlace };
 
 const sameText = (left: { readonly data: string }, right: { readonly data: string }) =>
   left.data === right.data;
@@ -56,7 +60,7 @@ const createRows = () =>
 interface ModelListProps {
   readonly header: ReactNode;
   readonly empty: string;
-  readonly listing: ReturnType<typeof listProviderModels>;
+  readonly listing: ProviderModelListing;
   readonly canHide: boolean;
   readonly canStar: boolean;
   readonly canEdit: boolean;
@@ -105,7 +109,7 @@ export function ProviderModelList(props: ModelListProps) {
           {
             type: "model",
             key: model.slug,
-            data: place,
+            data: { ...place, rows: listing.rows },
             height: rowHeight,
             reorderGroup: group,
             reorderable: !hidden,
@@ -117,7 +121,10 @@ export function ProviderModelList(props: ModelListProps) {
 
   const reorder = ({ item, from, to }: ListReorderEvent<Rows>) => {
     if (item.type !== "model") return;
-    props.onMove(item.data.row.model.slug, item.data.index + to - from);
+    const { row, index, rows: drawn } = item.data;
+    const { slug } = row.model;
+    const target = droppedModelIndex(drawn, listing.rows, slug, index + to - from);
+    if (target !== null) props.onMove(slug, target);
   };
 
   return (

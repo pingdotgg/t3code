@@ -192,6 +192,27 @@ export function moveProviderModel(
   return order;
 }
 
+/**
+ * Where a model dropped at `to` of its group in `shown` goes in `rows`, the list as it is now:
+ * behind the same model as on screen. Null when it is no longer in that group.
+ */
+export function droppedModelIndex(
+  shown: ReadonlyArray<ListedModel>,
+  rows: ReadonlyArray<ListedModel>,
+  slug: string,
+  to: number,
+): number | null {
+  const group = shown.find(({ model }) => model.slug === slug)?.group;
+  const others = (list: ReadonlyArray<ListedModel>) =>
+    list.flatMap((row) => (row.group === group && row.model.slug !== slug ? [row.model.slug] : []));
+  if (!rows.some((row) => row.group === group && row.model.slug === slug)) return null;
+  const now = others(rows);
+  const nearest = others(shown)
+    .slice(0, to)
+    .findLast((other) => now.includes(other));
+  return nearest === undefined ? 0 : now.indexOf(nearest) + 1;
+}
+
 /** Whether dragging a shown model could change anything. */
 const canReorderModels = (rows: ReadonlyArray<ListedModel>): boolean =>
   rows.some(
