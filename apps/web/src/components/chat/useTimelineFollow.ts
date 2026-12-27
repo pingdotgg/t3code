@@ -167,8 +167,7 @@ interface TimelineFollowInput {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly timelineAnchorMessageId: MessageId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
-  /** A function because it can walk the loaded messages; only a send or a new run asks. */
-  readonly readUnloadedUserMessage?: () => boolean;
+  readonly unloadedUserMessage?: boolean;
 }
 
 async function scrollToTimelineBoundary(
@@ -231,7 +230,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
-    readUnloadedUserMessage,
+    unloadedUserMessage = false,
   } = input;
   const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
     threadKey: activeThreadKey,
@@ -329,7 +328,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   });
   if (!sameRunObservation(runObservation.observation, observedRun)) {
     setObservedRun(runObservation.observation);
-    setUnloadedUserMessageBeforeRun(readUnloadedUserMessage?.() ?? false);
+    setUnloadedUserMessageBeforeRun(unloadedUserMessage);
     const startedRunAnchor = runObservation.anchorMessageId;
     if (startedRunAnchor !== null && !anchorPending && timelineLiveFollowEnabled) {
       setShowScrollToBottom(false);
@@ -645,7 +644,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setTimelineAnchor({
       threadKey,
       messageId,
-      followsUnloadedUserMessage: readUnloadedUserMessage?.() ?? false,
+      followsUnloadedUserMessage: unloadedUserMessage,
     });
   };
 

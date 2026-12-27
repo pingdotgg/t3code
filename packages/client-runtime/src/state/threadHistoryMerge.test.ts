@@ -2257,23 +2257,10 @@ describe("threadHistoryAutoLoad", () => {
 });
 
 describe("hasUnloadedUserMessage", () => {
-  const at = "2026-06-20T00:00:00.000Z";
-  const wake = { role: "user", notification: {} as never } as const;
-  const prompt = { role: "user" } as const;
-  const agentOnly = {
-    forkedFrom: null,
-    latestUserMessageAt: at,
-    latestUserAuthoredMessageAt: null,
-  };
-  const forkedFrom = { type: "run", threadId: v2ThreadId, runId: "run-1" as never } as const;
-
-  it.each([
-    ["only wakes and agent work", true, agentOnly, [wake], false],
-    ["an earlier user message", true, { ...agentOnly, latestUserAuthoredMessageAt: at }, [], true],
-    ["an agent's prompt", true, agentOnly, [prompt], true],
-    ["a fork's inherited messages", true, { ...agentOnly, forkedFrom }, [], true],
-    ["nothing unloaded", false, { ...agentOnly, latestUserAuthoredMessageAt: at }, [prompt], false],
-  ])("%s", (_name, hasMoreHistory, thread, messages, expected) => {
-    expect(hasUnloadedUserMessage({ hasMoreHistory, thread, messages })).toBe(expected);
+  it("counts unloaded history only when the user wrote in the thread", () => {
+    const written = { latestUserAuthoredMessageAt: "2026-06-20T00:00:00.000Z" };
+    expect(hasUnloadedUserMessage(true, written)).toBe(true);
+    expect(hasUnloadedUserMessage(true, { latestUserAuthoredMessageAt: null })).toBe(false);
+    expect(hasUnloadedUserMessage(false, written)).toBe(false);
   });
 });

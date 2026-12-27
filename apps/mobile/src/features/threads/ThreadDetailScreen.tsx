@@ -1671,9 +1671,7 @@ function ThreadDetailBody(
     const nextAnchorMessageId = resolveThreadFeedSubmissionAnchor({
       currentAnchorMessageId: anchorMessageId,
       submittedMessageId: messageId,
-      // A fork has no run of its own yet, but its unloaded history can hold a user message.
-      hasStartedTurn:
-        props.selectedThread.latestRun !== null || props.historyControls?.hasMoreHistory === true,
+      hasStartedTurn: props.selectedThread.latestRun !== null,
       hasUserMessage,
       queuedMessageCount: props.selectedThreadQueueCount,
       deliveryDeferred: props.connectionStateLabel !== "connected",

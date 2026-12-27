@@ -2624,12 +2624,7 @@ export default function ChatView(props: ChatViewProps) {
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
-    readUnloadedUserMessage: () =>
-      hasUnloadedUserMessage({
-        hasMoreHistory: serverThreadHistory.hasMoreHistory,
-        thread: serverThread,
-        messages: serverProjection?.messages ?? [],
-      }),
+    unloadedUserMessage: hasUnloadedUserMessage(serverThreadHistory.hasMoreHistory, serverThread),
   });
 
   useFocusComposerOnThreadOpen(
