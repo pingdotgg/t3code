@@ -635,7 +635,13 @@ it("does not end a sentence at the period of an abbreviation", () => {
     "It needs Node 3.5 or v1.2. ",
   ])
     expect(sentences(`${sentence}Then stop.`)).toEqual([sentence, "Then stop."]);
-  for (const sentence of ["Is it done? No. ", "It can't. ", "Das ist schön. ", "Edit main.c. "])
+  for (const sentence of [
+    "Is it done? No. ",
+    "The parser is written in C. ",
+    "It runs at 5 p.m. ",
+    "It can't. ",
+    "Edit main.c. ",
+  ])
     expect(sentences(`${sentence}Then stop.`).at(-1)).toBe("Then stop.");
   const numbered = "Done. See No. 7 first.";
   expect(readAloudSentenceStart(numbered, numbered.indexOf("7"))).toBe(numbered.indexOf("See"));
