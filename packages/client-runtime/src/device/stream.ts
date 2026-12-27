@@ -1205,7 +1205,11 @@ export function createDeviceStreamClient(
     try {
       const response = await fetch(
         withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access),
-        { credentials: access.credentials ? "include" : "same-origin" },
+        {
+          credentials: access.credentials ? "include" : "same-origin",
+          // Touches wait for this too, so a stuck host must not hold them back for long.
+          signal: AbortSignal.timeout(10_000),
+        },
       );
       const read = decodeKeyboardLayout(await response.json());
       if (generation !== session || Option.isNone(read)) return;
