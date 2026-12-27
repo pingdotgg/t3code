@@ -95,6 +95,7 @@ const ClaudeUsage = Schema.Struct({
       Schema.Struct({
         is_enabled: Schema.Boolean,
         monthly_limit: Schema.NullOr(Schema.Number),
+        currency: Schema.optionalKey(Schema.NullOr(Schema.String)),
         used_credits: Schema.NullOr(Schema.Number),
         utilization: Schema.NullOr(Schema.Number),
       }),
@@ -460,7 +461,8 @@ const CLAUDE_API_HUB: HubProvider = {
     const renews = credit.renews_at ? DateTime.make(credit.renews_at) : Option.none();
     const window: ServerProviderUsageWindow = {
       id: forClaudeCode ? API_CREDIT_WINDOW_ID : API_CREDIT_WITHOUT_CLAUDE_CODE_WINDOW_ID,
-      kind: "other",
+      kind: "monthly",
+      spendLimitUsd: credit.granted_amount / 100,
       label: `Credit · ${centsToDollars(left)} of ${centsToDollars(credit.granted_amount)}${forClaudeCode ? "" : " · not for Claude Code"}`,
       usedPercent: clampPercent(100 - (left / credit.granted_amount) * 100),
       ...(Option.isSome(renews) ? { resetsAt: DateTime.formatIso(renews.value) } : {}),
