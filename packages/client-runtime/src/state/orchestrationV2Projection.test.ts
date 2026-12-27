@@ -718,6 +718,17 @@ it("reads loaded history ids once while a long partial thread streams new work",
   const size = 1000;
   const added = 20;
   let idReads = 0;
+  const completedRuns = Array.from({ length: 299 }, (_, index) => {
+    const id = RunId.make(`run-${index}`);
+    return {
+      ...run,
+      ordinal: index + 1,
+      get id() {
+        idReads++;
+        return id;
+      },
+    };
+  });
   const items = Array.from({ length: size }, (_, index) => {
     const item = commandItem(`item-${index}`, "before", index);
     return {
@@ -750,7 +761,7 @@ it("reads loaded history ids once while a long partial thread streams new work",
   }));
   let projection: OrchestrationV2ThreadProjection | null = {
     ...emptyProjection,
-    runs: [{ ...run, status: "running" }],
+    runs: [...completedRuns, { ...run, ordinal: completedRuns.length + 1, status: "running" }],
     nodes,
     turnItems: items,
     visibleTurnItems: rows,
