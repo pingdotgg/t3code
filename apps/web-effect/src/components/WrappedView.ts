@@ -995,7 +995,7 @@ const WrappedViewBase = Html.component({
     return h.div
       .attr("data-wrapped", "start")
       .class("fixed inset-0 z-50 overflow-hidden px-[clamp(24px,4.4vw,88px)] font-sans")
-      .onMount(InstallStyles({ css: START_CSS }))
+      .onMount(InstallStartStyles())
       .style({
         background: ENDING.bg,
         color: ENDING.ink,
@@ -1147,19 +1147,24 @@ const slideVars = (look: SlideLook, vp: Vp) => ({
 });
 
 /** The story's own stylesheet, shared with apps/web, while the story shows. */
-const InstallStyles = Mount.make(
-  "InstallWrappedStyles",
-  { args: { css: Schema.String } },
-  (_node, { css }) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        const style = document.createElement("style");
-        style.textContent = css;
-        document.head.append(style);
-        return style;
-      }),
-      (style) => Effect.sync(() => style.remove()),
-    ).pipe(Effect.as(Component.noop)),
+const installStyles = (css: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const style = document.createElement("style");
+      style.textContent = css;
+      document.head.append(style);
+      return style;
+    }),
+    (style) => Effect.sync(() => style.remove()),
+  ).pipe(Effect.as(Component.noop));
+
+// One mount per page: the start page and the story render on the same root element, so a shared
+// mount would keep the start page's stylesheet and never install the story's.
+const InstallStartStyles = Mount.make("InstallWrappedStartStyles", { args: {} }, () =>
+  installStyles(START_CSS),
+);
+const InstallStoryStyles = Mount.make("InstallWrappedStoryStyles", { args: {} }, () =>
+  installStyles(WRAPPED_CSS),
 );
 
 /** The story's canvas size, which every slide and the card lay out from. */
@@ -1431,7 +1436,7 @@ const storyView = (
     .attr("data-wrapped", "story")
     .attr("lang", locale)
     .class("hz-root hg-root")
-    .onMount(InstallStyles({ css: WRAPPED_CSS }))
+    .onMount(InstallStoryStyles())
     .children(
       h.div
         .class("hz-canvas")
