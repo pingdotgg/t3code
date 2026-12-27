@@ -3,7 +3,11 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { WrappedHistory, WrappedModel } from "@t3tools/contracts/wrapped";
+import {
+  WRAPPED_MODEL_NAMES_VERSION,
+  type WrappedHistory,
+  type WrappedModel,
+} from "@t3tools/contracts/wrapped";
 import {
   COMPARED_FROM,
   EVERYONE,
@@ -12,6 +16,7 @@ import {
 } from "@t3tools/shared/wrappedEveryone";
 import {
   retiredVendorName,
+  WRAPPED_OPENCODE_GO_MODELS,
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
@@ -74,11 +79,16 @@ const readThread = (threadId: OrchestrationV2ThreadShell["id"]) =>
     Effect.catchTags({ OrchestrationV2GetThreadProjectionError: () => Effect.succeed(null) }),
   );
 
-function makeModels(providers: ServerConfig["providers"]) {
+/** Names for the models threads ran, from what the server's providers list. */
+export function makeWrappedThreadModels(providers: ServerConfig["providers"]) {
   const drivers = new Map<string, string>(
     providers.map((provider) => [provider.instanceId, provider.driver]),
   );
-  const names = new Map<string, string>();
+  const names = new Map<string, string>(
+    WRAPPED_OPENCODE_GO_MODELS.flatMap(({ slug, name, aliases = [] }) =>
+      [slug, ...aliases].map((id) => [id, name] as const),
+    ),
+  );
   for (const { driver, models } of providers) {
     for (const { slug, name, isCustom } of models) {
       if (isCustom) continue;
@@ -119,7 +129,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
     concurrency: 2,
   });
-  const { models, driverOf, familyOf, indexOf } = makeModels(providers);
+  const { models, driverOf, familyOf, indexOf } = makeWrappedThreadModels(providers);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
     const index = threads.get(id) ?? threads.size;
@@ -198,6 +208,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
-    ...(isComplete ? { namesRetired: 1 } : {}),
+    ...(isComplete ? { namesRetired: 1, modelNames: WRAPPED_MODEL_NAMES_VERSION } : {}),
   } satisfies WrappedHistory;
 });

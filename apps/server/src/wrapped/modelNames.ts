@@ -2,6 +2,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { EVERYONE } from "@t3tools/shared/wrappedEveryone";
 import {
   retiredVendorName,
+  WRAPPED_OPENCODE_GO_MODELS,
   WRAPPED_VENDOR_NAMES,
   wrappedModelName,
 } from "@t3tools/shared/wrappedReport";
@@ -27,9 +28,10 @@ const byId = (
     ),
   );
 
-const MANIFEST_MODELS = byId(
-  Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) => catalog.models),
-);
+const MANIFEST_MODELS = byId([
+  ...Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) => catalog.models),
+  ...WRAPPED_OPENCODE_GO_MODELS,
+]);
 
 /**
  * Names a stored model id from the user's own aliases or the manifest. A model only its vendor

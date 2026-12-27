@@ -42,6 +42,24 @@ export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
 export const retiredVendorName = (driver: string | null) =>
   driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
+/**
+ * DeepSeek on OpenCode Go, by the ids OpenCode publishes. No bundled catalog has them, and
+ * OpenCode's own list holds whatever the user configured, so it is not read for names.
+ */
+export const WRAPPED_OPENCODE_GO_MODELS: ReadonlyArray<{
+  readonly slug: string;
+  readonly name: string;
+  readonly aliases?: ReadonlyArray<string>;
+}> = [
+  { slug: "opencode-go/deepseek-v4-pro", name: "DeepSeek V4 Pro" },
+  { slug: "opencode-go/deepseek-v4-flash", name: "DeepSeek V4 Flash" },
+  {
+    slug: "opencode-go/deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash",
+    aliases: ["opencode-go/deepseek-v4.1-flash-fast"],
+  },
+];
+
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
   if (/gemini/i.test(model)) return "gemini";

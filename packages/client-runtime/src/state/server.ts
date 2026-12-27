@@ -70,6 +70,11 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
+import {
+  hasCurrentWrappedNames,
+  isFinishedWrappedYear,
+  refreshWrappedYear,
+} from "./wrappedSavedNames.ts";
 import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
@@ -1876,48 +1881,49 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
-    /** A finished year, so a saved answer is never read again. */
+    /** A finished year, so a saved answer is never read again once it has every name and cost. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
-      execute: (input, _emit, saved) =>
-        Option.isSome(saved) &&
-        saved.value.fromThreads !== 1 &&
-        saved.value.namesRetired === 1 &&
-        saved.value.spend?.byDay !== undefined &&
-        saved.value.spend.items.every(({ d }) => d !== undefined)
-          ? Effect.succeed(saved.value)
-          : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
-              Effect.catchCauseIf(
-                (cause) => isUnknownRequestTag(cause),
-                (cause) => {
-                  const rebuilt = readWrappedThreadHistory().pipe(
-                    Effect.mapError((error) =>
-                      isEnvironmentRpcUnavailable(error)
-                        ? error
-                        : new WrappedReadError({ cause: error }),
-                    ),
-                    Effect.filterOrElse(
-                      (history) => history !== null,
-                      () => Effect.failCause(cause),
-                    ),
-                  );
-                  if (Option.isNone(saved)) return rebuilt;
-                  const old = saved.value;
-                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
-                  // Threads that cannot be read now may have been when this year was saved.
-                  return rebuilt.pipe(
-                    Effect.map((history) => (history.namesRetired === 1 ? history : old)),
-                    Effect.catchCause(() => Effect.succeed(old)),
-                  );
-                },
-              ),
-              Effect.timeoutOrElse({
-                duration: "2 minutes",
-                orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
-              }),
-            ),
+      execute: (input, _emit, saved) => {
+        const old = Option.getOrUndefined(saved);
+        if (old !== undefined && isFinishedWrappedYear(old)) return Effect.succeed(old);
+        const keepNames = (history: WrappedHistory) =>
+          old === undefined ? history : refreshWrappedYear(history, old);
+        return request(WS_METHODS.serverGetWrappedHistory, input).pipe(
+          Effect.map(keepNames),
+          Effect.catchCauseIf(
+            (cause) => isUnknownRequestTag(cause),
+            (cause) => {
+              const rebuilt = readWrappedThreadHistory().pipe(
+                Effect.mapError((error) =>
+                  isEnvironmentRpcUnavailable(error)
+                    ? error
+                    : new WrappedReadError({ cause: error }),
+                ),
+                Effect.filterOrElse(
+                  (history) => history !== null,
+                  () => Effect.failCause(cause),
+                ),
+              );
+              if (old === undefined) return rebuilt;
+              if (old.fromThreads !== 1 || hasCurrentWrappedNames(old)) return Effect.succeed(old);
+              // Threads that cannot be read now may have been when this year was saved.
+              return rebuilt.pipe(
+                Effect.map((history) =>
+                  hasCurrentWrappedNames(history) ? keepNames(history) : old,
+                ),
+                Effect.catchCause(() => Effect.succeed(old)),
+              );
+            },
+          ),
+          Effect.timeoutOrElse({
+            duration: "2 minutes",
+            orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
+          }),
+        );
+      },
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

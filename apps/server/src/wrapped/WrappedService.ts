@@ -1,4 +1,5 @@
 import {
+  WRAPPED_MODEL_NAMES_VERSION,
   type WrappedHistory,
   type WrappedModel,
   WrappedReadError,
@@ -323,6 +324,7 @@ const make = Effect.gen(function* () {
       threads: Array.from(threads.keys()),
       models,
       namesRetired: 1,
+      modelNames: WRAPPED_MODEL_NAMES_VERSION,
     } satisfies WrappedHistory;
   });
 

@@ -20,6 +20,9 @@ export type WrappedFamily = typeof WrappedFamily.Type;
 export const WrappedModel = Schema.Struct({ name: TrimmedNonEmptyString, family: WrappedFamily });
 export type WrappedModel = typeof WrappedModel.Type;
 
+/** Raised when more models get a name, so that a year saved before is read again. */
+export const WRAPPED_MODEL_NAMES_VERSION = 1;
+
 /** An index into the history's `threads` or `models`. */
 const WrappedIndex = NonNegativeInt;
 const WrappedMillis = NonNegativeInt;
@@ -93,6 +96,11 @@ export const WrappedHistory = Schema.Struct({
    * from threads has it only when every thread could be read.
    */
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
+  /**
+   * The `WRAPPED_MODEL_NAMES_VERSION` that named this year. A saved year behind it is read again
+   * and keeps the names it has. A year from threads has it only when every thread could be read.
+   */
+  modelNames: Schema.optionalKey(NonNegativeInt),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 
