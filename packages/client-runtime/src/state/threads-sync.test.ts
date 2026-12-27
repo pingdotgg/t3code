@@ -54,6 +54,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import {
+  KNOWN_TURN_ITEM_TYPES,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
 } from "../platform/orchestrationCache.ts";
@@ -523,6 +524,7 @@ describe("EnvironmentThreads", () => {
         const schema = Schema.fromJsonString(StoredOrchestrationThreadSnapshot);
         const encoded = yield* Schema.encodeEffect(schema)({
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+          turnItemTypes: KNOWN_TURN_ITEM_TYPES,
           environmentId: TARGET.environmentId,
           threadId: THREAD_ID,
           snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection },

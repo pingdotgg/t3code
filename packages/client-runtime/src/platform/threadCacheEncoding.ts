@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { yieldToHost } from "./hostYield.ts";
 import { makeJsonRowReader } from "./jsonRowReader.ts";
 import {
+  KNOWN_TURN_ITEM_TYPES,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
 } from "./orchestrationCache.ts";
@@ -34,8 +35,7 @@ const WORK_SLICE_MS = 2;
 
 const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
   ...fields,
-  // 6 predates deferred-turn folds, so it still reads.
-  schemaVersion: Schema.Literals([6, COMPACT_THREAD_CACHE_SCHEMA_VERSION]),
+  schemaVersion: Schema.Literal(COMPACT_THREAD_CACHE_SCHEMA_VERSION),
   snapshot: fields.snapshot.mapFields((snapshotFields) => ({
     ...snapshotFields,
     // Required metadata prevents partial compact records from masquerading as full ones.
@@ -54,6 +54,16 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const decodeCompatible = Schema.decodeUnknownEffect(
   Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
 );
+
+const readTurnItemTypes = Schema.decodeUnknownOption(
+  Schema.Struct({ turnItemTypes: Schema.Array(Schema.String) }),
+);
+const mayMissItems = (record: unknown) =>
+  Option.match(readTurnItemTypes(record), {
+    onNone: () => true,
+    onSome: ({ turnItemTypes }) =>
+      KNOWN_TURN_ITEM_TYPES.some((type) => !turnItemTypes.includes(type)),
+  });
 
 const hasReadableRows = Schema.is(
   Schema.Struct({
@@ -448,6 +458,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
       payload = yield* encodeFullEnvelope({
         ...stored,
         schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+        turnItemTypes: KNOWN_TURN_ITEM_TYPES,
         snapshot: { ...snapshot, projection },
       });
     } else {
@@ -457,6 +468,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
       payload = yield* encodeCompactEnvelope({
         ...stored,
         schemaVersion: COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+        turnItemTypes: KNOWN_TURN_ITEM_TYPES,
         snapshot: {
           ...snapshot,
           projection,
@@ -472,7 +484,9 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeRecord(yield* decodeJson(raw));
+  const record = yield* decodeJson(raw);
+  if (mayMissItems(record)) return yield* new InvalidThreadCache();
+  const stored = yield* decodeRecord(record);
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;
