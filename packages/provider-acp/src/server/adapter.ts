@@ -5390,7 +5390,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           finalize: boolean,
           stop?: Deferred.Deferred<void>,
           readTranscript: AcpAdapterFlavor["readSubagentTranscript"] = flavor.readSubagentTranscript,
-        ): Effect.fn.Return<boolean> {
+        ) {
           if (readTranscript === undefined) return false;
           return yield* subagent.transcriptDrainPermit.withPermit(
             Effect.gen(function* () {
@@ -5660,7 +5660,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           reported: AcpAdapterSubagentUpdate,
           readTranscript?: AcpAdapterFlavor["readSubagentTranscript"],
-        ): Effect.fn.Return<void> {
+        ) {
           // Providers with cancellation detection already classify their subagent failures.
           const update: AcpAdapterSubagentUpdate =
             flavor.isCancelledToolCall === undefined &&
