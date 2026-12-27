@@ -283,15 +283,28 @@ const make = Effect.gen(function* () {
         }),
         { concurrency: 6 },
       );
-      // Cwd attribution may have run lsof. Read ownership again immediately before signaling.
-      if (
-        target &&
-        entries.some((entry) => entry !== null) &&
-        !(yield* sockets(table)).some(
+      // Cwd attribution may have run lsof. Re-read fresh process identity and socket ownership
+      // immediately before signaling so PID reuse cannot hit a replacement process.
+      if (target) {
+        const found = entries.find((entry) => entry !== null);
+        if (!found) return [];
+        const freshTable = yield* processes();
+        const freshInfo = freshTable.get(target.pid);
+        if (!freshInfo) return [];
+        const freshSocket = (yield* sockets(freshTable)).find(
           (item) => item.port === target.port && item.pid === target.pid,
+        );
+        if (!freshSocket) return [];
+        const freshName = path.basename(freshSocket.processName);
+        if (
+          freshInfo.startedAt !== target.startedAt ||
+          freshName !== target.processName ||
+          freshInfo.startedAt !== found.startedAt ||
+          freshName !== found.processName
         )
-      )
-        return [];
+          return [];
+        return [found];
+      }
       return entries.filter((entry) => entry !== null);
     },
     Effect.timeout("2 seconds"),
@@ -311,8 +324,7 @@ const make = Effect.gen(function* () {
       return yield* stale();
     const [entry] = yield* scan({}, input);
     if (!entry) return yield* stale();
-    if (input.startedAt !== undefined && entry.startedAt !== input.startedAt) return yield* stale();
-    if (input.processName !== undefined && entry.processName !== input.processName)
+    if (entry.startedAt !== input.startedAt || entry.processName !== input.processName)
       return yield* stale();
     const signal = (name: "SIGTERM" | "SIGKILL") =>
       Effect.try({
@@ -324,7 +336,12 @@ const make = Effect.gen(function* () {
     yield* Effect.sleep("2 seconds");
     const [remaining] = yield* scan({}, input);
     if (!remaining) return;
-    if (!entry.startedAt || remaining.startedAt !== entry.startedAt) return yield* stale();
+    if (
+      !entry.startedAt ||
+      remaining.startedAt !== entry.startedAt ||
+      remaining.processName !== entry.processName
+    )
+      return yield* stale();
     yield* signal("SIGKILL");
   });
   return ListeningPortsService.of({ list, killPort });

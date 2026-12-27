@@ -37,7 +37,6 @@ export interface CacheHost extends Host {
   execDocker: Runner;
   execSimctl: Runner;
   runningExecutables: Effect.Effect<readonly string[], HostStorageError>;
-  registeredWorktrees?: Effect.Effect<ReadonlySet<string>, HostStorageError>;
 }
 
 function copy(key: Key) {
@@ -147,7 +146,7 @@ export function devCacheCatalog({ platform, home, environment }: Host) {
   add("claude-debug", "ai-clis", join(home, ".claude/debug"));
   add("claude-snapshots", "ai-clis", join(home, ".claude/shell-snapshots"));
   add("claude-history", "ai-clis", join(home, ".claude/file-history"), 1);
-  add("claude-worktrees", "ai-clis", join(home, ".claude/worktrees"), 1);
+  // Leave ~/.claude/worktrees to Git worktree management: an empty folder may still be a locked worktree of a repo elsewhere on disk.
   add("opencode-cache", "ai-clis", join(home, ".cache/opencode"));
   add("opencode-log", "ai-clis", join(home, ".local/share/opencode/log"));
   const providers = join(home, ".t3/userdata/providers/antigravity");
@@ -380,7 +379,6 @@ async function aiRevision(
     if (!info.isDirectory()) continue;
     for await (const entry of await NodeFSP.opendir(current)) {
       if (
-        key === "claude-worktrees" ||
         entry.isSymbolicLink() ||
         pending.length >= 10000 ||
         (key === "codex-archives" && (!entry.isFile() || !entry.name.endsWith(".jsonl")))
@@ -466,79 +464,6 @@ function revision(file: string, info: NonNullable<Awaited<ReturnType<typeof meta
   );
 }
 
-function normalizeWorktreePath(platform: NodeJS.Platform, file: string) {
-  const normalized = NodePath.resolve(file);
-  return platform === "win32" ? normalized.toLowerCase() : normalized;
-}
-
-async function resolveGitCommonDir(repoRoot: string): Promise<string | null> {
-  const dotGit = NodePath.join(repoRoot, ".git");
-  const info = await metadata(dotGit);
-  if (!info) return null;
-  if (info.isDirectory()) return dotGit;
-  if (!info.isFile()) return null;
-  const content = await NodeFSP.readFile(dotGit, "utf8").catch(() => "");
-  const match = /^gitdir:\s*(.+)$/im.exec(content);
-  if (!match?.[1]) return null;
-  const gitdir = NodePath.resolve(repoRoot, match[1].trim());
-  const commondir = await NodeFSP.readFile(NodePath.join(gitdir, "commondir"), "utf8").catch(
-    () => "",
-  );
-  return commondir.trim() ? NodePath.resolve(gitdir, commondir.trim()) : gitdir;
-}
-
-async function scanGitRegisteredWorktrees(
-  platform: NodeJS.Platform,
-  roots: readonly string[],
-  out: Set<string>,
-) {
-  const visited = new Set<string>();
-  for (const root of roots) {
-    const common = await resolveGitCommonDir(root).catch(() => null);
-    if (!common || visited.has(common)) continue;
-    visited.add(common);
-    const worktreesDir = NodePath.join(common, "worktrees");
-    const entries = await NodeFSP.readdir(worktreesDir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const gitdirFile = NodePath.join(worktreesDir, entry.name, "gitdir");
-      const raw = await NodeFSP.readFile(gitdirFile, "utf8").catch(() => "");
-      const line = raw.trim();
-      if (!line) continue;
-      const wtPath = NodePath.dirname(NodePath.resolve(NodePath.dirname(gitdirFile), line));
-      out.add(normalizeWorktreePath(platform, wtPath));
-      const realWt = await NodeFSP.realpath(wtPath).catch(() => null);
-      if (realWt) out.add(normalizeWorktreePath(platform, realWt));
-    }
-  }
-}
-
-const collectRegisteredWorktrees = Effect.fnUntraced(function* (host: CacheHost) {
-  const result = new Set<string>();
-  if (host.registeredWorktrees) {
-    const explicit = yield* host.registeredWorktrees;
-    for (const p of explicit) result.add(normalizeWorktreePath(host.platform, p));
-  }
-  const roots = new Set<string>();
-  for (const volume of host.volumes) {
-    for (const r of volume.protectedRoots) roots.add(r);
-  }
-  // Also inspect direct top-level directories under home (shallow, no recursion) to catch standalone repos.
-  const homeChildren = yield* Effect.tryPromise({
-    try: () => NodeFSP.readdir(host.home, { withFileTypes: true }),
-    catch: () => new HostStorageError({ message: "Could not read home directory." }),
-  }).pipe(Effect.orElseSucceed(() => []));
-  for (const child of homeChildren) {
-    if (child.isDirectory() && !child.name.startsWith("."))
-      roots.add(NodePath.join(host.home, child.name));
-  }
-  yield* Effect.tryPromise({
-    try: () => scanGitRegisteredWorktrees(host.platform, [...roots], result),
-    catch: () => new HostStorageError({ message: "Could not inspect registered Git worktrees." }),
-  });
-  return result;
-});
-
 function antigravityActive(host: CacheHost) {
   return host.runningExecutables.pipe(
     Effect.map((paths) =>
@@ -597,16 +522,6 @@ const files = Effect.fnUntraced(function* (
       }),
     );
     if (antigravity && names.length && (yield* antigravityActive(host))) continue;
-    let registered: ReadonlySet<string> | null = null;
-    if (item.key === "claude-worktrees" && names.length) {
-      const regResult = yield* Effect.result(collectRegisteredWorktrees(host));
-      if (regResult._tag === "Failure") {
-        // Fail closed when registered worktree status cannot be verified.
-        partial = true;
-        continue;
-      }
-      registered = regResult.success;
-    }
     for (const name of names) {
       if (deadline.aborted || entries.length >= 500) {
         partial = true;
@@ -615,17 +530,6 @@ const files = Effect.fnUntraced(function* (
       const baseId = prefix + encodeURIComponent(name);
       if (requestedNames && !requestedNames.has(baseId)) continue;
       const file = NodePath.join(item.root, name);
-      if (registered) {
-        const normalizedFile = normalizeWorktreePath(host.platform, file);
-        const realFile = yield* Effect.tryPromise({
-          try: () => NodeFSP.realpath(file),
-          catch: () => new HostStorageError({ message: "Could not resolve worktree path." }),
-        }).pipe(
-          Effect.map((p) => normalizeWorktreePath(host.platform, p)),
-          Effect.orElseSucceed(() => normalizedFile),
-        );
-        if (registered.has(normalizedFile) || registered.has(realFile)) continue;
-      }
       const candidate = yield* Effect.tryPromise({
         try: async (signal) => {
           const info = await inspect(volume, file, binary);
@@ -838,16 +742,6 @@ const removeFile = Effect.fnUntraced(function* (
     )
       return yield* changed();
   }
-  const emptyWorktree = ai?.key === "claude-worktrees";
-  if (emptyWorktree) {
-    const registered = yield* collectRegisteredWorktrees(host).pipe(Effect.mapError(changed));
-    const normalizedFile = normalizeWorktreePath(host.platform, file);
-    const realFile = yield* Effect.tryPromise({
-      try: () => NodeFSP.realpath(file),
-      catch: changed,
-    }).pipe(Effect.map((p) => normalizeWorktreePath(host.platform, p)));
-    if (registered.has(normalizedFile) || registered.has(realFile)) return yield* changed();
-  }
   yield* Effect.tryPromise({
     try: async () => {
       const info = await inspect(volume, file, binary);
@@ -858,13 +752,11 @@ const removeFile = Effect.fnUntraced(function* (
           : revision(file, info)) !== expected
       )
         throw changed();
-      // Empty worktree directories must be removed non-recursively so a concurrent file creation fails closed.
-      if (emptyWorktree) await NodeFSP.rmdir(file);
-      else if (mode === "permanent") await NodeFSP.rm(file, { recursive: !binary });
+      if (mode === "permanent") await NodeFSP.rm(file, { recursive: !binary });
     },
     catch: changed,
   });
-  if (mode === "trash" && !emptyWorktree) yield* recycle(file, !binary);
+  if (mode === "trash") yield* recycle(file, !binary);
 });
 
 export const cleanHostDevCaches = Effect.fn("HostStorage.cleanDevCaches")(function* (

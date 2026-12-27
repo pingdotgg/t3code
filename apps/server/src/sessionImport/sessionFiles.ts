@@ -168,28 +168,54 @@ function openCodeSession(
     truncated: truncated || messages.length >= 200,
   };
 }
+async function fileFingerprint(file: string): Promise<string | null> {
+  try {
+    const info = await NodeFSP.lstat(file, { bigint: true });
+    if (!info.isFile()) return null;
+    return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
 async function snapshotOpenCodeDatabase(root: string) {
   const file = NodePath.join(root, "opencode.db");
   await regularFile(file);
-  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "akcode-opencode-db-"));
-  try {
-    await NodeFSP.chmod(dir, 0o700).catch(() => undefined);
-    const snap = NodePath.join(dir, "opencode.db");
-    await NodeFSP.copyFile(file, snap);
-    for (const suffix of ["-wal", "-shm"]) {
-      const sidecar = file + suffix;
-      try {
-        await regularFile(sidecar);
-        await NodeFSP.copyFile(sidecar, snap + suffix);
-      } catch {
-        // Sidecar is optional when the database is not currently in WAL mode.
+  const wal = file + "-wal";
+  const shm = file + "-shm";
+  // Retry if OpenCode checkpoints or writes mid-copy so we never read a torn DB/WAL pair.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const beforeDb = await fileFingerprint(file);
+    const beforeWal = await fileFingerprint(wal);
+    if (!beforeDb) throw new Error("OpenCode database unavailable.");
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "akcode-opencode-db-"));
+    try {
+      await NodeFSP.chmod(dir, 0o700).catch(() => undefined);
+      const snap = NodePath.join(dir, "opencode.db");
+      await NodeFSP.copyFile(file, snap);
+      for (const [source, suffix] of [
+        [wal, "-wal"],
+        [shm, "-shm"],
+      ] as const) {
+        try {
+          await regularFile(source);
+          await NodeFSP.copyFile(source, snap + suffix);
+        } catch {
+          // Sidecar is optional when the database is not currently in WAL mode.
+        }
       }
+      const afterDb = await fileFingerprint(file);
+      const afterWal = await fileFingerprint(wal);
+      if (beforeDb === afterDb && beforeWal === afterWal) {
+        return { dir, file: snap };
+      }
+      await NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    } catch (error) {
+      await NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
     }
-    return { dir, file: snap };
-  } catch (error) {
-    await NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-    throw error;
   }
+  throw new Error("OpenCode database changed during snapshot.");
 }
 async function openCodeDatabase(root: string, wanted?: string) {
   const snapshot = await snapshotOpenCodeDatabase(root);
