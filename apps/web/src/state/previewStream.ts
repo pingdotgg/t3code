@@ -13,7 +13,11 @@ import { environmentSession } from "./session";
 
 const ACCESS_RETRY_INTERVAL_MS = 10_000;
 
-const { accessAtom: previewStreamAccessAtom, onReconnect } = createPreviewStreamAccessAtoms({
+const {
+  accessAtom: previewStreamAccessAtom,
+  readTransferAccess,
+  onReconnect,
+} = createPreviewStreamAccessAtoms({
   runtime: connectionAtomRuntime,
   preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
 });
@@ -46,6 +50,11 @@ export function usePreviewStreamAccess(
 
 export function refreshPreviewStreamAccess(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(previewStreamAccessAtom(environmentId));
+}
+
+/** New access for one upload or download; the open stream keeps its own. */
+export function readPreviewTransferAccess(environmentId: EnvironmentId): Promise<DeviceHubAccess> {
+  return readTransferAccess(appAtomRegistry, environmentId);
 }
 
 /** Runs `listener` each time the app connects; returns the unsubscribe. */

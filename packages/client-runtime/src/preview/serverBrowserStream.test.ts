@@ -265,7 +265,7 @@ describe("preview stream downloads", () => {
     }
   });
 
-  it("offers a download at a URL carrying the stream's ticket", () => {
+  it("offers a download without the stream's ticket, which may expire before it is saved", () => {
     const onDownload = vi.fn();
     createPreviewStreamClient(
       {
@@ -286,7 +286,7 @@ describe("preview stream downloads", () => {
     expect(onDownload).toHaveBeenCalledExactlyOnceWith({
       fileName: "a b.csv",
       sizeBytes: 3,
-      url: "http://preview.test/api/preview-stream/download?threadId=thread&tabId=tab&id=d1&wsTicket=ticket",
+      path: "/download?threadId=thread&tabId=tab&id=d1",
     });
   });
 });

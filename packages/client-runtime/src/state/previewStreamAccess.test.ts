@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -13,13 +14,16 @@ import { createPreviewStreamAccessAtoms } from "./previewStreamAccess.ts";
 
 const environmentId = EnvironmentId.make("env-stream-access");
 
-function connection(httpBaseUrl: string): Option.Option<PreparedConnection> {
+function connection(
+  httpBaseUrl: string,
+  httpAuthorization: PreparedConnection["httpAuthorization"] = null,
+): Option.Option<PreparedConnection> {
   return Option.some({
     environmentId,
     label: "Mac",
     httpBaseUrl,
     socketUrl: `${httpBaseUrl.replace(/^http/, "ws")}/ws`,
-    httpAuthorization: null,
+    httpAuthorization,
     target: new PrimaryConnectionTarget({
       environmentId,
       label: "Mac",
@@ -76,5 +80,41 @@ it.effect("keeps a browser stream's access, and so its control, when the app rec
 
     registry.set(prepared, connection("http://100.64.0.1:3773"));
     expect((yield* settled).httpBase).toContain("100.64.0.1");
+  }),
+);
+
+it.effect("gives each file transfer a new ticket while the stream keeps its own", () =>
+  Effect.gen(function* () {
+    let tickets = 0;
+    const prepared = Atom.make(
+      connection("http://mac.local:3773", { _tag: "Bearer", token: "token" }),
+    );
+    const { accessAtom, readTransferAccess } = createPreviewStreamAccessAtoms({
+      runtime: Atom.runtime(
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() =>
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ ticket: `t${++tickets}`, expiresAt: "2026-01-01T00:00:00.000Z" }),
+              ),
+            ),
+          ),
+        ),
+      ),
+      preparedConnectionAtom: () => prepared,
+    });
+    const registry = AtomRegistry.make();
+    const atom = accessAtom(environmentId);
+    using _access = { [Symbol.dispose]: registry.mount(atom) };
+    const stream = yield* AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+
+    const transfer = () => Effect.promise(() => readTransferAccess(registry, environmentId));
+    const first = yield* transfer();
+    const second = yield* transfer();
+    const used = [stream, first, second].map((access) => access.query["wsTicket"]);
+    expect(new Set(used).size).toBe(3);
+    expect(Option.getOrNull(AsyncResult.value(registry.get(atom)))).toBe(stream);
   }),
 );

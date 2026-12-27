@@ -114,57 +114,53 @@ export type PreviewStreamInput =
 export interface PreviewStreamDownload {
   readonly fileName: string;
   readonly sizeBytes: number;
-  /** Authenticated with the stream's own access; cookie sessions must send credentials. */
-  readonly url: string;
+  /** Request it through `previewStreamFileUrl`. */
+  readonly path: string;
 }
 
 export interface PreviewStreamFileChooser {
   readonly multiple: boolean;
   readonly accept: string;
-  /** POST multipart `file` parts here; an empty form cancels the page's picker. */
-  readonly uploadUrl: string;
-  readonly credentials: boolean;
+  /**
+   * POST multipart `file` parts to its `previewStreamFileUrl`; an empty form cancels the
+   * page's picker.
+   */
+  readonly path: string;
 }
 
-const previewStreamUploadUrl = (
-  target: Pick<PreviewStreamTarget, "access" | "threadId" | "tabId">,
-  chooser: string,
-): string =>
-  withDeviceHubQuery(
-    `${target.access.httpBase}/upload?${new URLSearchParams({
-      threadId: target.threadId,
-      tabId: target.tabId,
-      chooser,
-    }).toString()}`,
-    target.access,
-  );
+/**
+ * Where to send or fetch a page's file. Use access read for this transfer: a stream stays open
+ * past its own ticket's expiry, and the server checks each file request separately.
+ */
+export const previewStreamFileUrl = (
+  access: DeviceHubAccess,
+  file: Pick<PreviewStreamDownload | PreviewStreamFileChooser, "path">,
+): string => withDeviceHubQuery(`${access.httpBase}${file.path}`, access);
 
 export async function uploadPreviewStreamFiles(
   chooser: PreviewStreamFileChooser,
   files: ReadonlyArray<Blob & { readonly name?: string }>,
+  access: DeviceHubAccess,
 ): Promise<void> {
   const body = new FormData();
   for (const file of files) body.append("file", file, file.name ?? "file");
-  const response = await fetch(chooser.uploadUrl, {
+  const response = await fetch(previewStreamFileUrl(access, chooser), {
     method: "POST",
     body,
-    credentials: chooser.credentials ? "include" : "omit",
+    credentials: access.credentials ? "include" : "omit",
   });
   if (!response.ok) throw new Error((await response.text()) || "The upload was refused.");
 }
 
-export const previewStreamDownloadUrl = (
-  target: Pick<PreviewStreamTarget, "access" | "threadId" | "tabId">,
+export const previewStreamDownloadPath = (
+  target: Pick<PreviewStreamTarget, "threadId" | "tabId">,
   id: string,
 ): string =>
-  withDeviceHubQuery(
-    `${target.access.httpBase}/download?${new URLSearchParams({
-      threadId: target.threadId,
-      tabId: target.tabId,
-      id,
-    }).toString()}`,
-    target.access,
-  );
+  `/download?${new URLSearchParams({
+    threadId: target.threadId,
+    tabId: target.tabId,
+    id,
+  }).toString()}`;
 
 /** A native select the controller pressed; answer with a `selectMenu` input. Box in page CSS px. */
 export interface PreviewStreamSelectMenu {
@@ -411,8 +407,11 @@ export function createPreviewStreamClient(
         events.onFileChooser?.({
           multiple,
           accept,
-          uploadUrl: previewStreamUploadUrl(target, id),
-          credentials: target.access.credentials,
+          path: `/upload?${new URLSearchParams({
+            threadId: target.threadId,
+            tabId: target.tabId,
+            chooser: id,
+          }).toString()}`,
         });
       } else if (
         type === "selectMenu" &&
@@ -453,7 +452,7 @@ export function createPreviewStreamClient(
         events.onDownload?.({
           fileName,
           sizeBytes,
-          url: previewStreamDownloadUrl(target, id),
+          path: previewStreamDownloadPath(target, id),
         });
       } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0;

@@ -21,7 +21,7 @@ import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewAdjustInput,
 } from "@t3tools/contracts/preview";
-import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { previewStreamDownloadPath } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -68,6 +68,7 @@ import {
   usePrimaryEnvironmentId,
 } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
+import { savePreviewDownload } from "~/browser/savePreviewDownload";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
@@ -169,17 +170,27 @@ function ServerTabFileNotShown(props: {
   readonly url: string;
   readonly download: { readonly id: string; readonly fileName: string };
 }) {
-  const access = usePreviewStreamAccess(props.threadRef.environmentId);
+  const resolve = useMessages();
+  const { environmentId, threadId } = props.threadRef;
+  const access = usePreviewStreamAccess(environmentId);
   return (
     <PreviewFileNotShown
       url={props.url}
       fileName={props.download.fileName}
-      downloadUrl={
+      onDownload={
         access
-          ? previewStreamDownloadUrl(
-              { access, threadId: props.threadRef.threadId, tabId: props.tabId },
-              props.download.id,
-            )
+          ? () =>
+              void savePreviewDownload(
+                environmentId,
+                {
+                  fileName: props.download.fileName,
+                  path: previewStreamDownloadPath(
+                    { threadId, tabId: props.tabId },
+                    props.download.id,
+                  ),
+                },
+                resolve,
+              )
           : null
       }
       onOpen={() => void localApi?.shell.openExternal(props.url).catch(() => undefined)}

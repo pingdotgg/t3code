@@ -4,11 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { PreparedConnection } from "../connection/model.ts";
 import { PREVIEW_STREAM_BASE_PATH } from "../preview/serverBrowserStream.ts";
-import { resolveDeviceHubAccess } from "./deviceHubAccess.ts";
+import { type DeviceHubAccess, resolveDeviceHubAccess } from "./deviceHubAccess.ts";
 
 /**
  * Access for an environment's browser streams. New access makes a stream reconnect as a new
@@ -64,6 +64,30 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
       })
       .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
   );
+  const transferAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+    input.runtime
+      .atom((get) =>
+        Option.match(get(input.preparedConnectionAtom(environmentId)), {
+          onNone: () => Effect.never,
+          onSome: (prepared) =>
+            resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH }),
+        }),
+      )
+      .pipe(Atom.withLabel(`preview-transfer-access:${environmentId}`)),
+  );
+  /** New access for one upload or download, leaving the open stream and its control alone. */
+  const readTransferAccess = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ): Promise<DeviceHubAccess> => {
+    const atom = transferAccessAtom(environmentId);
+    registry.refresh(atom);
+    return Effect.runPromise(
+      AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
+        Effect.timeout("10 seconds"),
+      ),
+    );
+  };
   /** Runs `listener` each time the app connects, so a stream can check or renew itself. */
   const onReconnect = (
     registry: AtomRegistry.AtomRegistry,
@@ -73,5 +97,5 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
     registry.subscribe(input.preparedConnectionAtom(environmentId), (prepared) => {
       if (Option.isSome(prepared)) listener();
     });
-  return { accessAtom, notBeforeAtom, onReconnect };
+  return { accessAtom, notBeforeAtom, readTransferAccess, onReconnect };
 }
