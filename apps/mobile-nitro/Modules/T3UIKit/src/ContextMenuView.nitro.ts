@@ -30,6 +30,8 @@ export declare class ContextMenuView extends View {
   public constructor();
   items: MenuItem[];
   menuTitle: string;
+  /** A change closes an open menu, e.g. a recycled cell showing another item. */
+  resetKey: string;
   setItemProvider(provider: (() => MenuItem[]) | undefined): void;
   setOnSelect(listener: ((id: string) => void) | undefined): void;
 }

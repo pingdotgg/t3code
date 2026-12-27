@@ -1937,7 +1937,11 @@ function ThreadListRowView(props: ThreadRowData) {
         return handleAction(id, shownPresets("swipe")) ?? Promise.resolve(false);
       }}
     >
-      <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id, shownPresets("menu"))}>
+      <ContextMenu
+        items={menuItems}
+        resetKey={`${thread.environmentId}:${thread.id}`}
+        onSelect={(id) => void handleAction(id, shownPresets("menu"))}
+      >
         {row}
       </ContextMenu>
     </SwipeActions>

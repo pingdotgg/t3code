@@ -31,6 +31,7 @@ type AnchorSnapshot = {
   readonly width: number;
   readonly height: number;
   readonly keyboardWasVisible: boolean;
+  readonly resetKey: string | undefined;
 };
 
 type OverlayFrame = {
@@ -42,6 +43,7 @@ type OverlayFrame = {
 
 export type AndroidAnchoredMenuProps = {
   readonly actions: readonly MenuAction[];
+  readonly resetKey?: string;
   readonly title?: string;
   readonly onPressAction?: MenuComponentProps["onPressAction"];
   readonly accessibilityLabel?: AccessibilityProps["accessibilityLabel"];
@@ -174,10 +176,21 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   if (anchor?.keyboardWasVisible === true && !keyboardVisible) {
     close();
   }
+  // A recycled row now shows another item, which the open menu would act on.
+  if (anchor !== null && anchor.resetKey !== props.resetKey) {
+    close();
+  }
 
   const open = () => {
     anchorNode?.measureInWindow((x, y, width, height) => {
-      setAnchor({ x, y, width, height, keyboardWasVisible: keyboardVisible });
+      setAnchor({
+        x,
+        y,
+        width,
+        height,
+        keyboardWasVisible: keyboardVisible,
+        resetKey: props.resetKey,
+      });
     });
   };
 

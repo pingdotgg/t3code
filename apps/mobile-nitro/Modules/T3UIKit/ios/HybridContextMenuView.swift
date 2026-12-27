@@ -18,6 +18,10 @@ final class HybridContextMenuView: HybridContextMenuViewSpec {
     didSet { view.menuTitle = menuTitle }
   }
 
+  var resetKey: String = "" {
+    didSet { if resetKey != oldValue { view.dismissMenu() } }
+  }
+
   func setItemProvider(provider: (any Callback<(), [MenuItem]>)?) throws {
     view.itemProvider = provider
   }
@@ -47,6 +51,10 @@ final class ContextMenuHostView: UIView, UIContextMenuInteractionDelegate {
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  func dismissMenu() {
+    interaction?.dismissMenu()
   }
 
   func contextMenuInteraction(

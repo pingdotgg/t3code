@@ -5,6 +5,7 @@ import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-r
 interface NativeProps extends SharedViewProps {
   items?: MenuItem[];
   menuTitle?: string;
+  resetKey?: string;
 }
 
 declare module "nitro-ui-renderer" {
@@ -20,6 +21,9 @@ const NativeContextMenu = registerView("ContextMenuView", () => new ContextMenuV
   },
   menuTitle: (view, value) => {
     view.menuTitle = value ?? "";
+  },
+  resetKey: (view, value) => {
+    view.resetKey = value ?? "";
   },
 });
 
@@ -60,12 +64,14 @@ export function flattenMenu(entries: ReadonlyArray<MenuEntry>): MenuItem[] {
 
 /**
  * Long press opens a native context menu that lifts its children, like apps/mobile's
- * `shouldOpenOnLongPress` menus. Taps still reach the children.
+ * `shouldOpenOnLongPress` menus. Taps still reach the children. `resetKey` closes the menu of a
+ * recycled row, which would otherwise act on the row's next item.
  */
 export function ContextMenu(
   props: Omit<SharedViewProps, "children"> & {
     readonly items: ReadonlyArray<MenuEntry> | (() => ReadonlyArray<MenuEntry>);
     readonly title?: string;
+    readonly resetKey?: string;
     readonly onSelect: (id: string) => void;
     readonly children?: ReactNode;
   },

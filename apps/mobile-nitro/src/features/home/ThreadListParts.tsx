@@ -355,7 +355,12 @@ export function ThreadGroupHeader(props: {
           end={heading.collapsed && !heading.active}
         />
       ) : null}
-      <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
+      <ContextMenu
+        items={contextMenuItems}
+        resetKey={heading.group.id}
+        onSelect={handleMenuAction}
+        layout={GROUP_TITLE_LAYOUT}
+      >
         <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>
           {/* As wide as a row's project icon, so the name starts where row titles do. */}
           <View layout={GROUP_CHEVRON_LAYOUT}>
@@ -413,6 +418,7 @@ export function ThreadGroupHeader(props: {
       <View layout={GROUP_OVERFLOW_LAYOUT}>
         <Icon name="ellipsis" size={14} color={mutedColor} />
         <MenuOverlay
+          key={heading.group.id}
           items={overflowMenuItems}
           onSelect={handleMenuAction}
           accessibilityTitle={m(msg`Group actions for ${{ name: heading.group.name }}`)}

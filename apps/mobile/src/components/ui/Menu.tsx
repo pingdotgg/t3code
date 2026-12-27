@@ -2,8 +2,10 @@ import { MenuView } from "@react-native-menu/menu";
 import {
   cloneElement,
   isValidElement,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ComponentProps,
   type ReactElement,
 } from "react";
@@ -48,7 +50,17 @@ export function Menu(props: MenuProps) {
   const menuPress = useRef({ isPreparing: false, isOpen: false, suppressPress: false });
   const pendingPress = useRef<(() => void) | null>(null);
 
-  const { className: _className, ...menuProps } = props;
+  const [generation, setGeneration] = useState(0);
+  const { resetKey } = props;
+  const openedFor = useRef(resetKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- UIKit keeps an open menu up when a recycled row changes item; remounting the native view dismisses it
+  useLayoutEffect(() => {
+    if (!menuPress.current.isOpen || openedFor.current === resetKey) return;
+    menuPress.current = { isPreparing: false, isOpen: false, suppressPress: true };
+    setGeneration((current) => current + 1);
+  }, [resetKey]);
+
+  const { className: _className, resetKey: _resetKey, ...menuProps } = props;
   let children = menuProps.children;
   if (props.shouldOpenOnLongPress && isValidElement(children)) {
     const child = children as ReactElement<Pick<PressableProps, "onTouchStart" | "onPress">>;
@@ -84,6 +96,7 @@ export function Menu(props: MenuProps) {
     menuProps.onOpenMenu = () => {
       menuPress.current.isPreparing = false;
       menuPress.current.isOpen = true;
+      openedFor.current = resetKey;
       menuPress.current.suppressPress = true;
       pendingPress.current = null;
       props.onOpenMenu?.();
@@ -99,6 +112,16 @@ export function Menu(props: MenuProps) {
         press?.();
       }
     };
+  } else if (resetKey !== undefined) {
+    menuProps.onOpenMenu = () => {
+      menuPress.current.isOpen = true;
+      openedFor.current = resetKey;
+      props.onOpenMenu?.();
+    };
+    menuProps.onCloseMenu = () => {
+      menuPress.current.isOpen = false;
+      props.onCloseMenu?.();
+    };
   }
   const { onPressAction } = props;
   const probe = perfProbe;
@@ -109,6 +132,7 @@ export function Menu(props: MenuProps) {
     };
   return (
     <ThemedMenuView
+      key={generation}
       {...menuProps}
       iconColorClassName="accent-icon"
       destructiveIconColorClassName="accent-danger-foreground"

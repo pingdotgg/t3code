@@ -23,6 +23,14 @@ private constructor(
 ) : HybridContextMenuViewSpec(), NativeView, ViewOperations by nativeState {
   override var items: Array<MenuItem> = emptyArray()
   override var menuTitle: String = ""
+  override var resetKey: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      openMenu?.dismiss()
+    }
+
+  private var openMenu: T3Menu? = null
 
   private var itemProvider: Callback<() -> Array<MenuItem>>? = null
   private var onSelectListener: Callback<(id: String) -> Unit>? = null
@@ -48,8 +56,10 @@ private constructor(
     val entries = resolveItems()
     if (entries.isEmpty()) return false
     val sections = contextMenuSections(entries.toList())
-    T3Menu.show(host, sections, title = menuTitle) { id -> onSelectListener?.callAndForget(id) }
-      ?: return false
+    openMenu =
+      T3Menu.show(host, sections, title = menuTitle, onDismiss = { openMenu = null }) { id ->
+        onSelectListener?.callAndForget(id)
+      } ?: return false
     host.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     return true
   }
