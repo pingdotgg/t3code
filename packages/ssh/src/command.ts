@@ -420,8 +420,8 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
 
 interface ResolvedSshConfig {
   readonly target: DesktopSshEnvironmentTarget;
-  /** The alias sets options that add to, or clear, a command-line forward. */
-  readonly hasForwards: boolean;
+  /** Set when the alias has options that add to, or clear, a command-line forward. */
+  readonly forwards: { readonly proxyJump: string | null } | null;
 }
 
 export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(function* (
@@ -448,7 +448,9 @@ export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(functi
   ).pipe(
     Effect.map(({ stdout }) => ({
       target: parseSshResolveOutput(trimmedAlias, stdout),
-      hasForwards: /^(?:(?:local|remote|dynamic)forward |clearallforwardings yes)/mu.test(stdout),
+      forwards: /^(?:(?:local|remote|dynamic)forward |clearallforwardings yes)/mu.test(stdout)
+        ? { proxyJump: /^proxyjump (\S+)/mu.exec(stdout)?.[1] ?? null }
+        : null,
     })),
     Effect.tap(({ target }) =>
       Effect.logDebug("ssh.target.resolve.succeeded", sshTargetLogFields(target)),
@@ -462,7 +464,7 @@ export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(functi
             username: null,
             port: null,
           },
-          hasForwards: false,
+          forwards: null,
         }),
       ),
     ),
