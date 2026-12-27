@@ -1,4 +1,5 @@
 import type * as View from "effect/ui/View";
+import { editorDisplayName } from "@t3tools/client-runtime/contract-labels";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
@@ -6,7 +7,7 @@ import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
-import { buildRemoteOpenUrl, EDITORS, EditorId } from "@t3tools/contracts/editor";
+import { buildRemoteOpenUrl, EditorId } from "@t3tools/contracts/editor";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -561,12 +562,7 @@ const preferredEditor = (editors: ReadonlyArray<EditorId>, remembered: EditorId)
 
 /** apps/web's editorLabelForPlatform. */
 const editorLabel = (id: EditorId, m: M) => {
-  if (id !== "file-manager") {
-    return (
-      EDITORS.find((editor) => editor.id === id)?.label ??
-      m(msg({ context: "noun, a code editor app" })`Editor`)
-    );
-  }
+  if (id !== "file-manager") return editorDisplayName(id, m);
   const platform = platformOf();
   if (isMacPlatform(platform)) return "Finder";
   if (isWindowsPlatform(platform)) {

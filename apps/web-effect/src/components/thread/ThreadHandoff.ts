@@ -55,6 +55,7 @@ import {
   type AddProjectTarget,
   StartCloneToMachine,
 } from "../newThread/AddProjectToMachineDialog.ts";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
 // Port of apps/web's ThreadHandoffDialog and HandoffRequestCard: moving a thread, with its
 // conversation and code, to a machine its environment links to.
@@ -360,7 +361,14 @@ function handoffProject(input: {
       : synced;
   const key = source?.repositoryIdentity?.canonicalKey;
   const sameRepository = key
-    ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
+    ? projectsWithRepository(
+        synced.map((project) => ({
+          project,
+          repositoryIdentity: project.repositoryIdentity,
+          archivedAt: project.archived === true ? "archived" : null,
+        })),
+        key,
+      ).map(({ project }) => project)
     : [];
   const matches = choices ? [] : sameRepository;
   const project =

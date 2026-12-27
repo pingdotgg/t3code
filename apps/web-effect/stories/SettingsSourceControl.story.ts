@@ -112,9 +112,8 @@ it.effect(
       yield* play.click(
         HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
       );
-      yield* play
-        .expect(HtmlLocator.role("button", { name: "Source control writer model" }))
-        .toExist();
+      // The default model is not one Codex lists here, so the switch starts on one it does.
+      yield* play.expect(HtmlLocator.role("button", { name: "GPT-5" })).toExist();
 
       yield* router.push(
         AppRoute.SettingsSection({
@@ -132,7 +131,7 @@ it.effect(
 const STUDIO = EnvironmentId.make("studio");
 
 it.effect(
-  "with every environment picked, the layers menu groups them by value and applies one to all, and a model is saved only where it runs (#63539)",
+  "with every environment picked, the layers menu groups them by value and applies one to all, and a separate model starts from one every environment has (#63539)",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -146,25 +145,21 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Apply to all" }));
       assert.isTrue(servers.primary.host.serverConfig.settings.defaultAutoPull);
 
-      // Studio has no Codex, so the writer model Local seeds stays off it.
+      // Studio has no Codex, so the writer model starts from the replay model both have, as apps/web.
       yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
       yield* play.click(
         HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
       );
+      yield* play.expect(HtmlLocator.role("button", { name: "Showcase" })).toExist();
       yield* play
-        .expect(
-          Locator.text("Model unavailable on Studio. Kept the existing selection there.", {
-            exact: false,
-          }),
-        )
-        .toExist();
-      assert.strictEqual(
-        servers.primary.host.serverConfig.settings.sourceControlWriterModelSelection?.model,
-        "gpt-5",
-      );
-      assert.isNull(
-        servers.get(STUDIO).host.serverConfig.settings.sourceControlWriterModelSelection,
-      );
+        .expect(Locator.text("Model unavailable on Studio.", { exact: false }))
+        .toBeAbsent();
+      for (const host of [servers.primary.host, servers.get(STUDIO).host]) {
+        assert.strictEqual(
+          host.serverConfig.settings.sourceControlWriterModelSelection?.model,
+          "showcase",
+        );
+      }
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -375,7 +370,8 @@ it.effect(
                 environmentId: STUDIO,
                 label: "Studio",
                 serverConfig: {
-                  providers: [codex, localLlm],
+                  // No model here that Local also runs, so the seed stays Local's own.
+                  providers: [localLlm],
                   settings: generatorSettings("http://studio.lan:1234/v1"),
                 },
               },

@@ -1,17 +1,12 @@
-import { EDITORS, type EditorId } from "@t3tools/contracts/editor";
+import { editorDisplayName } from "@t3tools/client-runtime/contract-labels";
+import type { EditorId } from "@t3tools/contracts/editor";
 
 import { getLocalFileManagerName } from "~/lib/utils";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
 
-const editorLabels = new Map<EditorId, string>(EDITORS.map((editor) => [editor.id, editor.label]));
-
-// Desktop uses the contract label to find Cursor.app and the Windows install directory.
-export function editorDisplayName(editorId: EditorId, resolve: MessageResolver, shiftHeld = false) {
-  if (editorId === "cursor" && !shiftHeld) return "Grok Build";
-  return editorLabels.get(editorId) ?? resolve(msg({ context: "noun, a code editor app" })`Editor`);
-}
+export { editorDisplayName };
 
 export function editorLabelForPlatform(
   editorId: EditorId,

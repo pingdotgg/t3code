@@ -83,6 +83,50 @@ describe("ThreadHandoffDialog", () => {
         );
     }),
   );
+
+  it.effect("an archived clone there leaves the active one picked, as apps/web's", () =>
+    Effect.gen(function* () {
+      const repositoryIdentity = yield* decodeRepositoryIdentity({
+        canonicalKey: "github.com/t3tools/app",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "git@github.com:t3tools/app.git",
+        },
+      });
+      const project = (id: string, environmentId: EnvironmentId, archived?: boolean) => ({
+        id: ProjectId.make(id),
+        environmentId,
+        title: "app",
+        workspaceRoot: `/src/${id}`,
+        defaultProvider: null,
+        defaultModel: null,
+        repositoryIdentity,
+        ...(archived === undefined ? {} : { archived }),
+      });
+      const s = yield* Story.make(ThreadHandoffDialogNoDeps, {
+        ...dialogProps,
+        projects: [
+          project("app", here),
+          project("app-old", studio, true),
+          project("app-studio", studio),
+        ],
+        sourceProjectId: ProjectId.make("app"),
+      });
+      s.loaded("options", [
+        { ...option(studio, "Studio", "Pick a project there"), projectSelectionRequired: true },
+      ])
+        .loaded("cloneAccess", [])
+        .send(ThreadHandoffDialogMessage.PressedMove())
+        .emitted(
+          ThreadHandoffDialogEvents.RequestedMove({
+            environmentId: studio,
+            label: "Studio",
+            projectId: ProjectId.make("app-studio"),
+          }),
+        );
+    }),
+  );
 });
 
 const cardProps = {

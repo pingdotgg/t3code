@@ -1,5 +1,6 @@
 import * as Command from "effect/ui/Command";
-import { EDITORS, type EditorId, type FileManagerRevealKind } from "@t3tools/contracts/editor";
+import { editorDisplayName } from "@t3tools/client-runtime/contract-labels";
+import { type EditorId, type FileManagerRevealKind } from "@t3tools/contracts/editor";
 import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -59,7 +60,7 @@ export const fileTitleMenuActions = (
       : null,
 });
 
-const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
+const editorLabel = (id: EditorId) => editorDisplayName(id);
 
 /** Copy path and Copy file, then apps/web's file context menu: Open, Reveal, and Open with. */
 export function fileTitleMenuItems(

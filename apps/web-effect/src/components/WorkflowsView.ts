@@ -22,7 +22,7 @@ import {
   withWorkflowRun,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import { EDITORS } from "@t3tools/contracts/editor";
+import { editorDisplayName } from "@t3tools/client-runtime/contract-labels";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { type ServerConfig } from "@t3tools/contracts/server";
@@ -448,8 +448,6 @@ const configOf = (
       AsyncResult.value(entry.result),
     ),
   );
-
-const editorName = (id: string) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
 
 /** What is open: from the address when the page has one, else from the Model. */
 const opened = (model: WorkflowsModel, props: WorkflowsProps): WorkflowsModel => {
@@ -1528,7 +1526,7 @@ const WorkflowsViewBase = Html.component({
           ? m(msg("Could not open file"))
           : action.reveal
             ? m(msg("Unable to reveal file"))
-            : m(msg`Could not open in ${{ editor: editorName(action.editor) }}`);
+            : m(msg`Could not open in ${{ editor: editorDisplayName(action.editor, m) }}`);
       return step.run(
         OpenFileInEditor.make({
           cwd: menu.directory,

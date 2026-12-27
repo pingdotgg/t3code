@@ -1,4 +1,5 @@
 import * as Command from "effect/ui/Command";
+import { editorDisplayName } from "@t3tools/client-runtime/contract-labels";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as Query from "effect/ui/Query";
@@ -12,7 +13,7 @@ import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
-import { EDITORS, EditorId } from "@t3tools/contracts/editor";
+import { EditorId } from "@t3tools/contracts/editor";
 import { EnvironmentId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ClientSettings, ServerSettings } from "@t3tools/contracts/settings";
 import { type ServerConfig as ServerConfigSchema } from "@t3tools/contracts/server";
@@ -621,12 +622,7 @@ class RunLineageAction extends Command.Service<RunLineageAction>()(
 
 /** apps/web editorLabelForPlatform: the file manager is named for the platform. */
 function editorLabel(editor: EditorId, m: M) {
-  if (editor !== "file-manager") {
-    return (
-      EDITORS.find((entry) => entry.id === editor)?.label ??
-      m(msg({ context: "noun, a code editor app" })`Editor`)
-    );
-  }
+  if (editor !== "file-manager") return editorDisplayName(editor, m);
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   if (isMacPlatform(platform)) return "Finder";
   if (/win/i.test(platform)) {
