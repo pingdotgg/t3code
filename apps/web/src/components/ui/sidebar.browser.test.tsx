@@ -1,4 +1,4 @@
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { expect, it } from "vite-plus/test";
 
 import "~/index.css";
@@ -58,4 +58,24 @@ it("does not reopen the narrow sidebar after the window was widened", async () =
   await page.viewport(504, 892);
   await expect.element(screen.getByText("Narrow layout")).toBeVisible();
   await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
+});
+
+it("keeps the sidebar a sheet when a phone is turned to landscape", async () => {
+  // Touch emulation is what makes Chromium report a coarse pointer.
+  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  try {
+    await page.viewport(390, 844);
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarLayoutProbe />
+      </SidebarProvider>,
+      { router: false /* no routes involved */ },
+    );
+    await expect.element(screen.getByText("Narrow layout")).toBeVisible();
+    await page.viewport(844, 390);
+    expect(window.matchMedia("(pointer: coarse) and (min-width: 844px)").matches).toBe(true);
+    await expect.element(screen.getByText("Narrow layout")).toBeVisible();
+  } finally {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
 });
