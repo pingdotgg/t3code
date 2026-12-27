@@ -554,59 +554,61 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("a recorded native steer settles before its dispatch reply arrives", () =>
-    Effect.gen(function* () {
-      const supervisor = yield* makeSupervisor({ commands: [], projects: [] });
-      const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-      const sent = yield* Deferred.make<void>();
-      const client = {
-        ...session.client,
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
-          Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
-      } as unknown as WsRpcProtocolClient;
-      yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
+  it.effect.each(["pending", "completed"] as const)(
+    "a %s native steer settles before its dispatch reply arrives",
+    (status) =>
+      Effect.gen(function* () {
+        const supervisor = yield* makeSupervisor({ commands: [], projects: [] });
+        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const sent = yield* Deferred.make<void>();
+        const client = {
+          ...session.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
+            Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
+        } as unknown as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
 
-      const { item } = v2MessageRow("first", 2);
-      assert(item.type === "user_message");
-      const steer = {
-        ...item,
-        inputIntent: "steer" as const,
-        runId: RunId.make("active"),
-        providerTurnId: ProviderTurnId.make("turn"),
-      };
-      const update = (sequence: number, change: Partial<typeof item>) => ({
-        ...EMPTY_ENVIRONMENT_THREAD_STATE,
-        sequence,
-        status: "live" as const,
-        data: Option.some({ ...v2Projection, turnItems: [{ ...steer, ...change }] }),
-      });
-      const updates = Stream.make(
-        update(1, { status: "pending", completedAt: null }),
-        update(2, { messageId: MessageId.make("unrelated") }),
-        update(3, { providerTurnId: null }),
-        update(4, {}),
-      );
-      const result = yield* startThreadTurn({
-        threadId: v2ThreadId,
-        message: { messageId: item.messageId, role: "user", text: item.text, attachments: [] },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        dispatchMode: "steer",
-      }).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.provideService(
-          EnvironmentThreads,
-          EnvironmentThreads.of({
-            changes: () => updates.pipe(Stream.onStart(Deferred.await(sent))),
-            loadEarlier: () => Effect.die("unused"),
-            saveLatestPage: () => Effect.void,
-            forget: () => Effect.void,
-            reconcilePendingWork: () => Effect.void,
-          }),
-        ),
-      );
-      expect(result).toEqual({ sequence: 4 });
-    }).pipe(Effect.provide(layerTestRandom)),
+        const { item } = v2MessageRow("first", 2);
+        assert(item.type === "user_message");
+        const steer = {
+          ...item,
+          inputIntent: "steer" as const,
+          runId: RunId.make("active"),
+          providerTurnId: ProviderTurnId.make("turn"),
+        };
+        const update = (sequence: number, change: Partial<typeof item>) => ({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          sequence,
+          status: "live" as const,
+          data: Option.some({ ...v2Projection, turnItems: [{ ...steer, ...change }] }),
+        });
+        const updates = Stream.make(
+          update(1, { status: "cancelled" }),
+          update(2, { messageId: MessageId.make("unrelated") }),
+          update(3, { providerTurnId: null }),
+          update(4, { status, completedAt: status === "pending" ? null : v2Now }),
+        );
+        const result = yield* startThreadTurn({
+          threadId: v2ThreadId,
+          message: { messageId: item.messageId, role: "user", text: item.text, attachments: [] },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "steer",
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            EnvironmentThreads,
+            EnvironmentThreads.of({
+              changes: () => updates.pipe(Stream.onStart(Deferred.await(sent))),
+              loadEarlier: () => Effect.die("unused"),
+              saveLatestPage: () => Effect.void,
+              forget: () => Effect.void,
+              reconcilePendingWork: () => Effect.void,
+            }),
+          ),
+        );
+        expect(result).toEqual({ sequence: 4 });
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("fails a message dispatch the host never answers on a live socket", () =>

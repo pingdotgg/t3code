@@ -454,8 +454,8 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
   const send = resend ? resendAfterSocketLoss(attempt) : attempt;
   if (command.deliveryIntent !== "steer" && command.deliveryIntent !== "auto") return yield* send;
 
-  // A native steer leaves the run's initiating message unchanged. Wait for this
-  // exact steering item to finish. A restart has no provider turn on its item.
+  // The host commits a native steer before the provider reads it. The run keeps
+  // its original message ID. A restart has no provider turn on its steering item.
   const threads = yield* Effect.serviceOption(EnvironmentThreads);
   if (Option.isNone(threads)) return yield* send;
   const ref = { environmentId: supervisor.target.environmentId, threadId: command.threadId };
@@ -471,7 +471,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
               item.messageId === command.messageId &&
               item.inputIntent === "steer" &&
               item.providerTurnId !== null &&
-              item.status === "completed",
+              (item.status === "pending" || item.status === "completed"),
           ),
         ),
     ),
