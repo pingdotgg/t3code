@@ -419,21 +419,10 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   );
 });
 
-export interface ResolvedSshConfig {
-  readonly target: DesktopSshEnvironmentTarget;
-  /** Set when the config has options that add to, or clear, a command-line forward. */
-  readonly forwards: { readonly proxyJump: string | null } | null;
-}
-
-/**
- * Resolves `alias` as ssh will connect to it. A login changes which `Match` blocks apply, so
- * pass the one the connection uses.
- */
-export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(function* (
+export const resolveSshTarget = Effect.fn("ssh/command.resolveSshTarget")(function* (
   alias: string,
-  login: Pick<DesktopSshEnvironmentTarget, "username" | "port"> = { username: null, port: null },
 ): Effect.fn.Return<
-  ResolvedSshConfig,
+  DesktopSshEnvironmentTarget,
   SshCommandError | SshInvalidTargetError,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
@@ -442,40 +431,54 @@ export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(functi
     return yield* new SshInvalidTargetError({ message: "SSH host alias is required." });
   }
 
-  const requested = { alias: trimmedAlias, hostname: trimmedAlias, ...login };
   yield* Effect.logDebug("ssh.target.resolve.start", { alias: trimmedAlias });
-  return yield* runSshCommand(requested, { preHostArgs: ["-G"] }).pipe(
-    Effect.map(({ stdout }) => ({
-      target: parseSshResolveOutput(trimmedAlias, stdout),
-      forwards: /^(?:(?:local|remote|dynamic)forward |clearallforwardings yes)/mu.test(stdout)
-        ? { proxyJump: /^proxyjump (\S+)/mu.exec(stdout)?.[1] ?? null }
-        : null,
-    })),
-    Effect.tap(({ target }) =>
+  return yield* runSshCommand(
+    {
+      alias: trimmedAlias,
+      hostname: trimmedAlias,
+      username: null,
+      port: null,
+    },
+    { preHostArgs: ["-G"] },
+  ).pipe(
+    Effect.map((result) => parseSshResolveOutput(trimmedAlias, result.stdout)),
+    Effect.tap((target) =>
       Effect.logDebug("ssh.target.resolve.succeeded", sshTargetLogFields(target)),
     ),
     Effect.catch((cause) =>
       Effect.logDebug("ssh.target.resolve.fallback", { alias: trimmedAlias, cause }).pipe(
-        Effect.as({ target: requested, forwards: null }),
+        Effect.as({
+          alias: trimmedAlias,
+          hostname: trimmedAlias,
+          username: null,
+          port: null,
+        }),
       ),
     ),
   );
 });
 
 /**
- * Arguments for an ssh that binds its own `-L`, put before every other option. A `-L` adds to the
- * alias's forwards and ClearAllForwardings would clear it too, so that ssh reads a copy of the
- * config without them. The copy lasts as long as the scope. Null when it could not be made.
+ * Arguments for an ssh to `target` that binds its own `-L`, put before every other option. A `-L`
+ * adds to the forwards configured for that login and ClearAllForwardings would clear it too, so
+ * that ssh reads a copy of the config without them. The copy lasts as long as the scope. Null
+ * when the login has no forwards, or the copy could not be made.
  */
 export const prepareForwardFreeSshArgs = Effect.fn("ssh/command.prepareForwardFreeSshArgs")(
-  function* (forwards: NonNullable<ResolvedSshConfig["forwards"]>) {
+  function* (target: DesktopSshEnvironmentTarget) {
+    // `Match` blocks depend on the login, so this asks about the one the tunnel connects with.
+    const { stdout } = yield* runSshCommand(target, { preHostArgs: ["-G"] });
+    if (!/^(?:(?:local|remote|dynamic)forward |clearallforwardings yes)/mu.test(stdout)) {
+      return null;
+    }
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-" });
     const args = ["-F", yield* writeSshConfigWithoutForwards(directory)];
-    if (forwards.proxyJump === null) return args;
+    const proxyJump = /^proxyjump (\S+)/mu.exec(stdout)?.[1];
+    if (proxyJump === undefined) return args;
     // ssh hands -F to the jump's ssh unquoted, which breaks on a space in the temp path. The
     // jump needs no copy: -W already ignores its configured forwards.
-    const hops = forwards.proxyJump.split(",");
+    const hops = proxyJump.split(",");
     const lastHop = hops.pop();
     const via = hops.length > 0 ? `-J ${hops.join(",")} ` : "";
     return [
@@ -488,9 +491,6 @@ export const prepareForwardFreeSshArgs = Effect.fn("ssh/command.prepareForwardFr
     Effect.logWarning("ssh.forwardFreeConfig.failed", { cause }).pipe(Effect.as(null)),
   ),
 );
-
-export const resolveSshTarget = (alias: string) =>
-  resolveSshConfig(alias).pipe(Effect.map(({ target }) => target));
 
 /** The control path of the user's signed-in ControlMaster for `target`, or null when none is live. */
 export const findLiveControlPath = Effect.fn("ssh/command.findLiveControlPath")(function* (

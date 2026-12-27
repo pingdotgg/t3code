@@ -10,7 +10,6 @@ import {
   baseSshArgs,
   prepareForwardFreeSshArgs,
   resolveSshCommand,
-  resolveSshConfig,
 } from "@t3tools/ssh/command";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as NetService from "@t3tools/shared/Net";
@@ -369,11 +368,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       [
         provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start")),
         provide(
-          resolveSshConfig(config.target, targetFor(config)).pipe(
-            Effect.flatMap(({ forwards }) =>
-              forwards === null ? Effect.succeed(null) : prepareForwardFreeSshArgs(forwards),
-            ),
-            Effect.orElseSucceed(() => null),
+          prepareForwardFreeSshArgs(targetFor(config)).pipe(
             Effect.provideService(Scope.Scope, scope),
           ),
         ),

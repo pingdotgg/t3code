@@ -644,7 +644,8 @@ describe("ssh tunnel scripts", () => {
         const spawner = ChildProcessSpawner.make((command) => {
           const args = commandArgs(command);
           if (args.includes("-G")) {
-            resolutions++;
+            // A new tunnel also looks up its login's forwards, as developer@.
+            if (!args.some((arg) => arg.startsWith("developer@"))) resolutions++;
             return Effect.succeed(
               makeSuccessfulProcess(`hostname 127.0.0.1\nuser developer\nport ${configPort}\n`),
             );
@@ -766,8 +767,8 @@ describe("ssh tunnel scripts", () => {
             // Only the selected login's lookup shows the forward, as ssh evaluates Match user.
             return makeSuccessfulProcess(
               login === "developer"
-                ? "hostname devbox\nuser developer\nlocalforward [127.0.0.1]:8080 [localhost]:8080\nproxyjump admin@bastion,relay:2200\n"
-                : "hostname devbox\nuser defaultlogin\nclearallforwardings no\n",
+                ? "hostname devbox\nuser developer\nport 2222\nlocalforward [127.0.0.1]:8080 [localhost]:8080\nproxyjump admin@bastion,relay:2200\n"
+                : "hostname devbox\nuser defaultlogin\nport 22\nclearallforwardings no\n",
             );
           }
           if (!args.includes("-N")) {
@@ -810,6 +811,8 @@ describe("ssh tunnel scripts", () => {
       assert.notInclude(tunnels.get("defaultlogin")!.args, "-F");
       const { args, config } = tunnels.get("developer")!;
       assert.equal(args[args.indexOf("-L") + 1], "41773:127.0.0.1:3773");
+      // The address and tunnel key still come from the bare alias, as a saved target's do.
+      assert.equal(args[args.indexOf("-p") + 1], "22");
       const ssh = HostProcess.Platform.defaultValue() === "win32" ? "ssh.exe" : "ssh";
       assert.include(args, `ProxyCommand=${ssh} -J admin@bastion -W "[%h]:%p" ssh://relay:2200`);
       assert.include(config, "User defaultlogin");
@@ -966,7 +969,8 @@ describe("ssh tunnel scripts", () => {
             const args = commandArgs(command);
             const isTarget = args.includes(target.alias);
             if (args.includes("-G")) {
-              if (isTarget && ++resolutions === 4) {
+              // The first connection also looked up its forwards.
+              if (isTarget && ++resolutions === 5) {
                 yield* Deferred.succeed(reconnectsStarted, undefined);
               }
               return makeSuccessfulProcess("");

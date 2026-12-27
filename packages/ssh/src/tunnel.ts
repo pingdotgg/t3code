@@ -47,8 +47,7 @@ import {
   remoteStateKey,
   prepareForwardFreeSshArgs,
   resolveSshCommand,
-  resolveSshConfig,
-  type ResolvedSshConfig,
+  resolveSshTarget,
   runSshCommand,
   shellSingleQuote,
   sshTargetLogFields,
@@ -2286,7 +2285,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const createTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry.create")(function* (input: {
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
-    readonly forwards: ResolvedSshConfig["forwards"];
     readonly runner?: RemoteT3RunnerOptions;
   }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
@@ -2298,7 +2296,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const entryScope = yield* Scope.make("sequential");
     const closeOnError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
-    // The launch waits on the network, so copying the config beside it delays nothing.
+    // The launch waits on the network, so looking up the forwards beside it delays nothing.
     const [remoteLaunch, forwardFreeArgs] = yield* Effect.all(
       [
         runWithSshAuth({
@@ -2307,11 +2305,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           operation: (authOptions) =>
             launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
         }),
-        input.forwards === null
-          ? Effect.succeed(null)
-          : prepareForwardFreeSshArgs(input.forwards).pipe(
-              Effect.provideService(Scope.Scope, entryScope),
-            ),
+        prepareForwardFreeSshArgs(input.resolvedTarget).pipe(
+          Effect.provideService(Scope.Scope, entryScope),
+        ),
       ],
       { concurrency: "unbounded" },
     ).pipe(closeOnError);
@@ -2439,7 +2435,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const ensureTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry")(function* (
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
-    forwards: ResolvedSshConfig["forwards"],
     runner?: RemoteT3RunnerOptions,
   ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const entry = tunnels.get(key) ?? null;
@@ -2521,7 +2516,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     return yield* createTunnelEntry({
       key,
       resolvedTarget,
-      forwards,
       ...(runner === undefined ? {} : { runner }),
     }).pipe(
       Effect.tapError((cause) =>
@@ -2546,10 +2540,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...sshTargetLogFields(target),
       issuePairingToken: requestOptions?.issuePairingToken === true,
     });
-    const { target: baseResolved, forwards } = yield* resolveSshConfig(
-      target.alias || target.hostname,
-      target,
-    );
+    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
       ...(target.username !== null ? { username: target.username } : {}),
@@ -2575,7 +2566,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, forwards, runner);
+        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
@@ -2630,11 +2621,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     target: DesktopSshEnvironmentTarget,
   ): Effect.fn.Return<void, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logInfo("ssh.environment.disconnect.start", sshTargetLogFields(target));
-    // The same lookup as ensureEnvironment, so both arrive at the same key.
-    const { target: baseResolved } = yield* resolveSshConfig(
-      target.alias || target.hostname,
-      target,
-    );
+    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
       ...(target.username !== null ? { username: target.username } : {}),
