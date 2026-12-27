@@ -486,10 +486,9 @@ describe("FxAdapter", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.effect.each([
-    { label: "advertises compact", commands: ["compact"] as const, compact: true },
-    { label: "omits compact", commands: ["rename"] as const, compact: false },
-  ])("wires compactThread and $label ($compact)", ({ commands, compact }) =>
+  // Successful compaction is the recorded fx_compaction replay. This covers the
+  // failure path a live fx session will not advertise on demand.
+  it.effect("refuses Compact when the session does not advertise compact", () =>
     Effect.gen(function* () {
       const fxInit = {
         protocolVersion: 1,
@@ -503,7 +502,7 @@ describe("FxAdapter", () => {
       };
       const configOptions = fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES });
       let captured: FakeAcpRuntimeController | undefined;
-      const instanceId = ProviderInstanceId.make(`fx-compact-${commands.join("-")}`);
+      const instanceId = ProviderInstanceId.make("fx-compact-omitted");
       const adapter = yield* makeFxAdapter({
         instanceId,
         settings: ENABLED_FX_SETTINGS,
@@ -517,9 +516,9 @@ describe("FxAdapter", () => {
               initializeResult: fxInit,
               configOptions,
               onStart: Effect.fn("fxCompact.onStart")(function* (ctrl) {
-                yield* ctrl.emitAvailableCommands(
-                  commands.map((name) => ({ name, description: `${name} command` })),
-                );
+                yield* ctrl.emitAvailableCommands([
+                  { name: "rename", description: "rename command" },
+                ]);
                 return {
                   sessionId: SESSION_ID,
                   initializeResult: fxInit,
@@ -541,7 +540,7 @@ describe("FxAdapter", () => {
           }),
       });
       const harness = yield* AdapterHarness.open(adapter, {
-        threadId: ThreadId.make(`thread-fx-compact-${commands.join("-")}`),
+        threadId: ThreadId.make("thread-fx-compact-omitted"),
         cwd: yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
           prefix: "t3-fx-compact-",
         }),
@@ -554,27 +553,13 @@ describe("FxAdapter", () => {
       });
       assert.isDefined(harness.session.compactThread);
       const thread = yield* harness.ensureThread();
-      if (compact) {
-        const turn = yield* thread.compact("Compact the conversation.");
-        assert.equal((yield* turn.awaitTerminal()).status, "completed");
-        assert.isTrue(
-          harness
-            .turnItems(turn)
-            .some((item) => item.type === "compaction" && item.status === "completed"),
-        );
-        assert.deepEqual(
-          captured!.prompts().map((prompt) => prompt.prompt),
-          [[{ type: "text", text: "/compact" }]],
-        );
-      } else {
-        const error = yield* thread.compact("Compact the conversation.").pipe(Effect.flip);
-        assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
-        assert.instanceOf(error.cause, ProviderAdapter.ProviderCompactionUnsupportedError);
-        assert.deepEqual(
-          captured!.prompts().map((prompt) => prompt.prompt),
-          [],
-        );
-      }
+      const error = yield* thread.compact("Compact the conversation.").pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.instanceOf(error.cause, ProviderAdapter.ProviderCompactionUnsupportedError);
+      assert.deepEqual(
+        captured!.prompts().map((prompt) => prompt.prompt),
+        [],
+      );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

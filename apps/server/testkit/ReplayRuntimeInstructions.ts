@@ -56,6 +56,8 @@ export function materializeReplayTranscriptRuntimeInstructions(
         /** The runtime notes the prompt carried, if any. */
         readonly notes: string | undefined;
         readonly compactionsAtSend: number;
+        /** `/compact` as a prompt, which advertised-command providers use instead of a compact RPC. */
+        readonly compact: boolean;
       }
     | undefined;
   let pendingKiroCompact: { readonly sessionId: unknown } | undefined;
@@ -134,6 +136,10 @@ export function materializeReplayTranscriptRuntimeInstructions(
           const open = openCompactions.get(pendingPrompt.sessionId);
           if (delivered && open !== undefined && open.size > 0) {
             openCompactions.delete(pendingPrompt.sessionId);
+            markCompacted(pendingPrompt.sessionId);
+          }
+          // Advertised `/compact` sends no compaction_update; a completed prompt still marks the session.
+          if (delivered && pendingPrompt.compact) {
             markCompacted(pendingPrompt.sessionId);
           }
           if (
@@ -348,6 +354,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
             sessionId: promptSessionId,
             notes: undefined,
             compactionsAtSend: compactionCounts.get(promptSessionId) ?? 0,
+            compact: /^\/compact(?:\s|$)/.test(firstText),
           };
           return entry;
         }
@@ -366,6 +373,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
           // Recorders normalize the notes they keep, so a recorded block stands for this model's.
           notes: recordedNotes !== undefined || resend ? expected : undefined,
           compactionsAtSend: compactionCounts.get(promptSessionId) ?? 0,
+          compact: false,
         };
         if (!resend) return entry;
         return {
