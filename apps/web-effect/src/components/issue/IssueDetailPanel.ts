@@ -212,6 +212,8 @@ const OlderComments = Schema.Struct({
 type OlderComments = typeof OlderComments.Type;
 
 export const IssueDetailPanelModel = Schema.Struct({
+  /** The host the loaded issue names, for a link that left its host out ("" until it loads). */
+  detailHost: Schema.String,
   threadPicker: Schema.NullOr(ThreadPicker),
   older: Schema.NullOr(OlderComments),
   loadingOlder: Schema.Boolean,
@@ -345,12 +347,12 @@ class GetIssueLinkedThreads extends Query.Service<GetIssueLinkedThreads>()(
 
 /** Reads the issue again after a write or Refresh, or only its linked threads after a link. */
 export class ReloadIssue extends Command.Service<ReloadIssue>()("issues/ReloadIssue", {
-  args: { reference: IssueRefArgs, detail: Schema.Boolean },
+  args: { reference: IssueRefArgs, linked: Schema.NullOr(IssueRefArgs), detail: Schema.Boolean },
   success: Component.Noop,
-  invalidates: ({ reference, detail }) =>
-    detail
-      ? [GetIssue.entry({ reference }), GetIssueLinkedThreads.entry({ reference })]
-      : [GetIssueLinkedThreads.entry({ reference })],
+  invalidates: ({ reference, linked, detail }) => [
+    ...(detail ? [GetIssue.entry({ reference })] : []),
+    ...(linked === null ? [] : [GetIssueLinkedThreads.entry({ reference: linked })]),
+  ],
 }) {
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
 }
@@ -389,7 +391,17 @@ const olderOf = (older: OlderComments | null, detail: IssueDetail): OlderComment
     ? older
     : { from: detail.commentsCursor, comments: [], cursor: detail.commentsCursor };
 
-const reload = (reference: IssueRefArgs, detail = true) => ReloadIssue.make({ reference, detail });
+/**
+ * The issue as its thread links name it: a link may leave the host out, and the links read only
+ * once the loaded issue names it, as apps/web's `reference.host ?? detail.host`.
+ */
+const linkedReference = (reference: IssueRefArgs, detailHost: string): IssueRefArgs | null => {
+  const host = reference.host || detailHost;
+  return host.length === 0 ? null : { ...reference, host };
+};
+
+const reload = (reference: IssueRefArgs, detailHost: string, detail = true) =>
+  ReloadIssue.make({ reference, linked: linkedReference(reference, detailHost), detail });
 
 class LinkIssueToThread extends Command.Service<LinkIssueToThread>()("issues/LinkIssueToThread", {
   args: {
@@ -636,7 +648,10 @@ export const IssueDetailPanel = Html.component({
     },
     linkedThreads: {
       query: GetIssueLinkedThreads,
-      args: ({ props }) => ({ reference: props.reference }),
+      args: ({ props, model }) => {
+        const reference = linkedReference(props.reference, model.detailHost);
+        return reference === null ? undefined : { reference };
+      },
     },
   },
 })
@@ -663,6 +678,7 @@ export const IssueDetailPanel = Html.component({
         stateMenuOpen: false,
         collapsedSections: [],
         threadPicker: null,
+        detailHost: "",
         nowMs: 0,
       }).run(
         ReadIssueCommentDraft.make({ key: draftKeyOf($.props.reference) }).pipe(
@@ -713,7 +729,7 @@ export const IssueDetailPanel = Html.component({
               },
         ),
       ReceivedIssue: ($, { detail }) =>
-        $.emit(
+        $.evolve({ detailHost: detail.host }).emit(
           IssueDetailPanelEvents.Changed({
             stateName: detail.state.name,
             stateCategory: detail.state.category,
@@ -751,7 +767,7 @@ export const IssueDetailPanel = Html.component({
             : {}),
           ...(write._tag === "Update" && write.body !== null ? { editingBody: null } : {}),
         }).run(
-          reload($.props.reference),
+          reload($.props.reference, $.model.detailHost),
           ...(write._tag === "Comment"
             ? [SaveIssueCommentDraft.make({ key: draftKeyOf($.props.reference), draft: null })]
             : []),
@@ -765,8 +781,10 @@ export const IssueDetailPanel = Html.component({
       SucceededLoadCandidates: ($, { candidates }) => $.evolve({ candidates, pickerError: null }),
       FailedLoadCandidates: ($, { message }) => $.evolve({ pickerError: message }),
       PressedRefresh: ($) =>
-        $.evolve({ notice: null, writeError: null }).run(reload($.props.reference)),
-      PressedRetry: ($) => $.run(reload($.props.reference)),
+        $.evolve({ notice: null, writeError: null }).run(
+          reload($.props.reference, $.model.detailHost),
+        ),
+      PressedRetry: ($) => $.run(reload($.props.reference, $.model.detailHost)),
       Ticked: ($, { nowMs }) => $.evolve({ nowMs }),
       PressedLoadOlder: ($) => {
         const detail = issueOf($.queries.issue);
@@ -820,7 +838,7 @@ export const IssueDetailPanel = Html.component({
         );
       },
       SucceededLinkThread: ($) =>
-        $.evolve({ threadPicker: null }).run(reload($.props.reference, false)),
+        $.evolve({ threadPicker: null }).run(reload($.props.reference, $.model.detailHost, false)),
       FailedLinkThread: ($, { message }) =>
         $.evolve({
           threadPicker: (picker) => (picker === null ? null : { linking: false }),

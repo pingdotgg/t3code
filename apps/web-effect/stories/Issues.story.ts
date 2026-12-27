@@ -394,3 +394,44 @@ it.effect(
     );
   },
 );
+
+it.effect("an issue opened without its host lists the threads that link it, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("button", { name: "Linked from 1 thread" })).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: `/issues?tracker=github&scope=pingdotgg%2Ft3code&key=98&selectedEnvironmentId=${PRIMARY_ENVIRONMENT_ID}&selectedProjectId=proj-1`,
+          primary: {
+            shell: {
+              threads: [
+                thread({
+                  id: "thread-1",
+                  projectId: "proj-1",
+                  issues: [
+                    {
+                      tracker: "github",
+                      host: "github.com",
+                      scope: "pingdotgg/t3code",
+                      key: "98",
+                      projectId: "proj-1",
+                      url: "https://github.com/pingdotgg/t3code/issues/98",
+                      source: "manual",
+                      linkedAt: "2026-01-01T00:00:00.000Z",
+                      displayKey: "#98",
+                      title: "Add @pierre/highlights syntax highlighting to Effect UI markdown",
+                    },
+                  ],
+                }),
+              ],
+            },
+            issues: { hosted: initialMemoryIssues() },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
