@@ -66,10 +66,10 @@ const RESTART_END = new RegExp(
   "gu",
 );
 const SPACE = /\s/;
-// Short forms that do not end a sentence. Ones that also can, such as "etc.", "p.m." or a single
-// letter ("option B."), are left out: a joined sentence is replayed when the speed changes.
+// Short forms that do not end a sentence. Ones that also can, such as "etc.", "p.m.", "Sr." or a
+// single letter ("option B."), are left out: a joined sentence is replayed when the speed changes.
 const ABBREVIATION =
-  /(?:^|[^\p{L}\p{N}])(?:[Ee]\.g|[Ii]\.e|z\.\s?B|d\.\s?h|Dr|Mr|Mrs|Ms|Prof|Sr|Sra|vs|cf|ca|approx)$/u;
+  /(?:^|[^\p{L}\p{N}])(?:[Ee]\.g|[Ii]\.e|z\.\s?B|d\.\s?h|Dr|Mr|Mrs|Ms|Prof|Sra|vs|cf|ca|approx)$/u;
 const NUMBER_ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:No|Nr|Fig)$/u;
 // The first period of the German "z. B." and "d. h.", tested without its space.
 const SPACED_ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:z\.B|d\.h)\.$/u;
