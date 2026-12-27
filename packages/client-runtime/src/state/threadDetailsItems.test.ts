@@ -8,7 +8,7 @@ import {
   setThreadDetailsItem,
   THREAD_DETAILS_GROUPS,
   THREAD_DETAILS_ITEMS,
-} from "./threadDetailsItems";
+} from "./threadDetailsItems.ts";
 
 describe("thread details items", () => {
   it.each([
