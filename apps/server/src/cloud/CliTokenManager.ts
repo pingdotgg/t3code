@@ -26,22 +26,18 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { buildConnectAuthorizeRequestUrl } from "@t3tools/shared/connectAuth";
+import { buildConnectOAuthAuthorizeUrl } from "@t3tools/shared/connectAuth";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
-import {
-  cloudCliOAuthConfig,
-  hostedAppUrlConfig,
-  type CloudCliOAuthConfig,
-} from "./publicConfig.ts";
+import { cloudCliOAuthConfig, type CloudCliOAuthConfig } from "./publicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
 
 const CLOUD_CLI_OAUTH_TOKEN_SECRET = "cloud-cli-oauth-token";
 const CLOUD_CLI_OAUTH_CALLBACK_TIMEOUT = Duration.minutes(10);
 const CLOUD_CLI_OAUTH_REFRESH_EARLY_MS = Duration.toMillis(Duration.minutes(5));
 const DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
-// RFC 8628 defaults, used only when Clerk omits the field.
+// RFC 8628 defaults, used only when the cloud omits the field.
 const DEVICE_AUTHORIZATION_DEFAULT_INTERVAL = Duration.seconds(5);
 // RFC 8628 §3.5: a slow_down response means "add 5 seconds to the interval".
 const DEVICE_AUTHORIZATION_SLOW_DOWN_INCREMENT = Duration.seconds(5);
@@ -51,7 +47,7 @@ const boldTerminalText = (value: string): string => `\u001b[1m${value}\u001b[22m
 
 function formatLoopbackAuthorizationPrompt(authorizationUrl: string): string {
   return [
-    "Open this URL to authorize T3 Connect:",
+    "Open this URL to authorize CabriCode Cloud:",
     `  ${authorizationUrl}`,
     "",
     `Press ${boldTerminalText("Enter")} to open it in your browser.`,
@@ -137,7 +133,6 @@ const encodePersistedToken = Schema.encodeEffect(PersistedTokenJson);
 const OAuthTokenResponse = Schema.Struct({
   access_token: Schema.String,
   refresh_token: Schema.optional(Schema.String),
-  id_token: Schema.optional(Schema.String),
   expires_in: Schema.Number,
   token_type: Schema.String,
 });
@@ -171,35 +166,12 @@ const DeviceAuthorizationResponse = Schema.Struct({
   interval: Schema.optional(Schema.Number),
 });
 
-const OidcIdentityClaimsJson = Schema.fromJsonString(
-  Schema.Struct({
-    email: Schema.optional(Schema.String),
-    preferred_username: Schema.optional(Schema.String),
-    sub: Schema.optional(Schema.String),
-  }),
-);
-const decodeOidcIdentityClaimsJson = Schema.decodeUnknownOption(OidcIdentityClaimsJson);
-
-function idTokenIdentity(idToken: string | undefined): string | null {
-  if (!idToken) return null;
-  const payload = idToken.split(".")[1];
-  if (!payload) return null;
-  const decoded = Base64Url.decodeString(payload);
-  if (decoded._tag !== "Success") return null;
-  const claims = decodeOidcIdentityClaimsJson(decoded.success);
-  if (Option.isNone(claims)) return null;
-  for (const value of [claims.value.email, claims.value.preferred_username, claims.value.sub]) {
-    if (typeof value === "string" && value.length > 0) return value;
-  }
-  return null;
-}
-
 export class CloudCliCredentialRemovalError extends Schema.TaggedError<CloudCliCredentialRemovalError>()(
   "CloudCliCredentialRemovalError",
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not remove the stored T3 Connect CLI credential.";
+    return "Could not remove the stored CabriCode Cloud CLI credential.";
   }
 }
 
@@ -217,10 +189,10 @@ export class CloudCliCredentialRefreshError extends Schema.TaggedError<CloudCliC
 
   override get message(): string {
     return this.requiresLogin
-      ? `Could not refresh the T3 Connect CLI credential${
+      ? `Could not refresh the CabriCode Cloud CLI credential${
           this.oauthErrorCode === undefined ? "" : ` (OAuth error: ${this.oauthErrorCode})`
-        }. Run \`t3 connect login\` to authorize again.`
-      : "Could not refresh the T3 Connect CLI credential.";
+        }. Run \`cabricode connect login\` to authorize again.`
+      : "Could not refresh the CabriCode Cloud CLI credential.";
   }
 }
 
@@ -231,7 +203,7 @@ export class CloudCliCredentialReadError extends Schema.TaggedError<CloudCliCred
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not read the stored T3 Connect CLI credential.";
+    return "Could not read the stored CabriCode Cloud CLI credential.";
   }
 }
 
@@ -240,7 +212,7 @@ export class CloudCliAuthorizationError extends Schema.TaggedError<CloudCliAutho
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not authorize the T3 Connect CLI.";
+    return "Could not authorize the CabriCode Cloud CLI.";
   }
 }
 
@@ -249,7 +221,7 @@ export class CloudCliAuthorizationTimeoutError extends Schema.TaggedError<CloudC
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Timed out waiting for T3 Connect authorization.";
+    return "Timed out waiting for CabriCode Cloud authorization.";
   }
 }
 
@@ -258,7 +230,7 @@ export class CloudCliAuthorizationDeniedError extends Schema.TaggedError<CloudCl
   {},
 ) {
   override get message(): string {
-    return "T3 Connect authorization was denied in the browser.";
+    return "CabriCode Cloud authorization was denied in the browser.";
   }
 }
 
@@ -302,16 +274,33 @@ const readTokenResponse = Effect.fn("cloud.cli_token.read_token_response")(funct
 ) {
   const body = yield* HttpClientResponse.schemaBodyJson(OAuthTokenResponse)(response);
   const now = yield* Clock.currentTimeMillis;
-  const identity = idTokenIdentity(body.id_token);
   return {
-    token: {
-      accessToken: body.access_token,
-      refreshToken: body.refresh_token ?? params.refresh_token ?? "",
-      expiresAtEpochMs: now + body.expires_in * 1_000,
-      ...(identity === null ? {} : { identity }),
-    } satisfies PersistedToken,
-    identity,
-  };
+    accessToken: body.access_token,
+    refreshToken: body.refresh_token ?? params.refresh_token ?? "",
+    expiresAtEpochMs: now + body.expires_in * 1_000,
+  } satisfies PersistedToken;
+});
+
+const UserInfoResponse = Schema.Struct({ email: Schema.NonEmptyString });
+
+/** Adds whose account a new credential is; the cloud's ID token carries no email. */
+const withIdentity = Effect.fn("cloud.cli_token.with_identity")(function* (
+  metadata: Pick<CloudCliOAuthConfig, "relayUrl">,
+  token: PersistedToken,
+) {
+  const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const identity = yield* HttpClientRequest.get(
+    `${metadata.relayUrl}/api/auth/oauth2/userinfo`,
+  ).pipe(
+    HttpClientRequest.bearerToken(token.accessToken),
+    httpClient.execute,
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(UserInfoResponse)),
+    Effect.map(({ email }) => email),
+    Effect.timeout(OAUTH_REQUEST_TIMEOUT),
+    // Only shown to the user, so signing in works without it.
+    Effect.orElseSucceed(() => null),
+  );
+  return { token: identity === null ? token : { ...token, identity }, identity };
 });
 
 const exchangeToken = Effect.fn("cloud.cli_token.exchange")(function* (
@@ -461,12 +450,13 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
       userCode: authorization.user_code,
       expiresIn,
     });
-    return yield* pollDeviceToken(metadata, authorization.device_code, interval).pipe(
+    const issued = yield* pollDeviceToken(metadata, authorization.device_code, interval).pipe(
       Effect.timeout(expiresIn),
       Effect.catchTags({
         TimeoutError: (cause) => Effect.fail(new CloudCliAuthorizationTimeoutError({ cause })),
       }),
     );
+    return yield* withIdentity(metadata, issued);
   },
 );
 
@@ -503,19 +493,16 @@ export const make = Effect.gen(function* () {
 
   const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {
     const metadata = yield* cloudCliOAuthConfig;
-    const { token: refreshed } = yield* exchangeToken(metadata, {
+    const refreshed = yield* exchangeToken(metadata, {
       grant_type: "refresh_token",
       refresh_token: token.refreshToken,
       client_id: metadata.clientId,
     });
-    return refreshed.identity === undefined && token.identity !== undefined
-      ? { ...refreshed, identity: token.identity }
-      : refreshed;
+    return token.identity === undefined ? refreshed : { ...refreshed, identity: token.identity };
   });
 
   const login = Effect.fn("cloud.cli_token.login")(function* () {
     const metadata = yield* cloudCliOAuthConfig;
-    const hostedAppUrl = yield* hostedAppUrlConfig;
     const { verifier, challenge, state } = yield* makePkceRequest;
     const callback = yield* Deferred.make<string>();
     const layerCallbackRoute = HttpRouter.add(
@@ -526,7 +513,7 @@ export const make = Effect.gen(function* () {
         const url = new URL(request.originalUrl, metadata.redirectUri);
         const code = url.searchParams.get("code");
         if (url.searchParams.get("state") !== state || !code) {
-          return HttpServerResponse.text("Invalid T3 Connect authorization callback.", {
+          return HttpServerResponse.text("Invalid CabriCode Cloud authorization callback.", {
             status: 400,
           });
         }
@@ -547,13 +534,8 @@ export const make = Effect.gen(function* () {
       ),
       Layer.build,
     );
-    // /connect establishes a Clerk session first; /oauth/authorize loses parameters across sign-in.
-    const authorizationUrl = buildConnectAuthorizeRequestUrl({
-      hostedAppUrl,
-      state,
-      challenge,
-      loopbackPort: metadata.loopbackPort,
-    });
+    // Signed-out browsers go through the web app's sign-in page, which resumes this request.
+    const authorizationUrl = buildConnectOAuthAuthorizeUrl({ ...metadata, state, challenge });
     yield* Console.log(formatLoopbackAuthorizationPrompt(authorizationUrl));
     const authorization = yield* waitForLoopbackAuthorization({
       authorizationUrl,
@@ -569,13 +551,14 @@ export const make = Effect.gen(function* () {
     if (authorization._tag === "HeadlessRequested") {
       return authorization;
     }
-    const { token } = yield* exchangeToken(metadata, {
+    const issued = yield* exchangeToken(metadata, {
       grant_type: "authorization_code",
       code: authorization.code,
       redirect_uri: metadata.redirectUri,
       client_id: metadata.clientId,
       code_verifier: verifier,
     });
+    const { token } = yield* withIdentity(metadata, issued);
     return { _tag: "Authorized", token } as const;
   });
 

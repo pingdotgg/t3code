@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./server/CabriCodeApi": "./src/server/CabriCodeApi.ts",
     "./server/driver": "./src/server/driver.ts",
     "./shared/issueUrl": "./src/shared/issueUrl.ts"
   },

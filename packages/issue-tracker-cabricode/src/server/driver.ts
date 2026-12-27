@@ -1,30 +1,12 @@
-import type { IssueCapabilities, StandaloneIssueTrackerDescriptor } from "@t3tools/contracts/issue";
+import * as Effect from "effect/Effect";
 
-import { CABRICODE_HOST, CABRICODE_KIND } from "../shared/issueUrl.ts";
+import * as CabriCodeApi from "./CabriCodeApi.ts";
+import * as CabriCodeIssueTracker from "./CabriCodeIssueTracker.ts";
 
-export const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
-  tracker: CABRICODE_KIND,
-  displayName: "CabriCode",
-  host: CABRICODE_HOST,
-  scopeNoun: "scope",
-  credential: {
-    label: "API key",
-    helpUrl: null,
-    fields: [{ key: "server", label: "Server", placeholder: "https://cloud.example.com" }],
-  },
-};
-
-export const CAPABILITIES: IssueCapabilities = {
-  create: true,
-  edit: true,
-  comment: true,
-  labels: true,
-  assignees: true,
-  reactions: true,
-  events: true,
-  search: true,
-  // Nothing can author a template before the Admin Dashboard.
-  templates: false,
-  // The contract needs each change request's title and state; the cloud stores only its URL.
-  linkedPullRequests: false,
-};
+/**
+ * The cloud's native tracker over its typed API. Needs the platform HttpClient, and the server's
+ * `IssueTrackerHost` for the address and key: the ones saved in Settings, or the linked cloud's.
+ */
+export const make = CabriCodeIssueTracker.make.pipe(
+  Effect.provideServiceEffect(CabriCodeApi.CabriCodeApi, CabriCodeApi.make),
+);

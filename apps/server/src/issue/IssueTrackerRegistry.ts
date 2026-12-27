@@ -1,3 +1,4 @@
+import { CABRICODE_KIND } from "@cabricode/issue-tracker-cabricode/shared/issueUrl";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -42,6 +43,7 @@ export function fromTrackers(
 const STANDALONE_TRACKERS = new Map([
   [IssueTrackerKind.make("linear"), () => import("@t3tools/issue-tracker-linear/server/driver")],
   [IssueTrackerKind.make("jira"), () => import("@t3tools/issue-tracker-jira/server/driver")],
+  [CABRICODE_KIND, () => import("@cabricode/issue-tracker-cabricode/server/driver")],
 ]);
 
 const make = Effect.gen(function* () {

@@ -4,6 +4,7 @@
  * git-host issues. A tracker's first account predates accounts and has no id; each added one
  * gets its own. Disconnecting an account clears the bindings that pointed at it.
  */
+import { CABRICODE_KIND } from "@cabricode/issue-tracker-cabricode/shared/issueUrl";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +12,11 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 import * as DateTime from "effect/DateTime";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
@@ -31,9 +36,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as IssueService from "./IssueService.ts";
 import {
-  decodeIssueTrackerCredential,
   encodeIssueTrackerCredential,
   issueTrackerSecretName,
+  readIssueTrackerCredential,
 } from "./IssueTrackerHostLive.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
@@ -55,8 +60,21 @@ export class IssueTrackerConnections extends Context.Service<
     readonly bindProject: (
       input: IssueTrackerBindProjectInput,
     ) => Effect.Effect<void, IssueTrackerConnectionError>;
+    /** Binds a project found on the linked cloud, unless it is bound or someone unbound it. */
+    readonly bindDiscovered: (input: {
+      readonly projectId: ProjectId;
+      readonly scope: string;
+    }) => Effect.Effect<void, IssueTrackerConnectionError>;
+    /** Emits after each `bindProject`. */
+    readonly bindingChanges: Stream.Stream<void>;
   }
 >()("t3/issue/IssueTrackerConnections") {}
+
+// Bindings have no row once removed, so the projects someone unbound are kept here.
+const UNBOUND_PROJECTS_SECRET = "issue-tracker-unbound-projects";
+const UnboundProjects = Schema.fromJsonString(Schema.Array(ProjectId));
+const decodeUnboundProjects = Schema.decodeUnknownOption(UnboundProjects);
+const encodeUnboundProjects = Schema.encodeSync(UnboundProjects);
 
 const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
@@ -154,12 +172,13 @@ const make = Effect.gen(function* () {
     );
 
   const current = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
-    secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
+    readIssueTrackerCredential(secrets, api.kind, accountId).pipe(
       Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
-      Effect.flatMap((stored) =>
-        Option.isNone(stored)
-          ? Effect.succeed(disconnected(api, accountId))
-          : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(disconnected(api, accountId)),
+          onSome: (credential) => status(api, accountId, credential),
+        }),
       ),
     );
 
@@ -228,6 +247,18 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
         );
+    if (previous !== null && Option.isNone(previous) && api.kind === CABRICODE_KIND) {
+      const linked = yield* readIssueTrackerCredential(secrets, api.kind, accountId).pipe(
+        Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+      );
+      if (Option.isSome(linked)) {
+        return yield* new IssueTrackerConnectionError({
+          tracker: api.kind,
+          reason: "failed",
+          detail: "This machine's cloud link connects CabriCode. Unlink the machine to disconnect.",
+        });
+      }
+    }
     if (previous === null) {
       // An unreadable credential cannot be restored, so clear bindings before removing it.
       // Keep an added account row until secret removal succeeds so a failed remove stays retryable.
@@ -281,7 +312,6 @@ const make = Effect.gen(function* () {
     if (accountId === null) {
       primaryDisconnectEpochs.set(api.kind, (primaryDisconnectEpochs.get(api.kind) ?? 0) + 1);
     }
-    return disconnected(api, accountId);
   }, Effect.uninterruptible);
 
   /** Whether another of the tracker's accounts already holds this exact credential. */
@@ -323,11 +353,13 @@ const make = Effect.gen(function* () {
           detail: "A new account needs a credential.",
         });
       }
-      return yield* accountLock.withPermits(1)(
-        Effect.flatMap(requireAccount(api.kind, input.accountId), (existing) =>
-          disconnect(api, existing),
+      const accountId = yield* accountLock.withPermits(1)(
+        requireAccount(api.kind, input.accountId).pipe(
+          Effect.tap((existing) => disconnect(api, existing)),
         ),
       );
+      // A linked cloud takes over from a removed CabriCode key.
+      return yield* current(api, accountId);
     }
     const wanted = api.standalone.credential.fields ?? [];
     const missing = wanted.find((field) => input.fields?.[field.key] === undefined);
@@ -416,6 +448,18 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const changes = yield* PubSub.sliding<void>(1);
+
+  const unboundProjects = secrets.get(UNBOUND_PROJECTS_SECRET).pipe(
+    Effect.map((stored) =>
+      stored.pipe(
+        Option.flatMap((bytes) => decodeUnboundProjects(decoder.decode(bytes))),
+        Option.getOrElse((): ReadonlyArray<ProjectId> => []),
+      ),
+    ),
+    Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
+  );
+
   const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
     "IssueTrackerConnections.bindProject",
   )(function* (input) {
@@ -428,6 +472,17 @@ const make = Effect.gen(function* () {
           Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
         )).get(input.projectId);
       if (current !== undefined && current.accountId !== input.accountId) return;
+      const unbound = yield* unboundProjects;
+      if (!unbound.includes(input.projectId)) {
+        yield* secrets
+          .set(
+            UNBOUND_PROJECTS_SECRET,
+            new TextEncoder().encode(encodeUnboundProjects([...unbound, input.projectId])),
+          )
+          .pipe(
+            Effect.mapError(secretFailure(anyTracker, "The project binding could not be saved.")),
+          );
+      }
     } else {
       yield* requireAccount(
         (yield* requireTracker(input.binding.tracker)).kind,
@@ -440,9 +495,29 @@ const make = Effect.gen(function* () {
     yield* bindings
       .set({ projectId: input.projectId, binding: input.binding, updatedAt })
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
+    yield* PubSub.publish(changes, undefined);
   }, accountLock.withPermits(1));
 
-  return IssueTrackerConnections.of({ list, connect, bindProject });
+  const bindDiscovered: IssueTrackerConnections["Service"]["bindDiscovered"] = Effect.fn(
+    "IssueTrackerConnections.bindDiscovered",
+  )(function* ({ projectId, scope }) {
+    if ((yield* unboundProjects).includes(projectId)) return;
+    const failed = secretFailure(CABRICODE_KIND, "The project binding could not be saved.");
+    const bound = yield* bindings.list(projectId).pipe(Effect.mapError(failed));
+    if (bound.has(projectId)) return;
+    const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* bindings
+      .set({ projectId, binding: { tracker: CABRICODE_KIND, scope }, updatedAt })
+      .pipe(Effect.mapError(failed));
+  }, accountLock.withPermits(1));
+
+  return IssueTrackerConnections.of({
+    list,
+    connect,
+    bindProject,
+    bindDiscovered,
+    bindingChanges: Stream.fromPubSub(changes),
+  });
 });
 
 export const layer = Layer.effect(IssueTrackerConnections, make);

@@ -90,8 +90,6 @@
       // Native and disk-loaded provider packages stay external to the bundle; the
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
-        // Until IssueTrackerRegistry.ts registers the driver.
-        "@cabricode/issue-tracker-cabricode",
         "@effect/platform-node-shared",
         "@t3tools/web",
         "ffi-rs",
@@ -224,8 +222,6 @@
     },
     "packages/issue-tracker-cabricode": {
       "includeEntryExports": true,
-      // Until the driver implements the tracker port.
-      "ignoreDependencies": ["@t3tools/source-control-core"],
     },
     "packages/shared": {
       "includeEntryExports": true,

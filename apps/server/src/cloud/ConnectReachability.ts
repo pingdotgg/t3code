@@ -110,21 +110,21 @@ export function classifyReachability(
     fix: string,
     hint: string | null = null,
   ): Unreachable => ({ status: "unreachable", checkedAt, cause, reason, hint, fix });
-  const restart = "Restart T3 Code. If it stays, run `t3 connect` again.";
+  const restart = "Restart CabriCode. If it stays, run `cabricode connect` again.";
 
   if (!facts.managedTunnelConfigured) {
     // A running server reads the link `t3 connect` stores only at startup.
     return fail(
       "not_linked",
-      "The server has not set up a T3 Connect tunnel.",
-      "Run `t3 connect`, then restart T3 Code so it applies the link.",
+      "The server has not set up a CabriCode Cloud tunnel.",
+      "Run `cabricode connect`, then restart CabriCode so it applies the link.",
     );
   }
   if (connector === null) {
     return fail(
       "connector_not_running",
-      "The tunnel client (cloudflared) is not running.",
-      "Restart T3 Code. If it stays down, check the server log for relay client errors.",
+      "The tunnel client is not running.",
+      "Restart CabriCode. If it stays down, check the server log for relay client errors.",
     );
   }
   const status = endpoint?.kind === "status" ? endpoint.status : null;
@@ -135,6 +135,21 @@ export function classifyReachability(
       readyConnections: connector.readyConnections,
       protocol: connector.protocol,
     };
+  }
+  const ownTunnel = ManagedEndpointRuntime.isTunnelClientPid(connector.pid);
+  if (ownTunnel && connector.readyConnections === 0) {
+    return fail(
+      "connector_not_ready",
+      "This machine is not connected to CabriCode Cloud.",
+      "Wait a minute. If it stays, check the network and the server log.",
+    );
+  }
+  if (ownTunnel && status === 530) {
+    return fail(
+      "no_connector",
+      "CabriCode Cloud has no live connection from this machine for the tunnel.",
+      restart,
+    );
   }
   if (endpoint?.kind === "network_unreachable") {
     return fail(
@@ -164,14 +179,14 @@ export function classifyReachability(
     return fail(
       "origin_unreachable",
       "The tunnel is up, but it cannot reach the T3 server on this machine.",
-      "Restart T3 Code so the tunnel uses the port the server listens on.",
+      "Restart CabriCode so the tunnel uses the port the server listens on.",
     );
   }
   if (facts.connectorStalled) {
     return fail(
       "connector_not_ready",
       `cloudflared can reach Cloudflare's tunnel port (${TUNNEL_EDGE_PORT}), but has not connected for over 3 minutes.`,
-      "Check relay-client.ndjson in T3 Code's logs folder. If it shows no error, check any antivirus or proxy that inspects TLS.",
+      "Check relay-client.ndjson in CabriCode's logs folder. If it shows no error, check any antivirus or proxy that inspects TLS.",
       "Cloudflare may be rejecting the tunnel, or this machine may be stuck verifying Cloudflare's certificate.",
     );
   }
@@ -195,15 +210,15 @@ export function classifyReachability(
   if (status === 530 && cloudflareError === "1016") {
     return fail(
       "dns_failed",
-      "The T3 Connect address no longer points to this machine's tunnel (Cloudflare error 1016). T3 Connect may have removed this environment.",
-      "Link this environment again. Turn T3 Connect off and on in Settings > Sharing & access, or run `t3 connect link` and then restart T3 Code.",
+      "The CabriCode Cloud address no longer points to this machine's tunnel (Cloudflare error 1016). CabriCode Cloud may have removed this environment.",
+      "Link this environment again. Turn CabriCode Cloud off and on in Settings > Sharing & access, or run `cabricode connect link` and then restart CabriCode.",
     );
   }
   if (status !== null) {
     const code = cloudflareError === undefined ? "" : ` (Cloudflare error ${cloudflareError})`;
     return fail(
       "unexpected_response",
-      `The T3 Connect address answered with HTTP ${status}${code}.`,
+      `The CabriCode Cloud address answered with HTTP ${status}${code}.`,
       restart,
     );
   }
@@ -213,7 +228,7 @@ export function classifyReachability(
     if (endpoint.existsPublicly === true) {
       return fail(
         "dns_failed",
-        "The T3 Connect address resolves in public DNS, but this network's DNS still has an old cached answer that it does not exist.",
+        "The CabriCode Cloud address resolves in public DNS, but this network's DNS still has an old cached answer that it does not exist.",
         "Wait. The cached answer usually clears within about 30 minutes.",
         exitNodeHint(exitNode),
       );
@@ -221,20 +236,20 @@ export function classifyReachability(
     if (endpoint.existsPublicly === false) {
       return fail(
         "dns_failed",
-        "The T3 Connect address is missing from public DNS.",
-        "Wait. T3 Code asks T3 Connect to publish it again after 5 minutes, and it can take 30 more to appear. If it stays, turn T3 Connect off and on in Settings.",
+        "The CabriCode Cloud address is missing from public DNS.",
+        "Wait. CabriCode asks CabriCode Cloud to publish it again after 5 minutes, and it can take 30 more to appear. If it stays, turn CabriCode Cloud off and on in Settings.",
       );
     }
     return fail(
       "dns_failed",
-      "The T3 Connect address does not resolve from this machine.",
+      "The CabriCode Cloud address does not resolve from this machine.",
       "Check the DNS settings on this machine or its VPN.",
       exitNodeHint(exitNode),
     );
   }
   return fail(
     "timeout",
-    "The T3 Connect address did not answer from this machine.",
+    "The CabriCode Cloud address did not answer from this machine.",
     "Check the network, VPN, or proxy on this machine.",
     exitNodeHint(exitNode),
   );
@@ -259,7 +274,7 @@ function nextNotConnectedSince(
 /** The loud diagnosis the CLI prints and the server logs. */
 export function formatReachabilityFailure(result: Unreachable): string {
   return [
-    "✕ T3 Connect is NOT reachable from other devices",
+    "✕ CabriCode Cloud is NOT reachable from other devices",
     `  ${result.reason}`,
     ...(result.hint ? [`  ${result.hint}`] : []),
     `  Fix: ${result.fix}`,
@@ -441,9 +456,11 @@ const make = Effect.gen(function* () {
     yield* Effect.timeoutOption(published, Duration.millis(until - now));
   });
 
+  // Tunnel hostnames of CabriCode Cloud share one wildcard record, so there is nothing to publish,
+  // and no reason to name a self-hosted domain to a public resolver.
   const probeEndpoint = Effect.fn("ConnectReachability.probeEndpoint")(
     function* (hostname: string, pid: number) {
-      yield* awaitPublication(pid, hostname);
+      if (!ManagedEndpointRuntime.isTunnelClientPid(pid)) yield* awaitPublication(pid, hostname);
       // Like the relay's health check, a redirect is the endpoint's answer, never followed.
       const response = yield* httpClient
         .get(`https://${hostname}/.well-known/t3/environment`, { acceptJson: true })
@@ -468,14 +485,14 @@ const make = Effect.gen(function* () {
       ) satisfies EndpointProbe;
     },
     Effect.scoped,
-    (effect, hostname) =>
+    (effect, hostname, pid) =>
       effect.pipe(
         Effect.catch((error) => {
           if (networkUnreachable(error))
             return Effect.succeed<EndpointProbe>({ kind: "network_unreachable" });
           const code = dnsLookupErrorCode(error);
           if (code === null) return Effect.succeed<EndpointProbe>({ kind: "network_error" });
-          if (!NOT_FOUND_CODES.has(code))
+          if (!NOT_FOUND_CODES.has(code) || ManagedEndpointRuntime.isTunnelClientPid(pid))
             return Effect.succeed<EndpointProbe>({ kind: "dns_failed" });
           return existsInPublicDns(hostname).pipe(
             Effect.map((existsPublicly): EndpointProbe =>
@@ -515,7 +532,10 @@ const make = Effect.gen(function* () {
     // Run only the probes classifyReachability can use for this endpoint result.
     const status = endpoint?.kind === "status" ? endpoint.status : null;
     const needsEdgeProbe =
-      status !== 502 && (connector.readyConnections ?? 0) === 0 && endpoint?.kind !== "dns_failed";
+      !ManagedEndpointRuntime.isTunnelClientPid(connector.pid) &&
+      status !== 502 &&
+      (connector.readyConnections ?? 0) === 0 &&
+      endpoint?.kind !== "dns_failed";
     const endpointUsesExitNode =
       endpoint?.kind === "timeout" ||
       endpoint?.kind === "network_error" ||
@@ -719,7 +739,7 @@ const make = Effect.gen(function* () {
       );
     } else {
       yield* Effect.logInfo(
-        `T3 Connect is reachable from other devices. ${formatConnectReachable(result)}`,
+        `CabriCode Cloud is reachable from other devices. ${formatConnectReachable(result)}`,
       );
     }
     return result;
@@ -744,7 +764,10 @@ const make = Effect.gen(function* () {
         if (Option.isNone(latest)) return null;
         const { tunnel, hostname, result } = latest.value;
         const address = {
-          pid: tunnel.connectorPid,
+          // Readers ask whether this process lives; the in-process tunnel client's is this server.
+          pid: ManagedEndpointRuntime.isTunnelClientPid(tunnel.connectorPid)
+            ? process.pid
+            : tunnel.connectorPid,
           hostname,
           unreachable: result.status === "unreachable",
         };

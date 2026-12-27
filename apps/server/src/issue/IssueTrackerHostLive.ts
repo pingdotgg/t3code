@@ -1,10 +1,9 @@
 /**
- * The server's `IssueTrackerHost`: standalone tracker credentials out of the secret store, one
- * per tracker account. The first account's name is stable across releases so a saved key
- * survives upgrades.
- *
+ * The server's `IssueTrackerHost`: one stored credential per tracker account. The first account's
+ * name is stable across releases, so a saved key survives upgrades.
  * @module issue/IssueTrackerHostLive
  */
+import { CABRICODE_KIND } from "@cabricode/issue-tracker-cabricode/shared/issueUrl";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -17,6 +16,11 @@ import {
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import {
+  CLOUD_LINK_REVOKED,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
+} from "../cloud/config.ts";
 
 export function issueTrackerSecretName(
   tracker: IssueTrackerKind,
@@ -51,15 +55,45 @@ export function decodeIssueTrackerCredential(bytes: Uint8Array): IssueTrackerCre
   return Option.getOrElse(decodeStored(text), () => ({ token: text, fields: {} }));
 }
 
+type SecretStore = Pick<ServerSecretStore.ServerSecretStore["Service"], "get">;
+
+/** The cloud this machine is linked to, or null. */
+export const readLinkedCloud = (secrets: SecretStore) =>
+  Effect.all([
+    secrets.get(CLOUD_LINK_REVOKED),
+    secrets.get(RELAY_URL_SECRET),
+    secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+  ]).pipe(
+    Effect.map(([revoked, url, token]) =>
+      Option.isNone(revoked) && Option.isSome(url) && Option.isSome(token)
+        ? { url: decoder.decode(url.value), token: decoder.decode(token.value) }
+        : null,
+    ),
+  );
+
+/** What a tracker account signs in with: the saved credential, else the cloud link for CabriCode. */
+export const readIssueTrackerCredential = Effect.fn("readIssueTrackerCredential")(function* (
+  secrets: SecretStore,
+  tracker: IssueTrackerKind,
+  accountId: IssueTrackerAccountId | null,
+) {
+  const stored = yield* secrets.get(issueTrackerSecretName(tracker, accountId));
+  if (Option.isSome(stored)) return Option.some(decodeIssueTrackerCredential(stored.value));
+  if (tracker !== CABRICODE_KIND || accountId !== null) return Option.none();
+  const cloud = yield* readLinkedCloud(secrets);
+  return cloud === null
+    ? Option.none()
+    : Option.some<IssueTrackerCredential>({ token: cloud.token, fields: { server: cloud.url } });
+});
+
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   return IssueTrackerHost.IssueTrackerHost.of({
     credentials: {
       get: (tracker) =>
         Effect.flatMap(IssueTrackerHost.IssueTrackerAccount, (accountId) =>
-          secrets.get(issueTrackerSecretName(tracker, accountId)),
+          readIssueTrackerCredential(secrets, tracker, accountId),
         ).pipe(
-          Effect.map(Option.map(decodeIssueTrackerCredential)),
           Effect.mapError(
             (cause) =>
               new IssueTrackerError({

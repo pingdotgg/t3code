@@ -99,6 +99,7 @@ import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import {
   RelayClientInstallFailedError,
   type RelayClientInstallProgressEvent,
+  type RelayClientStatus,
 } from "@t3tools/contracts/relayClient";
 import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
@@ -346,6 +347,7 @@ import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
+import * as CabriCodeIssueSync from "./issue/CabriCodeIssueSync.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
@@ -384,6 +386,14 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
+
+/** Links use the in-process `cabricode_tunnel` client, so there is nothing to install first. */
+const BUILT_IN_TUNNEL_CLIENT: RelayClientStatus = {
+  status: "available",
+  executablePath: process.execPath,
+  source: "managed",
+  version: "built-in",
+};
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -3502,6 +3512,7 @@ const layerWsRpc = (
         const issues = yield* IssueService.IssueService;
         const threadIssues = yield* ThreadIssueService.ThreadIssueService;
         const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
+        const issueSync = yield* CabriCodeIssueSync.CabriCodeIssueSync;
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
         const deviceService = yield* DeviceService.DeviceService;
@@ -3739,7 +3750,13 @@ const layerWsRpc = (
           [WS_METHODS.issuesComments]: (input) => issues.comments(input),
           [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
           [WS_METHODS.issuesCandidates]: (input) => issues.candidates(input),
-          [WS_METHODS.issuesLinkedThreads]: (input) => threadIssues.linkedThreads(input),
+          [WS_METHODS.issuesLinkedThreads]: (input) =>
+            Effect.all([threadIssues.linkedThreads(input), issueSync.remoteThreads(input)], {
+              concurrency: 2,
+            }).pipe(
+              Effect.map(([local, remote]) => (remote.length === 0 ? local : { ...local, remote })),
+            ),
+          [WS_METHODS.issuesSubscribeRefreshes]: () => issueSync.refreshes,
           [WS_METHODS.issuesCreate]: (input) => issues.create(input),
           [WS_METHODS.issuesComment]: (input) => issues.comment(input),
           [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
@@ -4491,7 +4508,8 @@ const layerWsRpc = (
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
           [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
-          [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
+          [WS_METHODS.cloudGetRelayClientStatus]: (_input) =>
+            Effect.succeed(BUILT_IN_TUNNEL_CLIENT),
           [WS_METHODS.cloudInstallRelayClient]: (_input) =>
             Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>(
               (queue) =>
@@ -5313,6 +5331,7 @@ export const layer = Layer.unwrap(
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
+    const issueSync = yield* CabriCodeIssueSync.CabriCodeIssueSync;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -5358,6 +5377,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
+              Layer.provide(Layer.succeed(CabriCodeIssueSync.CabriCodeIssueSync, issueSync)),
               Layer.provide(OtlpEndpointCheck.layer),
               Layer.provide(
                 Layer.succeed(
