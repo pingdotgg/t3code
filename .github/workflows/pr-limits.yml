@@ -8,8 +8,8 @@ name: PR Limits
 # sweep reads the variable once when it starts; to stop one, cancel the run.
 
 on:
-  pull_request_target:
-    types: [opened, reopened]
+  # CabriCode: no pull_request_target. GitHub blocks it on public repositories by default and
+  # fails the run at startup, before any job condition is read.
   schedule:
     - cron: "23 5 * * *"
   workflow_dispatch:

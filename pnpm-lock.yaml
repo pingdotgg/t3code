@@ -1421,6 +1421,9 @@ importers:
         specifier: ^4.6.5
         version: 4.6.7
     devDependencies:
+      '@cabricode/cloud':
+        specifier: workspace:*
+        version: link:../cloud
       '@effect/graphql-generator':
         specifier: 'catalog:'
         version: 4.2.0(@effect/platform-node@4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1))(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))

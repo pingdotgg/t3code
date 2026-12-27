@@ -17,8 +17,9 @@ run-name: "${{ github.event.label.name == '🚀 Mobile Continuous Deployment' &&
 # Same-repo PRs deploy on every push while labeled, via mobile-eas-preview.yml.
 
 on:
-  pull_request_target:
-    types: [labeled]
+  # CabriCode: no pull_request_target. GitHub blocks it on public repositories by default and
+  # fails the run at startup, before any job condition is read.
+  workflow_dispatch:
 
 permissions:
   contents: read

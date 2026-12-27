@@ -10,7 +10,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { type Cloud, type CloudUser, startCloud } from "../../../cloud/src/testkit/cloudServer.ts";
+import { type Cloud, type CloudUser, startCloud } from "@cabricode/cloud/testkit/cloudServer";
 import {
   acmeProject,
   CLOUD_ADDRESS,

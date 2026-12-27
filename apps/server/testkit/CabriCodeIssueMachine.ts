@@ -19,7 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { type Cloud, type CloudUser, makeMachine } from "../../cloud/src/testkit/cloudServer.ts";
+import { type Cloud, type CloudUser, makeMachine } from "@cabricode/cloud/testkit/cloudServer";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import {
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,

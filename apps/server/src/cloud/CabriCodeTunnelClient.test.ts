@@ -21,7 +21,7 @@ import {
   type Machine,
   makeMachine,
   startCloud,
-} from "../../../cloud/src/testkit/cloudServer.ts";
+} from "@cabricode/cloud/testkit/cloudServer";
 import {
   makeTunnelRuntime,
   nextConnection,

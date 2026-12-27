@@ -93,6 +93,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@cabricode/cloud": "workspace:*",
     "@effect/graphql-generator": "catalog:",
     "@effect/vitest": "catalog:",
     "@handy-computer/models": "0.5.0",

@@ -21,8 +21,8 @@ on:
   # The way out: closing the PR deletes its download, and removing the label
   # before it is consumed cancels the preview. pull_request_target gives this a
   # write token for fork PRs; it never checks out PR code.
-  pull_request_target:
-    types: [closed, unlabeled]
+  # CabriCode: no pull_request_target. GitHub blocks it on public repositories by default and
+  # fails the run at startup, before any job condition is read.
 
 permissions:
   contents: read
