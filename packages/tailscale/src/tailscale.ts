@@ -740,10 +740,10 @@ export const parseTailscaleServeRootHolders = (
       const url = expandProxy(root.Proxy);
       const found = reachesTarget(url, target);
       if (found !== undefined) {
-        const hostname = normalizeHostname(found.hostname);
+        if (found.reach === "exact") return [{ ours: true }];
         // Go dials either loopback address for `::`, as it does for `localhost`.
-        const name = hostname === "::" ? "localhost" : hostname;
-        if (found.reach === "exact" || ownNames.includes(name)) return [{ ours: true }];
+        const [name = ""] = namesReachingBindHost(normalizeHostname(found.hostname));
+        if (ownNames.includes(name)) return [{ ours: true }];
         if (name === "localhost" && rivalHost !== undefined) {
           return [{ ours: true, rival: { host: rivalHost, port: target.port } }];
         }
