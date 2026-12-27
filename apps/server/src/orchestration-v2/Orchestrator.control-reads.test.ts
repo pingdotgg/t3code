@@ -2218,16 +2218,16 @@ it.effect("a peer follow-up's question wakes the parent only once the parent joi
     const followup = child.runs.find(
       (run) => run.userMessageId === "message:peer-question-followup",
     )!;
-    const wakesFor = Effect.fn("Test.wakesFor")(function* (id: string) {
+    const wakesFor = Effect.fn("Test.wakesFor")(function* (id: string, run: OrchestrationV2Run) {
       const question = {
         id: EventId.make(`event:${id}`),
         type: "runtime-request.updated",
         threadId: childThreadId,
-        runId: followup.id,
+        runId: run.id,
         occurredAt: now,
         payload: {
           id: RuntimeRequestId.make(`request:${id}`),
-          nodeId: followup.rootNodeId!,
+          nodeId: run.rootNodeId!,
           providerTurnId: null,
           nativeRequestRef: null,
           kind: "user_input",
@@ -2246,7 +2246,7 @@ it.effect("a peer follow-up's question wakes the parent only once the parent joi
           `message:delegated-task-question:${parentThreadId}:${question.payload.id}`,
       );
     });
-    assert.isFalse(yield* wakesFor("peer-question"));
+    assert.isFalse(yield* wakesFor("peer-question", followup));
 
     // The parent's steer joins the run while the turn that owns the task is still live.
     const peerMessage = child.messages.find((message) => message.id === followup.userMessageId)!;
@@ -2266,7 +2266,24 @@ it.effect("a peer follow-up's question wakes the parent only once the parent joi
         },
       ],
     });
-    assert.isTrue(yield* wakesFor("joined-question"));
+    // The child's own next step continues the task without another message from the parent.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("peer-question-next-step"),
+      threadId: childThreadId,
+      messageId: MessageId.make("message:peer-question-next-step"),
+      text: "Check the proof",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: childThreadId,
+    });
+    const nextStep = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs.find(
+      (run) => run.userMessageId === "message:peer-question-next-step",
+    )!;
+    assert.equal(nextStep.delegatedTaskId, followup.delegatedTaskId);
+    assert.isTrue(yield* wakesFor("joined-question", nextStep));
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 

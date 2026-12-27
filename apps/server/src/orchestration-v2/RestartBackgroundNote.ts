@@ -458,14 +458,15 @@ export function cancelledBeforeStart(
 
 /**
  * A follow-up another agent's message started on a finished child. The parent tracks it and can
- * read it, but its result wakes the parent only after the parent opts into wakes.
+ * read it, but its result wakes the parent only after the parent opts into wakes. It has no wake
+ * policy: restart recovery turns "settled_only", a blocking wait, into a wake.
  */
 export function isQuietFollowup(
   task: Pick<OrchestrationV2Subagent, "id" | "completionWake">,
   child: Pick<OrchestrationV2AppThread, "forkedFrom">,
 ): boolean {
   return (
-    task.completionWake === "settled_only" &&
+    task.completionWake === undefined &&
     child.forkedFrom?.type === "node" &&
     task.id !== child.forkedFrom.nodeId
   );

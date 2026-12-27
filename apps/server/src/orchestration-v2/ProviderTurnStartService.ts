@@ -120,7 +120,6 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
-  isQuietFollowup,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
@@ -2219,18 +2218,10 @@ export const layer: Layer.Layer<
         });
       // A held queue can complete last even though an earlier completion was requested later.
       const candidates = interruptedTasks.length === 0 ? [] : pendingTasks(projection);
-      const rawStoppedTasks =
+      const stoppedTasks =
         candidates.length > 0 && projection.omittedCompletedRuns
           ? pendingTasks(yield* fullTurnRecords)
           : candidates;
-      const stoppedTasks = yield* Effect.filter(rawStoppedTasks, (task) =>
-        task.completionWake !== "settled_only" || task.childThreadId === null
-          ? Effect.succeed(true)
-          : projectionStore.getThread(task.childThreadId).pipe(
-              Effect.map((child) => !isQuietFollowup(task, child)),
-              Effect.orElseSucceed(() => true),
-            ),
-      );
       const stoppedPullRequestWatches = compactionMessageIds().has(run.userMessageId)
         ? []
         : pendingStoppedPullRequestWatches({

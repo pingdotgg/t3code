@@ -1038,7 +1038,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                     model: "gpt-5.6-terra",
                     status: "running",
                     result: null,
-                    completionWake: "settled_only",
                     completionDelivery: { state: "pending", observedByRunId: null },
                   }),
                 ]

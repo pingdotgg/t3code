@@ -1182,9 +1182,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect(
-    "[#65934] peer follow-up does not reopen a stopped parent cohort and stays quiet",
-    () => {
+  it.effect.each([{ joined: false }, { joined: true }])(
+    "[#65934] a peer follow-up on a stopped parent wakes it only when the user joins: $joined",
+    ({ joined }) => {
       const parent = Thread.ref("followup-stopped-parent");
       const child = Thread.ref("followup-stopped-child");
       const peer = Thread.ref("followup-stopped-peer");
@@ -1214,17 +1214,29 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.projection(parent, (p) => {
           assert.lengthOf(p.subagents, 2);
           assert.equal(p.subagents[1]?.status, "running");
-          assert.equal(p.subagents[1]?.completionWake, "settled_only");
           assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
         }),
+        ...(joined
+          ? [
+              Story.when(Thread.steer(child, "also lint")),
+              Story.call(Provider.steerTurn, { threadId: child }),
+              Story.succeed(Provider.steerTurn),
+            ]
+          : []),
         Story.emit(Provider.assistantMessage(child, "PEER_OK")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.runs(parent, ["interrupted"]),
+        ...(joined
+          ? [Story.turnStarts(parent, /PEER_OK/), Story.emit(Provider.turnCompleted(parent))]
+          : []),
+        Story.runs(parent, ["interrupted", ...(joined ? ["completed" as const] : [])]),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[1]?.status, "completed");
           assert.equal(p.subagents[1]?.result, "PEER_OK");
-          assert.equal(p.subagents[1]?.completionDelivery?.state, "disposed");
-          assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
+          assert.equal(
+            p.subagents[1]?.completionDelivery?.state,
+            joined ? "delivered" : "disposed",
+          );
+          if (!joined) assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
         }),
       );
     },
