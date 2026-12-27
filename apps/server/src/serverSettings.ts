@@ -61,6 +61,7 @@ import {
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
+  keepProviderUsageAccess,
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -267,7 +268,10 @@ export function applyProviderInstanceMutation(
 ): ServerSettings {
   const providerInstances = { ...settings.providerInstances };
   if (mutation.operation === "upsert" || mutation.operation === "create") {
-    providerInstances[mutation.instanceId] = mutation.instance;
+    providerInstances[mutation.instanceId] = keepProviderUsageAccess(
+      providerInstances[mutation.instanceId],
+      mutation.instance,
+    );
     return { ...settings, providerInstances };
   }
   const driver = providerInstances[mutation.instanceId]?.driver;

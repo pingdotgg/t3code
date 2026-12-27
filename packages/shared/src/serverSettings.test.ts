@@ -368,7 +368,7 @@ describe("serverSettings helpers", () => {
     );
   });
 
-  it("replaces providerInstances maps so omitted instance fields are cleared", () => {
+  it("replaces providerInstances maps so omitted instance fields are cleared, except usage access", () => {
     const codexId = ProviderInstanceId.make("codex");
     const current = {
       ...DEFAULT_SERVER_SETTINGS,
@@ -378,6 +378,7 @@ describe("serverSettings helpers", () => {
           displayName: "Codex Work",
           accentColor: "#7c3aed",
           enabled: true,
+          usageAccess: "allowed" as const,
           config: { homePath: "~/.codex" },
         },
       },
@@ -398,6 +399,7 @@ describe("serverSettings helpers", () => {
       driver: ProviderDriverKind.make("codex"),
       displayName: "Codex Work",
       enabled: true,
+      usageAccess: "allowed",
       config: { homePath: "~/.codex" },
     });
   });

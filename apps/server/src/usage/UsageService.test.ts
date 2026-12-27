@@ -2008,7 +2008,11 @@ describe("UsageService", () => {
               },
             }),
           );
-        // layerService grants every initial instance, so the grant is withdrawn here.
+        // layerService grants every initial instance; only removing the entry clears the answer.
+        yield* settingsService.updateProviderInstance({
+          operation: "remove",
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+        });
         yield* setClaude({ ...claude, enabled: true });
         const service = yield* UsageService.make;
         const asked = yield* service.readSummary(WINDOW);
