@@ -162,20 +162,32 @@ export function describeMcpElicitation(
     labels.add(label?.trim() || defaultPersistenceLabels[decision]);
     persistenceOptions.set(decision, labels);
   };
+  const defaultTitles = { acceptForSession: new Set<string>(), acceptAlways: new Set<string>() };
   const form = mcpElicitationFormFields(payload);
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
-    for (const { decision, label } of mcpElicitationFieldOptions(field)) {
+    const choices = mcpElicitationFieldOptions(field);
+    for (const { decision, label } of choices) {
       if (decision === "acceptForSession" || decision === "acceptAlways") {
         addGrant(decision, label);
       }
     }
     if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       addGrant("acceptAlways", field.title);
+      continue;
     }
-    if (field.type === "string" && !field.enum && !field.oneOf && persist == null) {
+    // A default can be sent with a scope offered by metadata or a later field.
+    // Collect its title independently of whether it can offer that scope itself.
+    if (choices.length === 0 && typeof field.default === "string") {
       const grant = defaultGrant(key, field);
+      if (!grant) continue;
+      const title = field.title?.trim();
+      if (title && !isRefusingChoice(field.default)) defaultTitles[grant.scope].add(title);
       if (
-        grant?.offer &&
+        grant.offer &&
+        field.type === "string" &&
+        !field.enum &&
+        !field.oneOf &&
+        persist == null &&
         (grant.scope !== "acceptAlways" || metadata?.allowPersistentApproval !== false)
       ) {
         addGrant(grant.scope, undefined);
@@ -190,6 +202,19 @@ export function describeMcpElicitation(
   for (const decision of ["acceptForSession", "acceptAlways"] as const) {
     const labels = persistenceOptions.get(decision);
     if (labels && toMcpElicitationResponse(payload, decision).action === "accept") {
+      const titles: string[] = [];
+      for (const title of defaultTitles[decision]) {
+        if (choiceDecision(title) === decision) {
+          labels.add(title);
+        } else {
+          labels.delete(title);
+          titles.push(title);
+        }
+      }
+      if (defaultTitles[decision].size > 0) labels.delete(defaultPersistenceLabels[decision]);
+      if (titles.length > 0) {
+        labels.add(`${defaultPersistenceLabels[decision]}: ${titles.join(" + ")}`);
+      }
       options.push({
         decision,
         label: [...labels].join(" + ") || defaultPersistenceLabels[decision],

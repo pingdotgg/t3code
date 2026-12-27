@@ -194,6 +194,20 @@ describe("Codex MCP elicitation approvals", () => {
       content: { approval: "Always allow access" },
       _meta: { persist: "always" },
     });
+    const mail = {
+      read_mail: { type: "string" as const, title: "Read mail", default: "allow_always" },
+      approval_send: { type: "string" as const, title: "Send mail", default: "allow_always" },
+    };
+    for (const _meta of [{}, { persist: ["always"] }]) {
+      const input = {
+        ...request,
+        _meta,
+        requestedSchema: { type: "object" as const, properties: mail, required: Object.keys(mail) },
+      };
+      NodeAssert.deepStrictEqual(describeMcpElicitation(input).options.slice(2), [
+        { decision: "acceptAlways", label: "Always allow: Read mail + Send mail" },
+      ]);
+    }
     for (const _meta of [{ persist: ["session"] }, { allowPersistentApproval: false }]) {
       NodeAssert.deepStrictEqual(describeMcpElicitation({ ...access, _meta }).options.slice(2), []);
     }
