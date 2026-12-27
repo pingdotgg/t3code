@@ -201,11 +201,17 @@ export function subagentDetailPreview(input: {
 
 const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
 
+// `##` and deeper heading marks, then emphasis marks left without a partner by a cut or by a code
+// span between them (\0 stands for the span). A lone `#` or `*`, as in `# is a comment`, `2 * 3`,
+// `#9`, `C#` and `*.ts`, is text: once lines are joined nothing tells it from a heading or bullet.
+const JOINED_MARKS =
+  /(?<!\S)#{2,6}\s+(?=\S)|(?<![\w*\\/])(?:\*{2,3}(?=[^\s*/])|\*(?=[\p{L}\p{N}"'(\0]))|(?<=[^\s*/])\*{1,3}(?=[\s,:;!?)\0]|\.(?:\s|$)|$)|\0/gu;
+
 /**
  * Markdown as the text it stands for, lines kept. Headings and bullets are read per line, so this
  * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
  */
-function markdownText(markdown: string): string {
+function markdownText(markdown: string, joined = false): string {
   if (!/[[#*`_-]/.test(markdown)) return markdown;
   return (
     markdown
@@ -218,25 +224,36 @@ function markdownText(markdown: string): string {
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
       // Odd parts are code spans, where `*` and `_` are literal.
       .split(/(`[^`\n]+`)/)
-      .map((part, index) =>
-        index % 2 === 1
-          ? part.slice(1, -1)
-          : part
-              .replace(/`/g, "")
-              // Delimiters must hug words, which leaves globs, products and snake_case alone.
-              .replace(/(?<![\w*\\/])(\*{2,3})(?=[^\s*/])([^\n]+?)(?<=[^\s*/])\1(?![\w*/])/g, "$2")
-              .replace(
-                /(?<![\w*\\/])([*_])(?=[\p{L}\p{N}"'(])([^*_\n]+?)(?<=[^\s*_/])\1(?![\w*/])/gu,
-                "$2",
-              ),
-      )
+      .map((part, index, parts) => {
+        if (index % 2 === 1) return part.slice(1, -1);
+        const text = part
+          .replace(/`/g, "")
+          // Delimiters must hug words, which leaves globs, products and snake_case alone.
+          .replace(/(?<![\w*\\/])(\*{2,3})(?=[^\s*/])([^\n]+?)(?<=[^\s*/])\1(?![\w*/])/g, "$2")
+          .replace(
+            /(?<![\w*\\/])([*_])(?=[\p{L}\p{N}"'(])([^*_\n]+?)(?<=[^\s*_/])\1(?![\w*/])/gu,
+            "$2",
+          );
+        if (!joined) return text;
+        return `${index > 0 ? "\0" : ""}${text}${index < parts.length - 1 ? "\0" : ""}`.replace(
+          JOINED_MARKS,
+          "",
+        );
+      })
       .join("")
   );
 }
 
-export function subagentCardDetail(detail: string | null | undefined): string | null {
+/**
+ * `joined` is for a preview whose lines were joined, and maybe cut, before it got here: its
+ * headings and `*` bullets sit mid-line and a span can lack its other end.
+ */
+export function subagentCardDetail(
+  detail: string | null | undefined,
+  options?: { readonly joined?: boolean },
+): string | null {
   if (!detail || CHILD_TASK_ENDED.test(detail)) return null;
-  return markdownText(detail).replace(/\s+/g, " ").trim() || null;
+  return markdownText(detail, options?.joined).replace(/\s+/g, " ").trim() || null;
 }
 
 /** The one-line preview of a subagent's progress or result, as plain text. */

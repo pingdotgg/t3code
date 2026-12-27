@@ -149,9 +149,8 @@ function formatCompactPreview(raw: string | null | undefined): string | null {
       /\[([^\]]+)(?:$|\](?:(\([^)\s]*(?:\)|$))|\((?:[^)\s]*\]\()?)?)/g,
       (match, label: string, destination?: string) => (destination === undefined ? match : label),
     )
-    .replace(/[*`#]+/g, "")
     .trim();
-  return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
+  return subagentCardDetail(cleaned.length > 0 ? cleaned : raw, { joined: true });
 }
 
 function focusOpenedPanelThread(parentRef: ScopedThreadRef, childThreadId: ThreadId) {

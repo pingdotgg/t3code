@@ -56,6 +56,21 @@ describe("subagent card text", () => {
     );
   });
 
+  it("keeps issue numbers, C# and code in a joined preview", () => {
+    const joined = (detail: string) => subagentCardDetail(detail, { joined: true });
+    expect(joined("Fixed #9 in the C# parser: `a * b` and `# comment` stay, a*b too")).toBe(
+      "Fixed #9 in the C# parser: a * b and # comment stay, a*b too",
+    );
+    expect(joined("Done: ## Summary **Fixed `lexer.ts`** and *`a.ts`* - 2 * 3 = 6")).toBe(
+      "Done: Summary Fixed lexer.ts and a.ts - 2 * 3 = 6",
+    );
+    expect(joined("Done: - Added a parser - Fixed #9")).toBe("Done: - Added a parser - Fixed #9");
+    expect(joined(`**${"word ".repeat(4)}…`)).toBe("word word word word …");
+    expect(joined("Matched src/**/*.ts, then *.ts,*.js")).toBe(
+      "Matched src/**/*.ts, then *.ts,*.js",
+    );
+  });
+
   it("hides the placeholder a child task ends with", () => {
     const result = "Child task ended with status completed";
     expect(subagentCardDetail(result)).toBeNull();
