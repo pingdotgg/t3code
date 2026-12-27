@@ -362,7 +362,7 @@ export function ServerUpdateSection(props: {
             ? undefined
             : m(msg`Managed by ${{ organization: managedPolicy.organization }}.`),
           updatesDenial,
-          updatesDenial === undefined ? status : undefined,
+          updatesDenial === undefined || scheduled !== null ? status : undefined,
           notice,
           capabilities?.serverSelfUpdate === "desktop-managed"
             ? m(msg("The desktop app on this machine closes and relaunches to update."))

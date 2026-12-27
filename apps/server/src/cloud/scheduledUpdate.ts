@@ -87,22 +87,26 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
    * Prepares the update, then restarts with the gate held, so nothing can start between the last
    * check for work and the server stopping. Returns the threads it found working instead, or none
    * when the gate is taken: a request waits here before anyone sees it or can call it off.
+   * `now` restarts over them, as any other restart would.
    */
   const install = Effect.fn("ScheduledServerUpdate.install")(function* (
     request: ServerSelfUpdateInput,
     reportProgress: NonNullable<Parameters<Update>[1]> = () => Effect.void,
+    now = false,
   ): Effect.fn.Return<UpdateResult | Blockers, ServerSelfUpdateError> {
     const gate = yield* Scope.make();
     let blockers: Blockers | undefined;
     const holdUnlessBusy = Effect.gen(function* () {
-      const held = yield* restartGate.pause.pipe(
-        Scope.provide(gate),
-        Effect.timeoutOption(GATE_WAIT),
-      );
-      const current = yield* readBlockers;
-      if (Option.isNone(held) || current.threads > 0) {
-        blockers = current;
-        return yield* new ServerSelfUpdateError({ reason: "Threads are still working." });
+      if (!now) {
+        const held = yield* restartGate.pause.pipe(
+          Scope.provide(gate),
+          Effect.timeoutOption(GATE_WAIT),
+        );
+        const current = yield* readBlockers;
+        if (Option.isNone(held) || current.threads > 0) {
+          blockers = current;
+          return yield* new ServerSelfUpdateError({ reason: "Threads are still working." });
+        }
       }
       if (wanted !== request) return yield* Effect.interrupt;
       restarting = true;
@@ -138,13 +142,13 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
         // The launcher stops this server however long its database copy takes, unless it died.
         if (Exit.isSuccess(exit)) {
           return launcher.disconnected.pipe(
-            Effect.andThen(release),
             Effect.andThen(
               publishFailure(
                 request,
                 "The service launcher stopped before it restarted this server. Restart the T3 Code service.",
               ),
             ),
+            Effect.andThen(release),
             Effect.forkIn(serverScope),
           );
         }
@@ -172,7 +176,9 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
           ),
           Stream.runHead,
         );
-        if (!("threads" in (yield* install(request)))) return;
+        if ("threads" in (yield* install(request))) continue;
+        // By now a desktop track switch can have nothing newer to install.
+        return yield* restarting ? Effect.void : SubscriptionRef.set(scheduled, null);
       }
     },
     (effect, request) =>
@@ -190,7 +196,7 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
       ),
   );
 
-  const waitForWork = Effect.fnUntraced(function* (update: ServerScheduledUpdate) {
+  const scheduleRestart = Effect.fnUntraced(function* (update: ServerScheduledUpdate) {
     wanted = update.request;
     yield* SubscriptionRef.set(scheduled, update);
     yield* FiberHandle.run(waiter, installWhenIdle(update.request));
@@ -206,8 +212,9 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
   const prepareRestart: ScheduledServerUpdate["Service"]["update"] = Effect.fn(
     "ScheduledServerUpdate.prepareRestart",
   )(function* (input, reportProgress = () => Effect.void) {
-    if (input.waitForWork !== true) return yield* selfUpdate.update(input, reportProgress);
-    const { waitForWork: _, ...request } = input;
+    const { waitForWork = false, ...request } = input;
+    // The client commits this one itself.
+    if (desktop && !waitForWork) return yield* selfUpdate.update(request, reportProgress);
     wanted = request;
     let prepared: UpdateResult = { targetVersion: request.targetVersion, method: "boot-service" };
     let blockers: Blockers;
@@ -220,12 +227,12 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
       prepared = result;
       blockers = yield* readBlockers;
     } else {
-      const installed = yield* install(request, reportProgress);
+      const installed = yield* install(request, reportProgress, !waitForWork);
       if (!("threads" in installed)) return installed;
       blockers = installed;
     }
     const { targetVersion } = prepared;
-    yield* waitForWork({ request, targetVersion, ...blockers });
+    yield* scheduleRestart({ request, targetVersion, ...blockers });
     yield* Effect.logInfo("Server update restarts once idle.", { targetVersion, ...blockers });
     return { ...prepared, scheduled: true };
   });
@@ -236,12 +243,16 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
     reportProgress,
   ) {
     const replaced = yield* SubscriptionRef.get(scheduled);
+    const keepReplaced =
+      replaced === null || replaced.failure !== undefined ? Effect.void : scheduleRestart(replaced);
     yield* clear.pipe(
       Effect.mapError(({ message }) => new ServerSelfUpdateError({ reason: message })),
     );
     return yield* prepareRestart(input, reportProgress).pipe(
-      Effect.tapError(() =>
-        replaced === null || replaced.failure !== undefined ? Effect.void : waitForWork(replaced),
+      Effect.tapError(() => keepReplaced),
+      // Its client may never commit a desktop restart.
+      Effect.tap(({ desktopUpdateToken }) =>
+        desktopUpdateToken === undefined ? Effect.void : keepReplaced,
       ),
     );
   }, requests.withPermits(1));

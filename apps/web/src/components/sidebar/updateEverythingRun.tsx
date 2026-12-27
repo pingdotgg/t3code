@@ -283,7 +283,6 @@ export function saveUpdateEverythingResult(result: UpdateEverythingResult): void
   } catch {}
 }
 
-/** Leaves only this app's update for the window that opens after the restart to report. */
 export function saveLocalUpdateResult(localVersion: string): void {
   saveUpdateEverythingResult({
     localVersion,
@@ -314,6 +313,12 @@ function takeSavedUpdateEverythingResult(): typeof SavedResult.Type | null {
   } catch {
     return null;
   }
+}
+
+/** This window reports the other machines, so the one after a waiting restart reports only this app. */
+export function forgetReportedUpdateResult(): void {
+  const localVersion = takeSavedUpdateEverythingResult()?.localVersion;
+  if (localVersion) saveLocalUpdateResult(localVersion);
 }
 
 function formatUpdateEverythingToastDescription(text: string) {

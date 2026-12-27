@@ -471,6 +471,8 @@ function ConnectionsSettingsContent({
     serverEnvironment.updateStateAtom(primaryEnvironmentId),
   );
   const primaryScheduledUpdate = useAtomValue(primaryScheduledUpdateAtom);
+  const shownScheduledUpdate =
+    primaryServerUpdateState.status === "running" ? null : primaryScheduledUpdate;
   const [isAdvertisedEndpointListExpanded, setIsAdvertisedEndpointListExpanded] = useState(false);
   const defaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.defaultAdvertisedEndpointKey,
@@ -1240,10 +1242,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <SettingsRow
                 title={gt`Version`}
                 description={
-                  primaryServerUpdateState.status !== "idle" ? (
+                  shownScheduledUpdate !== null ? (
+                    <ScheduledServerUpdateText scheduled={shownScheduledUpdate} />
+                  ) : primaryServerUpdateState.status !== "idle" ? (
                     <ServerUpdateProgress state={primaryServerUpdateState} />
-                  ) : primaryScheduledUpdate !== null ? (
-                    <ScheduledServerUpdateText scheduled={primaryScheduledUpdate} />
                   ) : (
                     [
                       primaryServerConfig === null
@@ -1258,11 +1260,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   )
                 }
                 control={
-                  primaryScheduledUpdate !== null && primaryEnvironmentId !== null ? (
+                  shownScheduledUpdate !== null && primaryEnvironmentId !== null ? (
                     <ScheduledServerUpdateActions
                       environmentId={primaryEnvironmentId}
                       serverLabel={primaryEnvironment?.label ?? gt`server`}
-                      scheduled={primaryScheduledUpdate}
+                      scheduled={shownScheduledUpdate}
                     />
                   ) : primaryVersionMismatch &&
                     primaryEnvironmentId !== null &&

@@ -378,7 +378,7 @@ export function SavedBackendListRow({
               <ServerUpdateProgress state={serverUpdateState} />
             </div>
           ) : null}
-          {scheduledUpdate !== null && isConnected ? (
+          {scheduledUpdate !== null && isConnected && serverUpdateState.status !== "running" ? (
             <div className="mt-1 max-w-md">
               <ScheduledServerUpdate
                 environmentId={environmentId}

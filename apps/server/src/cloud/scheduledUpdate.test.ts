@@ -250,7 +250,7 @@ it.effect("keeps waiting when a turn starts right before the restart", () =>
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("a busy gate keeps an idle update waiting where Cancel and Restart now still work", () =>
+it.effect("a busy gate keeps an idle update waiting, where Cancel still works", () =>
   Effect.gen(function* () {
     const { service, states, handoffs, setRun, occupyGate } = yield* makeHarness();
     const release = yield* occupyGate;
@@ -267,11 +267,6 @@ it.effect("a busy gate keeps an idle update waiting where Cancel and Restart now
     expect(yield* Queue.take(states)).toBeNull();
 
     yield* ask;
-    expect((yield* service.update(request)).updateId).toBe("update-1");
-    expect(yield* Queue.take(states)).toBeNull();
-    yield* Queue.take(handoffs);
-
-    yield* ask;
     yield* setRun("thread-1", "running");
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
     yield* setRun("thread-1", "completed");
@@ -284,7 +279,7 @@ it.effect("a busy gate keeps an idle update waiting where Cancel and Restart now
 
 it.effect("cancel drops the waiting update, and updating without waiting restarts now", () =>
   Effect.gen(function* () {
-    const { service, states, handoffs, setRun, onPrepare } = yield* makeHarness();
+    const { service, states, handoffs, setRun, onPrepare, occupyGate } = yield* makeHarness();
     yield* setRun("thread-1", "running");
     yield* service.update(whenIdle);
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
@@ -304,9 +299,11 @@ it.effect("cancel drops the waiting update, and updating without waiting restart
     expect(yield* Queue.take(states)).toMatchObject({ ...request, threads: 1 });
 
     onPrepare(Effect.void);
+    yield* Effect.asVoid(occupyGate);
     expect((yield* service.update(request)).updateId).toBe("update-1");
     expect(yield* Queue.take(states)).toBeNull();
     yield* Queue.take(handoffs);
+    yield* service.cancel.pipe(Effect.flip);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -327,6 +324,10 @@ it.effect("restarts the desktop app on the server's word, never the client's", (
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
     yield* TestClock.adjust("1 minute");
     expect(yield* Queue.size(handoffs)).toBe(0);
+    // Its client commits "restart now", and may disconnect first. The update waits until then.
+    expect((yield* service.update(request)).desktopUpdateToken).toBe("token");
+    expect(yield* Queue.take(states)).toBeNull();
+    expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
 
     yield* setRun("thread-1", "completed");
     expect(yield* Queue.take(states)).toMatchObject({ threads: 0 });
