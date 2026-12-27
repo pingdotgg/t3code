@@ -3107,6 +3107,54 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     (effect) => Effect.ignore(effect),
   );
 
+  const realPathOrSelf = (directory: string) =>
+    fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory)));
+
+  /** `folders` and every folder above them, below `cwd` only, outermost first. */
+  const withParents = (cwd: string, topLevel: string, folders: Iterable<string>) => {
+    const directories = new Set<string>();
+    for (const folder of folders) {
+      let directory = path.join(topLevel, folder);
+      while (directory.startsWith(`${cwd}${path.sep}`) && !directories.has(directory)) {
+        directories.add(directory);
+        directory = path.dirname(directory);
+      }
+    }
+    return [...directories].toSorted((a, b) => a.length - b.length);
+  };
+
+  /**
+   * Git for Windows lists the files behind a junction as the repository's own, so deleting or
+   * writing them changes the originals. Removes the links among `folders` and above that were made
+   * since the checkpoint. True if there was any: only the full restore puts back what one replaced.
+   */
+  const removeNewLinks = Effect.fnUntraced(function* (
+    { cwd, capturedAt }: VcsDriver.VcsRestoreCheckpointInput,
+    topLevel: string,
+    folders: Iterable<string>,
+  ) {
+    const roots = yield* Effect.all([realPathOrSelf(cwd), realPathOrSelf(topLevel)]);
+    const links = (yield* Effect.forEach(
+      withParents(...roots, folders),
+      (folder) =>
+        fileSystem.lstat(folder).pipe(
+          Effect.map(({ type, birthtime }) =>
+            type === "SymbolicLink" ? [{ folder, birthtime }] : [],
+          ),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: 32 },
+    )).flat();
+    const since = capturedAt === undefined ? Infinity : DateTime.toEpochMillis(capturedAt);
+    for (const { folder, birthtime } of links) {
+      if (Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since)) {
+        // Forced: a link inside one already removed is no longer there.
+        yield* fileSystem.remove(folder, { force: true });
+      }
+    }
+    return links.length > 0;
+  });
+
   /** Deletes what the checkpoint lacks. False when a file could not be removed. */
   const removeTargeted = Effect.fnUntraced(function* (
     cwd: string,
@@ -3114,9 +3162,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     toDelete: ReadonlyArray<string>,
     cleanDirs: ReadonlyArray<string>,
   ) {
-    const realPath = (directory: string) =>
-      fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory)));
-    const [realCwd, realTopLevel] = yield* Effect.all([realPath(cwd), realPath(topLevel)]);
+    const [realCwd, realTopLevel] = yield* Effect.all([
+      realPathOrSelf(cwd),
+      realPathOrSelf(topLevel),
+    ]);
     const removed = yield* Effect.forEach(
       toDelete,
       (entryPath) => fileSystem.remove(path.join(realTopLevel, entryPath), { force: true }),
@@ -3126,16 +3175,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.orElseSucceed(() => false),
     );
     if (!removed) return false;
-    const parents = new Set<string>();
-    for (const entryPath of toDelete) {
-      let directory = path.dirname(path.join(realTopLevel, entryPath));
-      while (directory.startsWith(`${realCwd}${path.sep}`) && !parents.has(directory)) {
-        parents.add(directory);
-        directory = path.dirname(directory);
-      }
-    }
     // Removing a directory fails unless it is empty.
-    for (const directory of [...parents].toSorted((a, b) => b.length - a.length)) {
+    const parents = toDelete.map((entryPath) => path.dirname(entryPath));
+    for (const directory of withParents(realCwd, realTopLevel, parents).toReversed()) {
       yield* fileSystem.remove(directory).pipe(Effect.ignore);
     }
     yield* Effect.forEach(cleanDirs, (dir) => removeEmptyDirs(path.join(realCwd, dir)), {
@@ -3586,6 +3628,26 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
                 outputMode: "truncate",
               });
+        const changedFolders = prepared.rewritePaths.map((entryPath) => path.dirname(entryPath));
+        const fields = (diff?.stdout ?? "").split("\0");
+        for (let index = 0; index + 1 < fields.length; index += 2) {
+          const entryPath = fields[index + 1]!;
+          // Git sees no file at a link to another repository, or to a folder of ignored files.
+          const mayBeLink = /^:(?:000000|160000) /.test(fields[index]!);
+          changedFolders.push(mayBeLink ? entryPath : path.dirname(entryPath));
+        }
+        const linked = yield* removeNewLinks(input, prepared.topLevel, changedFolders).pipe(
+          Effect.mapError(
+            (cause) =>
+              new VcsProcessExitError({
+                operation,
+                command: "git restore",
+                cwd: input.cwd,
+                exitCode: 0,
+                detail: `Could not remove a folder link made since the checkpoint: ${cause.message}`,
+              }),
+          ),
+        );
         const plan = diff?.stdoutTruncated
           ? undefined
           : CheckpointTargetedRestore.planTargetedRestore({
@@ -3600,7 +3662,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const deletesIgnored =
           (yield* filterIgnoredPaths(input.cwd, deletions).pipe(Effect.orElseSucceed(() => [])))
             .length < deletions.length;
-        if (plan !== undefined && !deletesIgnored) {
+        if (plan !== undefined && !linked && !deletesIgnored) {
           mutationStarted = true;
           if (yield* removeTargeted(input.cwd, prepared.topLevel, plan.toDelete, cleanDirs)) {
             const written =
