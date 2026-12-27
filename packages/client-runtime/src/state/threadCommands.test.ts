@@ -309,11 +309,11 @@ it.effect.each(["queue", "auto", "steer"] as const)(
       });
       const ready = yield* Deferred.make<void>();
       const threadChanges = Stream.make(
-        update(0, "live", messageId, "running"),
+        update(0, "live", messageId, "running", dispatchMode === "queue" ? [] : [message]),
         update(1, "cached", messageId),
         update(2, "live", MessageId.make("unrelated")),
         update(3, "live", messageId, "queued", []),
-        update(4, "live", messageId),
+        update(4, "live", messageId, dispatchMode === "queue" ? "running" : "queued"),
       ).pipe(Stream.onStart(Deferred.await(ready)));
       const h = yield* makeHarness({ threadChanges });
       const send = (messageId: MessageId) =>

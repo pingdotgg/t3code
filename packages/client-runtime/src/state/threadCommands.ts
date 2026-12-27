@@ -170,15 +170,19 @@ export function createThreadEnvironmentAtoms<R, E>(
         (state) =>
           state.status === "live" &&
           Option.exists(state.data, (thread) => {
-            const queued = thread.runs.find(
-              (run) => run.status === "queued" && run.userMessageId === input.message.messageId,
+            // An explicit Queue send may already have started by the first live
+            // update. Auto and Steer need evidence of queueing to exclude restarts.
+            const owner = thread.runs.find(
+              (run) =>
+                run.userMessageId === input.message.messageId &&
+                (input.dispatchMode === "queue" || run.status === "queued"),
             );
             return (
-              queued !== undefined &&
+              owner !== undefined &&
               thread.messages.some(
                 (message) =>
-                  message.id === queued.userMessageId &&
-                  message.runId === queued.id &&
+                  message.id === owner.userMessageId &&
+                  message.runId === owner.id &&
                   message.role === "user",
               )
             );
