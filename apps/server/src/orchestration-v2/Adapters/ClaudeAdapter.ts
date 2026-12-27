@@ -1879,16 +1879,17 @@ export const makeClaudeQueryRunner = (
         // lsof exits 1 when a pid it was asked about matches nothing, and still lists the rest.
         .pipe(Effect.map(({ stdout }) => new Set(stdout.split("\n").filter(Boolean).map(Number))));
     /**
-     * macOS: which rows hold `heldFile` open. Apple's own binaries, like `sleep` and `sh`, hide the
-     * marker. The idle release cannot see their servers for the same reason, so a job with a
-     * listener in its group is left alone.
+     * macOS: which of the rows without a visible marker hold `heldFile` open. Apple's own binaries,
+     * like `sleep` and `sh`, hide it. The idle release cannot see their servers for the same reason,
+     * so a job with such a listener in its group is left alone, even if only its shell holds the file.
      */
     const holdersOf = Effect.fnUntraced(
       function* (rows: ReadonlyArray<ClaudeProcessRow>, heldFile: string) {
+        if (rows.length === 0) return new Set<number>();
         const pids = rows.map((row) => row.pid).join(",");
         const holders = yield* lsofPids(["-p", pids, "--", heldFile]);
         if (holders.size === 0) return holders;
-        const listeners = yield* lsofPids(["-p", [...holders].join(","), "-iTCP", "-sTCP:LISTEN"]);
+        const listeners = yield* lsofPids(["-p", pids, "-iTCP", "-sTCP:LISTEN"]);
         const serving = new Set(rows.flatMap((row) => (listeners.has(row.pid) ? [row.pgid] : [])));
         return new Set(
           rows.flatMap((row) => (holders.has(row.pid) && !serving.has(row.pgid) ? [row.pid] : [])),
@@ -1941,14 +1942,18 @@ export const makeClaudeQueryRunner = (
             Effect.map((comm) => comm.stdout),
             Effect.orElseSucceed(() => ""),
           );
-      return Effect.all([
-        psEnvOutput,
-        heldFile === undefined ? Effect.undefined : holdersOf(rows, heldFile),
-      ]).pipe(
-        Effect.flatMap(([output, holders]) =>
-          selectMarkedMacOsDescendants(rows, output, marker, readExecutables, holders),
-        ),
-      );
+      return Effect.gen(function* () {
+        const output = yield* psEnvOutput;
+        const marked = parseMarkedMacOsPsPids(output, marker);
+        const holders =
+          heldFile === undefined
+            ? undefined
+            : yield* holdersOf(
+                rows.filter((row) => !marked.has(row.pid)),
+                heldFile,
+              );
+        return yield* selectMarkedMacOsDescendants(rows, output, marker, readExecutables, holders);
+      });
     };
     // Rootless containers share helpers (conmon, pasta, aardvark-dns) that outlive the command that
     // started them. Each leads its own group in a user namespace mapping subordinate ids. A job left
