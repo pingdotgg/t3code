@@ -52,7 +52,7 @@ This builds the newest commit of the fork's default branch and switches the `t3`
 - The fork's build scripts and server run as you, so only use a repository you trust. Private repositories use your Git credential helper or SSH agent.
 - `t3 fork` without a repository shows what the machine runs. `t3 fork --reset` goes back to the newest stable release.
 - If your fork upgraded the database, a release that does not know the upgrade cannot open it. `t3 fork --reset` then stops and the machine stays on the fork. Try again after the next stable release. To keep a way back, [copy the database](#manual-update-on-the-server) before you switch.
-- Releases refuse to run on a home that follows a fork, so the **Update** button, `npx t3`, the desktop app's own server, and a new SSH connection cannot replace the fork by accident. The apps can still connect to the running server; the fork's interface can also replace the desktop app's as a [custom frontend](./custom-frontends.md). On a computer that runs the desktop app, use a separate home: `t3 fork <repository> --base-dir ~/.t3-fork`.
+- Releases refuse to run on a home that follows a fork, so the **Update** button, `npx t3`, the desktop app's own server, and a new SSH connection cannot replace the fork by accident. The desktop app reports an incompatible database on such a home. The apps can still connect to the running server; the fork's interface can also replace the desktop app's as a [custom frontend](./custom-frontends.md). On a computer that runs the desktop app, use a separate home: `t3 fork <repository> --base-dir ~/.t3-fork`.
 
 ## Update providers
 

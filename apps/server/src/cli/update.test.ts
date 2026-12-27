@@ -16,6 +16,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { followRepository, readForkRepository } from "../cloud/forkHome.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
@@ -648,6 +649,15 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         "t3@0.1.8 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
     },
     {
+      name: "checks the database again to reset a fork when t3 is already the target",
+      targetVersion: packageJson.version,
+      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+      preflight: preflightOutput(
+        JSON.stringify({ status: "blocked", version: packageJson.version, reason: blockedReason }),
+      ),
+      failure: blockedReason,
+    },
+    {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.
       name: "checks a newer target with the current launcher protocol",
       targetVersion: "99.0.0",
@@ -695,7 +705,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
         channel: undefined,
         requestedVersion: targetVersion,
-        beforeSwitch: followRepository(baseDir, undefined),
+        beforeServiceSwitch: followRepository(baseDir, undefined),
         allowDowngrade: true,
         assumeYes: true,
       }).pipe(

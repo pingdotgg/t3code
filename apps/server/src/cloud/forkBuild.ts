@@ -7,9 +7,8 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ProcessRunner from "../processRunner.ts";
 import { ForkError } from "./forkHome.ts";
-import { pinnedRuntimeVersionsDir } from "./pinnedRuntime.ts";
+import { FORK_CHECKOUT_PREFIX, pinnedRuntimeVersionsDir } from "./pinnedRuntime.ts";
 
 const decodeManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
@@ -25,7 +24,6 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const runner = yield* ProcessRunner.ProcessRunner;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const typed = input.repository.trim();
   const repository = /^[^/\s:@\\]+\.[^/\s:@\\]+\//.test(typed) ? `https://${typed}` : typed;
@@ -67,7 +65,7 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
   // Pruning clears staging directories, so it also clears a build that lost power.
   const checkout = yield* fs.makeDirectory(versionsDir, { recursive: true }).pipe(
     Effect.andThen(
-      fs.makeTempDirectoryScoped({ directory: versionsDir, prefix: ".staging-fork-" }),
+      fs.makeTempDirectoryScoped({ directory: versionsDir, prefix: FORK_CHECKOUT_PREFIX }),
     ),
     Effect.mapError(
       (cause) => new ForkError({ reason: `Could not write to ${versionsDir}.`, cause }),
@@ -87,20 +85,20 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
     ],
     terminal,
   );
-  const git = (...args: ReadonlyArray<string>) =>
-    runner.run({ command: "git", args: ["-C", checkout, ...args] }).pipe(
-      Effect.filterOrFail((result) => result.code === 0),
-      Effect.map((result) => result.stdout.trim()),
-      Effect.mapError(
-        (cause) => new ForkError({ reason: `${repository} is not a fork of T3 Code.`, cause }),
-      ),
+  const notAFork = (cause: unknown) =>
+    new ForkError({ reason: `${repository} is not a fork of T3 Code.`, cause });
+  // Reading a file downloads it, so this can ask for a passphrase too.
+  const git = Effect.fn("cloud.fork_build.git")(function* (args: ReadonlyArray<string>) {
+    const resolved = yield* resolveSpawnCommand("git", ["-C", checkout, ...args]);
+    const output = yield* spawner.string(
+      ChildProcess.make(resolved.command, resolved.args, { ...terminal, stderr: "inherit" }),
     );
-  const [commit = "", committedAt] = (yield* git("log", "-1", "--format=%H %ct")).split(" ");
-  const manifest = yield* git("show", "HEAD:apps/server/package.json").pipe(
+    return output.trim();
+  }, Effect.mapError(notAFork));
+  const [commit = "", committedAt] = (yield* git(["log", "-1", "--format=%H %ct"])).split(" ");
+  const manifest = yield* git(["show", "HEAD:apps/server/package.json"]).pipe(
     Effect.flatMap(decodeManifest),
-    Effect.mapError(
-      (cause) => new ForkError({ reason: `${repository} is not a fork of T3 Code.`, cause }),
-    ),
+    Effect.mapError(notAFork),
   );
   // Commits of a fork often share a manifest version. The commit time orders them, and the same
   // commit is the same version everywhere.
@@ -132,7 +130,7 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
   });
   return {
     // Git made a local path absolute.
-    repository: yield* git("config", "--get", "remote.origin.url"),
+    repository: yield* git(["config", "--get", "remote.origin.url"]),
     version,
     archive,
   };

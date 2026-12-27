@@ -711,6 +711,9 @@ export const ensurePinnedRuntimeInstalled = <E = never>(input: PinnedRuntimeInst
   pinnedRuntimeInstallLock.withPermit(installPinnedRuntime(input));
 
 const PINNED_RUNTIME_STAGING_PREFIX = ".staging-";
+/** A fork's checkout. Its build can wait at a prompt, and take hours on a small machine. */
+export const FORK_CHECKOUT_PREFIX = `${PINNED_RUNTIME_STAGING_PREFIX}fork-`;
+const FORK_CHECKOUT_PRUNE_GRACE = Duration.hours(24);
 const PINNED_RUNTIME_PRUNED_PREFIX = ".pruned-";
 /**
  * Another process may have just published a runtime it has not yet pointed anything at: an
@@ -1100,8 +1103,8 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
       .map((entry) => path.join(versionsDir, entry)),
   );
 
-  const settledBefore =
-    (yield* Clock.currentTimeMillis) - Duration.toMillis(PINNED_RUNTIME_PRUNE_GRACE);
+  const now = yield* Clock.currentTimeMillis;
+  const settledBefore = now - Duration.toMillis(PINNED_RUNTIME_PRUNE_GRACE);
   const completed: Array<string> = [];
   // A staged update has no launcher record until the user requests installation.
   let newest = input.preserveUpdateFor;
@@ -1113,7 +1116,10 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
         Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
         Effect.orElseSucceed(() => undefined),
       );
-      if (modifiedAt !== undefined && modifiedAt < settledBefore) pruned.add(stagingDir);
+      const abandonedBefore = version.startsWith(FORK_CHECKOUT_PREFIX)
+        ? now - Duration.toMillis(FORK_CHECKOUT_PRUNE_GRACE)
+        : settledBefore;
+      if (modifiedAt !== undefined && modifiedAt < abandonedBefore) pruned.add(stagingDir);
       continue;
     }
     if (!isExactServiceVersion(version)) continue;

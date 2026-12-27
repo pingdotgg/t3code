@@ -9,7 +9,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 import packageJson from "../../package.json" with { type: "json" };
 import { followRepository, isForkBuild, readForkRepository } from "../cloud/forkHome.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { layerUpdate, runForkUpdate, runUpdate, updatePaths } from "./update.ts";
+import { CliUpdateError, layerUpdate, runForkUpdate, runUpdate, updatePaths } from "./update.ts";
 
 export const forkCommand = Command.make("fork", {
   ...projectLocationFlags,
@@ -39,6 +39,9 @@ export const forkCommand = Command.make("fork", {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
       const repository = yield* readForkRepository(config.baseDir);
+      if (flags.reset && Option.isSome(flags.repository)) {
+        return yield* new CliUpdateError({ reason: "`t3 fork --reset` takes no repository." });
+      }
       if (flags.reset) {
         // A fork's t3 without the record is a reset that stopped halfway.
         if (repository === undefined && !isForkBuild(packageJson.version)) {
@@ -51,7 +54,7 @@ export const forkCommand = Command.make("fork", {
           ...updatePaths(config),
           channel: "stable",
           requestedVersion: undefined,
-          beforeSwitch: followRepository(config.baseDir, undefined),
+          beforeServiceSwitch: followRepository(config.baseDir, undefined),
           allowDowngrade: true,
           assumeYes: flags.yes,
         }).pipe(Effect.provide(layerUpdate(config)));
@@ -71,8 +74,8 @@ export const forkCommand = Command.make("fork", {
       }
       yield* Console.log(
         repository === undefined
-          ? `This T3 home follows T3 Code releases (t3 ${packageJson.version}).`
-          : `This T3 home is built from ${repository} (t3 ${packageJson.version}).`,
+          ? `This T3 home follows T3 Code releases. This t3 is ${packageJson.version}.`
+          : `This T3 home is built from ${repository}. This t3 is ${packageJson.version}.`,
       );
     }),
   ),

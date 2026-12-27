@@ -444,7 +444,7 @@ export const runForkUpdate = Effect.fn("cli.update.run_fork")(
       channel: undefined,
       requestedVersion: fork.version,
       archive: fork.archive,
-      beforeSwitch: followRepository(baseDir, fork.repository),
+      beforeServiceSwitch: followRepository(baseDir, fork.repository),
       // The branch decides what runs, also after a force push to an older commit.
       allowDowngrade: true,
       assumeYes: input.assumeYes,
@@ -509,8 +509,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly githubToken?: string | undefined;
   /** Builds `requestedVersion` on this machine; without it a release is downloaded. */
   readonly archive?: Effect.Effect<Uint8Array, ForkError>;
-  /** Runs once the target passed its checks, before anything points at it. */
-  readonly beforeSwitch?: ReturnType<typeof followRepository>;
+  /** Runs once the target passed its checks and `t3` points at it, before the service does. */
+  readonly beforeServiceSwitch?: ReturnType<typeof followRepository>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -606,9 +606,9 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       : currentVersion;
 
   // A reset still has to check the database: only the fork's record says whose data it is.
-  const resets = input.archive === undefined && input.beforeSwitch !== undefined;
+  const resets = input.archive === undefined && input.beforeServiceSwitch !== undefined;
   if (executableCurrent && serviceCurrent && !resets) {
-    yield* input.beforeSwitch ?? Effect.void;
+    yield* input.beforeServiceSwitch ?? Effect.void;
     yield* Console.log(
       serviceVersion !== undefined
         ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
@@ -743,13 +743,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }),
   );
 
-  yield* input.beforeSwitch ?? Effect.void;
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const repointed = yield* repointLauncher({
     launchedAs,
     baseDir: input.baseDir,
     targetEntryPath: runtime.entryPath,
   });
+  yield* input.beforeServiceSwitch ?? Effect.void;
 
   // Use today's service manager for the target version. Inside the service it hands off to
   // the target CLI, so stopping this process cannot interrupt the switch.

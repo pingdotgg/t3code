@@ -670,9 +670,9 @@ export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
   }
 }
 
-/** The server takes no release at all, as one built from a fork, so none is worth announcing. */
-export const refusesEveryUpdate = (config: Pick<ServerConfig, "refusedUpdates">) =>
-  config.refusedUpdates?.some((refusal) => refusal.targetVersion === EVERY_UPDATE_TARGET) === true;
+/** Why the server takes no release at all, as one built from a fork; null when it takes some. */
+export const everyUpdateRefusal = (config: Pick<ServerConfig, "refusedUpdates">) =>
+  refusedUpdateReason(config, EVERY_UPDATE_TARGET);
 
 /** Why the server refuses to install `targetVersion` until it restarts; null when it may install. */
 export function refusedUpdateReason(

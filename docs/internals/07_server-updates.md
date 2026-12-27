@@ -82,8 +82,11 @@ home follows a fork, and it changes only after the target passed its preflight.
   target.
 - A service child skips that check. The launcher runs what this machine selected, and between the
   record and the new selection that is still the old build. Refusing it there would leave no server
-  when a switch fails. For the same reason a reset clears the record before it installs the
-  service: the release's own install would refuse otherwise, and it already passed its preflight.
+  when a switch fails.
+- The record changes after the preflight and the `t3` launcher, and before the service. The target's
+  own install refuses a home that does not match it, also when it runs in a transient unit. A failed
+  service switch does not restore the record: the launcher may already have the new selection, and
+  running the same command again finishes it.
 - Fork versions are `<core>-fork.<commit time>+<commit>`. Commits often share a manifest version;
   the time orders them for the launcher, which only moves forward. The web client reports the core
   alone, because it offers its own version to older hosts.
