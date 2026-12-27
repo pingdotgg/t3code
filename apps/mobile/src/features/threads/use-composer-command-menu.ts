@@ -72,6 +72,7 @@ import {
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import {
+  composerModelMentionSearchText,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
@@ -274,6 +275,13 @@ export function buildComposerModelItems(
       )
       .map((provider) => provider.instanceId),
   );
+  const toSearchable = (option: ModelOption) => ({
+    name: option.label,
+    slug: option.slug,
+    ...(option.subtitle ? { subProvider: option.subtitle } : {}),
+    driverKind: option.providerDriver,
+    providerDisplayName: option.providerLabel,
+  });
   return rankComposerModelMentions(
     modelOptions.filter(
       (option) =>
@@ -283,13 +291,7 @@ export function buildComposerModelItems(
         !option.isLegacy,
     ),
     query,
-    (option) => ({
-      name: option.label,
-      slug: option.slug,
-      ...(option.subtitle ? { subProvider: option.subtitle } : {}),
-      driverKind: option.providerDriver,
-      providerDisplayName: option.providerLabel,
-    }),
+    toSearchable,
   ).map((option) => ({
     id: `model:${option.key}`,
     type: "model",
@@ -298,6 +300,7 @@ export function buildComposerModelItems(
     description: option.subtitle
       ? `${option.providerLabel} · ${option.subtitle}`
       : option.providerLabel,
+    mentionSearchText: composerModelMentionSearchText(toSearchable(option)),
   }));
 }
 

@@ -126,6 +126,19 @@ function foldName(text: string): string {
   return foldSearchText(text).replace(/[\u2018\u2019]/g, "'");
 }
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+// Matches `rankComposerModelMentions`: every typed word starts a word in `mentionSearchText`.
+function mentionWordPatterns(text: string): ReadonlyArray<RegExp> {
+  const words = foldSearchText(text)
+    .replace(/[:/-]+/gu, " ")
+    .trim();
+  if (words.length === 0) return [];
+  return words
+    .split(/\s+/u)
+    .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${escapeRegExp(token)}`, "u"));
+}
+
 /**
  * Tells a name with spaces from prose after an unpicked `@word`. File search is fuzzy enough to
  * match almost any sentence, so past a space only results whose name or path contains the typed text
@@ -133,7 +146,7 @@ function foldName(text: string): string {
  * (`trigger: null`) because none contains the finished words.
  */
 export function settleComposerSearch<
-  T extends { readonly label: string; readonly path?: string },
+  T extends { readonly label: string; readonly path?: string; readonly mentionSearchText?: string },
 >(input: {
   readonly trigger: ComposerTrigger | null;
   /** Results for `composerSearchQuery(trigger)`, or earlier ones while it is pending. */
@@ -144,9 +157,20 @@ export function settleComposerSearch<
   if (trigger?.kind !== "path" || !/\s/u.test(trigger.query)) return { trigger, items: results };
   const named = (text: string) => {
     const typed = foldName(text);
-    return (item: T) =>
-      foldName(item.label).includes(typed) ||
-      (item.path !== undefined && foldName(item.path).includes(typed));
+    let mentionPatterns: ReadonlyArray<RegExp> | undefined;
+    return (item: T) => {
+      if (
+        foldName(item.label).includes(typed) ||
+        (item.path !== undefined && foldName(item.path).includes(typed))
+      ) {
+        return true;
+      }
+      if (item.mentionSearchText === undefined) return false;
+      mentionPatterns ??= mentionWordPatterns(text);
+      if (mentionPatterns.length === 0) return false;
+      const haystack = foldSearchText(item.mentionSearchText);
+      return mentionPatterns.every((pattern) => pattern.test(haystack));
+    };
   };
   const items = results.filter(named(trigger.query));
   if (trigger.searchQuery === undefined) return { trigger, items };

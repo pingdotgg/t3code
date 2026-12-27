@@ -1,4 +1,7 @@
-import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  composerModelMentionSearchText,
+  rankComposerModelMentions,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
@@ -22,23 +25,34 @@ export function matchComposerModelItems(input: {
     }
   }
 
-  return rankComposerModelMentions(candidates, input.query, ({ entry, option }) => ({
+  const toSearchable = ({
+    entry,
+    option,
+  }: {
+    entry: ProviderInstanceEntry;
+    option: ModelEsque;
+  }) => ({
     name: option.name,
     slug: option.slug,
     ...(option.shortName ? { shortName: option.shortName } : {}),
     ...(option.subProvider ? { subProvider: option.subProvider } : {}),
     driverKind: entry.driverKind,
     providerDisplayName: entry.displayName,
-  })).map(({ entry, option }) => ({
-    id: `model:${entry.instanceId}:${option.slug}`,
-    type: "model",
-    instanceId: entry.instanceId,
-    model: option.slug,
-    driverKind: entry.driverKind,
-    providerDisplayName: entry.displayName,
-    acpRegistryAgentId: entry.acpRegistryAgentId,
-    acpRegistryIconUrl: entry.acpRegistryIconUrl,
-    label: getDisplayModelName(option),
-    description: option.subProvider ?? entry.displayName,
-  }));
+  });
+
+  return rankComposerModelMentions(candidates, input.query, toSearchable).map(
+    ({ entry, option }) => ({
+      id: `model:${entry.instanceId}:${option.slug}`,
+      type: "model",
+      instanceId: entry.instanceId,
+      model: option.slug,
+      driverKind: entry.driverKind,
+      providerDisplayName: entry.displayName,
+      acpRegistryAgentId: entry.acpRegistryAgentId,
+      acpRegistryIconUrl: entry.acpRegistryIconUrl,
+      label: getDisplayModelName(option),
+      description: option.subProvider ?? entry.displayName,
+      mentionSearchText: composerModelMentionSearchText(toSearchable({ entry, option })),
+    }),
+  );
 }

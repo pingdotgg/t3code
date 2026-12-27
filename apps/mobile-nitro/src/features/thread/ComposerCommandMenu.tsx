@@ -16,6 +16,7 @@ import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  composerModelMentionSearchText,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
@@ -163,6 +164,7 @@ type CommandItem =
       readonly option: ModelOption;
       readonly label: string;
       readonly description: string;
+      readonly mentionSearchText: string;
     }
   | {
       readonly id: string;
@@ -464,21 +466,23 @@ function modelItems(
       )
       .map((provider) => provider.instanceId),
   );
+  const toSearchable = (option: ModelOption) => ({
+    name: option.label,
+    slug: option.selection.model,
+    driverKind: option.driver,
+    providerDisplayName: option.providerLabel,
+  });
   return rankComposerModelMentions(
     options.filter((option) => ready.has(option.selection.instanceId) && !option.isLegacy),
     query,
-    (option) => ({
-      name: option.label,
-      slug: option.selection.model,
-      driverKind: option.driver,
-      providerDisplayName: option.providerLabel,
-    }),
+    toSearchable,
   ).map((option) => ({
     id: `model:${option.key}`,
     type: "model",
     option,
     label: option.label,
     description: option.providerLabel,
+    mentionSearchText: composerModelMentionSearchText(toSearchable(option)),
   }));
 }
 

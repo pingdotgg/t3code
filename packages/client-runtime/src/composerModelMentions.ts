@@ -16,6 +16,20 @@ function mentionSearchQueries(query: string): ReadonlyArray<string> {
   return unhyphenated === spaced ? [spaced] : [spaced, unhyphenated];
 }
 
+/** Searchable text for a model mention across its names, slug, and provider labels. */
+export function composerModelMentionSearchText(model: ModelPickerSearchableModel): string {
+  return [
+    model.name,
+    model.shortName,
+    model.slug,
+    model.subProvider,
+    model.driverKind,
+    model.providerDisplayName,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.length > 0)
+    .join(" ");
+}
+
 /** Returns the models matching an `@` mention, best first. A bare `@` matches none. */
 export function rankComposerModelMentions<T>(
   candidates: ReadonlyArray<T>,
