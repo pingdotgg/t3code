@@ -88,6 +88,11 @@ export function credentialAccessHint(input: {
   }
 }
 
+/** A saved token outranks GH_TOKEN and the gh login, so neither of those replaces it. */
+export function savedTokenRefusedDetail(host: string): string {
+  return `GitHub refused the token saved in Settings for ${host}. Replace or remove it in ${SETTINGS}.`;
+}
+
 export class GitHubCliMissingError extends Schema.TaggedError<GitHubCliMissingError>()(
   "GitHubCliMissingError",
   { host: Schema.String },
