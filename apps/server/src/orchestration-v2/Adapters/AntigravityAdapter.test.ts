@@ -1360,12 +1360,20 @@ describe("AntigravityAdapter prompt outcomes", () => {
       const message = "Request contains an invalid argument.";
       const detail = `INVALID_ARGUMENT (code 400): ${message}`;
       const warning = `\n⚠ ${detail}\n`;
-      let recovers = false;
+      // Longer than a failure message can be, so the card loses the end.
+      const longDetail = `INVALID_ARGUMENT (code 400): Invalid tool schema: ${"properties.items.".repeat(260)}missing required field customer_id`;
+      const longWarning = `\n⚠ ${longDetail}\n`;
+      let scenario: "fails" | "recovers" | "failsLong" = "fails";
       const agy = yield* openAgyHarness({
         profileDirectory: profile.dir,
         runtime: {
           onPrompt: Effect.fn("errorCopy.onPrompt")(function* (_p, _o, ctrl) {
-            if (recovers) {
+            if (scenario === "failsLong") {
+              yield* profile.appendStep(17, 3, longDetail);
+              yield* ctrl.emitSessionUpdate(u.msg(longWarning, "step-5"));
+              return END_TURN;
+            }
+            if (scenario === "recovers") {
               yield* profile.appendStep(17, 3, detail);
               yield* ctrl.emitSessionUpdate(u.msg(warning, "step-3"));
               yield* profile.appendStep(15, 3, "Done.");
@@ -1392,10 +1400,15 @@ describe("AntigravityAdapter prompt outcomes", () => {
       assert.equal(terminal.failure?.message, message);
       assert.deepEqual(replies(failed), [["step-1", warning]]);
 
-      recovers = true;
+      scenario = "recovers";
       const recovered = yield* agy.thread.startTurn("Try again.");
       assert.equal((yield* recovered.awaitTerminal()).status, "completed");
       assert.deepEqual(replies(recovered), [["step-3", warning]]);
+
+      scenario = "failsLong";
+      const failedLong = yield* agy.thread.startTurn("Once more.");
+      assert.equal((yield* failedLong.awaitTerminal()).status, "failed");
+      assert.deepEqual(replies(failedLong), [["step-5", longWarning]]);
     }).pipe(Effect.provide(layerSession)),
   );
 

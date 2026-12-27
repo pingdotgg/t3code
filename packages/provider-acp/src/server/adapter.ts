@@ -473,8 +473,13 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
-  /** The assistant message in which the agent already wrote this same failure. */
-  readonly repeatedByMessageId?: string;
+  /** Whether this assistant message says nothing the failure does not already report. */
+  readonly isRepeatedBy?: (message: AcpHeldFailureText) => boolean;
+}
+
+interface AcpHeldFailureText {
+  readonly text: string;
+  readonly messageId: string;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -516,7 +521,7 @@ export interface AcpAdapterFlavor {
   /**
    * Whether an assistant chunk may repeat a failure `watchPromptOutcome` reports. Such a chunk is
    * held briefly, until the turn's next content or its end, and dropped only when the reported
-   * failure names it in `repeatedByMessageId`.
+   * failure's `isRepeatedBy` accepts it.
    */
   readonly mayRepeatPromptFailure?: (text: string) => boolean;
   readonly requiresSignIn?: (cause: unknown) => boolean;
@@ -2191,7 +2196,7 @@ interface ActiveAcpTurn {
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
   inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** An assistant chunk held by `mayRepeatPromptFailure`. */
-  heldFailureText: { readonly text: string; readonly messageId: string } | undefined;
+  heldFailureText: AcpHeldFailureText | undefined;
   /** The outcome check of the turn's first prompt, which later prompt-steers build on. */
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** Per-turn steer boundary classifier supplied by `flavor.promptSteerBoundary`. */
@@ -4685,8 +4690,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* appendText(context, "assistant", held.text, held.messageId);
         });
 
-        const dropRepeatedFailureText = (context: ActiveAcpTurn, messageId: string | undefined) => {
-          if (messageId !== undefined && context.heldFailureText?.messageId === messageId) {
+        const dropRepeatedFailureText = (
+          context: ActiveAcpTurn,
+          isRepeatedBy: AcpPromptOutcomeFailure["isRepeatedBy"],
+        ) => {
+          const held = context.heldFailureText;
+          if (held !== undefined && isRepeatedBy?.(held) === true) {
             context.heldFailureText = undefined;
           }
         };
@@ -11151,7 +11160,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
             readonly keepsBackgroundWork?: boolean;
-            readonly repeatedByMessageId?: string | undefined;
+            readonly isRepeatedBy?: AcpPromptOutcomeFailure["isRepeatedBy"] | undefined;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11167,7 +11176,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const settledStatus = context.interrupted ? "interrupted" : status;
           // A stopped turn reports no failure, so its text stays.
           if (settledStatus === "failed") {
-            dropRepeatedFailureText(context, options?.repeatedByMessageId);
+            dropRepeatedFailureText(context, options?.isRepeatedBy);
           }
           // Some agents answer the prompt only after the turn settles; a completed turn read it.
           if (settledStatus === "completed") confirmInstructions(context.openingInstructions);
@@ -11937,7 +11946,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? undefined
                   : {
                       threadDisposition: failed.threadDisposition,
-                      repeatedByMessageId: failed.repeatedByMessageId,
+                      isRepeatedBy: failed.isRepeatedBy,
                     },
               );
               return "retired" as const;
@@ -12460,7 +12469,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ) {
                     context.outcomeResumed = true;
                     if (!context.interrupted) {
-                      dropRepeatedFailureText(context, hiddenFailure.repeatedByMessageId);
+                      dropRepeatedFailureText(context, hiddenFailure.isRepeatedBy);
                     }
                     yield* reportProviderRetry({
                       sessionId: context.nativeThreadId,
@@ -12544,7 +12553,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ? {}
                         : {
                             threadDisposition: hiddenFailure.threadDisposition,
-                            repeatedByMessageId: hiddenFailure.repeatedByMessageId,
+                            isRepeatedBy: hiddenFailure.isRepeatedBy,
                           }),
                     });
                     return;

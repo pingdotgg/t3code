@@ -245,11 +245,15 @@ function statusError(text: string) {
   return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
 }
 
-/** Whether the text is only Antigravity's own "⚠ STATUS (code NNN): message" line. */
-export function isAntigravityFailureWarning(text: string): boolean {
+// The message of a text that is only Antigravity's own "⚠ STATUS (code NNN): message" line.
+function failureWarningMessage(text: string): string | undefined {
   const warning = /^\s*⚠\uFE0F?\s+(\S.*)$/su.exec(text)?.[1]?.trimEnd();
-  return warning !== undefined && statusError(warning)?.[0] === warning;
+  const error = warning === undefined ? null : statusError(warning);
+  return error !== null && error[0] === warning ? error[2]?.trim() : undefined;
 }
+
+export const isAntigravityFailureWarning = (text: string) =>
+  failureWarningMessage(text) !== undefined;
 
 function balancedJsonObject(text: string, start: number): string | undefined {
   let depth = 0;
@@ -448,7 +452,12 @@ type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<
-  | (NonNullable<ReturnType<typeof turnFailure>> & { readonly repeatedByMessageId?: string })
+  | (NonNullable<ReturnType<typeof turnFailure>> & {
+      readonly isRepeatedBy?: (message: {
+        readonly messageId: string;
+        readonly text: string;
+      }) => boolean;
+    })
   | typeof BLANK_REPLY
   | "completed"
   | undefined
@@ -555,10 +564,14 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
     if (failure !== undefined) {
-      // Without a code the failure is generic, and the agent's own text says more.
-      return step?.type === ERROR_STEP_TYPE && failure.failure.code !== null
-        ? { ...failure, repeatedByMessageId: `step-${step.index}` }
-        : failure;
+      if (step?.type !== ERROR_STEP_TYPE) return failure;
+      return {
+        ...failure,
+        // The failure can cut, redact or reword the native message; the warning then says more.
+        isRepeatedBy: ({ messageId, text }) =>
+          messageId === `step-${step.index}` &&
+          failureWarningMessage(text) === failure.failure.message,
+      };
     }
     // The reply finished but session/prompt never answered.
     if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;

@@ -177,7 +177,7 @@ const failureOf = <A extends object>(outcome: A | "completed" | undefined) => {
   if (outcome === "completed") return assert.fail("expected no completed outcome");
   if (outcome === undefined) return undefined;
   // The adapter test covers which message repeats the failure.
-  const { repeatedByMessageId: _, ...failure } = outcome as A & { repeatedByMessageId?: string };
+  const { isRepeatedBy: _, ...failure } = outcome as A & { isRepeatedBy?: unknown };
   return failure;
 };
 
