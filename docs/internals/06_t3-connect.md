@@ -131,10 +131,11 @@ The displayed code helps the user identify the machine. It grants no access. The
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
-Every open desktop window polls for requests, so listing avoids Postgres. Cloudflare's cache holds
-verified address digests in front of Postgres and Clerk, and each Worker isolate remembers which
-addresses have live requests. A new request can take a few seconds longer to appear, and a removed
-address can briefly show one, so approve and reject always check Clerk again.
+Every open desktop window polls for requests, so an empty poll avoids Postgres. Cloudflare's cache
+holds verified address digests in front of Postgres and Clerk, and each Worker isolate remembers for
+a few seconds which addresses have live requests. A poll that lands in that window misses a new
+request until the next one. Cached digests only decide where to look: a list that would show a
+machine, and every approval or rejection, checks Clerk first.
 
 A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
 uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests

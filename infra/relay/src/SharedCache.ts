@@ -4,11 +4,13 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 const CACHE_NAME = "t3code-relay";
+// Postgres answers in about 15 ms, so waiting longer than this for the cache is never worth it.
+const CACHE_TIMEOUT = "250 millis";
 
 /**
  * Short-lived values shared by the Worker isolates in one data center. A client's requests rarely
  * reach the same isolate twice, so per-isolate memory almost never holds a per-client value.
- * Entries can vanish early and a failure reads as a miss, so callers need a source of truth.
+ * Entries can vanish early, and a slow or failed read is a miss, so callers need a source of truth.
  */
 export class SharedCache extends Context.Service<
   SharedCache,
@@ -39,6 +41,7 @@ export const layerCloudflare = (origin: string) => {
         },
         catch: (cause) => new SharedCacheError({ operation: "read", cause }),
       }).pipe(
+        Effect.timeout(CACHE_TIMEOUT),
         Effect.catch((error) => Effect.logWarning(error.message, error).pipe(Effect.as(undefined))),
       );
     }),
@@ -52,7 +55,10 @@ export const layerCloudflare = (origin: string) => {
           );
         },
         catch: (cause) => new SharedCacheError({ operation: "write", cause }),
-      }).pipe(Effect.catch((error) => Effect.logWarning(error.message, error)));
+      }).pipe(
+        Effect.timeout(CACHE_TIMEOUT),
+        Effect.catch((error) => Effect.logWarning(error.message, error)),
+      );
     }),
   });
 };

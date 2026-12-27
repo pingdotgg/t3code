@@ -549,33 +549,37 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     },
   );
 
-  it.effect("shares list lookups but rechecks verified addresses before decisions", () => {
-    const owner = Story.User.ref("user_list", { email: "owner@example.test" });
-    const box = Story.Host.ref("env-list");
-    return story(
-      Story.User.exists(owner),
-      Story.User.listHostRequests(owner),
-      Story.ok({ requests: [] }),
-      Story.Host.requestEnrollment(box, { hostName: "机 / box:\u202e_1.example" }),
-      Story.ok(),
-      Story.User.listHostRequests(owner),
-      Story.ok({ requests: [{ reported: { hostName: "机box_1.example" } }] }),
-      Story.User.listHostRequests(owner),
-      Story.ok(),
-      Story.expect("two polls share one lookup", ({ ctx }) => {
-        expect(ctx.identity.emailLookups).toEqual([owner.userId]);
-        ctx.identity.users.set(owner.userId, { primaryEmail: null, verifiedEmails: [] });
-      }),
-      Story.User.approveHostRequest(owner, box),
-      Story.status(404),
-      Story.User.rejectHostRequest(owner, box),
-      Story.status(404),
-      Story.advance("10 minutes"),
-      Story.User.listHostRequests(owner),
-      Story.ok({ requests: [] }),
-      Story.expect("both decisions and the next poll use live addresses", ({ ctx }) => {
-        expect(ctx.identity.emailLookups).toHaveLength(4);
-      }),
-    );
-  });
+  it.effect(
+    "shares lookups between empty polls but rechecks addresses before showing a machine",
+    () => {
+      const owner = Story.User.ref("user_list", { email: "owner@example.test" });
+      const box = Story.Host.ref("env-list");
+      return story(
+        Story.User.exists(owner),
+        Story.User.listHostRequests(owner),
+        Story.ok({ requests: [] }),
+        Story.User.listHostRequests(owner),
+        Story.ok({ requests: [] }),
+        Story.expect("two empty polls share one lookup", ({ ctx }) => {
+          expect(ctx.identity.emailLookups).toEqual([owner.userId]);
+        }),
+        Story.Host.requestEnrollment(box, { hostName: "机 / box:\u202e_1.example" }),
+        Story.ok(),
+        Story.User.listHostRequests(owner),
+        Story.ok({ requests: [{ reported: { hostName: "机box_1.example" } }] }),
+        Story.do("remove the address from the account", ({ ctx }) =>
+          Effect.sync(() => {
+            ctx.identity.users.set(owner.userId, { primaryEmail: null, verifiedEmails: [] });
+          }),
+        ),
+        // The digests are still cached here.
+        Story.User.listHostRequests(owner),
+        Story.ok({ requests: [] }),
+        Story.User.approveHostRequest(owner, box),
+        Story.status(404),
+        Story.User.rejectHostRequest(owner, box),
+        Story.status(404),
+      );
+    },
+  );
 });

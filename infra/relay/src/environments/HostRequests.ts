@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as IpNetwork from "effect/net/IpNetwork";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -194,10 +195,12 @@ export class HostRequestStore extends Context.Service<
 
 // Every open desktop window polls its list, and almost none has a request waiting. Each isolate
 // remembers which addresses do, so the other polls skip Postgres. A request made through another
-// isolate can take this long to appear.
+// isolate stays hidden for up to this long, or until the poll after that.
 const ACTIVE_ADDRESSES_TTL_MS = 15_000;
+// Anyone can file requests, so the read is bounded. Above it, polls read their own rows instead.
+const ACTIVE_ADDRESSES_LIMIT = 2_000;
 let isolateActiveAddresses:
-  | { readonly digests: ReadonlySet<string>; readonly expiresAt: number }
+  | { readonly digests: ReadonlySet<string> | "too_many"; readonly expiresAt: number }
   | undefined;
 
 export function __resetActiveAddressesForTest(): void {
@@ -214,19 +217,32 @@ export const layerStore = Layer.effect(
   Effect.gen(function* () {
     const db = yield* RelayDb.RelayDb;
     const t = relayHostRequests;
-    const activeAddresses = Effect.fnUntraced(function* (now: string) {
+    const mayHaveActive = Effect.fnUntraced(function* (
+      addressDigests: ReadonlyArray<string>,
+      now: string,
+    ) {
       const nowMs = yield* Clock.currentTimeMillis;
-      if (isolateActiveAddresses !== undefined && isolateActiveAddresses.expiresAt > nowMs) {
-        return isolateActiveAddresses.digests;
+      let active = isolateActiveAddresses;
+      if (active === undefined || active.expiresAt <= nowMs) {
+        const rows = yield* db
+          .select({ digest: t.addressDigest })
+          .from(t)
+          .where(and(inArray(t.status, [...ACTIVE]), gt(t.expiresAt, now)))
+          .limit(ACTIVE_ADDRESSES_LIMIT + 1)
+          .pipe(persistence("list-active-addresses"));
+        // Jitter keeps isolates started by one deploy from all refreshing together.
+        const ttl = ACTIVE_ADDRESSES_TTL_MS * (1 - (yield* Random.next) / 3);
+        active = {
+          digests:
+            rows.length > ACTIVE_ADDRESSES_LIMIT
+              ? "too_many"
+              : new Set(rows.map((row) => row.digest)),
+          expiresAt: nowMs + ttl,
+        };
+        isolateActiveAddresses = active;
       }
-      const rows = yield* db
-        .selectDistinct({ digest: t.addressDigest })
-        .from(t)
-        .where(and(inArray(t.status, [...ACTIVE]), gt(t.expiresAt, now)))
-        .pipe(persistence("list-active-addresses"));
-      const digests = new Set(rows.map((row) => row.digest));
-      isolateActiveAddresses = { digests, expiresAt: nowMs + ACTIVE_ADDRESSES_TTL_MS };
-      return digests;
+      const { digests } = active;
+      return digests === "too_many" || addressDigests.some((digest) => digests.has(digest));
     });
     return HostRequestStore.of({
       create: Effect.fn("HostRequestStore.create")(function* ({ row, windowStart }) {
@@ -339,8 +355,7 @@ export const layerStore = Layer.effect(
       }),
       listActive: Effect.fn("HostRequestStore.listActive")(function* (addressDigests, now) {
         if (addressDigests.length === 0) return [];
-        const active = yield* activeAddresses(now);
-        if (!addressDigests.some((digest) => active.has(digest))) return [];
+        if (!(yield* mayHaveActive(addressDigests, now))) return [];
         return yield* db
           .select()
           .from(t)
@@ -829,7 +844,13 @@ const make = Effect.gen(function* () {
     function* (userId) {
       const now = yield* nowIso;
       const rows = yield* store.listActive(yield* addresses.listDigests(userId), now);
-      return rows.map((row) => toClientRecord(row, now));
+      if (rows.length === 0) return [];
+      // Cached digests can outlive a removed address or a deleted account, and a request shows
+      // someone's machine, so check again before returning any.
+      const verified = yield* addresses.verifiedDigests(userId);
+      return rows
+        .filter((row) => verified.includes(row.addressDigest))
+        .map((row) => toClientRecord(row, now));
     },
   );
 
