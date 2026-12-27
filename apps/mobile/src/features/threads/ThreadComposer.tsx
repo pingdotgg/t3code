@@ -1,3 +1,4 @@
+import { takeComposerFocusRequest } from "@t3tools/client-runtime/composer-focus-request";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -728,6 +729,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // A pending sheet presentation or focus restore has no composer left to act on.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
   useEffect(() => () => disposeSettingsSheetPresentation(), []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!takeComposerFocusRequest(composerDraftKey)) return;
+      const frame = requestAnimationFrame(() => inputRef.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }, [composerDraftKey, inputRef]),
+  );
 
   const onPressPreview = (source: FilePreviewSource) => {
     wasExpandedBeforePreviewRef.current = isFocused;

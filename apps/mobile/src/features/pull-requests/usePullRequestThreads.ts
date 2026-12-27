@@ -1,3 +1,4 @@
+import { requestComposerFocus } from "@t3tools/client-runtime/composer-focus-request";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
@@ -183,6 +184,7 @@ export function usePullRequestThreads(
         ),
       );
       previousPrompts.current.set(draftKey, pullRequestAgentPrompt(task, terminology));
+      requestComposerFocus(draftKey);
       if (thread) openThread(thread);
       else
         openThreadRoute({
