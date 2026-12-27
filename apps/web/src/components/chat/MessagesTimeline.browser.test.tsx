@@ -1769,6 +1769,45 @@ describe("MessagesTimeline citations", () => {
 
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
   });
+
+  it("keeps a selection's start when Shift-click extends it across unmounted rows", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-extend-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 80 }, (_, index) => [
+      message(`Question ${index}`, {}, `extend-user-${index}`),
+      message(`Marker[${index}] reply`, { role: "assistant" }, `extend-assistant-${index}`),
+    ]).flat();
+    await using screen = await renderElement(
+      <CitationFollowTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+      />,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const reply = (index: number) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-timeline-row-id="entry-extend-assistant-${index}"] p`,
+      );
+    await vi.waitFor(() => expect(reply(79)).not.toBeNull());
+    const start = reply(79)!.firstChild!;
+    const selection = getSelection()!;
+    selection.setBaseAndExtent(start, 12, start, 4);
+
+    await userEvent.wheel(viewport, { delta: { y: -20_000 } });
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBe(0);
+      expect(reply(1)).not.toBeNull();
+      expect(reply(40)).toBeNull();
+    });
+    await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
+
+    await vi.waitFor(() => expect(reply(40)).not.toBeNull());
+    expect(selection.anchorNode).toBe(start);
+    expect(selection.anchorOffset).toBe(12);
+    expect(reply(1)!.contains(selection.focusNode)).toBe(true);
+    for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
+  });
 });
 
 describe("MessagesTimeline automation prompts", () => {
