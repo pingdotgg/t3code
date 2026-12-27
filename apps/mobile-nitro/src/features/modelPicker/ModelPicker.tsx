@@ -245,6 +245,7 @@ type OptionsState = {
 
 const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null);
 const OptionsContext = createContext<OptionsState | null>(null);
+const RAIL_WIDTH = 58;
 /** How far the model list fades out above the pinned options. */
 const OPTIONS_FADE = 20;
 /** How far the lists fade under the grabber or search field. */
@@ -276,17 +277,27 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
-          <ProviderInstanceIcon
-            driver={props.driver}
-            iconUrl={props.iconUrl}
-            displayName={props.title}
-            accentColor={props.badge?.accentColor}
-            badgeText={props.badge?.initials}
-            showBadge={props.badge?.showBadge === true}
-            surfaceColor={props.selected ? theme.groupedCard : theme.screen}
-            size={24}
-            opacity={props.selected ? 1 : 0.72}
-          />
+          // Android clips a faded view to its bounds, and the badge hangs outside the icon's.
+          <View
+            layout={{
+              width: RAIL_WIDTH,
+              height: 44,
+              justifyContent: "center",
+              alignItems: "center",
+            }}
+            style={{ opacity: props.selected ? 1 : 0.72 }}
+          >
+            <ProviderInstanceIcon
+              driver={props.driver}
+              iconUrl={props.iconUrl}
+              displayName={props.title}
+              accentColor={props.badge?.accentColor}
+              badgeText={props.badge?.initials}
+              showBadge={props.badge?.showBadge === true}
+              surfaceColor={props.selected ? theme.groupedCard : theme.screen}
+              size={24}
+            />
+          </View>
         )}
       </Pressable>
     </View>
@@ -1068,7 +1079,7 @@ function ModelPickerContent() {
           }}
           style={{ background: theme.screen }}
         >
-          <View layout={{ width: 58 }}>
+          <View layout={{ width: RAIL_WIDTH }}>
             <List
               dataSource={railDataSource}
               renderers={railRenderers}
