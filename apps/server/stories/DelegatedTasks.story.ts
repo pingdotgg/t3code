@@ -1,9 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import { limitRecoveryCommand } from "../src/orchestration-v2/usageLimitRecovery.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 const remoteChild = {
   environmentId: EnvironmentId.make("box"),
@@ -582,6 +585,120 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
     },
   );
+
+  const usageLimit = {
+    message: "Usage limit reached",
+    class: "usage_limit" as const,
+    code: "usage_limit",
+    resetInMs: 60 * 60_000,
+  };
+
+  // The recovery worker's own command: it arms the resume, then sends it after the reset.
+  const recover = (thread: ThreadId, autoResume: boolean) =>
+    Story.when({
+      _tag: "CommandBuilder",
+      label: autoResume ? "arm resume at reset" : "resume at reset",
+      threadId: thread,
+      build: Effect.fn("Story.limitRecovery")(function* (ctx, threadId) {
+        const shell = ProjectionStore.threadShellFromProjection(
+          yield* projectionOf(ctx.orchestrator, threadId),
+        );
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const command = limitRecoveryCommand(shell, autoResume, now);
+        assert.isNotNull(command);
+        return command;
+      }),
+    });
+
+  it.effect.each(["resume at reset", "a user message"] as const)(
+    "[#41583] a usage-limited parent keeps its children's results until %s",
+    (release) => {
+      const parent = Thread.ref("limited-parent");
+      const first = Thread.ref("limited-parent-first");
+      const second = Thread.ref("limited-parent-second");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(
+          Thread.delegate(parent, "First job", { as: first, completionWake: "always" }),
+          Thread.delegate(parent, "Second job", { as: second, completionWake: "always" }),
+        ),
+        Story.turnStarts(first),
+        Story.turnStarts(second),
+        Story.emit(Provider.turnFailed(parent, usageLimit)),
+        ...(release === "resume at reset" ? [recover(parent, true)] : []),
+
+        Story.emit(Provider.assistantMessage(first, "FIRST_DONE")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.emit(Provider.turnFailed(second, usageLimit)),
+        Story.runs(parent, ["failed", "queued"]),
+
+        Story.advance("61 minutes"),
+        ...(release === "resume at reset"
+          ? [recover(parent, false), ...Story.turnStarts(parent, /Continue where you left off/)]
+          : [Story.when(Thread.send(parent, "carry on")), ...Story.turnStarts(parent, "carry on")]),
+        Story.emit(Provider.turnCompleted(parent)),
+        // One turn delivers both results.
+        Story.turnStarts(parent, /FIRST_DONE[\s\S]*Usage limit reached/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["failed", "completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.completionDelivery?.state),
+            ["delivered", "delivered"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#41583] a result after the reset wakes an idle parent with the results that waited",
+    () => {
+      const parent = Thread.ref("outlasted-limit-parent");
+      const first = Thread.ref("outlasted-limit-first");
+      const second = Thread.ref("outlasted-limit-second");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(
+          Thread.delegate(parent, "First job", { as: first, completionWake: "always" }),
+          Thread.delegate(parent, "Second job", { as: second, completionWake: "always" }),
+        ),
+        Story.turnStarts(first),
+        Story.turnStarts(second),
+        Story.emit(Provider.turnFailed(parent, usageLimit)),
+        Story.emit(Provider.assistantMessage(first, "FIRST_DONE")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.runs(parent, ["failed", "queued"]),
+
+        Story.advance("90 minutes"),
+        Story.emit(Provider.assistantMessage(second, "SECOND_DONE")),
+        Story.emit(Provider.turnCompleted(second)),
+        Story.turnStarts(parent, /FIRST_DONE[\s\S]*SECOND_DONE/),
+      );
+    },
+  );
+
+  it.effect("[#41583] a usage-limited delegated thread still takes its child's result", () => {
+    const outer = Thread.ref("limited-nested-outer");
+    const parent = Thread.ref("limited-nested-parent");
+    const child = Thread.ref("limited-nested-child");
+    return noContinueStory(
+      Story.runningTurn(outer, "Delegate the parent"),
+      Story.when(
+        Thread.delegate(outer, "Delegate the work", { as: parent, completionWake: "always" }),
+      ),
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnCompleted(outer)),
+      Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnFailed(parent, usageLimit)),
+      Story.emit(Provider.turnCompleted(child)),
+      // Its own parent would otherwise wait for a reset nothing resumes it at.
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnFailed(parent, usageLimit)),
+      Story.turnStarts(outer, /Usage limit reached/),
+    );
+  });
 
   it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
     const parent = Thread.ref("terminal-retry-parent");

@@ -1408,6 +1408,29 @@ function usageLimitHoldsQueue(
   return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
 }
 
+/**
+ * How the thread's latest run, stopped on this provider's usage limit, treats a delegated result.
+ * A turn for the result would fail on the same limit and replace the run Resume at reset targets,
+ * so it waits for an armed resume or a reset still ahead, and is free once that reset has passed.
+ * Null without such a run, or when nothing says when the limit ends.
+ */
+function usageLimitOnDelegatedResult(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
+  providerInstanceId: ModelSelection["instanceId"],
+  now: DateTime.Utc,
+): "waits" | "reset" | null {
+  const limited = latestExecutedRun(projection.runs);
+  if (limited?.status !== "failed" || limited.providerInstanceId !== providerInstanceId) {
+    return null;
+  }
+  const failure = latestRootProviderFailure(limited, projection.turnItems);
+  if (failure?.class !== "usage_limit") return null;
+  const recovery = projection.thread.limitRecovery;
+  if (recovery?.autoResume === true && recovery.runId === limited.id) return "waits";
+  if (failure.resetAt == null) return null;
+  return Date.parse(failure.resetAt) > DateTime.toEpochMillis(now) ? "waits" : "reset";
+}
+
 function pullRequestSnapshotEndsWatch(
   snapshot: ThreadPullRequestLink["snapshot"],
   watchStartedAt: ThreadPullRequestWatch["startedAt"],
@@ -3281,11 +3304,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: modelSelection.instanceId,
       };
       // A limited provider would fail and consume every waiting message.
+      const startedAt = yield* DateTime.now;
       if (
         usageLimitHoldsQueue(
           projection,
           queuedRun.providerInstanceId,
-          options?.userStarted === true ? undefined : yield* DateTime.now,
+          options?.userStarted === true ? undefined : startedAt,
+        ) &&
+        // A result that waited out the limit starts by itself: nothing else runs an idle parent.
+        !(
+          options?.userStarted !== true &&
+          queuedMessage?.delegatedCompletion !== undefined &&
+          !isDelegatedAppThread(projection.thread) &&
+          usageLimitOnDelegatedResult(projection, queuedRun.providerInstanceId, startedAt) ===
+            "reset"
         )
       ) {
         return;
@@ -4226,6 +4258,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((runLeftUnheld) =>
         runLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+      ),
+    );
+
+  /**
+   * A result that joined a queued wake offers nothing new. A wake that waited out a usage limit
+   * has nothing else to start it after the reset. The result is stored, so a failed start is logged.
+   */
+  const startJoinedDelegatedWake = (threadId: ThreadId) =>
+    startNextQueuedRun(threadId).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Failed to start the queue after a delegated result joined it", {
+              threadId,
+              cause,
+            }),
       ),
     );
 
@@ -10007,8 +10055,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
+    // A delegated thread still takes the result: waiting would keep its own parent waiting too.
+    const limitedRun =
+      delegatedCompletion !== undefined &&
+      latestRun !== null &&
+      pendingMergeBackTransfers.length === 0 && // cannot be queued
+      !isDelegatedAppThread(projection.thread) &&
+      usageLimitOnDelegatedResult(projection, modelSelection.instanceId, yield* DateTime.now) ===
+        "waits"
+        ? latestRun
+        : undefined;
+    const queueBehindRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
@@ -19012,6 +19071,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
         yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
       }
+      if (completionPlan.message !== undefined) {
+        yield* startJoinedDelegatedWake(parentThreadId);
+      }
     },
   );
 
@@ -20737,6 +20799,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isUnobservedAcknowledgement(command)
     ) {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
+    }
+    if (
+      command.type === "delegated_task.remote.complete" &&
+      committed.storedEvents.some(
+        ({ event }) =>
+          event.type === "message.updated" && event.payload.delegatedCompletion !== undefined,
+      )
+    ) {
+      yield* startJoinedDelegatedWake(command.parentThreadId);
     }
 
     if (
