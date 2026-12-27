@@ -121,7 +121,7 @@
     ],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "cbc3c03f19d20954": "Start Codex while you compose a new local thread. Unused sessions close after a minute.",
+  "cbc3c03f19d20954": "Starta Codex medan du skriver i en ny lokal tråd. Oanvända sessioner stängs efter en minut.",
   "b13dfb8a465528df": [
     "Förbered kontexten medan agenten arbetar med ",
     [
@@ -1093,16 +1093,16 @@
       "detail"
     ]
   ],
-  "aedab532d7927ea8": "Safe to clean",
-  "561b11c2d961eeba": "Unsaved",
-  "854b71a5a19aa094": "Plan parallel tasks across connected providers",
-  "e07ed16048fc4cf3": "Swarm plan",
-  "359f72fef241a933": "Swarm running",
-  "0deed116afbecc69": "Swarm paused",
-  "dc849e4446ca903b": "Stopping swarm",
-  "6e6af059eb85a88d": "Swarm cancelled",
-  "9014158ac5a17f3b": "Swarm finished",
-  "5fd3e9d8430ef53c": "Queued",
+  "aedab532d7927ea8": "Kan rensas säkert",
+  "561b11c2d961eeba": "Osparat",
+  "854b71a5a19aa094": "Planera parallella uppgifter för anslutna leverantörer",
+  "e07ed16048fc4cf3": "Plan för agentsvärmen",
+  "359f72fef241a933": "Agentsvärmen körs",
+  "0deed116afbecc69": "Agentsvärmen är pausad",
+  "dc849e4446ca903b": "Stoppar agentsvärmen",
+  "6e6af059eb85a88d": "Agentsvärmens körning avbröts",
+  "9014158ac5a17f3b": "Agentsvärmen är klar",
+  "5fd3e9d8430ef53c": "I kö",
   "89070b90c828c15d": [
     [
       "changeRequest"
@@ -3731,16 +3731,16 @@
   ],
   "3563fae05a6c0f6a": "Kontrollerade diskanvändningen",
   "39b21b42aac3dd92": "Försökte kontrollera diskanvändningen",
-  "e160f517e5cb8746": "Checked provider fallback settings",
-  "26de6930a4c202b9": "Tried to check provider fallback settings",
-  "9d8fa5ca25934a8e": "Updated provider fallback settings",
-  "ae3a2fa11cd2bd05": "Tried to update provider fallback settings",
-  "1e06afa3bdc28f35": "Checked provider usage limits",
-  "67922e3813e6e17c": "Tried to check provider usage limits",
-  "4cfcc5c5e849931c": "Redeemed a provider reset credit",
-  "284afebf05e9266f": "Tried to redeem a provider reset credit",
-  "bf368f321bb4161e": "Resumed a subagent on the next provider",
-  "6725fb5cb23dea03": "Tried to resume a subagent on the next provider",
+  "e160f517e5cb8746": "Kontrollerade inställningar för leverantörsbyte",
+  "26de6930a4c202b9": "Försökte kontrollera inställningar för leverantörsbyte",
+  "9d8fa5ca25934a8e": "Uppdaterade inställningar för leverantörsbyte",
+  "ae3a2fa11cd2bd05": "Försökte uppdatera inställningar för leverantörsbyte",
+  "1e06afa3bdc28f35": "Kontrollerade leverantörens användningsgränser",
+  "67922e3813e6e17c": "Försökte kontrollera leverantörens användningsgränser",
+  "4cfcc5c5e849931c": "Använde en återställningskredit hos leverantören",
+  "284afebf05e9266f": "Försökte använda en återställningskredit hos leverantören",
+  "bf368f321bb4161e": "Återupptog en subagents arbete hos nästa leverantör",
+  "6725fb5cb23dea03": "Försökte återuppta en subagents arbete hos nästa leverantör",
   "a58cca685a4c13ef": "Ändrade filer på värddatorn",
   "9ed4823dbcd4a528": "Försökte ändra filer på värddatorn",
   "728106cc0344e6fd": [
@@ -7334,31 +7334,31 @@
     ]
   ],
   "877de42e0fd6a655": [
-    "Burn rate: ",
+    "Förbrukning: ",
     [
       "rate"
     ],
-    "%/h"
+    " %/tim"
   ],
   "09e75d10d8df6a08": [
-    "Lasts at least ",
+    "Räcker i minst ",
     [
       "time"
     ]
   ],
-  "4357eaf8649ce216": "Empty now",
+  "4357eaf8649ce216": "Redan slut",
   "dadd3b992139110f": [
-    "Runs out in ",
+    "Tar slut om ",
     [
       "time"
     ]
   ],
   "c1463dda29d488d3": [
-    "Next reset: +",
+    "Nästa återställning: +",
     [
       "percent"
     ],
-    "% in ",
+    " % om ",
     [
       "time"
     ]
@@ -7728,8 +7728,8 @@
   "22f223ff60f70712": "Skickar även felrapporter, prestandadata och namn på egna modeller.",
   "501567d807c92c56": "T3 Code är öppen källkod. Telemetrin visar oss hur många som använder det och vilka leverantörer och modeller de använder.",
   "f5655e9e3559a718": "Arbetar",
-  "58c7c83e29411ad6": "Waiting for verification",
-  "8455fc924871e173": "Verifying",
+  "58c7c83e29411ad6": "Väntar på verifiering",
+  "8455fc924871e173": "Verifierar",
   "8f87dd57633cf866": "Behöver godkännande",
   "775c4a4f12684201": "Behöver din input",
   "0a85b907cb9dc873": "Klar",
@@ -7780,42 +7780,42 @@
   "f000b56920d8deae": "Startar",
   "552052a11ae4c14c": "Inaktiv",
   "dabc7e89d6ead3ce": [
-    "No project or model available for ",
+    "Inget projekt eller ingen modell tillgänglig för ",
     [
       "project"
     ],
     "."
   ],
   "11107d19edd91a53": [
-    "Fix ",
+    "Åtgärda ",
     [
       "count"
     ],
-    " issues in ",
+    " ärenden i ",
     [
       "project"
     ]
   ],
   "c05a3302e9c07559": [
-    "Check ",
+    "Kontrollera om det finns en ny tråd i ",
     [
       "project"
     ],
-    " for a new thread before retrying. The server did not confirm the launch."
+    " innan du försöker igen. Servern bekräftade inte starten."
   ],
   "8d85abb3b9daec34": [
-    "Could not start a thread for ",
+    "Det gick inte att starta en tråd för ",
     [
       "project"
     ],
     "."
   ],
   "875e92a9d3565614": [
-    "Thread started, but could not link ",
+    "Tråden startade men det gick inte att länka ",
     [
       "issue"
     ],
-    " in ",
+    " i ",
     [
       "project"
     ],
@@ -7827,23 +7827,23 @@
       "plural",
       {
         "one": [
-          "Fix ",
+          "Åtgärda ",
           [
             "count"
           ],
-          " issue in new thread"
+          " ärende i en ny tråd"
         ],
         "other": [
-          "Fix ",
+          "Åtgärda ",
           [
             "count"
           ],
-          " issues in new thread"
+          " ärenden i en ny tråd"
         ]
       }
     ]
   ],
-  "20aa88ed7da68488": "Could not start issue fixes.",
+  "20aa88ed7da68488": "Det gick inte att börja åtgärda ärendena.",
   "522d9cf03359e241": "Väntar",
   "a9085ba0260e7e7b": "Slutförd",
   "8faa4d870b9d92cd": "Avbruten",
@@ -10789,13 +10789,13 @@
           [
             "count"
           ],
-          " earlier update"
+          " tidigare uppdatering"
         ],
         "other": [
           [
             "count"
           ],
-          " earlier updates"
+          " tidigare uppdateringar"
         ]
       }
     ]
@@ -11514,25 +11514,25 @@
   "4650289399883fd1": "Rosa",
   "24ad1d8afab5ea75": "Rosenröd",
   "a68bf71c12b601dc": [
-    "Auto-fix paused · No push · ",
+    "Automatisk korrigering pausad · Inget pushat · ",
     [
       "count"
     ]
   ],
   "2264e65b2db4a6de": [
-    "Auto-fix paused · Attempt limit · ",
+    "Automatisk korrigering pausad · Försöksgränsen nådd · ",
     [
       "count"
     ]
   ],
   "38fe56d032a6f5a8": [
-    "Fixing CI · ",
+    "Åtgärdar CI · ",
     [
       "count"
     ]
   ],
   "565a801653fb4fe9": [
-    "Auto-fix CI · ",
+    "Automatisk korrigering av CI · ",
     [
       "count"
     ]
@@ -12187,9 +12187,9 @@
   "93ba9bd4e6aea7c1": "Dina osparade ändringar går förlorade.",
   "30276660969a337e": "Fortsätt redigera",
   "68c3fc91482c027e": "Stäng (Esc)",
-  "2630be3d4b0d2b37": "System performance",
+  "2630be3d4b0d2b37": "Systemprestanda",
   "649294603dddda69": [
-    "Toggle main sidebar. ",
+    "Visa eller dölj huvudsidofältet. ",
     [
       "summary"
     ]
@@ -12197,7 +12197,7 @@
   "cfbdf75fdb0c8102": "Anpassat gränssnitt",
   "3fe91fa543770231": "Konfigurera…",
   "a348c948219c6dbf": "Återställ det medföljande gränssnittet",
-  "d060e58d4df2e285": "Commit and push",
+  "d060e58d4df2e285": "Committa och pusha",
   "9cf217639b7829ef": "Växla huvudsidofält",
   "5a5871ff4f304d82": [
     "Växla huvudsidofält (",
@@ -12629,7 +12629,7 @@
   "9a9813c9ac981d18": "Triagera ett ärende",
   "e11e974339bb75ad": "En agent undersöker ett problem i T3 Code och hjälper till att skapa ett ärende",
   "f6386ab1adfc0f0a": "Sök i aktuell tråd",
-  "4c6d5b2058f59f36": "Point & comment",
+  "4c6d5b2058f59f36": "Markera och kommentera",
   "0a11016604287688": "Sök på sidan i webbläsaren",
   "1e4799a24780496c": "Kopiera promptlänk",
   "e7c030ee935e6eff": "Kopiera promptlänk med repo och modell",
@@ -12647,9 +12647,9 @@
   "6e63446be265174c": "Öppna ärenden",
   "c239ef746faef305": "Använd T3 Code i en annan app (MCP)",
   "c4a57796810f295b": "Öppna arbetsflöden",
-  "44a2051a547cbd76": "Open Spatial Canvas",
+  "44a2051a547cbd76": "Öppna rumslig arbetsyta",
   "cb786d50180baabf": "Öppna användning",
-  "2967b58f71c5e056": "Open system performance",
+  "2967b58f71c5e056": "Öppna systemprestanda",
   "f870e34a14ad3a3c": "Öppna Wrapped 2026",
   "43bf8f748f083289": "Fokusera nästa område i arbetsytan",
   "b67bb846c01caafa": "Fokusera föregående område i arbetsytan",
@@ -13501,9 +13501,9 @@
       }
     ]
   ],
-  "f9bb00f6bafcc339": "Commit and push unavailable",
-  "89c35461260dec58": "Check your branch, remote, pending changes and write access.",
-  "8aa898d5bddc3461": "Changes pushed",
+  "f9bb00f6bafcc339": "Det går inte att committa och pusha",
+  "89c35461260dec58": "Kontrollera grenen, fjärrarkivet, väntande ändringar och skrivbehörigheten.",
+  "8aa898d5bddc3461": "Ändringarna har pushats",
   "a5dfa0d399b56a1b": "Pull misslyckades",
   "3e45feb875ee8e83": "Pullat",
   "629d11d746318d75": "Redan uppdaterad",
@@ -13638,29 +13638,29 @@
     [
       "done"
     ],
-    "/",
+    " av ",
     [
       "total"
     ],
-    " completed · ",
+    " klara · ",
     [
       "failed"
     ],
-    " failed"
+    " misslyckade"
   ],
   "c94600b9aece42b7": [
-    "Up to ",
+    "Högst ",
     [
       "count"
     ],
-    " at once · Usage ceiling ",
+    " samtidigt · Användningsgräns ",
     [
       "limit"
     ],
-    "%"
+    " %"
   ],
   "b7734932966fd61e": [
-    "Verifier · ",
+    "Granskare · ",
     [
       "account"
     ],
@@ -13669,15 +13669,15 @@
       "model"
     ]
   ],
-  "c207c5f11fca31e0": "A probe failed. Resume to continue with the remaining tasks.",
+  "c207c5f11fca31e0": "En testuppgift misslyckades. Återuppta för att fortsätta med resten av uppgifterna.",
   "b2ff45ceaa23b163": [
-    "Waiting for usage capacity · ",
+    "Väntar på ledig kvot · ",
     [
       "accounts"
     ]
   ],
   "ae7c360273ea22b8": [
-    "No usage data · ",
+    "Användningsdata saknas · ",
     [
       "accounts"
     ]
@@ -14841,8 +14841,8 @@
   ],
   "2f664754d005d9a7": "Inga aktiva trådar hittades.",
   "6095e59daf8ac2d6": "Länkad",
-  "994785d5648df938": "Terminal command finished",
-  "c82af0b76976e1cb": "Terminal needs input",
+  "994785d5648df938": "Terminalkommandot är klart",
+  "c82af0b76976e1cb": "Terminalen väntar på inmatning",
   "957f597e50409e51": "Tråden slutfördes",
   "641b628eee739c41": "Godkännande behövs",
   "c49b9856256d0529": "Tråden misslyckades",
@@ -16896,8 +16896,8 @@
   "3c508acf751e65ff": "Inspelat innehåll efter",
   "d3d4906c67de01ee": "Utforskaren",
   "3a046338454e5d36": "Filer",
-  "b5deca4a57584623": "Connect a machine or open a project to use Quick Chat.",
-  "ea7391fbfd99602a": "Could not open Quick Chat",
+  "b5deca4a57584623": "Anslut en dator eller öppna ett projekt för att använda snabbchatten.",
+  "ea7391fbfd99602a": "Det gick inte att öppna snabbchatten",
   "76711c22a3f59fcb": "Urklipps-API:t är inte tillgängligt vid kopiering av felrapporten.",
   "7a679c7892b828b7": "Kunde inte kopiera felrapporten till urklipp.",
   "207c38a9d85f6d9a": "Ett oväntat routerfel uppstod.",
@@ -17424,9 +17424,9 @@
   ],
   "df82478034ae69c6": "Redigera citatkommentar",
   "5eeb203080dd342c": "Lägg till kommentar till citatet",
-  "cb0d24691356e9db": "Region comment",
+  "cb0d24691356e9db": "Kommentar till markering",
   "8203f2f0724e25c3": "Kommentera markerad text",
-  "a07a173813865736": "Enter to save the region comment. Shift+Enter for a new line.",
+  "a07a173813865736": "Tryck på Enter för att spara kommentaren till markeringen. Shift+Enter ger en ny rad.",
   "392f151cfaf9c7cc": "Enter för att spara citatkommentaren; Command/Ctrl+Enter för att spara och skicka; Shift+Enter för ny rad.",
   "719979312f837062": "Lägg till en valfri kommentar...",
   "5faaba2f94d48413": "Korta ned kommentaren",
@@ -17544,7 +17544,7 @@
   "7caa0727e1cf8198": "Den här tråden överskrider storleksgränsen för bilagor. Prova en kortare tråd.",
   "c19f375703739cc3": "Kontrollera att dess miljö är ansluten och uppdaterad och försök sedan igen.",
   "880f88aeff828c3d": "Det gick inte att lägga till tråden",
-  "d51ee2a5798c836c": "That file is on another machine.",
+  "d51ee2a5798c836c": "Filen finns på en annan dator.",
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
   "986d460ef539bde2": "Expandera inmatningsfältet",
   "8c0b1d41a7ce30df": "Aktivera en leverantör i Inställningar",
@@ -18633,7 +18633,7 @@
       "v": "v"
     }
   ],
-  "39ffa14cd2534f52": "Fit",
+  "39ffa14cd2534f52": "Anpassa",
   "9bbecec926c3b695": "Försök igen",
   "de5331276861cb54": "Kopiera meddelande",
   "4e61e6a74e395adc": [
@@ -18859,7 +18859,7 @@
   "a034c6eed75c3256": "Inga installerade redigerare hittades",
   "88c91fd12cf0f7d7": "Välj redigerare",
   "73194b698d566136": [
-    "Toggle thread details panel. Side chats: ",
+    "Visa eller dölj panelen med trådinformation. Sidochattar: ",
     [
       "summary"
     ]
@@ -18874,7 +18874,7 @@
   ],
   "5dbd0ec36daececc": "Växla tråddetaljer",
   "8dfdf66ae756aae9": [
-    "Side chats: ",
+    "Sidochattar: ",
     [
       "summary"
     ]
@@ -19295,11 +19295,11 @@
   "bfec903268f98568": "misslyckad",
   "f89100d54ae622a7": "avbruten",
   "80c1884a08d542b2": "avbruten",
-  "85b817f4ed480aed": "Probe",
-  "0b5da43b5a664624": "Result",
-  "d4b3fe97dd0501a8": "Instructions",
-  "a7eb923c92109e8e": "Open worker",
-  "da20fbc1afe8b1ad": "Verifier",
+  "85b817f4ed480aed": "Testuppgift",
+  "0b5da43b5a664624": "Resultat",
+  "d4b3fe97dd0501a8": "Instruktioner",
+  "a7eb923c92109e8e": "Öppna utföraren",
+  "da20fbc1afe8b1ad": "Granskare",
   "a004925201ea5f96": [
     "Terminalutdrag, ",
     [
@@ -19572,11 +19572,11 @@
     ]
   ],
   "ce9c9b3cdc79aa96": [
-    "Temperature: ",
+    "Temperatur: ",
     [
       "_gt_1"
     ],
-    "°C"
+    " °C"
   ],
   "b4d3e3d43fd03323": "Disk",
   "8ab1235557b08956": "Välj vad som ska visas",
@@ -20081,14 +20081,14 @@
       "title"
     ]
   ],
-  "1d697363bcb20fdf": "Active progress",
+  "1d697363bcb20fdf": "Pågående arbete",
   "a66b999aad7ffc17": [
-    "ETA ",
+    "Beräknad tid kvar: ",
     [
       "eta"
     ]
   ],
-  "1b6e1300ac4d6db6": "Dismiss progress",
+  "1b6e1300ac4d6db6": "Dölj förlopp",
   "d9923c1b9b9b32f5": "Flytta",
   "46a1f59b084a6fbe": "Startar",
   "9d5919ee08628e3e": "Körs",
@@ -20360,19 +20360,19 @@
   "2e428efbedf8ca48": "Föregående omgång",
   "97997b64983b4f64": "Nästa omgång",
   "570979af44ad1b2d": "Användarmeddelande",
-  "a3994e1bb17c9224": "Drop to add to your message",
+  "a3994e1bb17c9224": "Släpp för att lägga till i meddelandet",
   "d9569327842235c8": [
     [
       "count",
       "plural",
       {
-        "one": "Drop chat to attach",
+        "one": "Släpp för att bifoga chatten",
         "other": [
-          "Drop ",
+          "Släpp för att bifoga ",
           [
             "count"
           ],
-          " chats to attach"
+          " chattar"
         ]
       }
     ]
@@ -20685,9 +20685,9 @@
       }
     }
   ],
-  "92e86f3874e8b4db": "Subagent hit usage limit",
-  "be81080e71122c66": "Subagent interrupted",
-  "835ddec388d1e9a2": "Continue on the next eligible provider while keeping this work.",
+  "92e86f3874e8b4db": "Subagenten har nått användningsgränsen",
+  "be81080e71122c66": "Subagentens arbete avbröts",
+  "835ddec388d1e9a2": "Fortsätt hos nästa tillgängliga leverantör och behåll det arbete som redan gjorts.",
   "08e4f118ba567126": "Väntar på ett nytt försök",
   "46119b67f9a0235a": [
     "Återupptas ",
@@ -20717,7 +20717,7 @@
   "a6fa2e924e9b2ab2": "Återuppta vid återställning",
   "f10b3c4292c41962": "Väck nu",
   "ed41217140d59b44": "Snooza till återställning",
-  "d7dffe88569a4099": "Continuing…",
+  "d7dffe88569a4099": "Fortsätter…",
   "114274f13a0c0d40": "Kontexten är inte längre tillgänglig.",
   "d709f5b9ca38b7d9": "Skickar…",
   "2209c5cc5fccb393": [
@@ -20820,14 +20820,14 @@
   ],
   "0832a03c4dc5eac4": "Skapade tråd",
   "0fe941491a870029": [
-    "You've been recording for ",
+    "Du har spelat in i ",
     [
       "elapsed"
     ],
-    ". What you've said so far won't be transcribed."
+    ". Det du har sagt hittills kommer inte att transkriberas."
   ],
-  "a3e158d4612946a5": "Discard this recording?",
-  "74e72049aee02e87": "Keep recording",
+  "a3e158d4612946a5": "Kasta den här inspelningen?",
+  "74e72049aee02e87": "Fortsätt spela in",
   "34a2e814d1437969": "Mikrofonen blockerad",
   "e7f7a1847aaf1a15": "Ingen mikrofon hittades",
   "fd863349018b1913": "Utkastet är inte tillgängligt",
@@ -21362,7 +21362,7 @@
     "."
   ],
   "44de1e00d6788061": "Inga pull requests hittades i det här repot.",
-  "098a676473feb153": "Could not continue on the next provider.",
+  "098a676473feb153": "Det gick inte att fortsätta hos nästa leverantör.",
   "3dfea5720723bed0": "Kunde inte återuppta tråden.",
   "6d933a30db34b594": "Anteckning bifogad till utkastet",
   "e6df81b10404ce9e": "Det går inte att skicka just nu. Slutför den aktuella åtgärden och skicka sedan.",
@@ -21680,7 +21680,7 @@
   "8a93e58d6891b837": "Klar",
   "6f1c7414253a4eeb": "Markerar som ej klar...",
   "728c07da35340d07": "Markera som ej klar",
-  "8a2bea1df682031d": "Usage limit",
+  "8a2bea1df682031d": "Användningsgräns",
   "a94e98bb5f6ae323": "Vaknade från snooze",
   "cbf009f1ebed77fd": "Den här leverantören stöder inte att konversationshistoriken återställs. Starta en ny tråd i stället.",
   "9f12d507f01db6a8": [
@@ -22031,10 +22031,10 @@
   ],
   "f27e279e67a9c931": "Backend tillagd",
   "7a8dae29148e27a5": "Miljön är sparad och återansluter när appen startar.",
-  "33597661e8219294": "Minimize window",
-  "d3099bdf8cc03611": "Restore window",
-  "81d8530121a8304a": "Maximize window",
-  "7316e487b69f764b": "Close window",
+  "33597661e8219294": "Minimera fönstret",
+  "d3099bdf8cc03611": "Återställ fönstret",
+  "81d8530121a8304a": "Maximera fönstret",
+  "7316e487b69f764b": "Stäng fönstret",
   "558601d482b1febd": "Det inspelade fönstret är för stort för att bifogas.",
   "93fbb6b070dc4427": "Ta bort en bilaga och försök sedan med inspelningen igen.",
   "1da8e254fec84eb7": "Det inspelade fönstret kunde inte sparas i utkastet.",
@@ -22378,7 +22378,7 @@
   "a7f7db481296601d": "Installerade",
   "010a240f0d18e933": "Versionerna har inte kontrollerats.",
   "ba30007427030d21": "Ingen",
-  "a942a6cc425bae72": "PR checks",
+  "a942a6cc425bae72": "PR-kontroller",
   "4c34950054e6bfaf": "Gråskala",
   "4616108b82f69568": "Röd/grön (protanopi)",
   "1d1ad81fc523bcc6": "Grön/röd (deuteranopi)",
@@ -22806,7 +22806,7 @@
   ],
   "d78cfeb7477ba03b": "Den här anslutningen kan inte läsa värdens filer.",
   "900b31bfef2be835": [
-    "Point & comment (",
+    "Markera och kommentera (",
     [
       "shortcut"
     ],
@@ -23139,8 +23139,8 @@
   "21737fd15a710fa9": "Öppna fil",
   "25a3381da355603a": "Sök filer…",
   "12e0b17270235916": "Öppna ett projekt för att söka i dess filer.",
-  "d6b21ff7a59e35da": "Could not attach crop",
-  "ab87ea152d3c6e62": "Drag to select",
+  "d6b21ff7a59e35da": "Det gick inte att bifoga utsnittet",
+  "ab87ea152d3c6e62": "Dra för att markera",
   "6717e2e8af697d48": "Bildavkodningen avbröts.",
   "3923e90b159dc12f": "Det tog för lång tid att avkoda bilden.",
   "2f6d3ddf55da6c24": "Kunde inte läsa in bildavkodaren.",
@@ -23358,34 +23358,34 @@
   "c82c2e3732669c2f": "Bifogade filer får vara högst 10 MB totalt per meddelande.",
   "b8fa79bd3694a4d5": "Den här filen kan inte bifogas. Bilder måste vara PNG, JPEG, GIF eller WebP.",
   "4ac4425e9c5460e8": "Kunde inte läsa in det här objektet.",
-  "4662633ab3f739ff": "Desktop 1",
+  "4662633ab3f739ff": "Skrivbord 1",
   "5ff3677287cd3a75": [
-    "Delete ",
+    "Ta bort ",
     [
       "name"
     ],
-    "? Your threads will be kept."
+    "? Dina trådar sparas."
   ],
   "b64ed51bb2100558": "AK Code Infinity",
-  "1db2dcd35639ca51": "New desktop",
-  "6e3f4c3fbae477e3": "Rename desktop",
-  "3029f1ffc1857cb1": "Delete desktop",
-  "abe9bcd0759bf287": "Add pane",
-  "ced63b45ce2a86b3": "Unavailable thread",
-  "ace4b6615ed13dfd": "Zoom to pane",
-  "b6d7ec28b5644aa7": "Remove pane",
-  "8ad1df9e16ad0615": "Spatial Canvas",
-  "a00a24e52acee0a3": "Add threads to work side by side. Drag the background to pan, or drag a pane by its title to move it.",
-  "29843138f217d89b": "Add a thread",
-  "83a9a39faf0d8d16": "Fit all",
+  "1db2dcd35639ca51": "Nytt skrivbord",
+  "6e3f4c3fbae477e3": "Byt namn på skrivbordet",
+  "3029f1ffc1857cb1": "Ta bort skrivbordet",
+  "abe9bcd0759bf287": "Lägg till panel",
+  "ced63b45ce2a86b3": "Tråden är inte tillgänglig",
+  "ace4b6615ed13dfd": "Zooma in på panelen",
+  "b6d7ec28b5644aa7": "Ta bort panel",
+  "8ad1df9e16ad0615": "Rumslig arbetsyta",
+  "a00a24e52acee0a3": "Lägg till trådar för att arbeta sida vid sida. Dra i bakgrunden för att panorera eller i panelens rubrik för att flytta den.",
+  "29843138f217d89b": "Lägg till en tråd",
+  "83a9a39faf0d8d16": "Visa allt",
   "b214638e8352a8ed": [
-    "Needs you: ",
+    "Behöver dig: ",
     [
       "title"
     ]
   ],
   "3c5bd60cebed6cdb": [
-    "Reply to ",
+    "Svara i ",
     [
       "title"
     ]
@@ -23564,13 +23564,13 @@
   "29d8b88c443dab1f": "Nyligen uppdaterade",
   "b09ad1ea73a1d76c": "Nyaste",
   "ee07a37a7d4fa36f": "Nästa sida misslyckades.",
-  "6fa360e4dccb2a84": "Some issues need attention",
+  "6fa360e4dccb2a84": "Vissa ärenden kräver din uppmärksamhet",
   "67975368ab390567": [
-    "Started ",
+    "Startade ",
     [
       "count"
     ],
-    " threads"
+    " trådar"
   ],
   "2efc3a752cd1f1d3": [
     [
@@ -23594,7 +23594,7 @@
   ],
   "66f919cd9fe92841": "Den här ärendehanteraren kan inte läsas just nu.",
   "e596b157564a563c": [
-    "Select ",
+    "Markera ",
     [
       "issue"
     ],
@@ -23624,8 +23624,8 @@
   "50d0eefcbc70f840": "Inga ärenden med de här filtren.",
   "c9cae7bac5f42342": "Läs in fler",
   "54f59582f641cbaf": "Ärenden",
-  "0a145a014f190afd": "Select all visible",
-  "4f113bb0bc732b3d": "Clear",
+  "0a145a014f190afd": "Markera alla synliga",
+  "4f113bb0bc732b3d": "Avmarkera",
   "5e187b57c02408b8": "Ärenden tilldelade till mig",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Åtkomst",
@@ -23733,7 +23733,7 @@
     " öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt T3 Connect-konto."
   ],
   "c9891dc3d7c338f5": "URL",
-  "79c45f10cdb4ed6b": "Baseline recorded",
+  "79c45f10cdb4ed6b": "Utgångsvärde sparat",
   "1f2cb8dd96ddd135": "Meddelande",
   "0ecdc77e7853ea0b": [
     "Hjälp för ",
@@ -27006,8 +27006,8 @@
       "number"
     ]
   ],
-  "9dd1e1a0fccc4609": "Turn off auto-fix CI",
-  "bb21dcc9d64a8c6c": "Auto-fix CI and push",
+  "9dd1e1a0fccc4609": "Stäng av automatisk korrigering av CI",
+  "bb21dcc9d64a8c6c": "Åtgärda CI automatiskt och pusha",
   "37cf0f199f9afac1": "Sluta bevaka",
   "7d81dfc4935197f7": "Bevaka ändringar",
   "4b45e056cfaefaf6": "Avfärda från tråden",
@@ -27929,34 +27929,34 @@
   "556a695b117565ac": "Hubb-URL",
   "b35256ca61016104": "Lägg till källa",
   "27b770d3402abfa2": "Avancerat",
-  "5876c1de71f2cd49": "Migrated to AK Code",
-  "d964513b5ab54f91": "Migrated back to T3 Code",
+  "5876c1de71f2cd49": "Bytet till AK Code är klart",
+  "d964513b5ab54f91": "Bytte tillbaka till T3 Code",
   "4a07ce049cbe10dc": [
-    "Shared data at ",
+    "Delade data i ",
     [
       "_gt_1"
     ],
-    " is ready for AK Code."
+    " är redo för AK Code."
   ],
-  "11682612551022a1": "Restored official T3 Code settings while keeping your shared data.",
-  "f9bb39590f3c3d8e": "Migration failed",
-  "fe8a1f2df0d4dd9c": "Could not update migration settings.",
+  "11682612551022a1": "Inställningarna för officiella T3 Code återställdes och dina delade data behölls.",
+  "f9bb39590f3c3d8e": "Flytten misslyckades",
+  "fe8a1f2df0d4dd9c": "Det gick inte att uppdatera flyttinställningarna.",
   "1699c0d30609479a": [
-    "Reset data directory to ",
+    "Datakatalogen återställdes till ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to apply."
+    ". Starta om appen eller tjänsten för att tillämpa ändringen."
   ],
   "8f9e20edc9316bb0": [
-    "Saved existing data directory ",
+    "Den befintliga datakatalogen ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to switch."
+    " har sparats. Starta om appen eller tjänsten för att byta."
   ],
   "fa2b4e2c15060222": [
-    "Saved ",
+    "Sparade ",
     [
       "_gt_1"
     ],
@@ -27964,91 +27964,91 @@
     [
       "_gt_2"
     ],
-    " items copied). Restart the app or service to switch."
+    " objekt kopierade). Starta om appen eller tjänsten för att byta."
   ],
-  "1b134ad6577fc888": "Data directory reset",
-  "f006f2e9adead2fb": "Data directory saved",
-  "008d630c64e956fc": "Could not move the data directory.",
-  "7e7531b590a83a02": "Added AK Code to GNOME / Linux applications",
-  "ba05e6705efcde4c": "Removed AK Code desktop launcher",
-  "07716a4bbdd69641": "Desktop launcher update failed",
-  "3cb4ce3c9d6ec082": "Could not update Linux desktop launcher.",
+  "1b134ad6577fc888": "Datakatalogen återställdes",
+  "f006f2e9adead2fb": "Datakatalogen sparades",
+  "008d630c64e956fc": "Det gick inte att flytta datakatalogen.",
+  "7e7531b590a83a02": "AK Code har lagts till bland programmen i GNOME / Linux",
+  "ba05e6705efcde4c": "Startikonen för AK Code har tagits bort",
+  "07716a4bbdd69641": "Det gick inte att uppdatera startikonen",
+  "3cb4ce3c9d6ec082": "Det gick inte att uppdatera startikonen i Linux.",
   "647ae791965d6d36": [
-    "Installed headless akcode CLI (",
+    "Installerade akcode CLI utan grafiskt gränssnitt (",
     [
       "_gt_1"
     ],
     ")"
   ],
   "6b6eb0b2a5ca60b5": [
-    "Installed at ",
+    "Installerade i ",
     [
       "_gt_1"
     ],
-    " and restarted akcode.service."
+    " och startade om akcode.service."
   ],
   "3251f6e7d9fc3537": [
-    "Installed at ",
+    "Installerade i ",
     [
       "_gt_1"
     ],
     "."
   ],
-  "e2008e3f67f72d27": "Headless runtime install failed",
-  "858622f7ca36d21e": "Could not install the headless akcode runtime.",
-  "751c3fd297c6d111": "Enabled shell progress profile hook",
-  "6c9df8008b3c4ef3": "Removed shell progress profile hook",
-  "1680558bfb0ffe00": "Shell profiles are already up to date.",
-  "3a72fc647569d2dd": "Shell profile update failed",
-  "9dd00f316dc24973": "Could not update shell profile.",
+  "e2008e3f67f72d27": "Det gick inte att installera körmiljön utan grafiskt gränssnitt",
+  "858622f7ca36d21e": "Det gick inte att installera körmiljön för akcode utan grafiskt gränssnitt.",
+  "751c3fd297c6d111": "Aktiverade kroken för förloppsvisning i skalprofilen",
+  "6c9df8008b3c4ef3": "Tog bort kroken för förloppsvisning ur skalprofilen",
+  "1680558bfb0ffe00": "Skalprofilerna är redan uppdaterade.",
+  "3a72fc647569d2dd": "Uppdateringen av skalprofilen misslyckades",
+  "9dd00f316dc24973": "Det gick inte att uppdatera skalprofilen.",
   "87c2d7d732189ed7": "AK Code",
   "2d063ba73d485448": "T3 Code",
-  "6f98a2ba60baff4b": "This device is migrated to AK Code",
-  "66405d26efb607c2": "Switch seamlessly between T3 Code and AK Code",
-  "8519c99e248aa241": "AK Code and T3 Code share the same data folder and Electron profile, so your desktop sessions, paired Tailscale devices, and threads carry over with zero duplication.",
+  "6f98a2ba60baff4b": "Den här enheten har bytt till AK Code",
+  "66405d26efb607c2": "Växla smidigt mellan T3 Code och AK Code",
+  "8519c99e248aa241": "AK Code och T3 Code delar datamapp och Electron-profil. Dina skrivbordssessioner, parkopplade Tailscale-enheter och trådar följer med utan att dupliceras.",
   "46195f4b45362224": [
-    "Active data folder: ",
+    "Aktiv datamapp: ",
     [
       "path"
     ]
   ],
   "323b509d82b73559": [
-    "Pending after restart: ",
+    "Efter omstart: ",
     [
       "path"
     ]
   ],
-  "145533e0fea8d94b": "Migration wizard",
-  "735e1b1ef9681c4c": "Migrate back to T3 Code",
-  "b2ac481ed67679bd": "Migrate to AK Code",
-  "5590eb4cbdc817e0": "Move shared data directory to another drive or folder",
-  "95d2b43a4ecce25d": "Off by default so your existing ~/.t3 data stays in place. Tick to pick a new path (created automatically if missing).",
-  "e5607f09832a5283": "Reset to default (~/.t3)",
-  "fa5ea3971fc1593e": "Destination data directory",
-  "e3bd050dafc19c2c": "Move & save",
-  "e972aeb8eec93a16": "Detected drives:",
-  "e602302b40baea35": "Linux Desktop (AppImage & GNOME) + Headless CLI",
-  "64e967548ab92e1b": "Install the AppImage into ~/.local/share/akcode with a GNOME Applications launcher, or install the standalone headless akcode CLI & systemd user service.",
+  "145533e0fea8d94b": "Flyttguide",
+  "735e1b1ef9681c4c": "Byt tillbaka till T3 Code",
+  "b2ac481ed67679bd": "Byt till AK Code",
+  "5590eb4cbdc817e0": "Flytta den delade datakatalogen till en annan enhet eller mapp",
+  "95d2b43a4ecce25d": "Avstängt som standard så att dina data i ~/.t3 ligger kvar. Markera för att välja en ny sökväg. Mappen skapas automatiskt om den saknas.",
+  "e5607f09832a5283": "Återställ till standardvärdet (~/.t3)",
+  "fa5ea3971fc1593e": "Målkatalog för data",
+  "e3bd050dafc19c2c": "Flytta och spara",
+  "e972aeb8eec93a16": "Hittade enheter:",
+  "e602302b40baea35": "Linux-skrivbord (AppImage och GNOME) + CLI utan grafiskt gränssnitt",
+  "64e967548ab92e1b": "Installera AppImage i ~/.local/share/akcode med en startikon bland GNOME-programmen eller installera fristående akcode CLI utan grafiskt gränssnitt och en systemd-användartjänst.",
   "cb9ba7411ddbbd88": [
     "Arch / AUR: ",
     [
       "cmd"
     ]
   ],
-  "e67954255e07b8a5": "Remove GNOME launcher",
-  "6b32ff0b100e5476": "Add to GNOME launcher",
-  "43b1b98f70616be5": "Update headless akcode",
-  "a62c0f1abe703821": "Install headless akcode",
-  "55cf8b3c312c512e": "AppImage file path",
-  "8f4aa06f213702ee": "Shell progress & ETA profile hook",
-  "ab1e9b910eb87a85": "Commands inside AK Code already get progress env vars automatically. Enable this to also add AKCODE_PROGRESS=1 and ~/.local/bin to ~/.bashrc, ~/.zshrc, and fish for external terminals.",
-  "481e5e5cec18ea8f": "Remove shell hook",
-  "eb1b99e5899a2bfa": "Install in ~/.bashrc & zsh",
-  "3c55d32dedeba5be": "Pairing link copied",
-  "4b217aa979b1871f": "Could not copy pairing link",
-  "bded1fd91433db8f": "Saved default Git clone folder.",
+  "e67954255e07b8a5": "Ta bort startikonen i GNOME",
+  "6b32ff0b100e5476": "Lägg till startikon i GNOME",
+  "43b1b98f70616be5": "Uppdatera akcode utan grafiskt gränssnitt",
+  "a62c0f1abe703821": "Installera akcode utan grafiskt gränssnitt",
+  "55cf8b3c312c512e": "Sökväg till AppImage-filen",
+  "8f4aa06f213702ee": "Krok för förlopp och beräknad sluttid i skalprofilen",
+  "ab1e9b910eb87a85": "Kommandon i AK Code får automatiskt miljövariabler för förloppsvisning. Aktivera för att även lägga till AKCODE_PROGRESS=1 och ~/.local/bin i ~/.bashrc, ~/.zshrc och fish för externa terminaler.",
+  "481e5e5cec18ea8f": "Ta bort skalkroken",
+  "eb1b99e5899a2bfa": "Installera i ~/.bashrc och zsh",
+  "3c55d32dedeba5be": "Parkopplingslänken har kopierats",
+  "4b217aa979b1871f": "Det gick inte att kopiera parkopplingslänken",
+  "bded1fd91433db8f": "Standardmappen för Git-kloning har sparats.",
   "a01a8fa9e54460b8": [
-    "Saved data directory ",
+    "Sparade datakatalogen ",
     [
       "_gt_1"
     ],
@@ -28056,52 +28056,52 @@
     [
       "_gt_2"
     ],
-    " items copied)."
+    " objekt kopierade)."
   ],
-  "d330949432e4b1ee": "Could not move data directory.",
-  "595f08df087f53c0": "No changes needed. Ready for the next step.",
+  "d330949432e4b1ee": "Det gick inte att flytta datakatalogen.",
+  "595f08df087f53c0": "Inga ändringar behövs. Du kan gå vidare till nästa steg.",
   "588ffe79b0bf7c90": [
-    "Installed akcode ",
+    "Installerade akcode ",
     [
       "_gt_1"
     ],
-    " on ",
+    " på ",
     [
       "_gt_2"
     ]
   ],
   "74c8f5c937e0ee77": [
-    "Headless install failed on ",
+    "Installationen utan grafiskt gränssnitt misslyckades på ",
     [
       "_gt_1"
     ]
   ],
-  "7fab6c20c03152ce": "Could not install headless akcode runtime.",
+  "7fab6c20c03152ce": "Det gick inte att installera körmiljön för akcode utan grafiskt gränssnitt.",
   "e2a73c91421ff7ff": [
-    "Migrated ",
+    "Bytte till AK Code på ",
     [
       "_gt_1"
     ],
-    " of ",
+    " av ",
     [
       "_gt_2"
     ],
-    " devices to AK Code"
+    " enheter"
   ],
   "5c5115087fb70297": [
-    "Migrated ",
+    "Bytte tillbaka till T3 Code på ",
     [
       "_gt_1"
     ],
-    " of ",
+    " av ",
     [
       "_gt_2"
     ],
-    " devices back to T3 Code"
+    " enheter"
   ],
-  "ab28579456a1bf26": "Missing access permission",
+  "ab28579456a1bf26": "Åtkomstbehörighet saknas",
   "b204615a83fd32d2": [
-    "This session cannot mint pairing QR codes for ",
+    "Den här sessionen kan inte skapa QR-koder för parkoppling med ",
     [
       "_gt_1"
     ],
@@ -28114,77 +28114,77 @@
     ],
     ")"
   ],
-  "325d5903c624254e": "Could not generate QR code",
-  "554dba55ff743554": "Pairing request failed.",
-  "37af7ea887a6a447": "No direct Tailscale or LAN endpoints available",
-  "79223c38f9536a34": "Enable Tailscale HTTPS or LAN sharing in Settings → Sharing & access first so your phone can reach these machines outside T3 Connect.",
-  "5b308c31f3cb3448": "AK Code All-in-One Migration Wizard",
-  "41f0e140fda59fd0": "Move your desktop, Tailscale/LAN hosts, data directory, and mobile app to AK Code in one place, or switch back to T3 Code anytime.",
-  "1d906b3b83adb506": "1. Profile & folders",
+  "325d5903c624254e": "Det gick inte att skapa QR-koden",
+  "554dba55ff743554": "Begäran om parkoppling misslyckades.",
+  "37af7ea887a6a447": "Inga adresser för direktanslutning via Tailscale eller LAN är tillgängliga",
+  "79223c38f9536a34": "Aktivera först Tailscale HTTPS eller LAN-delning i Inställningar → Delning och åtkomst så att telefonen kan nå datorerna utan T3 Connect.",
+  "5b308c31f3cb3448": "Guide för samlad flytt till AK Code",
+  "41f0e140fda59fd0": "Flytta skrivbordsappen, Tailscale/LAN-värdar, datakatalogen och mobilappen till AK Code på ett ställe. Du kan när som helst byta tillbaka till T3 Code.",
+  "1d906b3b83adb506": "1. Profil och mappar",
   "969b313621b587ea": [
-    "2. Migrate devices (",
+    "2. Flytta enheter (",
     [
       "_gt_1"
     ],
     ")"
   ],
-  "fc8b8b965fb3fc10": "3. Mobile QR pairing",
-  "5c1ef4b638e5a400": "Desktop pairing & history carry over automatically",
+  "fc8b8b965fb3fc10": "3. Parkoppla mobilen med QR-kod",
+  "5c1ef4b638e5a400": "Parkopplingar och historik på datorn följer med automatiskt",
   "ad83f802e5840b7d": [
-    "AK Code Desktop reuses your existing T3 Code data directory and Electron profile (t3code-v2). Your ",
+    "AK Code Desktop återanvänder datakatalogen för T3 Code och Electron-profilen (t3code-v2). Dina anslutna miljöer (",
     [
       "_gt_1"
     ],
-    " connected environment(s), Tailscale/LAN credentials, and chats stay paired on desktop without re-pairing."
+    "), inloggningsuppgifter för Tailscale/LAN och chattar finns kvar på datorn utan ny parkoppling."
   ],
-  "4d85ff768e5661ed": "Keep unchecked to stay on your current ~/.t3 folder without moving anything.",
-  "c9cc17f10586d167": "Suggested:",
-  "875a6e1e3b9f2d45": "If the folder doesn't exist yet, AK Code creates it and copies your data safely.",
-  "6043338e938bbfd4": "Optional: Default GitHub / Git clone folder",
-  "a20cb7cba444601d": "Git repo clones default here unless you choose another folder while cloning.",
-  "ca4c4cc572e55ea9": "Save folder choices",
-  "87de9f5f5562ecd0": "Switch every connected PC/server to AK Code in one go, or roll any device back to official T3 Code.",
-  "f9df746d0724d366": "Migrate all to AK Code",
-  "e47bbb060e68aa6d": "Migrate all back to T3 Code",
-  "38b829320011b2d9": "To AK Code",
-  "a287eb123c98672c": "Headless installed",
-  "f3fdf4d68d0ba959": "Install headless CLI",
-  "9055399ebe1259a6": "Back to T3",
-  "fec2bf28607ca62f": "One-scan QR for all direct & Tailscale devices",
-  "74be8dee7789a213": "Scan one QR code from AK Code Mobile (Add environment) to automatically add and re-pair every reachable PC or Mac outside of T3 Connect in one shot.",
-  "c87dfb21165b5347": "Regenerate all-in-one QR",
+  "4d85ff768e5661ed": "Lämna rutan omarkerad för att fortsätta använda ~/.t3 utan att flytta något.",
+  "c9cc17f10586d167": "Förslag:",
+  "875a6e1e3b9f2d45": "Om mappen saknas skapar AK Code den och kopierar dina data på ett säkert sätt.",
+  "6043338e938bbfd4": "Valfritt: standardmapp för kloning från GitHub / Git",
+  "a20cb7cba444601d": "Git-arkiv klonas hit om du inte väljer en annan mapp vid kloningen.",
+  "ca4c4cc572e55ea9": "Spara mappval",
+  "87de9f5f5562ecd0": "Byt till AK Code på alla anslutna datorer och servrar samtidigt eller återgå till officiella T3 Code på valfri enhet.",
+  "f9df746d0724d366": "Byt till AK Code på alla enheter",
+  "e47bbb060e68aa6d": "Byt tillbaka till T3 Code på alla enheter",
+  "38b829320011b2d9": "Till AK Code",
+  "a287eb123c98672c": "Version utan grafiskt gränssnitt installerad",
+  "f3fdf4d68d0ba959": "Installera CLI utan grafiskt gränssnitt",
+  "9055399ebe1259a6": "Tillbaka till T3",
+  "fec2bf28607ca62f": "En QR-kod för alla direktanslutna enheter och Tailscale-enheter",
+  "74be8dee7789a213": "Skanna en enda QR-kod i AK Code Mobile under Lägg till miljö för att automatiskt lägga till och parkoppla alla datorer och Mac-datorer som kan nås utan T3 Connect på nytt.",
+  "c87dfb21165b5347": "Skapa en ny gemensam QR-kod",
   "f190965d32c28816": [
-    "Generate all-in-one QR (",
+    "Skapa gemensam QR-kod (",
     [
       "_gt_1"
     ],
     ")"
   ],
-  "05e772fe7315d8bb": "No reachable Tailscale or LAN endpoints detected yet. Turn on Tailscale HTTPS or LAN sharing in Settings → Sharing & access, or generate individual pairing codes below.",
-  "8cf91ab310ce50b3": "All-in-one AK Code mobile migration QR",
+  "05e772fe7315d8bb": "Inga nåbara adresser via Tailscale eller LAN har hittats än. Aktivera Tailscale HTTPS eller LAN-delning under Inställningar → Delning och åtkomst eller skapa separata parkopplingskoder nedan.",
+  "8cf91ab310ce50b3": "Gemensam QR-kod för flytt till AK Code i mobilen",
   "faa50aefd0bec9bc": [
-    "Bundled devices (",
+    "Enheter i paketet (",
     [
       "_gt_1"
     ],
     ")"
   ],
   "69d23c2e0a8d3f25": [
-    "Skipped (localhost-only or no access): ",
+    "Överhoppade (endast localhost eller ingen åtkomst): ",
     [
       "_gt_1"
     ]
   ],
-  "279446440be8979f": "Copy bundle for manual paste",
-  "834424e6bb03e92e": "Regenerate QR",
-  "5cb6f8619013a336": "Generate pairing QR",
+  "279446440be8979f": "Kopiera paketet för att klistra in manuellt",
+  "834424e6bb03e92e": "Skapa ny QR-kod",
+  "5cb6f8619013a336": "Skapa QR-kod för parkoppling",
   "452883132a8c8ad0": [
-    "Pairing QR code for ",
+    "QR-kod för parkoppling med ",
     [
       "_gt_1"
     ]
   ],
-  "89d5ea289dcd85af": "Copy pairing link",
+  "89d5ea289dcd85af": "Kopiera parkopplingslänk",
   "2f0c483a5aea8b35": "Grafik",
   "e1ade8e1d15f6e0d": "Nightly-grafik",
   "e37677a15b1dc4dc": "Dev-grafik",
@@ -28195,8 +28195,8 @@
   "3030dbd27556b44d": "Samma som chatten",
   "6e884c1f8bd20472": "Ord",
   "355a2fee28a2a337": "Staplar",
-  "561fc8c378980d59": "Show a blurred desktop behind the sidebar and chat.",
-  "93b80f43e7346082": "Couldn’t save the window setting. Try again.",
+  "561fc8c378980d59": "Visa skrivbordet suddigt bakom sidofältet och chatten.",
+  "93b80f43e7346082": "Det gick inte att spara fönsterinställningen. Försök igen.",
   "9d870d19f23c6721": "Bara inbyggda teman visar grafik, så det här temat visar versionsetiketten.",
   "054c67007b708d88": "Bara inbyggda teman visar grafik.",
   "ad0aa38ee9fe8b32": "Välj hur Dev- och Nightly-miljöer identifieras.",
@@ -29408,9 +29408,9 @@
     " min. Agenter som körs stoppas vid omstarten."
   ],
   "c56b618d212bf018": "Starta om och återta",
-  "e5d2a535d4e2ea74": "Use Command or Ctrl with Shift or Alt and a letter, number, function key, or Space. Some system shortcuts are reserved.",
-  "87f6a7eb6f1eb1ac": "The shortcut is unavailable. Choose another combination.",
-  "bf5cc8c2ad8c519f": "Open a floating composer from any app. Press the shortcut again to close it.",
+  "e5d2a535d4e2ea74": "Kombinera Command eller Ctrl med Shift eller Alt och en bokstav, siffra, funktionstangent eller Space. Vissa kortkommandon är reserverade av systemet.",
+  "87f6a7eb6f1eb1ac": "Kortkommandot är inte tillgängligt. Välj en annan kombination.",
+  "bf5cc8c2ad8c519f": "Öppna ett flytande inmatningsfält från valfri app. Tryck på kortkommandot igen för att stänga det.",
   "2f712bd044f73b7d": "Kontrollerar miljöer…",
   "3da1c6c4ef6f1238": [
     [
@@ -30759,10 +30759,10 @@
   "b0b7de4348cbbed4": "Inmatningsfält: värd",
   "2b3e2ac45686413a": "Inmatningsfält: växla värd",
   "bd193e3c7d88a4b3": "Inmatningsfält: ansträngning",
-  "2c505ad9c63a6372": "Cycle reasoning effort",
-  "b250e52962fd739a": "Next model",
-  "c9a6d683caf9e51f": "Previous model",
-  "aa3988c9d65f3c8f": "Next thread needing attention",
+  "2c505ad9c63a6372": "Växla mellan resonemangsnivåer",
+  "b250e52962fd739a": "Nästa modell",
+  "c9a6d683caf9e51f": "Föregående modell",
+  "aa3988c9d65f3c8f": "Nästa tråd som behöver dig",
   "1d680532b84734ad": "Inmatningsfält: öka ansträngning",
   "30a5cf136d6077d4": "Inmatningsfält: minska ansträngning",
   "79ebd059191bd73e": "Inmatningsfält: läge",
@@ -30798,7 +30798,7 @@
   "b9dfc7a0e0eda610": "Öppna stängd flik igen",
   "e18fd44f484b3828": "Förhandsvisning: fokusera URL",
   "12d674360d35e41c": "Förhandsvisning: sök på sidan",
-  "1e8244f24fc2d973": "Preview: Point & comment",
+  "1e8244f24fc2d973": "Förhandsvisning: markera och kommentera",
   "1ff0e38c0910f5b9": [
     "Tråd: hoppa: ",
     [
@@ -30955,7 +30955,7 @@
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
   "bb45f1f3e73b1a88": "Blandat",
-  "ee27eb74450427f8": "Pre-warm draft sessions",
+  "ee27eb74450427f8": "Förstarta sessioner för utkast",
   "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
@@ -31883,49 +31883,49 @@
   "3ee966dd3c55a8f6": "Ställs in varje gång leverantören startar, till exempel en API-nyckel eller en bas-URL.",
   "809c4cb33e21de85": "Ändringar i de andra variablerna sparas när den markerade har rättats.",
   "834ec34e71d9b2f0": "Ange värdet igen för att byta namn på en sparad hemlighet eller göra den till klartext.",
-  "b428f54e6b169eee": "Stay on the current provider while healthy. Switch to the highest-ranked eligible model when remaining usage drops below your threshold or hits a confirmed limit.",
-  "1cd8a9b8de765194": "Fallback scope",
-  "3c4b2d8fca274f3c": "Service default",
-  "3f40ede3ac6fa250": "Following service default",
-  "c3152f6144a11849": "This device uses the service-wide fallback policy. Create a device override to customize it or explicitly disable fallback here.",
-  "d340f977620e5513": "This device override",
-  "c1e446ad0e1b669f": "Applies only to this device. Revert to follow the service default again.",
-  "e26a4f413a2dfa16": "Enable fallback on this device",
-  "1ee0f1b62c065792": "Enable provider fallback",
-  "857b9a0343b03aad": "Turn off to explicitly disable automatic fallback on this device while keeping the service default unchanged.",
-  "069acbcad460c1fc": "Automatically switch subagents to the highest-ranked eligible model when the current provider runs low or hits a limit.",
-  "1ed9bdd1ba76b02b": "Reset provider fallback to default",
-  "02b0c67e22304084": "Fallback order",
-  "4fd221d17a68b20d": "Checked from top to bottom when switching. Include the provider instance, exact model, and any model options.",
+  "b428f54e6b169eee": "Behåll den aktuella leverantören så länge den fungerar. Byt till den tillgängliga modellen med högst prioritet när återstående kvot understiger ditt tröskelvärde eller en gräns har bekräftats.",
+  "1cd8a9b8de765194": "Omfattning för leverantörsbyte",
+  "3c4b2d8fca274f3c": "Tjänstens standardinställning",
+  "3f40ede3ac6fa250": "Följer tjänstens standardinställning",
+  "c3152f6144a11849": "Enheten använder tjänstens gemensamma regler för leverantörsbyte. Skapa en egen inställning för enheten för att anpassa reglerna eller stänga av byten här.",
+  "d340f977620e5513": "Egen inställning för enheten",
+  "c1e446ad0e1b669f": "Gäller bara den här enheten. Återställ för att följa tjänstens standardinställning igen.",
+  "e26a4f413a2dfa16": "Aktivera leverantörsbyte på den här enheten",
+  "1ee0f1b62c065792": "Aktivera leverantörsbyte",
+  "857b9a0343b03aad": "Stäng av för att inaktivera automatiska byten på den här enheten utan att ändra tjänstens standardinställning.",
+  "069acbcad460c1fc": "Byt automatiskt till den tillgängliga modellen med högst prioritet för subagenter när den nuvarande leverantörens kvot börjar ta slut eller en gräns nås.",
+  "1ed9bdd1ba76b02b": "Återställ standardinställningarna för leverantörsbyte",
+  "02b0c67e22304084": "Prioritetsordning för byte",
+  "4fd221d17a68b20d": "Listan kontrolleras uppifrån och ned vid byte. Ange leverantörsinstans, exakt modell och eventuella modellalternativ.",
   "ae8745473cf98153": [
-    "Fallback model #",
+    "Reservmodell nr ",
     [
       "rank"
     ]
   ],
-  "6a8be1d0ef10c695": "Already in fallback order",
+  "6a8be1d0ef10c695": "Finns redan i prioritetsordningen",
   "5181e57c78cb3a34": [
-    "Move fallback model #",
+    "Flytta reservmodell nr ",
     [
       "rank"
     ],
-    " up"
+    " uppåt"
   ],
   "b9e0580254115052": [
-    "Move fallback model #",
+    "Flytta reservmodell nr ",
     [
       "rank"
     ],
-    " down"
+    " nedåt"
   ],
   "22f085df66107f05": [
-    "Remove fallback model #",
+    "Ta bort reservmodell nr ",
     [
       "rank"
     ]
   ],
-  "e67fe0f46b00a2a3": "Add model",
-  "8af92441f22de0fd": "Add model to fallback order",
+  "e67fe0f46b00a2a3": "Lägg till modell",
+  "8af92441f22de0fd": "Lägg till modell i prioritetsordningen",
   "28ec7270cc39e13f": [
     [
       "count",
@@ -31935,36 +31935,36 @@
           [
             "count"
           ],
-          " ranked model"
+          " prioriterad modell"
         ],
         "other": [
           [
             "count"
           ],
-          " ranked models"
+          " prioriterade modeller"
         ]
       }
     ]
   ],
-  "6177b4c8f44cf744": "Switch below",
-  "dc9236e425112985": "Switch away when the current provider's remaining usage drops below this percentage. Confirmed provider limits also trigger switching.",
-  "2950c4a751a4a9c1": "Decrease switch below percentage",
-  "d88e5c147338fe6c": "Switch below percentage",
-  "58ec2c1f0112a691": "Increase switch below percentage",
-  "7b6885f906648637": "Minimum destination",
-  "960f183050026c12": "Only switch to a ranked model whose provider has at least this much remaining usage.",
-  "44b08c38eb70508f": "Decrease minimum destination percentage",
-  "2ad4e8daa9825298": "Minimum destination percentage",
-  "99ea51ee5efb3230": "Increase minimum destination percentage",
-  "cc4bb8bfb49484bd": "Use reset credit before switching",
-  "ebe45b67eac5a563": "Automatically redeem one available reset credit on the current provider before falling back to another model.",
-  "c6bfbd36879c110f": "Include main threads",
-  "caae73b424f63b19": "Also apply automatic provider fallback to main threads, in addition to subagents.",
-  "5a2afb0bb263001a": "Configured per environment in Providers.",
-  "9338b89e211e242a": "Provider fallback",
-  "61d291b8fab44c87": "Switch to ranked fallback models when remaining usage drops below your threshold or hits a limit.",
-  "415be9664d98e332": "This device",
-  "db21a529c6c28f58": "Off",
+  "6177b4c8f44cf744": "Byt under",
+  "dc9236e425112985": "Byt när den återstående kvoten hos leverantören understiger den här procentsatsen. Ett bekräftat uppnått gränsvärde utlöser också ett byte.",
+  "2950c4a751a4a9c1": "Sänk tröskelvärdet för byte i procent",
+  "d88e5c147338fe6c": "Tröskelvärde för byte i procent",
+  "58ec2c1f0112a691": "Höj tröskelvärdet för byte i procent",
+  "7b6885f906648637": "Minsta återstående kvot för byte",
+  "960f183050026c12": "Byt bara till en modell i listan om leverantören har minst så här mycket kvot kvar.",
+  "44b08c38eb70508f": "Sänk minimikvoten för byte i procent",
+  "2ad4e8daa9825298": "Minimikvot för byte i procent",
+  "99ea51ee5efb3230": "Höj minimikvoten för byte i procent",
+  "cc4bb8bfb49484bd": "Använd en återställningskredit före byte",
+  "ebe45b67eac5a563": "Använd automatiskt en tillgänglig återställningskredit hos den nuvarande leverantören innan du byter modell.",
+  "c6bfbd36879c110f": "Inkludera huvudtrådar",
+  "caae73b424f63b19": "Byt leverantör automatiskt även för huvudtrådar, utöver subagenter.",
+  "5a2afb0bb263001a": "Konfigureras per miljö under Leverantörer.",
+  "9338b89e211e242a": "Leverantörsbyte",
+  "61d291b8fab44c87": "Byt till reservmodeller i prioritetsordning när återstående kvot understiger tröskelvärdet eller en gräns nås.",
+  "415be9664d98e332": "Den här enheten",
+  "db21a529c6c28f58": "Av",
   "09f4b6575da2ea05": [
     "Installationskommandot för ",
     [
@@ -33341,9 +33341,9 @@
   "1a1bbef01a4c2aaf": "Mål",
   "5c4e7c23312b0d86": "Måltråd",
   "8b479a8cc85ec5d8": "Sök trådar",
-  "e1bc3a2f8022fcd1": "Desktop name",
+  "e1bc3a2f8022fcd1": "Skrivbordsnamn",
   "50bf562c08934f5e": [
-    "Show pane ",
+    "Visa panel ",
     [
       "number"
     ]
@@ -33351,8 +33351,8 @@
   "93b04434101c9bf1": "Sök bland alla trådar...",
   "541e21fa1e96b792": "Den schemalagda uppgiften är ofullständig",
   "e27927a14d0cbb8a": "Lägg till en titel, prompt, ett projekt och en modell.",
-  "805e715479a8cfd9": "Invalid watch gate",
-  "77e71a485c19d9a5": "Enter a target and a daily wake limit from 1 to 1440.",
+  "805e715479a8cfd9": "Ogiltigt bevakningsvillkor",
+  "77e71a485c19d9a5": "Ange ett mål och en daglig gräns på 1–1440 aktiveringar.",
   "a401b88ac0ef40f3": "Ogiltigt filter",
   "c41d78e668dd462a": "Signeringshemlighet krävs",
   "7d244941d6f1de30": "Ange signaturheadern och hemligheten.",
@@ -33414,10 +33414,10 @@
   "cfee91ca237c457d": "Kodning",
   "d8506254b2ca66a2": "Hemlighet",
   "0f9749e966e8230f": "Oförändrad",
-  "f19e9319e14f738a": "Changed",
-  "845136253955115f": "Daily limit reached",
-  "0f444fbe0cbfce72": "Probe failed",
-  "a0d0f650556aad66": "The first check records a baseline. Only changes wake the agent.",
+  "f19e9319e14f738a": "Ändrat",
+  "845136253955115f": "Dagsgränsen har nåtts",
+  "0f444fbe0cbfce72": "Kontrollen misslyckades",
+  "a0d0f650556aad66": "Den första kontrollen sparar ett utgångsvärde. Agenten aktiveras bara vid ändringar.",
   "ea6d8c4b707bfcba": [
     [
       "result"
@@ -33426,19 +33426,19 @@
     [
       "checkedAt"
     ],
-    " · Baseline ",
+    " · Utgångsvärde ",
     [
       "baseline"
     ],
-    " · Last value ",
+    " · Senaste värde ",
     [
       "observed"
     ],
-    " · Wakes today ",
+    " · Aktiveringar i dag ",
     [
       "wakes"
     ],
-    " · Consecutive errors ",
+    " · Fel i följd ",
     [
       "errors"
     ]
@@ -33455,9 +33455,9 @@
       }
     ]
   ],
-  "8ae28774a24f6ebb": "Watch gate",
-  "6e23fb975a38da26": "Target",
-  "9a5b8bd5f020e704": "Daily wake limit",
+  "8ae28774a24f6ebb": "Bevakningsvillkor",
+  "6e23fb975a38da26": "Mål",
+  "9a5b8bd5f020e704": "Daglig aktiveringsgräns",
   "663236966ce34e4c": "Spara uppgift",
   "732147fca729ea83": "Skapa uppgift",
   "5baf27d764acc26d": "Kör bara när alla filter matchar. Andra begäranden loggas som filtrerade. Separera värden för ”är en av” med kommatecken; ett värde får inte innehålla kommatecken.",
@@ -33519,7 +33519,7 @@
   "aceef99b454c3fd2": "Kör kl.",
   "06c1387ed52a09c7": "på",
   "c252355a8f2e8f2d": "Kör var",
-  "999804903b96e402": "Watch gate",
+  "999804903b96e402": "Bevakningsvillkor",
   "a64cd4ce499fb678": "Aktiverad",
   "a8fad08ceff4e04f": "Inaktiverade uppgifter sparas men körs inte.",
   "ac2bf5a209f469cb": "Sparad, skriv för att ersätta",
@@ -33860,7 +33860,7 @@
   "8093a166374c3111": "Panelanimeringar",
   "4289aa2fe13992f5": "Språk",
   "3ac964c639e5b2de": "Tidsformat",
-  "92ee7b4b537c8062": "Wait for subagents before notifying",
+  "92ee7b4b537c8062": "Vänta på subagenter innan avisering skickas",
   "652e3e4292197762": "Bara när en tråd behöver dig",
   "6a994710fa6038b8": "Aviseringar i appen",
   "34e6a30e96e3a25c": "Projektgruppering",
@@ -33896,7 +33896,7 @@
   "cdc4bd4153a3c440": "Läge för nya trådar",
   "7977c8bfe083b169": "Nya worktrees startar från fjärrgrenen",
   "31024bdb03ce8c2e": "Baskatalog för att lägga till projekt",
-  "9ff93a5b60955bf6": "Default Git clone folder",
+  "9ff93a5b60955bf6": "Standardmapp för Git-kloning",
   "0515115a707117e7": "Klona till värdmappar",
   "40bd3f35b245e2d4": "Bekräftelse vid lossning",
   "266a7726c03920f2": "Bekräftelse vid arkivering",
@@ -33914,7 +33914,7 @@
   ],
   "ca14743711c0ef6a": "Kunde inte återställa temainställningarna",
   "6fe6f36c8f891637": "Dagar av inaktivitet innan automatisk markering som klar",
-  "38ff6175a13ad5bd": "Delay completion alerts until the thread’s subagents finish.",
+  "38ff6175a13ad5bd": "Vänta med att meddela att arbetet är klart tills trådens subagenter är färdiga.",
   "6274c9c302ffafc6": "Sidofält",
   "d3fcfd3978110b84": "Återställ projektgruppering till standard",
   "dc07aa37cbf0c321": "Projektgruppering",
@@ -34033,8 +34033,8 @@
   "e4ca6af30278cfd4": "Nya projekt",
   "684552d8719c3a60": "Lämna tomt för att använda ”~/” när bläddraren Lägg till projekt öppnas.",
   "45d2bd7dfbb9f73a": "Återställ baskatalog för nya projekt till standard",
-  "dcbdef69b0fdc326": "Default folder where Git repos and GitHub URLs clone unless you choose another folder.",
-  "264d440e64367bc1": "Reset default Git clone folder to default",
+  "dcbdef69b0fdc326": "Git-arkiv och projekt från GitHub-länkar klonas hit om du inte väljer en annan mapp.",
+  "264d440e64367bc1": "Återställ standardmappen för Git-kloning",
   "54eb3ed5fa2972b7": "Kloner hamnar i github.com/owner/repo under mappen ovan, som ghq.",
   "87925bc70e6eb4fb": "Återställ kloning till värdmappar till standard",
   "487cb8e319034ca3": "Snooza",
@@ -34387,7 +34387,7 @@
   "d09966287c279086": "Sidofältets trådrader",
   "7d30d1a52baa9b9e": "Välj vad varje trådrad visar, och var.",
   "6d49999f19231b80": "Återställ",
-  "a050ec5391485cf4": "Could not update desktop settings.",
+  "a050ec5391485cf4": "Det gick inte att uppdatera skrivbordsinställningarna.",
   "5a0b65cefe9ba43f": "Layout · dra objekt för att flytta dem",
   "7a867ef413c4517b": "Mellanrum",
   "0f7bd4a3bc5eb8e5": "En tråds status, till exempel Arbetar eller Klar, visas i stället för tiden. Om tiden är dold stannar statusen i slutet av översta raden.",
@@ -35161,13 +35161,13 @@
     " ",
     "/ 30 s"
   ],
-  "bd5351a590d4bb8b": "Worktree space",
-  "f6ffe03f3e6873fa": "Compare projects and worktrees on this disk. Scanning may take several minutes.",
-  "37c6f1071a63c1ca": "Cancel worktree scan",
-  "1ee7d745991d2241": "Rescan worktrees",
-  "ad3e268a806b68db": "Scan worktrees",
-  "38eb97f4859f3e6a": "Partial results. Some repositories or sizes are unavailable.",
-  "8dac594d4fecd6ac": "No worktrees found on this disk.",
+  "bd5351a590d4bb8b": "Diskutrymme för worktrees",
+  "f6ffe03f3e6873fa": "Jämför projekt och worktrees på den här disken. Genomsökningen kan ta några minuter.",
+  "37c6f1071a63c1ca": "Avbryt sökning efter worktrees",
+  "1ee7d745991d2241": "Sök efter worktrees igen",
+  "ad3e268a806b68db": "Sök efter worktrees",
+  "38eb97f4859f3e6a": "Ofullständigt resultat. Vissa arkiv eller storlekar är inte tillgängliga.",
+  "8dac594d4fecd6ac": "Inga worktrees hittades på den här disken.",
   "cbb42ac83e50c305": [
     "Kopiera sökvägen till ",
     [
@@ -35402,41 +35402,41 @@
   ],
   "9e2be427e443b069": "Ärv",
   "d292627e33bc2cc2": "Anpassat",
-  "ab5dbf082caa561c": "Disable on this device",
-  "a9911470694a37af": "Customize for this device",
-  "992582830730c859": "Revert to service default",
-  "d40238433ae676c4": "No models in the fallback order yet. Add models in priority order.",
-  "d76f635ed9a84ba4": "Add model",
+  "ab5dbf082caa561c": "Inaktivera på den här enheten",
+  "a9911470694a37af": "Anpassa för den här enheten",
+  "992582830730c859": "Återgå till tjänstens standardinställning",
+  "d40238433ae676c4": "Listan med reservmodeller är tom. Lägg till modeller i prioritetsordning.",
+  "d76f635ed9a84ba4": "Lägg till modell",
   "3344b24b3189f6ca": [
-    "Maximum of ",
+    "Du har nått gränsen på ",
     {
       "i": 1,
       "v": "v"
     },
-    " models reached."
+    " modeller."
   ],
-  "c86cbdf8889a91b9": "Configure",
+  "c86cbdf8889a91b9": "Konfigurera",
   "a899361f5deb3476": "Alla lokala filer",
   "8c92f29a2b29adb5": "Ej committade ändringar",
   "deb572d6e83f3818": "Redigerade spårade filer",
   "5efc044d1a29ed17": "Anslut en miljö för att övervaka dess resurser.",
-  "2383175dffe9b8cf": "System settings view",
+  "2383175dffe9b8cf": "Vy för systeminställningar",
   "d87f14c8d9a1e099": "Översikt",
   "009d54a3c33f470b": "Lagring",
-  "21a9ce5f4f97525c": "Open System Performance",
-  "ce1b3b55e7c701e9": "System Performance monitor",
-  "faa65cb6248bd0f6": "Open the dedicated btop-style view with live CPU core graphs, GPU sensors, network & disk I/O, and running processes. Also accessible from the bottom-right icon or sidebar.",
-  "d27eb15ed1ea2cda": "Launch monitor",
-  "3374aa7e90b20b78": "Live telemetry refresh interval",
-  "c1aa9f4da5b0cdde": "How often live system performance and thread details machine load refresh across desktop, web, and mobile.",
+  "21a9ce5f4f97525c": "Öppna systemprestanda",
+  "ce1b3b55e7c701e9": "Systemprestandaövervakning",
+  "faa65cb6248bd0f6": "Öppna en separat vy i btop-stil med diagram över CPU-kärnor, GPU-sensorer, nätverks- och diskaktivitet samt aktiva processer i realtid. Du kan även öppna den via ikonen längst ned till höger eller sidofältet.",
+  "d27eb15ed1ea2cda": "Starta övervakning",
+  "3374aa7e90b20b78": "Uppdateringsintervall för realtidsdata",
+  "c1aa9f4da5b0cdde": "Hur ofta systemprestanda och datorbelastning i trådinformationen uppdateras i skrivbordsappen, på webben och i mobilen.",
   "364aeca43f1ad1f4": [
-    "Every ",
+    "Intervall: ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "201d23b39a70d0df": "Resume",
+  "201d23b39a70d0df": "Återuppta",
   "8cbf2078ec8e4a63": [
     "Drifttid: ",
     [
@@ -35444,26 +35444,26 @@
     ]
   ],
   "28d75c4720a0a90a": [
-    "Live · ",
+    "Direkt · ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "2170302ca69252e1": "Refresh interval",
+  "2170302ca69252e1": "Uppdateringsintervall",
   "eebf9a4b0a40da66": "Diskar",
   "838eee122fb0396f": "Analysera lagring",
-  "4d97b0a3a6e1f31d": "CPU utilization history",
-  "f6ba7f681db26774": "Per-core load",
+  "4d97b0a3a6e1f31d": "Historik över CPU-användning",
+  "f6ba7f681db26774": "Belastning per kärna",
   "b1fbd3b63e44a0b0": [
     [
       "count"
     ],
-    " threads"
+    " trådar"
   ],
-  "b851ffd1620b4f16": "Memory usage history",
+  "b851ffd1620b4f16": "Historik över minnesanvändning",
   "33ca2af90dd004b2": [
-    "Used: ",
+    "Använt: ",
     [
       "value"
     ],
@@ -35473,18 +35473,18 @@
     ]
   ],
   "dda421e722d6834f": [
-    "Cached: ",
+    "Cachat: ",
     [
       "value"
     ]
   ],
   "f694b0a3dd204a14": [
-    "Available: ",
+    "Tillgängligt: ",
     [
       "value"
     ]
   ],
-  "29918fb389458519": "Swap",
+  "29918fb389458519": "Växlingsutrymme",
   "f45c5612976eaac5": [
     [
       "used"
@@ -35518,52 +35518,52 @@
     " MHz"
   ],
   "9486ff1afc4ff540": [
-    "GPU utilization history for ",
+    "Historik över GPU-användning för ",
     [
       "name"
     ]
   ],
   "05edf5e83e4fd6cc": "VRAM",
-  "46433698b8e45ee1": "Network throughput history",
-  "0b5953186230cfe1": "No active network interfaces.",
-  "f96ab7072a1c364e": "Disk I/O",
+  "46433698b8e45ee1": "Historik över nätverkshastighet",
+  "0b5953186230cfe1": "Inga aktiva nätverksgränssnitt.",
+  "f96ab7072a1c364e": "Diskaktivitet",
   "c13430d388f7ab75": [
-    "R ",
+    "Läs ",
     [
       "rate"
     ]
   ],
   "7d58a5322385c1ce": [
-    "W ",
+    "Skriv ",
     [
       "rate"
     ]
   ],
-  "278d7dcbcbe2942a": "Disk read and write throughput history",
-  "2be95f7e1a1c1a1e": "Live block-device read and write throughput across mounted drives.",
-  "aeb06c11bb3a6327": "Disk I/O counters are warming up or unavailable on this host.",
+  "278d7dcbcbe2942a": "Historik över läs- och skrivhastighet för diskar",
+  "2be95f7e1a1c1a1e": "Läs- och skrivhastighet i realtid för blockenheter på monterade diskar.",
+  "aeb06c11bb3a6327": "Räknarna för diskaktivitet startar fortfarande eller är inte tillgängliga på den här värden.",
   "514cefdb40afb1b7": [
     [
       "total"
     ],
-    " total · ",
+    " totalt · ",
     [
       "running"
     ],
-    " running"
+    " körs"
   ],
   "b67fa6a4b846b925": [
     [
       "total"
     ],
-    " total"
+    " totalt"
   ],
-  "b63425e5e11f44c4": "Sort processes",
-  "5ae1f34b06bc904e": "Filter by process name, user, or PID",
-  "0daaa1a23a40a80a": "Filter processes",
+  "b63425e5e11f44c4": "Sortera processer",
+  "5ae1f34b06bc904e": "Filtrera efter processnamn, användare eller PID",
+  "0daaa1a23a40a80a": "Filtrera processer",
   "246babd79db1575e": "PID",
   "fb8161b95b014827": "Process",
-  "6d9e35f578d63286": "User",
+  "6d9e35f578d63286": "Användare",
   "2a6bc8a2f4e05c87": "Disk",
   "942e9e4d44638ccc": "Miljön rapporterade inga diskar.",
   "f8e6b8e7dab9ff43": "Välj en disk",
@@ -37000,8 +37000,8 @@
   "4aff6a945816a99f": "Namn och termer som ska stavas på ditt sätt, sparade på den här enheten.",
   "745975a3581da25c": "Rensa transkriptioner",
   "5d9225bd1bc83965": "Av som standard. Skickar transkriptionen och närliggande utkasttext, aldrig ljud, till rensningsmodellen.",
-  "b572acaf88c596a7": "Press Enter while recording to finish transcription and send the message. Turn this off to review the text first.",
-  "6da4824eb2dafb57": "Send dictation on Enter",
+  "b572acaf88c596a7": "Tryck på Enter under inspelningen för att slutföra transkriberingen och skicka meddelandet. Stäng av för att granska texten först.",
+  "6da4824eb2dafb57": "Skicka diktering med Enter",
   "0e41d5b23fff4d46": "Instruktioner",
   "ce53e96e7b145637": "Dina egna instruktioner för rensning.",
   "0c21176a74dca79a": "Rätta skiljetecken, siffror, listor och muntliga rättelser.",
@@ -37071,8 +37071,8 @@
   "c987ec2fc859a611": "Du har inte behörighet att visa worktrees.",
   "687143a2e1c07fbe": "Worktree borttagen",
   "d4e4ce83f0ea9296": "Det gick inte att ta bort worktree",
-  "f3e02bc6e6de138f": "Worktree storage graph",
-  "be97cd47644f5de0": "Measured space",
+  "f3e02bc6e6de138f": "Diagram över diskutrymme för worktrees",
+  "be97cd47644f5de0": "Uppmätt utrymme",
   "8b1df3f4ec754a57": [
     [
       "count"
@@ -37271,28 +37271,28 @@
     ],
     " inaktiva min"
   ],
-  "36e9b6a5b074cbec": "Off on this device",
-  "764ba54ee0a0919d": "Off",
-  "733ae453e1c6c0c0": "On on this device · no models",
-  "95eea86ed512dc3e": "On · no models",
+  "36e9b6a5b074cbec": "Av på den här enheten",
+  "764ba54ee0a0919d": "Av",
+  "733ae453e1c6c0c0": "På för den här enheten · Inga modeller",
+  "95eea86ed512dc3e": "På · Inga modeller",
   "720b0eafb78f20ef": [
     [
       "count",
       "plural",
       {
         "one": [
-          "On on this device · ",
+          "På för den här enheten · ",
           [
             "count"
           ],
-          " model"
+          " modell"
         ],
         "other": [
-          "On on this device · ",
+          "På för den här enheten · ",
           [
             "count"
           ],
-          " models"
+          " modeller"
         ]
       }
     ]
@@ -37303,18 +37303,18 @@
       "plural",
       {
         "one": [
-          "On · ",
+          "På · ",
           [
             "count"
           ],
-          " model"
+          " modell"
         ],
         "other": [
-          "On · ",
+          "På · ",
           [
             "count"
           ],
-          " models"
+          " modeller"
         ]
       }
     ]
@@ -37543,8 +37543,8 @@
   "8892e553d5365d77": "Teman",
   "3dd10a16cd11acfb": "utseende färger palett anpassad import",
   "72710f5a2462e0da": "färger kanter gränssnitt",
-  "5d8d663493602b74": "Translucent window",
-  "b48eefbe3880be4d": "blur vibrancy transparency compositor Hyprland",
+  "5d8d663493602b74": "Halvgenomskinligt fönster",
+  "b48eefbe3880be4d": "oskärpa färgintensitet genomskinlighet kompositor Hyprland",
   "b6ed2aab885b4c44": "transparent genomskinlighet solid menyer dialoger inmatningsfält",
   "621bd3cfb98d4ac9": "röd grön blå orange tillägg borttagningar ändringar antal palett färgblind",
   "a85e5014889a9732": "bred full bredd kolumn layout meddelanden inmatningsfält skärm",
@@ -37576,7 +37576,7 @@
   "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
-  "182dac3267f6b4dd": "codex startup",
+  "182dac3267f6b4dd": "starta Codex",
   "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
   "c6fcc247fc1ddb08": "Återställ förslag på nästa prompt till standard",
@@ -37593,7 +37593,7 @@
   "dcbb63960222cddf": "röst tal vad silero pauser brus",
   "69b0b58c2f98cecc": "röst tal transkribering tvekan öh eh rensning",
   "f9c66e42006b8ced": "tal transkribering putsa rensa leverantör prompt efterbearbetning",
-  "033ea30b3766946f": "voice finish transcription auto send",
+  "033ea30b3766946f": "röst slutför transkribering skicka automatiskt",
   "38657e412d1087e0": "tal röst stt ladda ner whisper parakeet canary moonshine noggrannhet hastighet benchmark språk",
   "9bd6e73a2b1ac6a1": "Maskinvara för transkribering och urladdning av modeller",
   "4e571ddcd370f1fc": "Frigör nu",
@@ -37609,7 +37609,7 @@
   "6481013eafb34fdb": "pull request inaktivitet markera som klar automatiskt merge stäng sidofält",
   "f1c5283ef348ebb4": "tråd tidsgräns aktivitet sidofält",
   "06fc34ffaa476b64": "avisering ljud varning slutförd indata godkännande skrivbord",
-  "66f8f4c8de826183": "notifications background agents completion",
+  "66f8f4c8de826183": "aviseringar bakgrundsagenter slutförande",
   "0aa70bdc67e51816": "avisering ljud tyst slutförd klar godkännande indata fel",
   "e53926e46882fb86": "avisering toast popup slutförd indata godkännande fel",
   "6cb68f069d92ec24": "Telemetri",
@@ -37628,10 +37628,10 @@
   "9c14669e3cb7e075": "klick fil sökväg chip förhandsvisning dialogruta popup modal högerpanel sidopanel",
   "ab41235eeda43783": "installerade cli versioner nyare tillgänglig codex claude cursor grok fx kiro opencode copilot",
   "e53f6cbec5550e10": "återuppta pågående aktiv avbrutet arbete omstart starta om dator krasch skrivbord uppdatering automatiskt",
-  "944b8cf514ffe5e4": "Global Quick Chat shortcut",
-  "5a19f61f2e36d9af": "Spotlight floating mini chat keyboard shortcut",
-  "1de3295610e3032f": "Dynamic Island macOS chats",
-  "fcfb7ce8dabb605a": "sleep power plugged in remote sessions",
+  "944b8cf514ffe5e4": "Globalt kortkommando för snabbchatt",
+  "5a19f61f2e36d9af": "Spotlight flytande minichatt kortkommando",
+  "1de3295610e3032f": "Dynamic Island macOS chattar",
+  "fcfb7ce8dabb605a": "vila nätström ansluten fjärrsessioner",
   "613eaeb9848690c9": "caffeinate viloläge förhindra håll vaken ström laptop lock förhindra",
   "97da9f198299a802": "balanserad prestanda batterisparläge avancerat git fetch leverantör hälsa uppdatera värd ström övervakning inaktiv policy",
   "2daed4667c7dad3b": "standard arbetsyta läge utkast lokal worktree",
@@ -37641,7 +37641,7 @@
   "67470327cb21eb7f": "nya worktrees startar fjärr origin senaste hämtade gren lokal",
   "00c6864b8b2efc98": "Lägg till projekt startar i",
   "c7b97f0636ba5228": "baskatalog mapp bläddra sökväg hem",
-  "411a7de5c9536b00": "github git clone directory destination folder default",
+  "411a7de5c9536b00": "GitHub Git klona katalog mål mapp standard",
   "3328b44c964ef58d": "ghq klona mål värd ägare repo rot layout",
   "346ee1f3b271675a": "fråga före tråd fästa avsnitt",
   "0c4d2d7a98d21e38": "fråga före tråd andra klick inline-åtgärd",
@@ -37663,8 +37663,8 @@
   "332163367a25e054": "övervakning systembelastning CPU GPU processor grafik RAM minne drifttid diskar",
   "f3f616aec43d9505": "Lagringsanalys",
   "617c27c862ff449d": "diskanvändning enheter volym skanning utrymme mappar filer",
-  "8a36f689fd1bb11d": "AK Code migration & data folder",
-  "68016af80a20100e": "migrate akcode t3code switch back move data directory .t3 drive qr pairing wizard",
+  "8a36f689fd1bb11d": "Byte till AK Code och datamapp",
+  "68016af80a20100e": "flytta akcode t3code byt tillbaka flytta datakatalog .t3 enhet QR parkoppling guide",
   "4a235d1b7925d25e": "OTel OTLP telemetri export slutpunkter loggar spår mätvärden Grafana",
   "ed563ada609c0b4a": "loggar spår processer resurshistorik fel spans cpu minne",
   "6d39b0ef101b8992": "rapport bugg problem t3 team skicka återkoppling agenter verktyg automatiskt när jag ber om det",
@@ -37680,7 +37680,7 @@
   "f6457c64a3cc42bc": "agenter cli codex claude cursor grok fx kiro opencode github copilot antigravity google logga in logga ut installera prenumeration instanser autentisering api-nyckel modeller konfiguration binär sökväg konfigurationskatalog codex_home skugghem slutpunkt argument miljövariabler visningsnamn accentfärg anpassad favorit dold automatisk komprimering inbyggda sessioner importera återuppta",
   "6979c1e59fade2f9": "Användningskällor",
   "a1a6a5996a7a0957": "användningsleverantörer CLIProxyAPI CLI-proxy hubb HTTP kvot prenumeration gränser hanteringsnyckel bearer token lägg till redigera ta bort",
-  "48f50088720179a4": "fallback provider model order failover switch below percent threshold minimum destination auto redeem reset credit main threads subagents device override usage limits quota",
+  "48f50088720179a4": "reserv leverantör modell ordning redundans byte under procent tröskelvärde minsta kvot mål automatisk inlösen återställningskredit huvudtrådar subagenter enhet egen inställning användningsgränser kvot",
   "9064800223f7e641": "Textgeneratorer",
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
@@ -37862,18 +37862,18 @@
   ],
   "2251f0d3881496b8": "Ändra kortkommando för ögonblicksbild",
   "a294d1740aa48375": "Tryck på kortkommando…",
-  "e4ff66d03cb1ae93": "Set shortcut",
-  "d190b2c81f134026": "Show active chats at the top of the screen. Right-click a chat to reply or pop it out.",
-  "514aee17581b4ca3": "Notch island",
-  "60d48eecbf53fadd": "Keep AK Code awake while agents work or remote sessions are connected. Releases on battery power.",
-  "025d8b3ca0e28e0b": "Keep awake on AC power",
+  "e4ff66d03cb1ae93": "Ange kortkommando",
+  "d190b2c81f134026": "Visa aktiva chattar överst på skärmen. Högerklicka på en chatt för att svara eller öppna den i ett eget fönster.",
+  "514aee17581b4ca3": "Ö vid skärmurtaget",
+  "60d48eecbf53fadd": "Håll AK Code vaket medan agenter arbetar eller fjärrsessioner är anslutna. Inaktiveras vid batteridrift.",
+  "025d8b3ca0e28e0b": "Förhindra vila vid nätström",
   "9648647691fbd9e4": "Ändra kortkommando",
   "5d79960ab601b701": "Välj kortkommando",
   "9569633d7b60853f": [
     [
       "count"
     ],
-    " awaiting approval"
+    " väntar på godkännande"
   ],
   "9c10be58825b841c": [
     [
@@ -37884,13 +37884,13 @@
           [
             "count"
           ],
-          " needs your input"
+          " väntar på din inmatning"
         ],
         "other": [
           [
             "count"
           ],
-          " need your input"
+          " väntar på din inmatning"
         ]
       }
     ]
@@ -37899,13 +37899,13 @@
     [
       "count"
     ],
-    " with a guest request"
+    " med gästförfrågan"
   ],
   "82c284fcc8b3ffcb": [
     [
       "count"
     ],
-    " finished"
+    " klara"
   ],
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
@@ -39083,9 +39083,9 @@
     ],
     " igen med uppdateringsknappen."
   ],
-  "1c5c9c9f9ad34439": "Select environment",
-  "fa9a7a54a7ed6ca0": "Connect an environment to monitor its live system performance.",
-  "16b381aa43505b1b": "System performance view",
+  "1c5c9c9f9ad34439": "Välj miljö",
+  "fa9a7a54a7ed6ca0": "Anslut en miljö för att övervaka systemprestanda i realtid.",
+  "16b381aa43505b1b": "Vy för systemprestanda",
   "9e415f0ae5ad30e1": "Leverantörsuppdateringen avbröts",
   "aed147971ae54e39": "Kunde inte kopiera",
   "72d1c7bd9f9a10ec": "Föregående månad",
@@ -39302,67 +39302,67 @@
     [
       "rate"
     ],
-    "%/h"
+    " %/tim"
   ],
   "abd1ccd970056f68": [
-    "Empty ",
+    "Slut ",
     [
       "moment"
     ]
   ],
-  "22f257d19888e1d5": "Now",
-  "b817a53ef335d9b6": "Forecast",
-  "623090ac3362ffcf": "Estimate",
-  "3f1cc16d7765c4e2": "Drain rate",
-  "2f05db04cf099059": "Used",
-  "0d1fba492e883c0d": "Left",
-  "56930171441ef1e4": "Same as now",
-  "a3b399a89cc43526": "Twice as much",
-  "cf3f74945fb07574": "Half as much",
-  "f6988bb67c617c04": "No usage",
-  "4832b10bebaccd0c": "Simple",
-  "f8e5dd56dc46313a": "Detailed",
-  "b3f11f03195b5d6b": "Weekly",
-  "8566079a9b29c819": "Remaining",
+  "22f257d19888e1d5": "Nu",
+  "b817a53ef335d9b6": "Prognos",
+  "623090ac3362ffcf": "Uppskattning",
+  "3f1cc16d7765c4e2": "Förbrukningstakt",
+  "2f05db04cf099059": "Använt",
+  "0d1fba492e883c0d": "Kvar",
+  "56930171441ef1e4": "Samma som nu",
+  "a3b399a89cc43526": "Dubbelt så mycket",
+  "cf3f74945fb07574": "Hälften så mycket",
+  "f6988bb67c617c04": "Ingen användning",
+  "4832b10bebaccd0c": "Enkel",
+  "f8e5dd56dc46313a": "Detaljerad",
+  "b3f11f03195b5d6b": "Veckovis",
+  "8566079a9b29c819": "Återstående",
   "9b201817fb186545": [
-    "Limits view: ",
+    "Gränsvy: ",
     [
       "label"
     ]
   ],
-  "3db924ad1f25318b": "Limit",
-  "fd851429f0a18537": "Chart",
-  "3337bc791d7336ed": "Burn rate",
+  "3db924ad1f25318b": "Gräns",
+  "fd851429f0a18537": "Diagram",
+  "3337bc791d7336ed": "Förbrukning",
   "4ee38da78bb8eaef": [
-    "Last ",
+    "Senaste ",
     [
       "hours"
     ],
-    "h"
+    " tim"
   ],
-  "9cfa95880730fec8": "Future usage",
-  "73e6aa94bb1ca60b": "Runs out",
-  "5a74920799d97544": "Not at this rate",
+  "9cfa95880730fec8": "Framtida användning",
+  "73e6aa94bb1ca60b": "Tar slut",
+  "5a74920799d97544": "Tar inte slut i den här takten",
   "9bf7ff8c8773b221": [
-    "Not by ",
+    "Räcker minst till ",
     [
       "moment"
     ]
   ],
-  "07ec97fc0be859ab": "Next reset",
+  "07ec97fc0be859ab": "Nästa återställning",
   "26d43d93d33cb42c": [
-    "Burn rate, last ",
+    "Förbrukning de senaste ",
     [
       "hours"
     ],
-    "h"
+    " tim"
   ],
   "6bbf019322d4310a": "Tak på 0 $",
-  "ae9d00a284469a85": "used",
-  "2a8a3f04d471d165": "left",
+  "ae9d00a284469a85": "använt",
+  "2a8a3f04d471d165": "kvar",
   "809a44f7d19a7a67": "Hantera användning",
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
-  "e5bf4339aa8c54a4": "Providers only report what is left now. Faded lines are estimated from your recent activity, until enough readings are recorded here.",
+  "e5bf4339aa8c54a4": "Leverantörerna rapporterar bara hur mycket som återstår just nu. Tills tillräckligt många mätvärden har samlats in här visar de bleka linjerna uppskattningar utifrån din senaste aktivitet.",
   "2bebb2c9c65ced7b": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
@@ -39446,7 +39446,7 @@
   "d818fe0e2e529c56": "API-uppskattning",
   "5966626a3cd05f14": "Detaljer om användning utan pris",
   "3871b65032981a52": "Cachebesparingar",
-  "27312e23f26b66c7": "Saved by cached input, at API prices",
+  "27312e23f26b66c7": "Besparing med cachad indata enligt API-priser",
   "d31a081b889a9bd7": "Användningsfördelning",
   "867635f7b1a0258b": "Timme",
   "1a0bf0162853daed": "Dag",
@@ -39458,7 +39458,7 @@
     ]
   ],
   "d78c305363efb01d": [
-    "Environments: ",
+    "Miljöer: ",
     [
       "label"
     ]
@@ -39510,7 +39510,7 @@
     ]
   ],
   "f978f81aa0fb1474": [
-    "Providers: ",
+    "Leverantörer: ",
     [
       "label"
     ]
@@ -39529,7 +39529,7 @@
     [
       "cached"
     ],
-    " read from cache"
+    " läst från cache"
   ],
   "8a86175b5560c0b4": "Fördelning",
   "f144193ca84271f5": "Kostnad",
@@ -39548,28 +39548,28 @@
     ]
   ],
   "ffd6b67106e01e8f": [
-    "Pick at most ",
+    "Välj högst ",
     [
       "days"
     ],
-    " days"
+    " dagar"
   ],
-  "2f6979b115976c25": "Pick an end day",
-  "e2eda3619661f16f": "1 day",
+  "2f6979b115976c25": "Välj slutdag",
+  "e2eda3619661f16f": "1 dag",
   "c7e43bbfea0fd611": [
     [
       "days"
     ],
-    " days"
+    " dagar"
   ],
   "7b0199d3ec4e6846": [
-    "Usage period: ",
+    "Användningsperiod: ",
     [
       "period"
     ]
   ],
-  "d4450156e7f1c23a": "Choose usage period",
-  "0d1872759e70aa98": "Presets",
+  "d4450156e7f1c23a": "Välj användningsperiod",
+  "0d1872759e70aa98": "Förval",
   "873ae13250e5bc5c": "Alla miljöer",
   "e051bdc6c63a0b4b": "Inga miljöer anslutna.",
   "b11af3f3da3d494e": "Summorna är ofullständiga medan valda miljöer genomsöks.",
@@ -39667,9 +39667,9 @@
       "v": "v"
     }
   ],
-  "c51246a4cd137354": "How each period splits between providers",
-  "7e8109c0773af4f6": "What each period adds up to",
-  "1e99b34d77b7dc68": "Chart view",
+  "c51246a4cd137354": "Fördelning mellan leverantörer per period",
+  "7e8109c0773af4f6": "Summa per period",
+  "1e99b34d77b7dc68": "Diagramvy",
   "5ea59c69eab27009": "Bearbetade token per timme per leverantör",
   "c11edf3b18611877": "Kostnad per timme per leverantör",
   "b29c533ced7a7884": "Bearbetade token per dag per leverantör",
@@ -39732,61 +39732,61 @@
   "00933e00ea3ba26b": "Kunde inte spara. Försök igen.",
   "99a4c3e88fad5453": "Gränser",
   "58fe0e0fec62cfdc": [
-    "Used up, back ",
+    "Slut, tillgängligt igen ",
     [
       "moment"
     ]
   ],
-  "ea54380a121fd48a": "Used up",
+  "ea54380a121fd48a": "Slut",
   "f8af1683ada4bdd2": [
-    "At this pace, runs out ",
+    "I den här takten tar det slut ",
     [
       "moment"
     ]
   ],
-  "4b997bb57696eb88": "Enough at this pace",
-  "af0058aa40e2c9d9": "left this session",
-  "442f1e084403c93f": "left this week",
-  "61da1a6d5ba6e7eb": "left this month",
-  "01864634c6b4f17e": "used this session",
-  "1f594a84ac352ba1": "used this week",
-  "e169e1fdd728c64c": "used this month",
+  "4b997bb57696eb88": "Räcker i den här takten",
+  "af0058aa40e2c9d9": "kvar den här sessionen",
+  "442f1e084403c93f": "kvar den här veckan",
+  "61da1a6d5ba6e7eb": "kvar den här månaden",
+  "01864634c6b4f17e": "använt den här sessionen",
+  "1f594a84ac352ba1": "använt den här veckan",
+  "e169e1fdd728c64c": "använt den här månaden",
   "7fdea13c787cc4a3": [
-    "of ",
+    "av ",
     [
       "capacity"
     ],
-    "%"
+    " %"
   ],
   "96769ef0a89d424a": [
     [
       "percent"
     ],
-    "% of pooled quota used"
+    " % av den delade kvoten använt"
   ],
   "39ab58d7bad56cf3": [
     [
       "percent"
     ],
-    "% of pooled quota left"
+    " % av den delade kvoten kvar"
   ],
   "a208cf348d54270e": [
     [
       "limit"
     ],
-    " limit, how fast it drains"
+    " – förbrukningstakt för gränsen"
   ],
   "fb02d3f89ba4d330": [
     [
       "limit"
     ],
-    " limit, used over time"
+    " – användning av kvoten över tid"
   ],
   "d2b988143a7ae6b3": [
     [
       "limit"
     ],
-    " limit, left over time"
+    " – återstående kvot över tid"
   ],
   "d62deebbf56a21aa": "Senaste 24 h",
   "31d67745f32ff01e": "7 dagar",
@@ -40523,7 +40523,7 @@
   "c8f628c10dd40f1c": "Spela",
   "434e56cd74e98446": "Pausa",
   "0da4aba6279bf564": [
-    "Load: ",
+    "Belastning: ",
     [
       "values"
     ]
@@ -42205,8 +42205,8 @@
   "8c4d63afc3ec27fc": "Ont om diskutrymme",
   "efe351f7ec99eea8": "Det gick inte att läsa upp det här svaret.",
   "15dd6ee655517763": "Det gick inte att återuppta uppläsningen.",
-  "00aa00878fa76f45": "Recent threads (20)",
-  "3d6de8a74e548339": "Last 10",
+  "00aa00878fa76f45": "Senaste trådarna (20)",
+  "3d6de8a74e548339": "Senaste 10",
   "f6b33f6c6ccc404d": "Åtgärder för markering",
   "a64fc1719e73c34e": "Läs upp härifrån",
   "96596a9c1cf43dcc": "Det gick inte att läsa upp",
@@ -42422,14 +42422,14 @@
   "06dea1c0b1c820eb": "Öppna subagenter i panelen",
   "ab3eb29c2afd79f9": "Behöver svar",
   "cf6135da58d111a4": [
-    "Continue ",
+    "Fortsätt med ",
     [
       "threadTitle"
     ],
-    " on next provider"
+    " hos nästa leverantör"
   ],
-  "e2a513cf61e49b76": "Could not continue on the next provider",
-  "d19be904271f02bb": "Continue on next provider",
+  "e2a513cf61e49b76": "Det gick inte att fortsätta hos nästa leverantör",
+  "d19be904271f02bb": "Fortsätt hos nästa leverantör",
   "bb587c71ad619254": "Kunde inte läsa in subagenter",
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",

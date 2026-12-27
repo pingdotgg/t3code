@@ -116,7 +116,7 @@
     ],
     "의 정책상 프로젝트의 워크트리 레이아웃 명령을 사용할 수 없습니다."
   ],
-  "cbc3c03f19d20954": "Start Codex while you compose a new local thread. Unused sessions close after a minute.",
+  "cbc3c03f19d20954": "새 로컬 스레드에서 메시지를 작성하는 동안 Codex를 시작합니다. 사용하지 않는 세션은 1분 후 닫힙니다.",
   "b13dfb8a465528df": [
     "에이전트가 ",
     [
@@ -1025,16 +1025,16 @@
       "detail"
     ]
   ],
-  "aedab532d7927ea8": "Safe to clean",
-  "561b11c2d961eeba": "Unsaved",
-  "854b71a5a19aa094": "Plan parallel tasks across connected providers",
-  "e07ed16048fc4cf3": "Swarm plan",
-  "359f72fef241a933": "Swarm running",
-  "0deed116afbecc69": "Swarm paused",
-  "dc849e4446ca903b": "Stopping swarm",
-  "6e6af059eb85a88d": "Swarm cancelled",
-  "9014158ac5a17f3b": "Swarm finished",
-  "5fd3e9d8430ef53c": "Queued",
+  "aedab532d7927ea8": "안전하게 정리 가능",
+  "561b11c2d961eeba": "저장 안 됨",
+  "854b71a5a19aa094": "연결된 여러 제공자에서 병렬로 실행할 작업 계획하기",
+  "e07ed16048fc4cf3": "스웜 계획",
+  "359f72fef241a933": "스웜 실행 중",
+  "0deed116afbecc69": "스웜 일시 중지됨",
+  "dc849e4446ca903b": "스웜 중지 중",
+  "6e6af059eb85a88d": "스웜 취소됨",
+  "9014158ac5a17f3b": "스웜 실행 완료",
+  "5fd3e9d8430ef53c": "대기열에 추가됨",
   "89070b90c828c15d": [
     [
       "changeRequest"
@@ -2833,16 +2833,16 @@
   ],
   "3563fae05a6c0f6a": "디스크 사용량 확인함",
   "39b21b42aac3dd92": "디스크 사용량 확인 시도",
-  "e160f517e5cb8746": "Checked provider fallback settings",
-  "26de6930a4c202b9": "Tried to check provider fallback settings",
-  "9d8fa5ca25934a8e": "Updated provider fallback settings",
-  "ae3a2fa11cd2bd05": "Tried to update provider fallback settings",
-  "1e06afa3bdc28f35": "Checked provider usage limits",
-  "67922e3813e6e17c": "Tried to check provider usage limits",
-  "4cfcc5c5e849931c": "Redeemed a provider reset credit",
-  "284afebf05e9266f": "Tried to redeem a provider reset credit",
-  "bf368f321bb4161e": "Resumed a subagent on the next provider",
-  "6725fb5cb23dea03": "Tried to resume a subagent on the next provider",
+  "e160f517e5cb8746": "제공자 대체 설정을 확인했습니다",
+  "26de6930a4c202b9": "제공자 대체 설정 확인을 시도했습니다",
+  "9d8fa5ca25934a8e": "제공자 대체 설정을 업데이트했습니다",
+  "ae3a2fa11cd2bd05": "제공자 대체 설정 업데이트를 시도했습니다",
+  "1e06afa3bdc28f35": "제공자의 사용량 한도를 확인했습니다",
+  "67922e3813e6e17c": "제공자의 사용량 한도 확인을 시도했습니다",
+  "4cfcc5c5e849931c": "제공자의 초기화 크레딧을 사용했습니다",
+  "284afebf05e9266f": "제공자의 초기화 크레딧 사용을 시도했습니다",
+  "bf368f321bb4161e": "다음 제공자에서 서브에이전트를 재개했습니다",
+  "6725fb5cb23dea03": "다음 제공자에서 서브에이전트 재개를 시도했습니다",
   "a58cca685a4c13ef": "호스트의 파일 변경함",
   "9ed4823dbcd4a528": "호스트의 파일 변경 시도",
   "728106cc0344e6fd": [
@@ -5636,31 +5636,31 @@
     ]
   ],
   "877de42e0fd6a655": [
-    "Burn rate: ",
+    "소진 속도: ",
     [
       "rate"
     ],
-    "%/h"
+    "%/시간"
   ],
   "09e75d10d8df6a08": [
-    "Lasts at least ",
+    "최소 사용 가능 시간: ",
     [
       "time"
     ]
   ],
-  "4357eaf8649ce216": "Empty now",
+  "4357eaf8649ce216": "이미 소진됨",
   "dadd3b992139110f": [
-    "Runs out in ",
+    "소진까지 남은 시간: ",
     [
       "time"
     ]
   ],
   "c1463dda29d488d3": [
-    "Next reset: +",
+    "다음 초기화 시 +",
     [
       "percent"
     ],
-    "% in ",
+    "% · 남은 시간: ",
     [
       "time"
     ]
@@ -5990,8 +5990,8 @@
   "22f223ff60f70712": "오류 보고서, 성능 데이터, 사용자 지정 모델 이름도 전송합니다.",
   "501567d807c92c56": "T3 Code는 오픈 소스입니다. 텔레메트리를 통해 얼마나 많은 사람이 사용하는지, 어떤 제공업체와 모델을 쓰는지 파악합니다.",
   "f5655e9e3559a718": "작업 중",
-  "58c7c83e29411ad6": "Waiting for verification",
-  "8455fc924871e173": "Verifying",
+  "58c7c83e29411ad6": "검증 대기 중",
+  "8455fc924871e173": "검증 중",
   "8f87dd57633cf866": "승인 필요",
   "775c4a4f12684201": "입력 필요",
   "0a85b907cb9dc873": "완료",
@@ -6042,46 +6042,46 @@
   "f000b56920d8deae": "시작 중",
   "552052a11ae4c14c": "유휴",
   "dabc7e89d6ead3ce": [
-    "No project or model available for ",
+    "다음 프로젝트 또는 해당 모델을 사용할 수 없습니다: ",
     [
       "project"
     ],
     "."
   ],
   "11107d19edd91a53": [
-    "Fix ",
+    "수정할 이슈 ",
     [
       "count"
     ],
-    " issues in ",
+    "개 · 프로젝트: ",
     [
       "project"
     ]
   ],
   "c05a3302e9c07559": [
-    "Check ",
+    "다시 시도하기 전에 ",
     [
       "project"
     ],
-    " for a new thread before retrying. The server did not confirm the launch."
+    "에 새 스레드가 있는지 확인하세요. 서버에서 시작 여부를 확인하지 못했습니다."
   ],
   "8d85abb3b9daec34": [
-    "Could not start a thread for ",
+    "프로젝트 ‘",
     [
       "project"
     ],
-    "."
+    "’에서 스레드를 시작하지 못했습니다."
   ],
   "875e92a9d3565614": [
-    "Thread started, but could not link ",
+    "스레드는 시작했지만 이슈 ",
     [
       "issue"
     ],
-    " in ",
+    "을(를) 프로젝트 ‘",
     [
       "project"
     ],
-    "."
+    "’에 연결하지 못했습니다."
   ],
   "24bf2a2ac26602d7": [
     [
@@ -6089,23 +6089,23 @@
       "plural",
       {
         "one": [
-          "Fix ",
+          "새 스레드에서 이슈 ",
           [
             "count"
           ],
-          " issue in new thread"
+          "개 수정"
         ],
         "other": [
-          "Fix ",
+          "새 스레드에서 이슈 ",
           [
             "count"
           ],
-          " issues in new thread"
+          "개 수정"
         ]
       }
     ]
   ],
-  "20aa88ed7da68488": "Could not start issue fixes.",
+  "20aa88ed7da68488": "이슈 수정을 시작하지 못했습니다.",
   "522d9cf03359e241": "대기 중",
   "a9085ba0260e7e7b": "완료됨",
   "8faa4d870b9d92cd": "중단됨",
@@ -8913,13 +8913,13 @@
           [
             "count"
           ],
-          " earlier update"
+          "개의 이전 업데이트"
         ],
         "other": [
           [
             "count"
           ],
-          " earlier updates"
+          "개의 이전 업데이트"
         ]
       }
     ]
@@ -9623,25 +9623,25 @@
   "4650289399883fd1": "분홍색",
   "24ad1d8afab5ea75": "장미색",
   "a68bf71c12b601dc": [
-    "Auto-fix paused · No push · ",
+    "자동 수정 일시 중지 · 푸시 없음 · ",
     [
       "count"
     ]
   ],
   "2264e65b2db4a6de": [
-    "Auto-fix paused · Attempt limit · ",
+    "자동 수정 일시 중지 · 시도 한도 도달 · ",
     [
       "count"
     ]
   ],
   "38fe56d032a6f5a8": [
-    "Fixing CI · ",
+    "CI 수정 중 · ",
     [
       "count"
     ]
   ],
   "565a801653fb4fe9": [
-    "Auto-fix CI · ",
+    "CI 자동 수정 · ",
     [
       "count"
     ]
@@ -10264,9 +10264,9 @@
   "93ba9bd4e6aea7c1": "저장하지 않은 변경 사항이 사라집니다.",
   "30276660969a337e": "계속 편집",
   "68c3fc91482c027e": "닫기(Esc)",
-  "2630be3d4b0d2b37": "System performance",
+  "2630be3d4b0d2b37": "시스템 성능",
   "649294603dddda69": [
-    "Toggle main sidebar. ",
+    "기본 사이드바 표시 전환. ",
     [
       "summary"
     ]
@@ -10274,7 +10274,7 @@
   "cfbdf75fdb0c8102": "사용자 지정 프런트엔드",
   "3fe91fa543770231": "구성…",
   "a348c948219c6dbf": "기본 제공 프런트엔드로 복원",
-  "d060e58d4df2e285": "Commit and push",
+  "d060e58d4df2e285": "커밋 및 푸시",
   "9cf217639b7829ef": "기본 사이드바 전환",
   "5a5871ff4f304d82": [
     "기본 사이드바 전환(",
@@ -10679,7 +10679,7 @@
   "9a9813c9ac981d18": "이슈 분류",
   "e11e974339bb75ad": "에이전트가 T3 Code 문제를 조사하고 이슈 작성을 돕습니다",
   "f6386ab1adfc0f0a": "현재 스레드에서 찾기",
-  "4c6d5b2058f59f36": "Point & comment",
+  "4c6d5b2058f59f36": "영역 지정 후 댓글 달기",
   "0a11016604287688": "브라우저 페이지에서 찾기",
   "1e4799a24780496c": "프롬프트 링크 복사",
   "e7c030ee935e6eff": "저장소 및 모델 포함 프롬프트 링크 복사",
@@ -10697,9 +10697,9 @@
   "6e63446be265174c": "이슈 열기",
   "c239ef746faef305": "다른 앱에서 T3 Code 사용(MCP)",
   "c4a57796810f295b": "워크플로 열기",
-  "44a2051a547cbd76": "Open Spatial Canvas",
+  "44a2051a547cbd76": "공간 캔버스 열기",
   "cb786d50180baabf": "사용량 열기",
-  "2967b58f71c5e056": "Open system performance",
+  "2967b58f71c5e056": "시스템 성능 열기",
   "f870e34a14ad3a3c": "Wrapped 2026 열기",
   "43bf8f748f083289": "다음 작업 영역으로 포커스 이동",
   "b67bb846c01caafa": "이전 작업 영역으로 포커스 이동",
@@ -11530,9 +11530,9 @@
     ],
     " 만듦"
   ],
-  "f9bb00f6bafcc339": "Commit and push unavailable",
-  "89c35461260dec58": "Check your branch, remote, pending changes and write access.",
-  "8aa898d5bddc3461": "Changes pushed",
+  "f9bb00f6bafcc339": "커밋 및 푸시를 사용할 수 없음",
+  "89c35461260dec58": "브랜치, 원격 저장소, 대기 중인 변경 사항과 쓰기 권한을 확인하세요.",
+  "8aa898d5bddc3461": "변경 사항을 푸시했습니다",
   "a5dfa0d399b56a1b": "풀 실패",
   "3e45feb875ee8e83": "풀 완료",
   "629d11d746318d75": "이미 최신 상태",
@@ -11670,25 +11670,25 @@
     [
       "total"
     ],
-    " completed · ",
+    "개 완료 · ",
     [
       "failed"
     ],
-    " failed"
+    "개 실패"
   ],
   "c94600b9aece42b7": [
-    "Up to ",
+    "최대 ",
     [
       "count"
     ],
-    " at once · Usage ceiling ",
+    "개 동시 실행 · 사용량 한도 ",
     [
       "limit"
     ],
     "%"
   ],
   "b7734932966fd61e": [
-    "Verifier · ",
+    "검증 담당 · ",
     [
       "account"
     ],
@@ -11697,15 +11697,15 @@
       "model"
     ]
   ],
-  "c207c5f11fca31e0": "A probe failed. Resume to continue with the remaining tasks.",
+  "c207c5f11fca31e0": "시험 작업이 실패했습니다. 나머지 작업을 계속하려면 재개하세요.",
   "b2ff45ceaa23b163": [
-    "Waiting for usage capacity · ",
+    "사용 가능량 회복 대기 중 · ",
     [
       "accounts"
     ]
   ],
   "ae7c360273ea22b8": [
-    "No usage data · ",
+    "사용량 데이터 없음 · ",
     [
       "accounts"
     ]
@@ -12790,8 +12790,8 @@
   ],
   "2f664754d005d9a7": "활성 스레드를 찾을 수 없습니다.",
   "6095e59daf8ac2d6": "연결됨",
-  "994785d5648df938": "Terminal command finished",
-  "c82af0b76976e1cb": "Terminal needs input",
+  "994785d5648df938": "터미널 명령 완료",
+  "c82af0b76976e1cb": "터미널에 입력 필요",
   "957f597e50409e51": "스레드 완료됨",
   "641b628eee739c41": "승인 필요",
   "c49b9856256d0529": "스레드 실패",
@@ -14585,8 +14585,8 @@
   "3c508acf751e65ff": "변경 후 기록된 내용",
   "d3d4906c67de01ee": "파일 탐색기",
   "3a046338454e5d36": "파일",
-  "b5deca4a57584623": "Connect a machine or open a project to use Quick Chat.",
-  "ea7391fbfd99602a": "Could not open Quick Chat",
+  "b5deca4a57584623": "빠른 채팅을 사용하려면 기기를 연결하거나 프로젝트를 여세요.",
+  "ea7391fbfd99602a": "빠른 채팅을 열지 못했습니다",
   "76711c22a3f59fcb": "오류 보고서를 복사하는 중 클립보드 API를 사용할 수 없습니다.",
   "7a679c7892b828b7": "오류 보고서를 클립보드에 복사하지 못했습니다.",
   "207c38a9d85f6d9a": "예기치 않은 라우터 오류가 발생했습니다.",
@@ -15097,9 +15097,9 @@
   ],
   "df82478034ae69c6": "인용 댓글 편집",
   "5eeb203080dd342c": "인용에 댓글 추가",
-  "cb0d24691356e9db": "Region comment",
+  "cb0d24691356e9db": "영역 댓글",
   "8203f2f0724e25c3": "선택한 텍스트에 댓글 달기",
-  "a07a173813865736": "Enter to save the region comment. Shift+Enter for a new line.",
+  "a07a173813865736": "Enter로 영역 댓글을 저장하고 Shift+Enter로 줄을 바꿉니다.",
   "392f151cfaf9c7cc": "Enter로 인용 댓글 저장, Command/Ctrl+Enter로 저장 후 보내기, Shift+Enter로 줄 바꿈.",
   "719979312f837062": "선택 사항으로 댓글 추가...",
   "5faaba2f94d48413": "댓글 줄이기",
@@ -15210,7 +15210,7 @@
   "7caa0727e1cf8198": "이 스레드는 첨부 파일 크기 한도를 초과합니다. 더 짧은 스레드를 사용해 보세요.",
   "c19f375703739cc3": "해당 환경이 연결되어 있고 최신 상태인지 확인한 후 다시 시도하세요.",
   "880f88aeff828c3d": "스레드를 추가할 수 없습니다",
-  "d51ee2a5798c836c": "That file is on another machine.",
+  "d51ee2a5798c836c": "다른 기기에 있는 파일입니다.",
   "e2255e49d1938b75": "이 서버는 파일 첨부를 지원하지 않습니다.",
   "986d460ef539bde2": "입력창 펼치기",
   "8c0b1d41a7ce30df": "설정에서 제공자를 사용하도록 설정하세요",
@@ -16234,7 +16234,7 @@
       "v": "v"
     }
   ],
-  "39ffa14cd2534f52": "Fit",
+  "39ffa14cd2534f52": "화면에 맞추기",
   "9bbecec926c3b695": "다시 시도",
   "de5331276861cb54": "메시지 복사",
   "4e61e6a74e395adc": [
@@ -16447,7 +16447,7 @@
   "a034c6eed75c3256": "설치된 편집기를 찾을 수 없음",
   "88c91fd12cf0f7d7": "편집기 선택",
   "73194b698d566136": [
-    "Toggle thread details panel. Side chats: ",
+    "스레드 세부 정보 패널 표시 전환. 사이드 채팅: ",
     [
       "summary"
     ]
@@ -16462,7 +16462,7 @@
   ],
   "5dbd0ec36daececc": "스레드 세부 정보 전환",
   "8dfdf66ae756aae9": [
-    "Side chats: ",
+    "사이드 채팅: ",
     [
       "summary"
     ]
@@ -16856,11 +16856,11 @@
   "bfec903268f98568": "실패",
   "f89100d54ae622a7": "취소됨",
   "80c1884a08d542b2": "중단됨",
-  "85b817f4ed480aed": "Probe",
-  "0b5da43b5a664624": "Result",
-  "d4b3fe97dd0501a8": "Instructions",
-  "a7eb923c92109e8e": "Open worker",
-  "da20fbc1afe8b1ad": "Verifier",
+  "85b817f4ed480aed": "시험 작업",
+  "0b5da43b5a664624": "결과",
+  "d4b3fe97dd0501a8": "지침",
+  "a7eb923c92109e8e": "작업 에이전트 열기",
+  "da20fbc1afe8b1ad": "검증 담당",
   "a004925201ea5f96": [
     "터미널 발췌, ",
     [
@@ -17114,7 +17114,7 @@
     ]
   ],
   "ce9c9b3cdc79aa96": [
-    "Temperature: ",
+    "온도: ",
     [
       "_gt_1"
     ],
@@ -17610,14 +17610,14 @@
     ],
     " 열기"
   ],
-  "1d697363bcb20fdf": "Active progress",
+  "1d697363bcb20fdf": "진행 중인 작업",
   "a66b999aad7ffc17": [
-    "ETA ",
+    "예상 남은 시간: ",
     [
       "eta"
     ]
   ],
-  "1b6e1300ac4d6db6": "Dismiss progress",
+  "1b6e1300ac4d6db6": "진행 상황 숨기기",
   "d9923c1b9b9b32f5": "이동",
   "46a1f59b084a6fbe": "시작 중",
   "9d5919ee08628e3e": "실행 중",
@@ -17891,19 +17891,19 @@
   "2e428efbedf8ca48": "이전 턴",
   "97997b64983b4f64": "다음 턴",
   "570979af44ad1b2d": "사용자 메시지",
-  "a3994e1bb17c9224": "Drop to add to your message",
+  "a3994e1bb17c9224": "놓아서 메시지에 추가",
   "d9569327842235c8": [
     [
       "count",
       "plural",
       {
-        "one": "Drop chat to attach",
+        "one": "놓아서 채팅 첨부",
         "other": [
-          "Drop ",
+          "놓아서 채팅 ",
           [
             "count"
           ],
-          " chats to attach"
+          "개 첨부"
         ]
       }
     ]
@@ -18211,9 +18211,9 @@
       }
     }
   ],
-  "92e86f3874e8b4db": "Subagent hit usage limit",
-  "be81080e71122c66": "Subagent interrupted",
-  "835ddec388d1e9a2": "Continue on the next eligible provider while keeping this work.",
+  "92e86f3874e8b4db": "서브에이전트가 사용량 한도에 도달했습니다",
+  "be81080e71122c66": "서브에이전트가 중단되었습니다",
+  "835ddec388d1e9a2": "작업 내용을 유지하면서 사용 가능한 다음 제공자에서 계속합니다.",
   "08e4f118ba567126": "다시 시도할 때까지 기다리는 중입니다",
   "46119b67f9a0235a": [
     [
@@ -18243,7 +18243,7 @@
   "a6fa2e924e9b2ab2": "초기화 시 재개",
   "f10b3c4292c41962": "지금 깨우기",
   "ed41217140d59b44": "초기화될 때까지 다시 알림",
-  "d7dffe88569a4099": "Continuing…",
+  "d7dffe88569a4099": "계속하는 중…",
   "114274f13a0c0d40": "이 컨텍스트는 더 이상 사용할 수 없습니다.",
   "d709f5b9ca38b7d9": "보내는 중…",
   "2209c5cc5fccb393": [
@@ -18346,14 +18346,14 @@
   ],
   "0832a03c4dc5eac4": "스레드 만듦",
   "0fe941491a870029": [
-    "You've been recording for ",
+    "녹음한 시간은 ",
     [
       "elapsed"
     ],
-    ". What you've said so far won't be transcribed."
+    "입니다. 지금까지 말한 내용은 텍스트로 변환되지 않습니다."
   ],
-  "a3e158d4612946a5": "Discard this recording?",
-  "74e72049aee02e87": "Keep recording",
+  "a3e158d4612946a5": "이 녹음을 삭제할까요?",
+  "74e72049aee02e87": "녹음 계속하기",
   "34a2e814d1437969": "마이크 차단됨",
   "e7f7a1847aaf1a15": "마이크를 찾을 수 없음",
   "fd863349018b1913": "초안을 사용할 수 없음",
@@ -18835,7 +18835,7 @@
     "와(과) 일치하는 풀 리퀘스트가 없습니다."
   ],
   "44de1e00d6788061": "이 저장소에서 풀 리퀘스트를 찾을 수 없습니다.",
-  "098a676473feb153": "Could not continue on the next provider.",
+  "098a676473feb153": "다음 제공자에서 계속하지 못했습니다.",
   "3dfea5720723bed0": "스레드를 재개할 수 없습니다.",
   "6d933a30db34b594": "초안에 주석이 첨부됨",
   "e6df81b10404ce9e": "지금은 보낼 수 없습니다. 현재 작업을 마친 후 보내세요.",
@@ -19134,7 +19134,7 @@
   "8a93e58d6891b837": "정리됨",
   "6f1c7414253a4eeb": "정리 취소하는 중...",
   "728c07da35340d07": "정리 취소",
-  "8a2bea1df682031d": "Usage limit",
+  "8a2bea1df682031d": "사용량 한도",
   "a94e98bb5f6ae323": "다시 알림에서 깨어남",
   "cbf009f1ebed77fd": "이 제공자는 대화 기록 되돌리기를 지원하지 않습니다. 대신 새 스레드를 시작하세요.",
   "9f12d507f01db6a8": [
@@ -19482,10 +19482,10 @@
   ],
   "f27e279e67a9c931": "백엔드 추가됨",
   "7a8dae29148e27a5": "환경이 저장되었으며 앱을 시작할 때 다시 연결됩니다.",
-  "33597661e8219294": "Minimize window",
-  "d3099bdf8cc03611": "Restore window",
-  "81d8530121a8304a": "Maximize window",
-  "7316e487b69f764b": "Close window",
+  "33597661e8219294": "창 최소화",
+  "d3099bdf8cc03611": "창 크기 복원",
+  "81d8530121a8304a": "창 최대화",
+  "7316e487b69f764b": "창 닫기",
   "558601d482b1febd": "캡처한 창이 너무 커서 첨부할 수 없습니다.",
   "93fbb6b070dc4427": "첨부 파일을 하나 제거한 다음 다시 캡처하세요.",
   "1da8e254fec84eb7": "캡처한 창을 초안에 저장할 수 없습니다.",
@@ -19819,7 +19819,7 @@
   "a7f7db481296601d": "설치됨",
   "010a240f0d18e933": "버전을 아직 확인하지 않았습니다.",
   "ba30007427030d21": "없음",
-  "a942a6cc425bae72": "PR checks",
+  "a942a6cc425bae72": "PR 검사",
   "4c34950054e6bfaf": "흑백",
   "4616108b82f69568": "적색/녹색(적색맹)",
   "1d1ad81fc523bcc6": "녹색/적색(녹색맹)",
@@ -20210,7 +20210,7 @@
   ],
   "d78cfeb7477ba03b": "이 연결로는 호스트 파일을 읽을 수 없습니다.",
   "900b31bfef2be835": [
-    "Point & comment (",
+    "영역 지정 후 댓글 달기(",
     [
       "shortcut"
     ],
@@ -20499,8 +20499,8 @@
   "21737fd15a710fa9": "파일 열기",
   "25a3381da355603a": "파일 검색…",
   "12e0b17270235916": "파일을 검색하려면 프로젝트를 여세요.",
-  "d6b21ff7a59e35da": "Could not attach crop",
-  "ab87ea152d3c6e62": "Drag to select",
+  "d6b21ff7a59e35da": "잘라낸 이미지를 첨부하지 못했습니다",
+  "ab87ea152d3c6e62": "드래그하여 선택",
   "6717e2e8af697d48": "이미지 디코딩이 취소되었습니다.",
   "3923e90b159dc12f": "이 이미지를 디코딩하는 데 너무 오래 걸렸습니다.",
   "2f6d3ddf55da6c24": "이미지 디코더를 불러올 수 없습니다.",
@@ -20712,34 +20712,34 @@
   "c82c2e3732669c2f": "첨부 파일은 메시지당 합계 10MB까지 가능합니다.",
   "b8fa79bd3694a4d5": "이 파일은 첨부할 수 없습니다. 이미지는 PNG, JPEG, GIF 또는 WebP여야 합니다.",
   "4ac4425e9c5460e8": "이 항목을 불러올 수 없습니다.",
-  "4662633ab3f739ff": "Desktop 1",
+  "4662633ab3f739ff": "데스크톱 1",
   "5ff3677287cd3a75": [
-    "Delete ",
+    "‘",
     [
       "name"
     ],
-    "? Your threads will be kept."
+    "’을(를) 삭제할까요? 스레드는 유지됩니다."
   ],
   "b64ed51bb2100558": "AK Code Infinity",
-  "1db2dcd35639ca51": "New desktop",
-  "6e3f4c3fbae477e3": "Rename desktop",
-  "3029f1ffc1857cb1": "Delete desktop",
-  "abe9bcd0759bf287": "Add pane",
-  "ced63b45ce2a86b3": "Unavailable thread",
-  "ace4b6615ed13dfd": "Zoom to pane",
-  "b6d7ec28b5644aa7": "Remove pane",
-  "8ad1df9e16ad0615": "Spatial Canvas",
-  "a00a24e52acee0a3": "Add threads to work side by side. Drag the background to pan, or drag a pane by its title to move it.",
-  "29843138f217d89b": "Add a thread",
-  "83a9a39faf0d8d16": "Fit all",
+  "1db2dcd35639ca51": "새 데스크톱",
+  "6e3f4c3fbae477e3": "데스크톱 이름 변경",
+  "3029f1ffc1857cb1": "데스크톱 삭제",
+  "abe9bcd0759bf287": "창 추가",
+  "ced63b45ce2a86b3": "사용할 수 없는 스레드",
+  "ace4b6615ed13dfd": "창에 맞게 확대",
+  "b6d7ec28b5644aa7": "창 제거",
+  "8ad1df9e16ad0615": "공간 캔버스",
+  "a00a24e52acee0a3": "스레드를 추가해 나란히 작업하세요. 배경을 드래그해 화면을 이동하거나 제목을 드래그해 창을 옮길 수 있습니다.",
+  "29843138f217d89b": "스레드 추가",
+  "83a9a39faf0d8d16": "모두 화면에 맞추기",
   "b214638e8352a8ed": [
-    "Needs you: ",
+    "확인 필요: ",
     [
       "title"
     ]
   ],
   "3c5bd60cebed6cdb": [
-    "Reply to ",
+    "답장할 채팅: ",
     [
       "title"
     ]
@@ -20906,13 +20906,13 @@
   "29d8b88c443dab1f": "최근 업데이트순",
   "b09ad1ea73a1d76c": "최신순",
   "ee07a37a7d4fa36f": "다음 페이지를 불러오지 못했습니다.",
-  "6fa360e4dccb2a84": "Some issues need attention",
+  "6fa360e4dccb2a84": "확인이 필요한 이슈가 있습니다",
   "67975368ab390567": [
-    "Started ",
+    "스레드 ",
     [
       "count"
     ],
-    " threads"
+    "개를 시작했습니다"
   ],
   "2efc3a752cd1f1d3": [
     [
@@ -20931,7 +20931,7 @@
   ],
   "66f919cd9fe92841": "지금은 이 트래커를 읽을 수 없습니다.",
   "e596b157564a563c": [
-    "Select ",
+    "선택: ",
     [
       "issue"
     ],
@@ -20961,8 +20961,8 @@
   "50d0eefcbc70f840": "이 필터에 해당하는 이슈가 없습니다.",
   "c9cae7bac5f42342": "더 불러오기",
   "54f59582f641cbaf": "이슈",
-  "0a145a014f190afd": "Select all visible",
-  "4f113bb0bc732b3d": "Clear",
+  "0a145a014f190afd": "표시된 항목 모두 선택",
+  "4f113bb0bc732b3d": "선택 해제",
   "5e187b57c02408b8": "나에게 할당된 이슈",
   "d10b9053652c352a": "앱",
   "e97ae06dbdd1bb66": "액세스",
@@ -21068,7 +21068,7 @@
     "이(가) 로그인 페이지를 열면 허용할 작업을 선택하고 T3 Connect 계정으로 승인하세요."
   ],
   "c9891dc3d7c338f5": "URL",
-  "79c45f10cdb4ed6b": "Baseline recorded",
+  "79c45f10cdb4ed6b": "기준값 기록됨",
   "1f2cb8dd96ddd135": "메시지",
   "0ecdc77e7853ea0b": [
     [
@@ -24041,8 +24041,8 @@
     ],
     " 작업"
   ],
-  "9dd1e1a0fccc4609": "Turn off auto-fix CI",
-  "bb21dcc9d64a8c6c": "Auto-fix CI and push",
+  "9dd1e1a0fccc4609": "CI 자동 수정 끄기",
+  "bb21dcc9d64a8c6c": "CI 자동 수정 및 푸시",
   "37cf0f199f9afac1": "지켜보기 중지",
   "7d81dfc4935197f7": "변경 사항 지켜보기",
   "4b45e056cfaefaf6": "스레드에서 제외",
@@ -24876,183 +24876,183 @@
   "556a695b117565ac": "허브 URL",
   "b35256ca61016104": "소스 추가",
   "27b770d3402abfa2": "고급",
-  "5876c1de71f2cd49": "Migrated to AK Code",
-  "d964513b5ab54f91": "Migrated back to T3 Code",
+  "5876c1de71f2cd49": "AK Code로 이전했습니다",
+  "d964513b5ab54f91": "T3 Code로 되돌렸습니다",
   "4a07ce049cbe10dc": [
-    "Shared data at ",
+    "경로 ",
     [
       "_gt_1"
     ],
-    " is ready for AK Code."
+    "에 있는 공유 데이터를 AK Code에서 사용할 수 있습니다."
   ],
-  "11682612551022a1": "Restored official T3 Code settings while keeping your shared data.",
-  "f9bb39590f3c3d8e": "Migration failed",
-  "fe8a1f2df0d4dd9c": "Could not update migration settings.",
+  "11682612551022a1": "공유 데이터를 유지하면서 공식 T3 Code 설정을 복원했습니다.",
+  "f9bb39590f3c3d8e": "이전 실패",
+  "fe8a1f2df0d4dd9c": "이전 설정을 업데이트하지 못했습니다.",
   "1699c0d30609479a": [
-    "Reset data directory to ",
+    "데이터 디렉터리를 ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to apply."
+    " 경로로 초기화했습니다. 적용하려면 앱이나 서비스를 다시 시작하세요."
   ],
   "8f9e20edc9316bb0": [
-    "Saved existing data directory ",
+    "기존 데이터 디렉터리 ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to switch."
+    " 경로를 저장했습니다. 전환하려면 앱이나 서비스를 다시 시작하세요."
   ],
   "fa2b4e2c15060222": [
-    "Saved ",
+    "저장 위치: ",
     [
       "_gt_1"
     ],
-    " (",
+    "(",
     [
       "_gt_2"
     ],
-    " items copied). Restart the app or service to switch."
+    "개 항목 복사됨). 전환하려면 앱이나 서비스를 다시 시작하세요."
   ],
-  "1b134ad6577fc888": "Data directory reset",
-  "f006f2e9adead2fb": "Data directory saved",
-  "008d630c64e956fc": "Could not move the data directory.",
-  "7e7531b590a83a02": "Added AK Code to GNOME / Linux applications",
-  "ba05e6705efcde4c": "Removed AK Code desktop launcher",
-  "07716a4bbdd69641": "Desktop launcher update failed",
-  "3cb4ce3c9d6ec082": "Could not update Linux desktop launcher.",
+  "1b134ad6577fc888": "데이터 디렉터리 초기화됨",
+  "f006f2e9adead2fb": "데이터 디렉터리 저장됨",
+  "008d630c64e956fc": "데이터 디렉터리를 옮기지 못했습니다.",
+  "7e7531b590a83a02": "GNOME / Linux 앱에 AK Code를 추가했습니다",
+  "ba05e6705efcde4c": "AK Code 데스크톱 실행기를 제거했습니다",
+  "07716a4bbdd69641": "데스크톱 실행기 업데이트 실패",
+  "3cb4ce3c9d6ec082": "Linux 데스크톱 실행기를 업데이트하지 못했습니다.",
   "647ae791965d6d36": [
-    "Installed headless akcode CLI (",
+    "헤드리스 akcode CLI 설치 완료(",
     [
       "_gt_1"
     ],
     ")"
   ],
   "6b6eb0b2a5ca60b5": [
-    "Installed at ",
+    "설치 위치: ",
     [
       "_gt_1"
     ],
-    " and restarted akcode.service."
+    ". akcode.service를 다시 시작했습니다."
   ],
   "3251f6e7d9fc3537": [
-    "Installed at ",
+    "설치 위치: ",
     [
       "_gt_1"
     ],
     "."
   ],
-  "e2008e3f67f72d27": "Headless runtime install failed",
-  "858622f7ca36d21e": "Could not install the headless akcode runtime.",
-  "751c3fd297c6d111": "Enabled shell progress profile hook",
-  "6c9df8008b3c4ef3": "Removed shell progress profile hook",
-  "1680558bfb0ffe00": "Shell profiles are already up to date.",
-  "3a72fc647569d2dd": "Shell profile update failed",
-  "9dd00f316dc24973": "Could not update shell profile.",
+  "e2008e3f67f72d27": "헤드리스 런타임 설치 실패",
+  "858622f7ca36d21e": "헤드리스 akcode 런타임을 설치하지 못했습니다.",
+  "751c3fd297c6d111": "셸 프로필에서 진행률 표시 훅을 활성화했습니다",
+  "6c9df8008b3c4ef3": "셸 프로필에서 진행률 표시 훅을 제거했습니다",
+  "1680558bfb0ffe00": "셸 프로필이 이미 최신 상태입니다.",
+  "3a72fc647569d2dd": "셸 프로필 업데이트 실패",
+  "9dd00f316dc24973": "셸 프로필을 업데이트하지 못했습니다.",
   "87c2d7d732189ed7": "AK Code",
   "2d063ba73d485448": "T3 Code",
-  "6f98a2ba60baff4b": "This device is migrated to AK Code",
-  "66405d26efb607c2": "Switch seamlessly between T3 Code and AK Code",
-  "8519c99e248aa241": "AK Code and T3 Code share the same data folder and Electron profile, so your desktop sessions, paired Tailscale devices, and threads carry over with zero duplication.",
+  "6f98a2ba60baff4b": "이 기기는 AK Code로 이전되었습니다",
+  "66405d26efb607c2": "T3 Code와 AK Code 간에 자유롭게 전환",
+  "8519c99e248aa241": "AK Code와 T3 Code가 같은 데이터 폴더와 Electron 프로필을 공유하므로 데스크톱 세션, 페어링된 Tailscale 기기, 스레드를 중복 없이 그대로 사용할 수 있습니다.",
   "46195f4b45362224": [
-    "Active data folder: ",
+    "사용 중인 데이터 폴더: ",
     [
       "path"
     ]
   ],
   "323b509d82b73559": [
-    "Pending after restart: ",
+    "다시 시작 후 사용: ",
     [
       "path"
     ]
   ],
-  "145533e0fea8d94b": "Migration wizard",
-  "735e1b1ef9681c4c": "Migrate back to T3 Code",
-  "b2ac481ed67679bd": "Migrate to AK Code",
-  "5590eb4cbdc817e0": "Move shared data directory to another drive or folder",
-  "95d2b43a4ecce25d": "Off by default so your existing ~/.t3 data stays in place. Tick to pick a new path (created automatically if missing).",
-  "e5607f09832a5283": "Reset to default (~/.t3)",
-  "fa5ea3971fc1593e": "Destination data directory",
-  "e3bd050dafc19c2c": "Move & save",
-  "e972aeb8eec93a16": "Detected drives:",
-  "e602302b40baea35": "Linux Desktop (AppImage & GNOME) + Headless CLI",
-  "64e967548ab92e1b": "Install the AppImage into ~/.local/share/akcode with a GNOME Applications launcher, or install the standalone headless akcode CLI & systemd user service.",
+  "145533e0fea8d94b": "이전 마법사",
+  "735e1b1ef9681c4c": "T3 Code로 되돌리기",
+  "b2ac481ed67679bd": "AK Code로 이전",
+  "5590eb4cbdc817e0": "공유 데이터 디렉터리를 다른 드라이브 또는 폴더로 이동",
+  "95d2b43a4ecce25d": "기존 ~/.t3 데이터를 그대로 두도록 기본적으로 꺼져 있습니다. 새 경로를 선택하려면 체크하세요. 경로가 없으면 자동으로 생성됩니다.",
+  "e5607f09832a5283": "기본값으로 초기화(~/.t3)",
+  "fa5ea3971fc1593e": "대상 데이터 디렉터리",
+  "e3bd050dafc19c2c": "이동 및 저장",
+  "e972aeb8eec93a16": "감지된 드라이브:",
+  "e602302b40baea35": "Linux 데스크톱(AppImage 및 GNOME) + 헤드리스 CLI",
+  "64e967548ab92e1b": "AppImage를 ~/.local/share/akcode에 설치하고 GNOME 앱 목록에 실행기를 추가하거나 독립형 헤드리스 akcode CLI와 systemd 사용자 서비스를 설치합니다.",
   "cb9ba7411ddbbd88": [
     "Arch / AUR: ",
     [
       "cmd"
     ]
   ],
-  "e67954255e07b8a5": "Remove GNOME launcher",
-  "6b32ff0b100e5476": "Add to GNOME launcher",
-  "43b1b98f70616be5": "Update headless akcode",
-  "a62c0f1abe703821": "Install headless akcode",
-  "55cf8b3c312c512e": "AppImage file path",
-  "8f4aa06f213702ee": "Shell progress & ETA profile hook",
-  "ab1e9b910eb87a85": "Commands inside AK Code already get progress env vars automatically. Enable this to also add AKCODE_PROGRESS=1 and ~/.local/bin to ~/.bashrc, ~/.zshrc, and fish for external terminals.",
-  "481e5e5cec18ea8f": "Remove shell hook",
-  "eb1b99e5899a2bfa": "Install in ~/.bashrc & zsh",
-  "3c55d32dedeba5be": "Pairing link copied",
-  "4b217aa979b1871f": "Could not copy pairing link",
-  "bded1fd91433db8f": "Saved default Git clone folder.",
+  "e67954255e07b8a5": "GNOME 실행기 제거",
+  "6b32ff0b100e5476": "GNOME 실행기에 추가",
+  "43b1b98f70616be5": "헤드리스 akcode 업데이트",
+  "a62c0f1abe703821": "헤드리스 akcode 설치",
+  "55cf8b3c312c512e": "AppImage 파일 경로",
+  "8f4aa06f213702ee": "셸 프로필 진행률 및 완료 예정 시간 표시 훅",
+  "ab1e9b910eb87a85": "AK Code에서 실행하는 명령에는 진행률 환경 변수가 자동으로 전달됩니다. 이 옵션을 켜면 외부 터미널용으로 ~/.bashrc, ~/.zshrc 및 fish에도 AKCODE_PROGRESS=1과 ~/.local/bin을 추가합니다.",
+  "481e5e5cec18ea8f": "셸 훅 제거",
+  "eb1b99e5899a2bfa": "~/.bashrc 및 zsh에 설치",
+  "3c55d32dedeba5be": "페어링 링크 복사됨",
+  "4b217aa979b1871f": "페어링 링크를 복사하지 못했습니다",
+  "bded1fd91433db8f": "기본 Git 복제 폴더를 저장했습니다.",
   "a01a8fa9e54460b8": [
-    "Saved data directory ",
+    "데이터 디렉터리 저장 완료: ",
     [
       "_gt_1"
     ],
-    " (",
+    "(",
     [
       "_gt_2"
     ],
-    " items copied)."
+    "개 항목 복사됨)."
   ],
-  "d330949432e4b1ee": "Could not move data directory.",
-  "595f08df087f53c0": "No changes needed. Ready for the next step.",
+  "d330949432e4b1ee": "데이터 디렉터리를 옮기지 못했습니다.",
+  "595f08df087f53c0": "변경할 필요가 없습니다. 다음 단계로 진행하세요.",
   "588ffe79b0bf7c90": [
-    "Installed akcode ",
+    "akcode ",
     [
       "_gt_1"
     ],
-    " on ",
+    " 설치 완료. 대상: ",
     [
       "_gt_2"
     ]
   ],
   "74c8f5c937e0ee77": [
-    "Headless install failed on ",
+    "헤드리스 설치 실패. 대상: ",
     [
       "_gt_1"
     ]
   ],
-  "7fab6c20c03152ce": "Could not install headless akcode runtime.",
+  "7fab6c20c03152ce": "헤드리스 akcode 런타임을 설치하지 못했습니다.",
   "e2a73c91421ff7ff": [
-    "Migrated ",
+    "AK Code로 이전 완료: ",
     [
       "_gt_1"
     ],
-    " of ",
+    "대 / 총 ",
     [
       "_gt_2"
     ],
-    " devices to AK Code"
+    "대"
   ],
   "5c5115087fb70297": [
-    "Migrated ",
+    "T3 Code로 복원 완료: ",
     [
       "_gt_1"
     ],
-    " of ",
+    "대 / 총 ",
     [
       "_gt_2"
     ],
-    " devices back to T3 Code"
+    "대"
   ],
-  "ab28579456a1bf26": "Missing access permission",
+  "ab28579456a1bf26": "액세스 권한 없음",
   "b204615a83fd32d2": [
-    "This session cannot mint pairing QR codes for ",
+    "이 세션에서는 ",
     [
       "_gt_1"
     ],
-    "."
+    "의 페어링 QR 코드를 발급할 수 없습니다."
   ],
   "7d86416943bc5741": [
     "AK Code Mobile (",
@@ -25061,77 +25061,77 @@
     ],
     ")"
   ],
-  "325d5903c624254e": "Could not generate QR code",
-  "554dba55ff743554": "Pairing request failed.",
-  "37af7ea887a6a447": "No direct Tailscale or LAN endpoints available",
-  "79223c38f9536a34": "Enable Tailscale HTTPS or LAN sharing in Settings → Sharing & access first so your phone can reach these machines outside T3 Connect.",
-  "5b308c31f3cb3448": "AK Code All-in-One Migration Wizard",
-  "41f0e140fda59fd0": "Move your desktop, Tailscale/LAN hosts, data directory, and mobile app to AK Code in one place, or switch back to T3 Code anytime.",
-  "1d906b3b83adb506": "1. Profile & folders",
+  "325d5903c624254e": "QR 코드를 생성하지 못했습니다",
+  "554dba55ff743554": "페어링 요청에 실패했습니다.",
+  "37af7ea887a6a447": "Tailscale 또는 LAN으로 직접 연결할 수 있는 엔드포인트 없음",
+  "79223c38f9536a34": "휴대폰에서 T3 Connect 없이 이 기기에 연결하려면 먼저 설정 → 공유 및 액세스에서 Tailscale HTTPS 또는 LAN 공유를 켜세요.",
+  "5b308c31f3cb3448": "AK Code 통합 이전 마법사",
+  "41f0e140fda59fd0": "데스크톱, Tailscale/LAN 호스트, 데이터 디렉터리, 모바일 앱을 한곳에서 AK Code로 이전하거나 언제든지 T3 Code로 돌아갈 수 있습니다.",
+  "1d906b3b83adb506": "1. 프로필 및 폴더",
   "969b313621b587ea": [
-    "2. Migrate devices (",
+    "2. 기기 이전(",
     [
       "_gt_1"
     ],
     ")"
   ],
-  "fc8b8b965fb3fc10": "3. Mobile QR pairing",
-  "5c1ef4b638e5a400": "Desktop pairing & history carry over automatically",
+  "fc8b8b965fb3fc10": "3. 모바일 QR 코드 페어링",
+  "5c1ef4b638e5a400": "데스크톱 페어링과 기록이 자동으로 이전됩니다",
   "ad83f802e5840b7d": [
-    "AK Code Desktop reuses your existing T3 Code data directory and Electron profile (t3code-v2). Your ",
+    "AK Code Desktop은 기존 T3 Code 데이터 디렉터리와 Electron 프로필(t3code-v2)을 재사용합니다. 연결된 환경 ",
     [
       "_gt_1"
     ],
-    " connected environment(s), Tailscale/LAN credentials, and chats stay paired on desktop without re-pairing."
+    "개와 Tailscale/LAN 자격 증명, 채팅이 데스크톱에서 다시 페어링할 필요 없이 유지됩니다."
   ],
-  "4d85ff768e5661ed": "Keep unchecked to stay on your current ~/.t3 folder without moving anything.",
-  "c9cc17f10586d167": "Suggested:",
-  "875a6e1e3b9f2d45": "If the folder doesn't exist yet, AK Code creates it and copies your data safely.",
-  "6043338e938bbfd4": "Optional: Default GitHub / Git clone folder",
-  "a20cb7cba444601d": "Git repo clones default here unless you choose another folder while cloning.",
-  "ca4c4cc572e55ea9": "Save folder choices",
-  "87de9f5f5562ecd0": "Switch every connected PC/server to AK Code in one go, or roll any device back to official T3 Code.",
-  "f9df746d0724d366": "Migrate all to AK Code",
-  "e47bbb060e68aa6d": "Migrate all back to T3 Code",
-  "38b829320011b2d9": "To AK Code",
-  "a287eb123c98672c": "Headless installed",
-  "f3fdf4d68d0ba959": "Install headless CLI",
-  "9055399ebe1259a6": "Back to T3",
-  "fec2bf28607ca62f": "One-scan QR for all direct & Tailscale devices",
-  "74be8dee7789a213": "Scan one QR code from AK Code Mobile (Add environment) to automatically add and re-pair every reachable PC or Mac outside of T3 Connect in one shot.",
-  "c87dfb21165b5347": "Regenerate all-in-one QR",
+  "4d85ff768e5661ed": "체크하지 않으면 데이터를 옮기지 않고 현재 ~/.t3 폴더를 계속 사용합니다.",
+  "c9cc17f10586d167": "추천:",
+  "875a6e1e3b9f2d45": "폴더가 없으면 AK Code가 폴더를 만들고 데이터를 안전하게 복사합니다.",
+  "6043338e938bbfd4": "선택 사항: 기본 GitHub / Git 복제 폴더",
+  "a20cb7cba444601d": "복제할 때 다른 폴더를 선택하지 않으면 Git 저장소가 여기에 복제됩니다.",
+  "ca4c4cc572e55ea9": "선택한 폴더 저장",
+  "87de9f5f5562ecd0": "연결된 모든 PC와 서버를 한 번에 AK Code로 전환하거나 원하는 기기를 공식 T3 Code로 되돌릴 수 있습니다.",
+  "f9df746d0724d366": "모두 AK Code로 이전",
+  "e47bbb060e68aa6d": "모두 T3 Code로 되돌리기",
+  "38b829320011b2d9": "AK Code로 전환",
+  "a287eb123c98672c": "헤드리스 버전 설치됨",
+  "f3fdf4d68d0ba959": "헤드리스 CLI 설치",
+  "9055399ebe1259a6": "T3로 되돌리기",
+  "fec2bf28607ca62f": "직접 연결 및 Tailscale 기기를 한 번에 등록하는 QR 코드",
+  "74be8dee7789a213": "AK Code Mobile의 ‘환경 추가’에서 QR 코드를 한 번 스캔하면 T3 Connect 없이 연결 가능한 모든 PC와 Mac이 자동으로 추가되고 다시 페어링됩니다.",
+  "c87dfb21165b5347": "통합 QR 코드 다시 생성",
   "f190965d32c28816": [
-    "Generate all-in-one QR (",
+    "통합 QR 코드 생성(",
     [
       "_gt_1"
     ],
     ")"
   ],
-  "05e772fe7315d8bb": "No reachable Tailscale or LAN endpoints detected yet. Turn on Tailscale HTTPS or LAN sharing in Settings → Sharing & access, or generate individual pairing codes below.",
-  "8cf91ab310ce50b3": "All-in-one AK Code mobile migration QR",
+  "05e772fe7315d8bb": "아직 연결 가능한 Tailscale 또는 LAN 엔드포인트가 없습니다. 설정 → 공유 및 액세스에서 Tailscale HTTPS 또는 LAN 공유를 켜거나 아래에서 개별 페어링 코드를 생성하세요.",
+  "8cf91ab310ce50b3": "AK Code 모바일 통합 이전 QR 코드",
   "faa50aefd0bec9bc": [
-    "Bundled devices (",
+    "통합 코드에 포함된 기기(",
     [
       "_gt_1"
     ],
     ")"
   ],
   "69d23c2e0a8d3f25": [
-    "Skipped (localhost-only or no access): ",
+    "건너뜀(localhost 전용 또는 접근 권한 없음): ",
     [
       "_gt_1"
     ]
   ],
-  "279446440be8979f": "Copy bundle for manual paste",
-  "834424e6bb03e92e": "Regenerate QR",
-  "5cb6f8619013a336": "Generate pairing QR",
+  "279446440be8979f": "직접 붙여넣을 수 있도록 묶음 복사",
+  "834424e6bb03e92e": "QR 코드 다시 생성",
+  "5cb6f8619013a336": "페어링 QR 코드 생성",
   "452883132a8c8ad0": [
-    "Pairing QR code for ",
+    "페어링 QR 코드 대상: ",
     [
       "_gt_1"
     ]
   ],
-  "89d5ea289dcd85af": "Copy pairing link",
+  "89d5ea289dcd85af": "페어링 링크 복사",
   "2f0c483a5aea8b35": "아트워크",
   "e1ade8e1d15f6e0d": "Nightly 아트워크",
   "e37677a15b1dc4dc": "Dev 아트워크",
@@ -25142,8 +25142,8 @@
   "3030dbd27556b44d": "채팅에 맞춤",
   "6e884c1f8bd20472": "단어",
   "355a2fee28a2a337": "막대",
-  "561fc8c378980d59": "Show a blurred desktop behind the sidebar and chat.",
-  "93b80f43e7346082": "Couldn’t save the window setting. Try again.",
+  "561fc8c378980d59": "사이드바와 채팅 뒤로 데스크톱을 흐리게 표시합니다.",
+  "93b80f43e7346082": "창 설정을 저장하지 못했습니다. 다시 시도하세요.",
   "9d870d19f23c6721": "기본 제공 테마에만 아트워크가 표시되므로 이 테마는 버전 배지를 표시합니다.",
   "054c67007b708d88": "기본 제공 테마에만 아트워크가 표시됩니다.",
   "ad0aa38ee9fe8b32": "Dev 및 Nightly 환경을 구분하는 방법을 선택합니다.",
@@ -26291,9 +26291,9 @@
     "분 동안 오프라인 상태가 됩니다. 실행 중인 에이전트는 다시 시작할 때 중지됩니다."
   ],
   "c56b618d212bf018": "다시 시작하고 회수",
-  "e5d2a535d4e2ea74": "Use Command or Ctrl with Shift or Alt and a letter, number, function key, or Space. Some system shortcuts are reserved.",
-  "87f6a7eb6f1eb1ac": "The shortcut is unavailable. Choose another combination.",
-  "bf5cc8c2ad8c519f": "Open a floating composer from any app. Press the shortcut again to close it.",
+  "e5d2a535d4e2ea74": "Command 또는 Ctrl과 Shift 또는 Alt를 누른 채 문자, 숫자, 기능 키 또는 Space를 누르세요. 일부 단축키는 시스템에서 예약되어 있습니다.",
+  "87f6a7eb6f1eb1ac": "사용할 수 없는 단축키입니다. 다른 조합을 선택하세요.",
+  "bf5cc8c2ad8c519f": "어느 앱에서든 플로팅 입력창을 엽니다. 단축키를 다시 누르면 닫힙니다.",
   "2f712bd044f73b7d": "환경 확인 중…",
   "3da1c6c4ef6f1238": [
     [
@@ -27546,10 +27546,10 @@
   "b0b7de4348cbbed4": "입력창: 호스트",
   "2b3e2ac45686413a": "입력창: 호스트 순환",
   "bd193e3c7d88a4b3": "입력창: 추론 수준",
-  "2c505ad9c63a6372": "Cycle reasoning effort",
-  "b250e52962fd739a": "Next model",
-  "c9a6d683caf9e51f": "Previous model",
-  "aa3988c9d65f3c8f": "Next thread needing attention",
+  "2c505ad9c63a6372": "추론 수준 순환 전환",
+  "b250e52962fd739a": "다음 모델",
+  "c9a6d683caf9e51f": "이전 모델",
+  "aa3988c9d65f3c8f": "확인이 필요한 다음 스레드",
   "1d680532b84734ad": "입력창: 추론 수준 높이기",
   "30a5cf136d6077d4": "입력창: 추론 수준 낮추기",
   "79ebd059191bd73e": "입력창: 모드",
@@ -27585,7 +27585,7 @@
   "b9dfc7a0e0eda610": "닫은 탭 다시 열기",
   "e18fd44f484b3828": "미리 보기: URL에 포커스",
   "12d674360d35e41c": "미리 보기: 페이지에서 찾기",
-  "1e8244f24fc2d973": "Preview: Point & comment",
+  "1e8244f24fc2d973": "미리보기: 영역 지정 후 댓글 달기",
   "1ff0e38c0910f5b9": [
     "스레드: 이동: ",
     [
@@ -27738,7 +27738,7 @@
   "a8db80235fa5f820": "보관할 건너뛴 실행을 기본값으로 재설정",
   "b02798098387a77e": "보관할 건너뛴 실행",
   "bb45f1f3e73b1a88": "혼합",
-  "ee27eb74450427f8": "Pre-warm draft sessions",
+  "ee27eb74450427f8": "초안 작성 중 세션 미리 시작",
   "8c876bf61f962449": "지원하는 제공자에서는 턴이 끝난 뒤 빈 입력창에 예상되는 다음 메시지를 표시합니다. 웹과 데스크톱에서는 Tab, 모바일에서는 스페이스로 사용합니다. 제안마다 요금제에서 캐시된 요청이 하나 더 발생합니다. 열려 있는 스레드는 변경 사항을 반영하려면 다시 시작해야 할 수 있습니다.",
   "ab8c13ed56c1c28b": "다음 프롬프트 제안",
   "bfe8496c33b2169d": "백그라운드 압축",
@@ -28632,49 +28632,49 @@
   "3ee966dd3c55a8f6": "이 제공자가 시작될 때마다 설정됩니다(예: API 키 또는 기본 URL).",
   "809c4cb33e21de85": "표시된 변수를 수정하면 다른 변수의 변경 사항도 저장됩니다.",
   "834ec34e71d9b2f0": "저장된 시크릿의 이름을 바꾸거나 일반 텍스트로 만들려면 값을 다시 입력하세요.",
-  "b428f54e6b169eee": "Stay on the current provider while healthy. Switch to the highest-ranked eligible model when remaining usage drops below your threshold or hits a confirmed limit.",
-  "1cd8a9b8de765194": "Fallback scope",
-  "3c4b2d8fca274f3c": "Service default",
-  "3f40ede3ac6fa250": "Following service default",
-  "c3152f6144a11849": "This device uses the service-wide fallback policy. Create a device override to customize it or explicitly disable fallback here.",
-  "d340f977620e5513": "This device override",
-  "c1e446ad0e1b669f": "Applies only to this device. Revert to follow the service default again.",
-  "e26a4f413a2dfa16": "Enable fallback on this device",
-  "1ee0f1b62c065792": "Enable provider fallback",
-  "857b9a0343b03aad": "Turn off to explicitly disable automatic fallback on this device while keeping the service default unchanged.",
-  "069acbcad460c1fc": "Automatically switch subagents to the highest-ranked eligible model when the current provider runs low or hits a limit.",
-  "1ed9bdd1ba76b02b": "Reset provider fallback to default",
-  "02b0c67e22304084": "Fallback order",
-  "4fd221d17a68b20d": "Checked from top to bottom when switching. Include the provider instance, exact model, and any model options.",
+  "b428f54e6b169eee": "현재 제공자가 정상인 동안은 그대로 사용합니다. 잔여량이 설정한 기준보다 낮아지거나 한도 도달이 확인되면 사용 가능한 모델 중 우선순위가 가장 높은 모델로 전환합니다.",
+  "1cd8a9b8de765194": "대체 설정 적용 범위",
+  "3c4b2d8fca274f3c": "서비스 기본값",
+  "3f40ede3ac6fa250": "서비스 기본값 사용 중",
+  "c3152f6144a11849": "이 기기는 서비스 공통 대체 정책을 사용합니다. 기기별 설정을 만들어 정책을 조정하거나 이 기기에서 대체 기능을 끌 수 있습니다.",
+  "d340f977620e5513": "이 기기의 개별 설정",
+  "c1e446ad0e1b669f": "이 기기에만 적용됩니다. 되돌리면 서비스 기본값을 다시 사용합니다.",
+  "e26a4f413a2dfa16": "이 기기에서 대체 기능 사용",
+  "1ee0f1b62c065792": "제공자 대체 기능 사용",
+  "857b9a0343b03aad": "끄면 서비스 기본값을 변경하지 않고 이 기기에서만 자동 대체를 비활성화합니다.",
+  "069acbcad460c1fc": "현재 제공자의 잔여량이 부족하거나 한도에 도달하면 서브에이전트를 사용 가능한 최우선 모델로 자동 전환합니다.",
+  "1ed9bdd1ba76b02b": "제공자 대체 설정을 기본값으로 초기화",
+  "02b0c67e22304084": "대체 순서",
+  "4fd221d17a68b20d": "전환할 때 위에서 아래로 확인합니다. 제공자 인스턴스와 정확한 모델, 필요한 모델 옵션을 지정하세요.",
   "ae8745473cf98153": [
-    "Fallback model #",
+    "대체 모델 #",
     [
       "rank"
     ]
   ],
-  "6a8be1d0ef10c695": "Already in fallback order",
+  "6a8be1d0ef10c695": "이미 대체 순서에 포함됨",
   "5181e57c78cb3a34": [
-    "Move fallback model #",
+    "대체 모델 #",
     [
       "rank"
     ],
-    " up"
+    " 위로 이동"
   ],
   "b9e0580254115052": [
-    "Move fallback model #",
+    "대체 모델 #",
     [
       "rank"
     ],
-    " down"
+    " 아래로 이동"
   ],
   "22f085df66107f05": [
-    "Remove fallback model #",
+    "삭제할 대체 모델: #",
     [
       "rank"
     ]
   ],
-  "e67fe0f46b00a2a3": "Add model",
-  "8af92441f22de0fd": "Add model to fallback order",
+  "e67fe0f46b00a2a3": "모델 추가",
+  "8af92441f22de0fd": "대체 순서에 모델 추가",
   "28ec7270cc39e13f": [
     [
       "count",
@@ -28684,36 +28684,36 @@
           [
             "count"
           ],
-          " ranked model"
+          "개 모델에 우선순위 지정됨"
         ],
         "other": [
           [
             "count"
           ],
-          " ranked models"
+          "개 모델에 우선순위 지정됨"
         ]
       }
     ]
   ],
-  "6177b4c8f44cf744": "Switch below",
-  "dc9236e425112985": "Switch away when the current provider's remaining usage drops below this percentage. Confirmed provider limits also trigger switching.",
-  "2950c4a751a4a9c1": "Decrease switch below percentage",
-  "d88e5c147338fe6c": "Switch below percentage",
-  "58ec2c1f0112a691": "Increase switch below percentage",
-  "7b6885f906648637": "Minimum destination",
-  "960f183050026c12": "Only switch to a ranked model whose provider has at least this much remaining usage.",
-  "44b08c38eb70508f": "Decrease minimum destination percentage",
-  "2ad4e8daa9825298": "Minimum destination percentage",
-  "99ea51ee5efb3230": "Increase minimum destination percentage",
-  "cc4bb8bfb49484bd": "Use reset credit before switching",
-  "ebe45b67eac5a563": "Automatically redeem one available reset credit on the current provider before falling back to another model.",
-  "c6bfbd36879c110f": "Include main threads",
-  "caae73b424f63b19": "Also apply automatic provider fallback to main threads, in addition to subagents.",
-  "5a2afb0bb263001a": "Configured per environment in Providers.",
-  "9338b89e211e242a": "Provider fallback",
-  "61d291b8fab44c87": "Switch to ranked fallback models when remaining usage drops below your threshold or hits a limit.",
-  "415be9664d98e332": "This device",
-  "db21a529c6c28f58": "Off",
+  "6177b4c8f44cf744": "전환 기준",
+  "dc9236e425112985": "현재 제공자의 잔여량이 이 비율보다 낮아지면 전환합니다. 제공자의 한도 도달이 확인된 경우에도 전환합니다.",
+  "2950c4a751a4a9c1": "전환 기준 비율 낮추기",
+  "d88e5c147338fe6c": "전환 기준 비율",
+  "58ec2c1f0112a691": "전환 기준 비율 높이기",
+  "7b6885f906648637": "전환 대상 최소 잔여량",
+  "960f183050026c12": "우선순위 목록에서 제공자의 잔여량이 이 값 이상인 모델로만 전환합니다.",
+  "44b08c38eb70508f": "전환 대상 최소 잔여 비율 낮추기",
+  "2ad4e8daa9825298": "전환 대상 최소 잔여 비율",
+  "99ea51ee5efb3230": "전환 대상 최소 잔여 비율 높이기",
+  "cc4bb8bfb49484bd": "전환 전 초기화 크레딧 사용",
+  "ebe45b67eac5a563": "다른 모델로 전환하기 전에 현재 제공자에서 사용 가능한 초기화 크레딧 1개를 자동으로 사용합니다.",
+  "c6bfbd36879c110f": "메인 스레드 포함",
+  "caae73b424f63b19": "서브에이전트뿐 아니라 메인 스레드에도 제공자 자동 대체를 적용합니다.",
+  "5a2afb0bb263001a": "제공자에서 환경별로 설정합니다.",
+  "9338b89e211e242a": "제공자 대체",
+  "61d291b8fab44c87": "잔여량이 기준보다 낮아지거나 한도에 도달하면 우선순위에 따라 대체 모델로 전환합니다.",
+  "415be9664d98e332": "이 기기",
+  "db21a529c6c28f58": "꺼짐",
   "09f4b6575da2ea05": [
     [
       "provider"
@@ -29990,9 +29990,9 @@
   "1a1bbef01a4c2aaf": "대상",
   "5c4e7c23312b0d86": "대상 스레드",
   "8b479a8cc85ec5d8": "스레드 검색",
-  "e1bc3a2f8022fcd1": "Desktop name",
+  "e1bc3a2f8022fcd1": "데스크톱 이름",
   "50bf562c08934f5e": [
-    "Show pane ",
+    "표시할 창: ",
     [
       "number"
     ]
@@ -30000,8 +30000,8 @@
   "93b04434101c9bf1": "모든 스레드 검색...",
   "541e21fa1e96b792": "예약된 작업이 완전하지 않습니다",
   "e27927a14d0cbb8a": "제목, 프롬프트, 프로젝트, 모델을 추가하세요.",
-  "805e715479a8cfd9": "Invalid watch gate",
-  "77e71a485c19d9a5": "Enter a target and a daily wake limit from 1 to 1440.",
+  "805e715479a8cfd9": "잘못된 모니터링 조건",
+  "77e71a485c19d9a5": "대상과 하루 호출 한도(1~1440회)를 입력하세요.",
   "a401b88ac0ef40f3": "잘못된 필터",
   "c41d78e668dd462a": "서명 시크릿이 필요합니다",
   "7d244941d6f1de30": "서명 헤더와 시크릿을 입력하세요.",
@@ -30063,10 +30063,10 @@
   "cfee91ca237c457d": "인코딩",
   "d8506254b2ca66a2": "시크릿",
   "0f9749e966e8230f": "변경 안 함",
-  "f19e9319e14f738a": "Changed",
-  "845136253955115f": "Daily limit reached",
-  "0f444fbe0cbfce72": "Probe failed",
-  "a0d0f650556aad66": "The first check records a baseline. Only changes wake the agent.",
+  "f19e9319e14f738a": "변경됨",
+  "845136253955115f": "일일 한도 도달",
+  "0f444fbe0cbfce72": "확인 실패",
+  "a0d0f650556aad66": "첫 확인 시 기준값을 기록합니다. 변경이 있을 때만 에이전트를 호출합니다.",
   "ea6d8c4b707bfcba": [
     [
       "result"
@@ -30075,19 +30075,19 @@
     [
       "checkedAt"
     ],
-    " · Baseline ",
+    " · 기준값 ",
     [
       "baseline"
     ],
-    " · Last value ",
+    " · 최근 값 ",
     [
       "observed"
     ],
-    " · Wakes today ",
+    " · 오늘 호출 횟수 ",
     [
       "wakes"
     ],
-    " · Consecutive errors ",
+    " · 연속 오류 횟수 ",
     [
       "errors"
     ]
@@ -30103,9 +30103,9 @@
       }
     ]
   ],
-  "8ae28774a24f6ebb": "Watch gate",
-  "6e23fb975a38da26": "Target",
-  "9a5b8bd5f020e704": "Daily wake limit",
+  "8ae28774a24f6ebb": "모니터링 조건",
+  "6e23fb975a38da26": "대상",
+  "9a5b8bd5f020e704": "하루 호출 한도",
   "663236966ce34e4c": "작업 저장",
   "732147fca729ea83": "작업 만들기",
   "5baf27d764acc26d": "모든 필터가 일치할 때만 실행합니다. 다른 요청은 필터링됨으로 기록됩니다. “다음 중 하나” 값은 쉼표로 구분하며, 값에는 쉼표를 넣을 수 없습니다.",
@@ -30167,7 +30167,7 @@
   "aceef99b454c3fd2": "실행 시간",
   "06c1387ed52a09c7": "요일:",
   "c252355a8f2e8f2d": "실행 간격",
-  "999804903b96e402": "Watch gate",
+  "999804903b96e402": "모니터링 조건",
   "a64cd4ce499fb678": "사용",
   "a8fad08ceff4e04f": "비활성화된 작업은 저장된 상태로 유지되지만 실행되지 않습니다.",
   "ac2bf5a209f469cb": "저장됨, 입력하면 교체",
@@ -30479,7 +30479,7 @@
   "8093a166374c3111": "패널 애니메이션",
   "4289aa2fe13992f5": "언어",
   "3ac964c639e5b2de": "시간 형식",
-  "92ee7b4b537c8062": "Wait for subagents before notifying",
+  "92ee7b4b537c8062": "서브에이전트가 끝나면 알림",
   "652e3e4292197762": "스레드에 내 확인이 필요할 때만",
   "6a994710fa6038b8": "앱 내 알림",
   "34e6a30e96e3a25c": "프로젝트 그룹화",
@@ -30515,7 +30515,7 @@
   "cdc4bd4153a3c440": "새 스레드 모드",
   "7977c8bfe083b169": "새 워크트리를 원격에서 시작",
   "31024bdb03ce8c2e": "프로젝트 추가 기본 디렉터리",
-  "9ff93a5b60955bf6": "Default Git clone folder",
+  "9ff93a5b60955bf6": "기본 Git 복제 폴더",
   "0515115a707117e7": "호스트 폴더에 복제",
   "40bd3f35b245e2d4": "고정 해제 확인",
   "266a7726c03920f2": "보관 확인",
@@ -30533,7 +30533,7 @@
   ],
   "ca14743711c0ef6a": "테마 설정을 복원할 수 없습니다",
   "6fe6f36c8f891637": "자동 정리까지의 비활성 일수",
-  "38ff6175a13ad5bd": "Delay completion alerts until the thread’s subagents finish.",
+  "38ff6175a13ad5bd": "스레드의 서브에이전트가 모두 끝날 때까지 완료 알림을 보류합니다.",
   "6274c9c302ffafc6": "사이드바",
   "d3fcfd3978110b84": "프로젝트 그룹화 기본값으로 재설정",
   "dc07aa37cbf0c321": "프로젝트 그룹화",
@@ -30653,8 +30653,8 @@
   "e4ca6af30278cfd4": "새 프로젝트",
   "684552d8719c3a60": "프로젝트 추가 탐색기가 열릴 때 \"~/\"를 사용하려면 비워 두세요.",
   "45d2bd7dfbb9f73a": "프로젝트 추가 기본 디렉터리 기본값으로 재설정",
-  "dcbdef69b0fdc326": "Default folder where Git repos and GitHub URLs clone unless you choose another folder.",
-  "264d440e64367bc1": "Reset default Git clone folder to default",
+  "dcbdef69b0fdc326": "다른 폴더를 선택하지 않으면 Git 저장소와 GitHub URL을 이 폴더에 복제합니다.",
+  "264d440e64367bc1": "Git 복제 폴더를 기본값으로 초기화",
   "54eb3ed5fa2972b7": "ghq처럼 위 폴더 아래 github.com/owner/repo에 복제합니다.",
   "87925bc70e6eb4fb": "호스트 폴더로 복제 기본값으로 재설정",
   "487cb8e319034ca3": "다시 알림",
@@ -31005,7 +31005,7 @@
   "d09966287c279086": "사이드바 스레드 행",
   "7d30d1a52baa9b9e": "각 스레드 행에 표시할 내용과 위치를 선택하세요.",
   "6d49999f19231b80": "재설정",
-  "a050ec5391485cf4": "Could not update desktop settings.",
+  "a050ec5391485cf4": "데스크톱 설정을 업데이트하지 못했습니다.",
   "5a0b65cefe9ba43f": "레이아웃 · 항목을 드래그해 이동",
   "7a867ef413c4517b": "간격",
   "0f7bd4a3bc5eb8e5": "작업 중, 완료 같은 스레드 상태는 시간 자리에 표시됩니다. 시간을 숨기면 상태는 맨 위 줄 끝에 남습니다.",
@@ -31770,13 +31770,13 @@
     " ",
     "/ 30초"
   ],
-  "bd5351a590d4bb8b": "Worktree space",
-  "f6ffe03f3e6873fa": "Compare projects and worktrees on this disk. Scanning may take several minutes.",
-  "37c6f1071a63c1ca": "Cancel worktree scan",
-  "1ee7d745991d2241": "Rescan worktrees",
-  "ad3e268a806b68db": "Scan worktrees",
-  "38eb97f4859f3e6a": "Partial results. Some repositories or sizes are unavailable.",
-  "8dac594d4fecd6ac": "No worktrees found on this disk.",
+  "bd5351a590d4bb8b": "워크트리 사용 공간",
+  "f6ffe03f3e6873fa": "이 디스크의 프로젝트와 워크트리를 비교합니다. 스캔에 몇 분이 걸릴 수 있습니다.",
+  "37c6f1071a63c1ca": "워크트리 스캔 취소",
+  "1ee7d745991d2241": "워크트리 다시 스캔",
+  "ad3e268a806b68db": "워크트리 스캔",
+  "38eb97f4859f3e6a": "일부 결과만 표시합니다. 일부 저장소 또는 크기를 확인할 수 없습니다.",
+  "8dac594d4fecd6ac": "이 디스크에 워크트리가 없습니다.",
   "cbb42ac83e50c305": [
     [
       "name"
@@ -31985,41 +31985,41 @@
   ],
   "9e2be427e443b069": "상속",
   "d292627e33bc2cc2": "사용자 지정",
-  "ab5dbf082caa561c": "Disable on this device",
-  "a9911470694a37af": "Customize for this device",
-  "992582830730c859": "Revert to service default",
-  "d40238433ae676c4": "No models in the fallback order yet. Add models in priority order.",
-  "d76f635ed9a84ba4": "Add model",
+  "ab5dbf082caa561c": "이 기기에서 사용 안 함",
+  "a9911470694a37af": "이 기기에 맞게 설정",
+  "992582830730c859": "서비스 기본값으로 되돌리기",
+  "d40238433ae676c4": "아직 대체 모델이 없습니다. 우선순위에 따라 모델을 추가하세요.",
+  "d76f635ed9a84ba4": "모델 추가",
   "3344b24b3189f6ca": [
-    "Maximum of ",
+    "모델 수가 최대 ",
     {
       "i": 1,
       "v": "v"
     },
-    " models reached."
+    "개에 도달했습니다."
   ],
-  "c86cbdf8889a91b9": "Configure",
+  "c86cbdf8889a91b9": "구성",
   "a899361f5deb3476": "모든 로컬 파일",
   "8c92f29a2b29adb5": "커밋되지 않은 변경 사항",
   "deb572d6e83f3818": "편집된 추적 파일",
   "5efc044d1a29ed17": "리소스를 모니터링하려면 환경에 연결하세요.",
-  "2383175dffe9b8cf": "System settings view",
+  "2383175dffe9b8cf": "시스템 설정 화면",
   "d87f14c8d9a1e099": "개요",
   "009d54a3c33f470b": "저장 공간",
-  "21a9ce5f4f97525c": "Open System Performance",
-  "ce1b3b55e7c701e9": "System Performance monitor",
-  "faa65cb6248bd0f6": "Open the dedicated btop-style view with live CPU core graphs, GPU sensors, network & disk I/O, and running processes. Also accessible from the bottom-right icon or sidebar.",
-  "d27eb15ed1ea2cda": "Launch monitor",
-  "3374aa7e90b20b78": "Live telemetry refresh interval",
-  "c1aa9f4da5b0cdde": "How often live system performance and thread details machine load refresh across desktop, web, and mobile.",
+  "21a9ce5f4f97525c": "시스템 성능 열기",
+  "ce1b3b55e7c701e9": "시스템 성능 모니터",
+  "faa65cb6248bd0f6": "CPU 코어별 그래프, GPU 센서, 네트워크 및 디스크 I/O, 실행 중인 프로세스를 실시간으로 보여 주는 btop 스타일의 전용 화면을 엽니다. 오른쪽 아래 아이콘이나 사이드바에서도 열 수 있습니다.",
+  "d27eb15ed1ea2cda": "모니터 실행",
+  "3374aa7e90b20b78": "실시간 원격 분석 데이터 새로 고침 간격",
+  "c1aa9f4da5b0cdde": "데스크톱, 웹, 모바일에서 실시간 시스템 성능과 스레드 세부 정보의 기기 부하를 새로 고치는 주기입니다.",
   "364aeca43f1ad1f4": [
-    "Every ",
+    "새로 고침: ",
     [
       "seconds"
     ],
-    "s"
+    "초마다"
   ],
-  "201d23b39a70d0df": "Resume",
+  "201d23b39a70d0df": "재개",
   "8cbf2078ec8e4a63": [
     "가동 시간 ",
     [
@@ -32027,26 +32027,26 @@
     ]
   ],
   "28d75c4720a0a90a": [
-    "Live · ",
+    "실시간 · ",
     [
       "seconds"
     ],
-    "s"
+    "초"
   ],
-  "2170302ca69252e1": "Refresh interval",
+  "2170302ca69252e1": "새로 고침 간격",
   "eebf9a4b0a40da66": "디스크",
   "838eee122fb0396f": "저장 공간 분석",
-  "4d97b0a3a6e1f31d": "CPU utilization history",
-  "f6ba7f681db26774": "Per-core load",
+  "4d97b0a3a6e1f31d": "CPU 사용률 기록",
+  "f6ba7f681db26774": "코어별 부하",
   "b1fbd3b63e44a0b0": [
     [
       "count"
     ],
-    " threads"
+    "개 스레드"
   ],
-  "b851ffd1620b4f16": "Memory usage history",
+  "b851ffd1620b4f16": "메모리 사용량 기록",
   "33ca2af90dd004b2": [
-    "Used: ",
+    "사용 중: ",
     [
       "value"
     ],
@@ -32056,18 +32056,18 @@
     ]
   ],
   "dda421e722d6834f": [
-    "Cached: ",
+    "캐시됨: ",
     [
       "value"
     ]
   ],
   "f694b0a3dd204a14": [
-    "Available: ",
+    "사용 가능: ",
     [
       "value"
     ]
   ],
-  "29918fb389458519": "Swap",
+  "29918fb389458519": "스왑",
   "f45c5612976eaac5": [
     [
       "total"
@@ -32101,52 +32101,52 @@
     " MHz"
   ],
   "9486ff1afc4ff540": [
-    "GPU utilization history for ",
+    "GPU 사용률 기록: ",
     [
       "name"
     ]
   ],
   "05edf5e83e4fd6cc": "VRAM",
-  "46433698b8e45ee1": "Network throughput history",
-  "0b5953186230cfe1": "No active network interfaces.",
-  "f96ab7072a1c364e": "Disk I/O",
+  "46433698b8e45ee1": "네트워크 처리량 기록",
+  "0b5953186230cfe1": "활성 네트워크 인터페이스가 없습니다.",
+  "f96ab7072a1c364e": "디스크 I/O",
   "c13430d388f7ab75": [
-    "R ",
+    "읽기 ",
     [
       "rate"
     ]
   ],
   "7d58a5322385c1ce": [
-    "W ",
+    "쓰기 ",
     [
       "rate"
     ]
   ],
-  "278d7dcbcbe2942a": "Disk read and write throughput history",
-  "2be95f7e1a1c1a1e": "Live block-device read and write throughput across mounted drives.",
-  "aeb06c11bb3a6327": "Disk I/O counters are warming up or unavailable on this host.",
+  "278d7dcbcbe2942a": "디스크 읽기 및 쓰기 처리량 기록",
+  "2be95f7e1a1c1a1e": "마운트된 드라이브 전체의 블록 장치 읽기 및 쓰기 처리량을 실시간으로 표시합니다.",
+  "aeb06c11bb3a6327": "디스크 I/O 카운터가 준비 중이거나 이 호스트에서 사용할 수 없습니다.",
   "514cefdb40afb1b7": [
     [
       "total"
     ],
-    " total · ",
+    "개 중 ",
     [
       "running"
     ],
-    " running"
+    "개 실행 중"
   ],
   "b67fa6a4b846b925": [
     [
       "total"
     ],
-    " total"
+    "개(전체)"
   ],
-  "b63425e5e11f44c4": "Sort processes",
-  "5ae1f34b06bc904e": "Filter by process name, user, or PID",
-  "0daaa1a23a40a80a": "Filter processes",
+  "b63425e5e11f44c4": "프로세스 정렬",
+  "5ae1f34b06bc904e": "프로세스 이름, 사용자 또는 PID로 필터링",
+  "0daaa1a23a40a80a": "프로세스 필터링",
   "246babd79db1575e": "PID",
-  "fb8161b95b014827": "Process",
-  "6d9e35f578d63286": "User",
+  "fb8161b95b014827": "프로세스",
+  "6d9e35f578d63286": "사용자",
   "2a6bc8a2f4e05c87": "디스크",
   "942e9e4d44638ccc": "이 환경에서 보고한 디스크가 없습니다.",
   "f8e6b8e7dab9ff43": "디스크 선택",
@@ -33540,8 +33540,8 @@
   "4aff6a945816a99f": "원하는 철자로 표기할 이름과 용어입니다. 이 기기에 저장됩니다.",
   "745975a3581da25c": "받아쓰기 정리",
   "5d9225bd1bc83965": "기본적으로 꺼져 있습니다. 오디오는 보내지 않고 받아쓰기 내용과 주변 초안 텍스트를 정리 모델로 보냅니다.",
-  "b572acaf88c596a7": "Press Enter while recording to finish transcription and send the message. Turn this off to review the text first.",
-  "6da4824eb2dafb57": "Send dictation on Enter",
+  "b572acaf88c596a7": "녹음 중 Enter를 누르면 텍스트 변환을 마치고 메시지를 보냅니다. 먼저 내용을 확인하려면 이 옵션을 끄세요.",
+  "6da4824eb2dafb57": "Enter로 받아쓰기 전송",
   "0e41d5b23fff4d46": "지침",
   "ce53e96e7b145637": "정리에 사용할 사용자 지침입니다.",
   "0c21176a74dca79a": "문장 부호, 숫자, 목록, 말로 한 수정 사항을 바로잡습니다.",
@@ -33610,13 +33610,13 @@
   "c987ec2fc859a611": "워크트리를 볼 권한이 없습니다.",
   "687143a2e1c07fbe": "워크트리 삭제됨",
   "d4e4ce83f0ea9296": "워크트리를 삭제할 수 없습니다",
-  "f3e02bc6e6de138f": "Worktree storage graph",
-  "be97cd47644f5de0": "Measured space",
+  "f3e02bc6e6de138f": "워크트리 저장 공간 그래프",
+  "be97cd47644f5de0": "측정된 공간",
   "8b1df3f4ec754a57": [
     [
       "count"
     ],
-    " worktrees"
+    "개 워크트리"
   ],
   "7cacdfe809de97c9": "브랜치 또는 경로 검색",
   "63201fdd70d5e2c4": "워크트리 검색",
@@ -33790,28 +33790,28 @@
     ],
     "분 후 중지"
   ],
-  "36e9b6a5b074cbec": "Off on this device",
-  "764ba54ee0a0919d": "Off",
-  "733ae453e1c6c0c0": "On on this device · no models",
-  "95eea86ed512dc3e": "On · no models",
+  "36e9b6a5b074cbec": "이 기기에서 꺼짐",
+  "764ba54ee0a0919d": "꺼짐",
+  "733ae453e1c6c0c0": "이 기기에서 켜짐 · 모델 없음",
+  "95eea86ed512dc3e": "켜짐 · 모델 없음",
   "720b0eafb78f20ef": [
     [
       "count",
       "plural",
       {
         "one": [
-          "On on this device · ",
+          "이 기기에서 켜짐 · 모델 ",
           [
             "count"
           ],
-          " model"
+          "개"
         ],
         "other": [
-          "On on this device · ",
+          "이 기기에서 켜짐 · 모델 ",
           [
             "count"
           ],
-          " models"
+          "개"
         ]
       }
     ]
@@ -33822,18 +33822,18 @@
       "plural",
       {
         "one": [
-          "On · ",
+          "켜짐 · 모델 ",
           [
             "count"
           ],
-          " model"
+          "개"
         ],
         "other": [
-          "On · ",
+          "켜짐 · 모델 ",
           [
             "count"
           ],
-          " models"
+          "개"
         ]
       }
     ]
@@ -34059,8 +34059,8 @@
   "8892e553d5365d77": "테마",
   "3dd10a16cd11acfb": "모양 색상 팔레트 사용자 지정 가져오기",
   "72710f5a2462e0da": "색상 테두리 인터페이스",
-  "5d8d663493602b74": "Translucent window",
-  "b48eefbe3880be4d": "blur vibrancy transparency compositor Hyprland",
+  "5d8d663493602b74": "반투명 창",
+  "b48eefbe3880be4d": "흐림 비브런시 투명도 컴포지터 Hyprland",
   "b6ed2aab885b4c44": "투명 투명도 불투명 메뉴 대화 상자 입력창",
   "621bd3cfb98d4ac9": "빨간색 녹색 파란색 주황색 추가 삭제 변경 개수 팔레트 색맹",
   "a85e5014889a9732": "넓게 전체 너비 열 레이아웃 메시지 입력창 모니터",
@@ -34092,7 +34092,7 @@
   "88a0f175a2ee5030": "베타 공유 게스트 초대 링크 팀원 지켜보기 T3 Connect 터널",
   "250a9fc4b7e8bbda": "베타 워크플로 workflow 지속 실행 자동화 단계 일정 webhook 폴더",
   "ad9c3407cab83d7a": "워크플로 기록 보관 삭제 오래된 건너뛴 실행 webhook workflow history retention skipped runs",
-  "182dac3267f6b4dd": "codex startup",
+  "182dac3267f6b4dd": "Codex 시작",
   "ab8f35e31aabf233": "베타 압축 컨텍스트 컨텍스트 창 요약 멈춤 Codex Claude Pi OpenCode",
   "d2f2aa0fd4e21fc9": "tab complete Tab 완성 자동 완성 다음 프롬프트 다음 메시지 예측 Claude Codex 고스트 텍스트",
   "c6fcc247fc1ddb08": "다음 프롬프트 제안을 기본값으로 재설정",
@@ -34109,7 +34109,7 @@
   "dcbb63960222cddf": "음성 vad silero 일시 정지 소음",
   "69b0b58c2f98cecc": "음성 받아쓰기 머뭇거림 음 어 다듬기",
   "f9c66e42006b8ced": "음성 받아쓰기 다듬기 정리 제공자 프롬프트 후처리",
-  "033ea30b3766946f": "voice finish transcription auto send",
+  "033ea30b3766946f": "음성 변환 완료 자동 전송",
   "38657e412d1087e0": "음성 stt 다운로드 whisper parakeet canary moonshine 정확도 속도 벤치마크 언어",
   "9bd6e73a2b1ac6a1": "받아쓰기 하드웨어 및 모델 언로드",
   "4e571ddcd370f1fc": "지금 해제",
@@ -34125,7 +34125,7 @@
   "6481013eafb34fdb": "풀 리퀘스트 비활성 자동 정리 병합 닫기 사이드바",
   "f1c5283ef348ebb4": "스레드 시간 제한 활동 사이드바",
   "06fc34ffaa476b64": "알림 소리 경고 완료 입력 승인 데스크톱",
-  "66f8f4c8de826183": "notifications background agents completion",
+  "66f8f4c8de826183": "알림 백그라운드 에이전트 완료",
   "0aa70bdc67e51816": "알림 소리 조용히 완료 승인 입력 실패",
   "e53926e46882fb86": "알림 토스트 팝업 완료 입력 승인 실패",
   "6cb68f069d92ec24": "텔레메트리",
@@ -34144,10 +34144,10 @@
   "9c14669e3cb7e075": "클릭 파일 경로 칩 미리 보기 대화 상자 팝업 모달 오른쪽 패널 사이드 패널",
   "ab41235eeda43783": "설치된 CLI 버전 최신 사용 가능 Codex Claude Cursor Grok fx Kiro OpenCode copilot",
   "e53f6cbec5550e10": "재개 실행 중 활성 중단된 작업 다시 시작 재부팅 머신 충돌 데스크톱 업데이트 자동",
-  "944b8cf514ffe5e4": "Global Quick Chat shortcut",
-  "5a19f61f2e36d9af": "Spotlight floating mini chat keyboard shortcut",
-  "1de3295610e3032f": "Dynamic Island macOS chats",
-  "fcfb7ce8dabb605a": "sleep power plugged in remote sessions",
+  "944b8cf514ffe5e4": "빠른 채팅 전역 단축키",
+  "5a19f61f2e36d9af": "Spotlight 플로팅 미니 채팅 키보드 단축키",
+  "1de3295610e3032f": "다이내믹 아일랜드 macOS 채팅",
+  "fcfb7ce8dabb605a": "절전 전원 연결 원격 세션",
   "613eaeb9848690c9": "caffeinate 절전 방지 깨어 있기 전원 노트북 덮개 inhibit",
   "97da9f198299a802": "균형 성능 배터리 절약 고급 git 가져오기 제공자 상태 새로 고침 호스트 전원 모니터 유휴 정책",
   "2daed4667c7dad3b": "기본 작업 영역 모드 초안 로컬 워크트리",
@@ -34157,7 +34157,7 @@
   "67470327cb21eb7f": "새 워크트리 원격 시작 origin 최신 가져온 브랜치 로컬",
   "00c6864b8b2efc98": "프로젝트 추가 시작 위치",
   "c7b97f0636ba5228": "기본 디렉터리 폴더 탐색기 경로 홈",
-  "411a7de5c9536b00": "github git clone directory destination folder default",
+  "411a7de5c9536b00": "GitHub Git 복제 디렉터리 대상 폴더 기본값",
   "3328b44c964ef58d": "ghq 복제 대상 호스트 소유자 저장소 루트 레이아웃",
   "346ee1f3b271675a": "스레드 확인 요청 고정 섹션",
   "0c4d2d7a98d21e38": "스레드 확인 요청 두 번 클릭 인라인 작업",
@@ -34179,8 +34179,8 @@
   "332163367a25e054": "모니터 컴퓨터 부하 CPU GPU 프로세서 그래픽 RAM 메모리 가동 시간 디스크",
   "f3f616aec43d9505": "저장 공간 분석기",
   "617c27c862ff449d": "디스크 사용량 드라이브 볼륨 스캔 공간 폴더 파일",
-  "8a36f689fd1bb11d": "AK Code migration & data folder",
-  "68016af80a20100e": "migrate akcode t3code switch back move data directory .t3 drive qr pairing wizard",
+  "8a36f689fd1bb11d": "AK Code 이전 및 데이터 폴더",
+  "68016af80a20100e": "이전 akcode t3code 전환 복원 이동 데이터 디렉터리 .t3 드라이브 QR 페어링 마법사",
   "4a235d1b7925d25e": "OTel OTLP 원격 분석 내보내기 엔드포인트 로그 추적 메트릭 Grafana",
   "ed563ada609c0b4a": "로그 추적 프로세스 리소스 기록 실패 스팬 cpu 메모리",
   "6d39b0ef101b8992": "보고 버그 문제 t3 팀 보내기 피드백 에이전트 도구 자동 내가 요청할 때",
@@ -34196,7 +34196,7 @@
   "f6457c64a3cc42bc": "에이전트 CLI Codex Claude Cursor Grok fx Kiro OpenCode github copilot Antigravity Google 로그인 로그아웃 설치 구독 인스턴스 인증 API 키 모델 구성 바이너리 경로 구성 디렉터리 codex_home 섀도 홈 엔드포인트 인수 환경 변수 표시 이름 강조 색상 사용자 지정 즐겨찾기 숨김 자동 압축 네이티브 세션 가져오기 재개",
   "6979c1e59fade2f9": "사용량 소스",
   "a1a6a5996a7a0957": "사용량 제공자 소스 CLIProxyAPI CLI 프록시 허브 HTTP 할당량 구독 한도 관리 키 Bearer 토큰 추가 편집 제거",
-  "48f50088720179a4": "fallback provider model order failover switch below percent threshold minimum destination auto redeem reset credit main threads subagents device override usage limits quota",
+  "48f50088720179a4": "대체 제공자 모델 순서 장애 조치 전환 기준 비율 임계값 대상 최소 잔여량 자동 사용 초기화 크레딧 메인 스레드 서브에이전트 기기 개별 설정 사용량 한도 할당량",
   "9064800223f7e641": "텍스트 생성기",
   "4789486105d5b4aa": "모델 API API 키 OpenAI OpenRouter Anthropic Ollama LM Studio 사용자 지정 엔드포인트 기본 URL 스레드 제목 커밋 메시지",
   "ba742ef27be1950e": "상태 확인 간격",
@@ -34366,18 +34366,18 @@
   ],
   "2251f0d3881496b8": "스냅샷 단축키 변경",
   "a294d1740aa48375": "단축키 누르기…",
-  "e4ff66d03cb1ae93": "Set shortcut",
-  "d190b2c81f134026": "Show active chats at the top of the screen. Right-click a chat to reply or pop it out.",
-  "514aee17581b4ca3": "Notch island",
-  "60d48eecbf53fadd": "Keep AK Code awake while agents work or remote sessions are connected. Releases on battery power.",
-  "025d8b3ca0e28e0b": "Keep awake on AC power",
+  "e4ff66d03cb1ae93": "단축키 설정",
+  "d190b2c81f134026": "화면 상단에 활성 채팅을 표시합니다. 채팅을 마우스 오른쪽 버튼으로 클릭해 답장하거나 별도 창으로 여세요.",
+  "514aee17581b4ca3": "노치 아일랜드",
+  "60d48eecbf53fadd": "에이전트가 작업 중이거나 원격 세션이 연결된 동안 AK Code가 절전 모드로 전환되지 않게 합니다. 배터리 사용 시 해제됩니다.",
+  "025d8b3ca0e28e0b": "전원 연결 시 절전 방지",
   "9648647691fbd9e4": "단축키 변경",
   "5d79960ab601b701": "단축키 선택",
   "9569633d7b60853f": [
     [
       "count"
     ],
-    " awaiting approval"
+    "개 승인 대기 중"
   ],
   "9c10be58825b841c": [
     [
@@ -34388,13 +34388,13 @@
           [
             "count"
           ],
-          " needs your input"
+          "개 입력 대기 중"
         ],
         "other": [
           [
             "count"
           ],
-          " need your input"
+          "개 입력 대기 중"
         ]
       }
     ]
@@ -34403,13 +34403,13 @@
     [
       "count"
     ],
-    " with a guest request"
+    "개에 게스트 요청 있음"
   ],
   "82c284fcc8b3ffcb": [
     [
       "count"
     ],
-    " finished"
+    "개 완료"
   ],
   "2fbd421139ce3c29": "뒤로",
   "c4828c33d09ed09c": "앞으로",
@@ -35414,9 +35414,9 @@
     ],
     "을(를) 다시 설치하세요."
   ],
-  "1c5c9c9f9ad34439": "Select environment",
-  "fa9a7a54a7ed6ca0": "Connect an environment to monitor its live system performance.",
-  "16b381aa43505b1b": "System performance view",
+  "1c5c9c9f9ad34439": "환경 선택",
+  "fa9a7a54a7ed6ca0": "환경을 연결해 시스템 성능을 실시간으로 모니터링하세요.",
+  "16b381aa43505b1b": "시스템 성능 화면",
   "9e415f0ae5ad30e1": "제공자 업데이트가 중단되었습니다",
   "aed147971ae54e39": "복사하지 못했습니다",
   "72d1c7bd9f9a10ec": "이전 달",
@@ -35634,67 +35634,67 @@
     [
       "rate"
     ],
-    "%/h"
+    "%/시간"
   ],
   "abd1ccd970056f68": [
-    "Empty ",
+    "소진 시점: ",
     [
       "moment"
     ]
   ],
-  "22f257d19888e1d5": "Now",
-  "b817a53ef335d9b6": "Forecast",
-  "623090ac3362ffcf": "Estimate",
-  "3f1cc16d7765c4e2": "Drain rate",
-  "2f05db04cf099059": "Used",
-  "0d1fba492e883c0d": "Left",
-  "56930171441ef1e4": "Same as now",
-  "a3b399a89cc43526": "Twice as much",
-  "cf3f74945fb07574": "Half as much",
-  "f6988bb67c617c04": "No usage",
-  "4832b10bebaccd0c": "Simple",
-  "f8e5dd56dc46313a": "Detailed",
-  "b3f11f03195b5d6b": "Weekly",
-  "8566079a9b29c819": "Remaining",
+  "22f257d19888e1d5": "지금",
+  "b817a53ef335d9b6": "예측",
+  "623090ac3362ffcf": "추정치",
+  "3f1cc16d7765c4e2": "소진 속도",
+  "2f05db04cf099059": "사용량",
+  "0d1fba492e883c0d": "남은 양",
+  "56930171441ef1e4": "현재와 동일",
+  "a3b399a89cc43526": "현재의 두 배",
+  "cf3f74945fb07574": "현재의 절반",
+  "f6988bb67c617c04": "사용 안 함",
+  "4832b10bebaccd0c": "간단히",
+  "f8e5dd56dc46313a": "자세히",
+  "b3f11f03195b5d6b": "주간",
+  "8566079a9b29c819": "잔여량",
   "9b201817fb186545": [
-    "Limits view: ",
+    "한도 보기: ",
     [
       "label"
     ]
   ],
-  "3db924ad1f25318b": "Limit",
-  "fd851429f0a18537": "Chart",
-  "3337bc791d7336ed": "Burn rate",
+  "3db924ad1f25318b": "한도",
+  "fd851429f0a18537": "차트",
+  "3337bc791d7336ed": "소진 속도",
   "4ee38da78bb8eaef": [
-    "Last ",
+    "최근 ",
     [
       "hours"
     ],
-    "h"
+    "시간"
   ],
-  "9cfa95880730fec8": "Future usage",
-  "73e6aa94bb1ca60b": "Runs out",
-  "5a74920799d97544": "Not at this rate",
+  "9cfa95880730fec8": "향후 사용량",
+  "73e6aa94bb1ca60b": "소진 시점",
+  "5a74920799d97544": "현재 속도라면 소진되지 않음",
   "9bf7ff8c8773b221": [
-    "Not by ",
+    "다음 시점까지는 소진되지 않음: ",
     [
       "moment"
     ]
   ],
-  "07ec97fc0be859ab": "Next reset",
+  "07ec97fc0be859ab": "다음 초기화",
   "26d43d93d33cb42c": [
-    "Burn rate, last ",
+    "최근 ",
     [
       "hours"
     ],
-    "h"
+    "시간 소진 속도"
   ],
   "6bbf019322d4310a": "$0 한도",
-  "ae9d00a284469a85": "used",
-  "2a8a3f04d471d165": "left",
+  "ae9d00a284469a85": "사용함",
+  "2a8a3f04d471d165": "남음",
   "809a44f7d19a7a67": "사용량 관리",
   "8bd6f07136317c8f": "선택한 환경에 구독 한도를 보고하는 제공자가 없습니다.",
-  "e5bf4339aa8c54a4": "Providers only report what is left now. Faded lines are estimated from your recent activity, until enough readings are recorded here.",
+  "e5bf4339aa8c54a4": "제공자는 현재 남은 양만 알려 줍니다. 여기에 측정값이 충분히 쌓일 때까지 흐린 선은 최근 활동을 바탕으로 한 추정치를 나타냅니다.",
   "2bebb2c9c65ced7b": "T3 Code에서는 ChatGPT 연결의 한도를 표시할 수 없습니다. ChatGPT에서 사용량을 확인하거나, Codex CLI 구독 로그인을 사용하면 여기에서 한도를 볼 수 있습니다.",
   "d57eef71f53204b9": "비용",
   "794c799ae95f95cd": "가격 없음",
@@ -35774,7 +35774,7 @@
   "d818fe0e2e529c56": "API 추정치",
   "5966626a3cd05f14": "가격 없는 사용량 세부 정보",
   "3871b65032981a52": "캐시 절감액",
-  "27312e23f26b66c7": "Saved by cached input, at API prices",
+  "27312e23f26b66c7": "입력 캐시로 절약한 금액(API 요금 기준)",
   "d31a081b889a9bd7": "사용량 분석",
   "867635f7b1a0258b": "시간",
   "1a0bf0162853daed": "일",
@@ -35786,7 +35786,7 @@
     ]
   ],
   "d78c305363efb01d": [
-    "Environments: ",
+    "환경: ",
     [
       "label"
     ]
@@ -35828,7 +35828,7 @@
     ]
   ],
   "f978f81aa0fb1474": [
-    "Providers: ",
+    "제공자: ",
     [
       "label"
     ]
@@ -35847,7 +35847,7 @@
     [
       "cached"
     ],
-    " read from cache"
+    " 캐시에서 읽음"
   ],
   "8a86175b5560c0b4": "분석",
   "f144193ca84271f5": "비용",
@@ -35866,28 +35866,28 @@
     ]
   ],
   "ffd6b67106e01e8f": [
-    "Pick at most ",
+    "최대 ",
     [
       "days"
     ],
-    " days"
+    "일까지 선택하세요"
   ],
-  "2f6979b115976c25": "Pick an end day",
-  "e2eda3619661f16f": "1 day",
+  "2f6979b115976c25": "종료일 선택",
+  "e2eda3619661f16f": "1일",
   "c7e43bbfea0fd611": [
     [
       "days"
     ],
-    " days"
+    "일"
   ],
   "7b0199d3ec4e6846": [
-    "Usage period: ",
+    "사용량 집계 기간: ",
     [
       "period"
     ]
   ],
-  "d4450156e7f1c23a": "Choose usage period",
-  "0d1872759e70aa98": "Presets",
+  "d4450156e7f1c23a": "사용량 집계 기간 선택",
+  "0d1872759e70aa98": "사전 설정",
   "873ae13250e5bc5c": "모든 환경",
   "e051bdc6c63a0b4b": "연결된 환경이 없습니다.",
   "b11af3f3da3d494e": "선택한 환경을 스캔하는 동안에는 합계가 일부만 표시됩니다.",
@@ -35983,9 +35983,9 @@
     },
     "(으)로 집계됨"
   ],
-  "c51246a4cd137354": "How each period splits between providers",
-  "7e8109c0773af4f6": "What each period adds up to",
-  "1e99b34d77b7dc68": "Chart view",
+  "c51246a4cd137354": "기간별 제공자 사용량 내역",
+  "7e8109c0773af4f6": "기간별 합계",
+  "1e99b34d77b7dc68": "차트 보기",
   "5ea59c69eab27009": "제공자별 시간당 처리 토큰",
   "c11edf3b18611877": "제공자별 시간당 비용",
   "b29c533ced7a7884": "제공자별 일일 처리 토큰",
@@ -36047,27 +36047,27 @@
   "00933e00ea3ba26b": "저장할 수 없습니다. 다시 시도하세요.",
   "99a4c3e88fad5453": "한도",
   "58fe0e0fec62cfdc": [
-    "Used up, back ",
+    "소진됨 · 복구 시점: ",
     [
       "moment"
     ]
   ],
-  "ea54380a121fd48a": "Used up",
+  "ea54380a121fd48a": "소진됨",
   "f8af1683ada4bdd2": [
-    "At this pace, runs out ",
+    "현재 속도 기준 소진 시점: ",
     [
       "moment"
     ]
   ],
-  "4b997bb57696eb88": "Enough at this pace",
-  "af0058aa40e2c9d9": "left this session",
-  "442f1e084403c93f": "left this week",
-  "61da1a6d5ba6e7eb": "left this month",
-  "01864634c6b4f17e": "used this session",
-  "1f594a84ac352ba1": "used this week",
-  "e169e1fdd728c64c": "used this month",
+  "4b997bb57696eb88": "현재 속도라면 충분함",
+  "af0058aa40e2c9d9": "이번 세션 잔여량",
+  "442f1e084403c93f": "이번 주 잔여량",
+  "61da1a6d5ba6e7eb": "이번 달 잔여량",
+  "01864634c6b4f17e": "이번 세션 사용량",
+  "1f594a84ac352ba1": "이번 주 사용량",
+  "e169e1fdd728c64c": "이번 달 사용량",
   "7fdea13c787cc4a3": [
-    "of ",
+    "/ 총 ",
     [
       "capacity"
     ],
@@ -36077,31 +36077,31 @@
     [
       "percent"
     ],
-    "% of pooled quota used"
+    "% 사용됨(통합 한도 기준)"
   ],
   "39ab58d7bad56cf3": [
     [
       "percent"
     ],
-    "% of pooled quota left"
+    "% 남음(통합 한도 기준)"
   ],
   "a208cf348d54270e": [
     [
       "limit"
     ],
-    " limit, how fast it drains"
+    " 한도 소진 속도"
   ],
   "fb02d3f89ba4d330": [
     [
       "limit"
     ],
-    " limit, used over time"
+    " 한도 사용량 추이"
   ],
   "d2b988143a7ae6b3": [
     [
       "limit"
     ],
-    " limit, left over time"
+    " 한도 잔여량 추이"
   ],
   "d62deebbf56a21aa": "지난 24시간",
   "31d67745f32ff01e": "7일",
@@ -36792,7 +36792,7 @@
   "c8f628c10dd40f1c": "재생",
   "434e56cd74e98446": "일시 정지",
   "0da4aba6279bf564": [
-    "Load: ",
+    "부하: ",
     [
       "values"
     ]
@@ -38358,8 +38358,8 @@
   "8c4d63afc3ec27fc": "디스크 공간 부족",
   "efe351f7ec99eea8": "이 응답을 읽을 수 없습니다.",
   "15dd6ee655517763": "읽기를 다시 시작할 수 없습니다.",
-  "00aa00878fa76f45": "Recent threads (20)",
-  "3d6de8a74e548339": "Last 10",
+  "00aa00878fa76f45": "최근 스레드(20개)",
+  "3d6de8a74e548339": "최근 10개",
   "f6b33f6c6ccc404d": "선택 항목 작업",
   "a64fc1719e73c34e": "여기부터 읽기",
   "96596a9c1cf43dcc": "소리 내어 읽을 수 없음",
@@ -38576,14 +38576,14 @@
   "06dea1c0b1c820eb": "패널에서 서브에이전트 열기",
   "ab3eb29c2afd79f9": "입력 필요",
   "cf6135da58d111a4": [
-    "Continue ",
+    "다음 제공자에서 ‘",
     [
       "threadTitle"
     ],
-    " on next provider"
+    "’ 계속하기"
   ],
-  "e2a513cf61e49b76": "Could not continue on the next provider",
-  "d19be904271f02bb": "Continue on next provider",
+  "e2a513cf61e49b76": "다음 제공자에서 계속하지 못했습니다",
+  "d19be904271f02bb": "다음 제공자에서 계속하기",
   "bb587c71ad619254": "서브에이전트를 불러올 수 없습니다",
   "56a3cb02e961194c": "아직 서브에이전트가 없습니다",
   "1108860eb12b1a2c": "서브에이전트, 풀 리퀘스트 및 변경 사항 패널 미리 열기",

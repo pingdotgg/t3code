@@ -118,7 +118,7 @@
     ],
     " のポリシーでは、プロジェクトのワークツリーレイアウトコマンドは許可されていません。"
   ],
-  "cbc3c03f19d20954": "Start Codex while you compose a new local thread. Unused sessions close after a minute.",
+  "cbc3c03f19d20954": "新しいローカルスレッドでメッセージを入力している間に Codex を起動します。未使用のセッションは 1 分後に閉じます。",
   "b13dfb8a465528df": [
     "エージェントが ",
     [
@@ -1030,16 +1030,16 @@
       "detail"
     ]
   ],
-  "aedab532d7927ea8": "Safe to clean",
-  "561b11c2d961eeba": "Unsaved",
-  "854b71a5a19aa094": "Plan parallel tasks across connected providers",
-  "e07ed16048fc4cf3": "Swarm plan",
-  "359f72fef241a933": "Swarm running",
-  "0deed116afbecc69": "Swarm paused",
-  "dc849e4446ca903b": "Stopping swarm",
-  "6e6af059eb85a88d": "Swarm cancelled",
-  "9014158ac5a17f3b": "Swarm finished",
-  "5fd3e9d8430ef53c": "Queued",
+  "aedab532d7927ea8": "安全に削除可能",
+  "561b11c2d961eeba": "未保存",
+  "854b71a5a19aa094": "接続中の複数のプロバイダーで並列実行するタスクを計画",
+  "e07ed16048fc4cf3": "スウォームのプラン",
+  "359f72fef241a933": "スウォームを実行中",
+  "0deed116afbecc69": "スウォームを一時停止中",
+  "dc849e4446ca903b": "スウォームを停止中",
+  "6e6af059eb85a88d": "スウォームをキャンセルしました",
+  "9014158ac5a17f3b": "スウォームの実行が完了しました",
+  "5fd3e9d8430ef53c": "キューで待機中",
   "89070b90c828c15d": [
     [
       "changeRequest"
@@ -2782,16 +2782,16 @@
   ],
   "3563fae05a6c0f6a": "ディスク使用量を確認しました",
   "39b21b42aac3dd92": "ディスク使用量の確認を試みました",
-  "e160f517e5cb8746": "Checked provider fallback settings",
-  "26de6930a4c202b9": "Tried to check provider fallback settings",
-  "9d8fa5ca25934a8e": "Updated provider fallback settings",
-  "ae3a2fa11cd2bd05": "Tried to update provider fallback settings",
-  "1e06afa3bdc28f35": "Checked provider usage limits",
-  "67922e3813e6e17c": "Tried to check provider usage limits",
-  "4cfcc5c5e849931c": "Redeemed a provider reset credit",
-  "284afebf05e9266f": "Tried to redeem a provider reset credit",
-  "bf368f321bb4161e": "Resumed a subagent on the next provider",
-  "6725fb5cb23dea03": "Tried to resume a subagent on the next provider",
+  "e160f517e5cb8746": "プロバイダーのフォールバック設定を確認しました",
+  "26de6930a4c202b9": "プロバイダーのフォールバック設定の確認を試みました",
+  "9d8fa5ca25934a8e": "プロバイダーのフォールバック設定を更新しました",
+  "ae3a2fa11cd2bd05": "プロバイダーのフォールバック設定の更新を試みました",
+  "1e06afa3bdc28f35": "プロバイダーの使用量の上限を確認しました",
+  "67922e3813e6e17c": "プロバイダーの使用量の上限の確認を試みました",
+  "4cfcc5c5e849931c": "プロバイダーのリセット用クレジットを使用しました",
+  "284afebf05e9266f": "プロバイダーのリセット用クレジットの使用を試みました",
+  "bf368f321bb4161e": "次のプロバイダーでサブエージェントを再開しました",
+  "6725fb5cb23dea03": "次のプロバイダーでサブエージェントの再開を試みました",
   "a58cca685a4c13ef": "ホスト上のファイルを変更しました",
   "9ed4823dbcd4a528": "ホスト上のファイルの変更を試みました",
   "728106cc0344e6fd": [
@@ -5543,31 +5543,31 @@
     ]
   ],
   "877de42e0fd6a655": [
-    "Burn rate: ",
+    "消費ペース：",
     [
       "rate"
     ],
-    "%/h"
+    "%/時"
   ],
   "09e75d10d8df6a08": [
-    "Lasts at least ",
+    "少なくともあと ",
     [
       "time"
     ]
   ],
-  "4357eaf8649ce216": "Empty now",
+  "4357eaf8649ce216": "使い切りました",
   "dadd3b992139110f": [
-    "Runs out in ",
+    "使い切るまであと ",
     [
       "time"
     ]
   ],
   "c1463dda29d488d3": [
-    "Next reset: +",
+    "次のリセットで +",
     [
       "percent"
     ],
-    "% in ",
+    "% · 残り時間：",
     [
       "time"
     ]
@@ -5893,8 +5893,8 @@
   "22f223ff60f70712": "エラーレポート、パフォーマンスデータ、カスタムモデル名も送信します。",
   "501567d807c92c56": "T3 Code はオープンソースです。テレメトリによって、利用者数や、使われているプロバイダーとモデルを把握しています。",
   "f5655e9e3559a718": "作業中",
-  "58c7c83e29411ad6": "Waiting for verification",
-  "8455fc924871e173": "Verifying",
+  "58c7c83e29411ad6": "検証待ち",
+  "8455fc924871e173": "検証中",
   "8f87dd57633cf866": "承認が必要",
   "775c4a4f12684201": "入力が必要",
   "0a85b907cb9dc873": "完了",
@@ -5945,46 +5945,46 @@
   "f000b56920d8deae": "起動中",
   "552052a11ae4c14c": "アイドル",
   "dabc7e89d6ead3ce": [
-    "No project or model available for ",
+    "対象のプロジェクトまたはモデルが ",
     [
       "project"
     ],
-    "."
+    " で見つかりません。"
   ],
   "11107d19edd91a53": [
-    "Fix ",
+    "修正する Issue：",
     [
       "count"
     ],
-    " issues in ",
+    " 件 · プロジェクト：",
     [
       "project"
     ]
   ],
   "c05a3302e9c07559": [
-    "Check ",
+    "再試行する前に ",
     [
       "project"
     ],
-    " for a new thread before retrying. The server did not confirm the launch."
+    " に新しいスレッドがないか確認してください。サーバーから開始の確認が届きませんでした。"
   ],
   "8d85abb3b9daec34": [
-    "Could not start a thread for ",
+    "プロジェクト「",
     [
       "project"
     ],
-    "."
+    "」のスレッドを開始できませんでした。"
   ],
   "875e92a9d3565614": [
-    "Thread started, but could not link ",
+    "スレッドを開始しましたが、Issue ",
     [
       "issue"
     ],
-    " in ",
+    " をプロジェクト「",
     [
       "project"
     ],
-    "."
+    "」でリンクできませんでした。"
   ],
   "24bf2a2ac26602d7": [
     [
@@ -5992,23 +5992,23 @@
       "plural",
       {
         "one": [
-          "Fix ",
+          "新しいスレッドで ",
           [
             "count"
           ],
-          " issue in new thread"
+          " 件の Issue を修正"
         ],
         "other": [
-          "Fix ",
+          "新しいスレッドで ",
           [
             "count"
           ],
-          " issues in new thread"
+          " 件の Issue を修正"
         ]
       }
     ]
   ],
-  "20aa88ed7da68488": "Could not start issue fixes.",
+  "20aa88ed7da68488": "Issue の修正を開始できませんでした。",
   "522d9cf03359e241": "待機中",
   "a9085ba0260e7e7b": "完了",
   "8faa4d870b9d92cd": "中断",
@@ -8790,13 +8790,13 @@
           [
             "count"
           ],
-          " earlier update"
+          "件の過去の更新"
         ],
         "other": [
           [
             "count"
           ],
-          " earlier updates"
+          "件の過去の更新"
         ]
       }
     ]
@@ -9499,25 +9499,25 @@
   "4650289399883fd1": "ピンク",
   "24ad1d8afab5ea75": "ローズ",
   "a68bf71c12b601dc": [
-    "Auto-fix paused · No push · ",
+    "自動修正を一時停止 · プッシュなし · ",
     [
       "count"
     ]
   ],
   "2264e65b2db4a6de": [
-    "Auto-fix paused · Attempt limit · ",
+    "自動修正を一時停止 · 試行回数の上限 · ",
     [
       "count"
     ]
   ],
   "38fe56d032a6f5a8": [
-    "Fixing CI · ",
+    "CI を修正中 · ",
     [
       "count"
     ]
   ],
   "565a801653fb4fe9": [
-    "Auto-fix CI · ",
+    "CI の自動修正 · ",
     [
       "count"
     ]
@@ -10137,9 +10137,9 @@
   "93ba9bd4e6aea7c1": "保存されていない変更は失われます。",
   "30276660969a337e": "編集を続ける",
   "68c3fc91482c027e": "閉じる (Esc)",
-  "2630be3d4b0d2b37": "System performance",
+  "2630be3d4b0d2b37": "システムパフォーマンス",
   "649294603dddda69": [
-    "Toggle main sidebar. ",
+    "メインサイドバーの表示を切り替え。",
     [
       "summary"
     ]
@@ -10147,7 +10147,7 @@
   "cfbdf75fdb0c8102": "カスタムフロントエンド",
   "3fe91fa543770231": "設定…",
   "a348c948219c6dbf": "同梱のフロントエンドに戻す",
-  "d060e58d4df2e285": "Commit and push",
+  "d060e58d4df2e285": "コミットしてプッシュ",
   "9cf217639b7829ef": "メインサイドバーの切り替え",
   "5a5871ff4f304d82": [
     "メインサイドバーの切り替え (",
@@ -10550,7 +10550,7 @@
   "9a9813c9ac981d18": "問題をトリアージ",
   "e11e974339bb75ad": "エージェントが T3 Code の問題を調査し、Issue の作成を手伝います",
   "f6386ab1adfc0f0a": "現在のスレッド内を検索",
-  "4c6d5b2058f59f36": "Point & comment",
+  "4c6d5b2058f59f36": "範囲を指定してコメント",
   "0a11016604287688": "ブラウザーでページ内を検索",
   "1e4799a24780496c": "プロンプトのリンクをコピー",
   "e7c030ee935e6eff": "リポジトリとモデルを含むプロンプトのリンクをコピー",
@@ -10568,9 +10568,9 @@
   "6e63446be265174c": "Issue を開く",
   "c239ef746faef305": "他のアプリで T3 Code を使用 (MCP)",
   "c4a57796810f295b": "ワークフローを開く",
-  "44a2051a547cbd76": "Open Spatial Canvas",
+  "44a2051a547cbd76": "空間キャンバスを開く",
   "cb786d50180baabf": "使用量を開く",
-  "2967b58f71c5e056": "Open system performance",
+  "2967b58f71c5e056": "システムパフォーマンスを開く",
   "f870e34a14ad3a3c": "Wrapped 2026 を開く",
   "43bf8f748f083289": "次のワークスペース領域にフォーカス",
   "b67bb846c01caafa": "前のワークスペース領域にフォーカス",
@@ -11400,9 +11400,9 @@
       }
     ]
   ],
-  "f9bb00f6bafcc339": "Commit and push unavailable",
-  "89c35461260dec58": "Check your branch, remote, pending changes and write access.",
-  "8aa898d5bddc3461": "Changes pushed",
+  "f9bb00f6bafcc339": "コミットとプッシュは利用できません",
+  "89c35461260dec58": "ブランチ、リモート、保留中の変更、書き込み権限を確認してください。",
+  "8aa898d5bddc3461": "変更をプッシュしました",
   "a5dfa0d399b56a1b": "プルに失敗しました",
   "3e45feb875ee8e83": "プルしました",
   "629d11d746318d75": "すでに最新です",
@@ -11538,25 +11538,25 @@
     [
       "total"
     ],
-    " completed · ",
+    " 件完了 · ",
     [
       "failed"
     ],
-    " failed"
+    " 件失敗"
   ],
   "c94600b9aece42b7": [
-    "Up to ",
+    "同時実行は最大 ",
     [
       "count"
     ],
-    " at once · Usage ceiling ",
+    " 件 · 使用量の上限 ",
     [
       "limit"
     ],
     "%"
   ],
   "b7734932966fd61e": [
-    "Verifier · ",
+    "検証担当 · ",
     [
       "account"
     ],
@@ -11565,15 +11565,15 @@
       "model"
     ]
   ],
-  "c207c5f11fca31e0": "A probe failed. Resume to continue with the remaining tasks.",
+  "c207c5f11fca31e0": "試行タスクが失敗しました。再開すると残りのタスクが続行されます。",
   "b2ff45ceaa23b163": [
-    "Waiting for usage capacity · ",
+    "利用枠の回復待ち · ",
     [
       "accounts"
     ]
   ],
   "ae7c360273ea22b8": [
-    "No usage data · ",
+    "使用量データなし · ",
     [
       "accounts"
     ]
@@ -12668,8 +12668,8 @@
   ],
   "2f664754d005d9a7": "アクティブなスレッドが見つかりません。",
   "6095e59daf8ac2d6": "リンク済み",
-  "994785d5648df938": "Terminal command finished",
-  "c82af0b76976e1cb": "Terminal needs input",
+  "994785d5648df938": "ターミナルコマンドが完了しました",
+  "c82af0b76976e1cb": "ターミナルで入力が必要です",
   "957f597e50409e51": "スレッドが完了しました",
   "641b628eee739c41": "承認が必要です",
   "c49b9856256d0529": "スレッドが失敗しました",
@@ -14514,8 +14514,8 @@
   "3c508acf751e65ff": "記録された変更後の内容",
   "d3d4906c67de01ee": "エクスプローラー",
   "3a046338454e5d36": "ファイル",
-  "b5deca4a57584623": "Connect a machine or open a project to use Quick Chat.",
-  "ea7391fbfd99602a": "Could not open Quick Chat",
+  "b5deca4a57584623": "クイックチャットを使うには、マシンに接続するかプロジェクトを開いてください。",
+  "ea7391fbfd99602a": "クイックチャットを開けませんでした",
   "76711c22a3f59fcb": "エラーレポートをコピーする際にクリップボード API を利用できませんでした。",
   "7a679c7892b828b7": "エラーレポートをクリップボードにコピーできませんでした。",
   "207c38a9d85f6d9a": "予期しないルーターエラーが発生しました。",
@@ -15025,9 +15025,9 @@
   ],
   "df82478034ae69c6": "引用のコメントを編集",
   "5eeb203080dd342c": "引用にコメントを追加",
-  "cb0d24691356e9db": "Region comment",
+  "cb0d24691356e9db": "選択範囲へのコメント",
   "8203f2f0724e25c3": "選択したテキストにコメント",
-  "a07a173813865736": "Enter to save the region comment. Shift+Enter for a new line.",
+  "a07a173813865736": "Enter で選択範囲へのコメントを保存、Shift+Enter で改行します。",
   "392f151cfaf9c7cc": "Enter で引用のコメントを保存、Command/Ctrl+Enter で保存して送信、Shift+Enter で改行します。",
   "719979312f837062": "コメントを追加 (省略可)...",
   "5faaba2f94d48413": "コメントを短くしてください",
@@ -15138,7 +15138,7 @@
   "7caa0727e1cf8198": "このスレッドは添付ファイルのサイズ上限を超えています。もっと短いスレッドを試してください。",
   "c19f375703739cc3": "環境が接続されていて最新であることを確認してから、もう一度お試しください。",
   "880f88aeff828c3d": "スレッドを追加できません",
-  "d51ee2a5798c836c": "That file is on another machine.",
+  "d51ee2a5798c836c": "このファイルは別のマシンにあります。",
   "e2255e49d1938b75": "このサーバーはファイルの添付をサポートしていません。",
   "986d460ef539bde2": "入力欄を展開",
   "8c0b1d41a7ce30df": "設定でプロバイダーを有効にしてください",
@@ -16157,7 +16157,7 @@
       "v": "v"
     }
   ],
-  "39ffa14cd2534f52": "Fit",
+  "39ffa14cd2534f52": "画面に合わせる",
   "9bbecec926c3b695": "再試行",
   "de5331276861cb54": "メッセージをコピー",
   "4e61e6a74e395adc": [
@@ -16369,7 +16369,7 @@
   "a034c6eed75c3256": "インストール済みのエディターが見つかりません",
   "88c91fd12cf0f7d7": "エディターを選択",
   "73194b698d566136": [
-    "Toggle thread details panel. Side chats: ",
+    "スレッド詳細パネルの表示を切り替え。サイドチャット：",
     [
       "summary"
     ]
@@ -16384,7 +16384,7 @@
   ],
   "5dbd0ec36daececc": "スレッドの詳細の切り替え",
   "8dfdf66ae756aae9": [
-    "Side chats: ",
+    "サイドチャット：",
     [
       "summary"
     ]
@@ -16778,11 +16778,11 @@
   "bfec903268f98568": "失敗",
   "f89100d54ae622a7": "キャンセル済み",
   "80c1884a08d542b2": "中断",
-  "85b817f4ed480aed": "Probe",
-  "0b5da43b5a664624": "Result",
-  "d4b3fe97dd0501a8": "Instructions",
-  "a7eb923c92109e8e": "Open worker",
-  "da20fbc1afe8b1ad": "Verifier",
+  "85b817f4ed480aed": "試行タスク",
+  "0b5da43b5a664624": "結果",
+  "d4b3fe97dd0501a8": "指示",
+  "a7eb923c92109e8e": "実行エージェントを開く",
+  "da20fbc1afe8b1ad": "検証担当",
   "a004925201ea5f96": [
     "ターミナルの抜粋、",
     [
@@ -17034,7 +17034,7 @@
     ]
   ],
   "ce9c9b3cdc79aa96": [
-    "Temperature: ",
+    "温度：",
     [
       "_gt_1"
     ],
@@ -17553,14 +17553,14 @@
     ],
     " を開く"
   ],
-  "1d697363bcb20fdf": "Active progress",
+  "1d697363bcb20fdf": "進行中の処理",
   "a66b999aad7ffc17": [
-    "ETA ",
+    "残り時間の目安：",
     [
       "eta"
     ]
   ],
-  "1b6e1300ac4d6db6": "Dismiss progress",
+  "1b6e1300ac4d6db6": "進捗を非表示",
   "d9923c1b9b9b32f5": "移動",
   "46a1f59b084a6fbe": "開始中",
   "9d5919ee08628e3e": "実行中",
@@ -17836,19 +17836,19 @@
   "2e428efbedf8ca48": "前のターン",
   "97997b64983b4f64": "次のターン",
   "570979af44ad1b2d": "ユーザーのメッセージ",
-  "a3994e1bb17c9224": "Drop to add to your message",
+  "a3994e1bb17c9224": "ドロップしてメッセージに追加",
   "d9569327842235c8": [
     [
       "count",
       "plural",
       {
-        "one": "Drop chat to attach",
+        "one": "ドロップしてチャットを添付",
         "other": [
-          "Drop ",
+          "ドロップして ",
           [
             "count"
           ],
-          " chats to attach"
+          " 件のチャットを添付"
         ]
       }
     ]
@@ -18156,9 +18156,9 @@
       }
     }
   ],
-  "92e86f3874e8b4db": "Subagent hit usage limit",
-  "be81080e71122c66": "Subagent interrupted",
-  "835ddec388d1e9a2": "Continue on the next eligible provider while keeping this work.",
+  "92e86f3874e8b4db": "サブエージェントが使用量の上限に達しました",
+  "be81080e71122c66": "サブエージェントが中断されました",
+  "835ddec388d1e9a2": "作業内容を引き継いで、次に利用可能なプロバイダーで続行します。",
   "08e4f118ba567126": "再試行を待っています",
   "46119b67f9a0235a": [
     [
@@ -18188,7 +18188,7 @@
   "a6fa2e924e9b2ab2": "リセット時に再開",
   "f10b3c4292c41962": "今すぐ再開",
   "ed41217140d59b44": "リセットまでスヌーズ",
-  "d7dffe88569a4099": "Continuing…",
+  "d7dffe88569a4099": "続行中…",
   "114274f13a0c0d40": "このコンテキストは利用できなくなりました。",
   "d709f5b9ca38b7d9": "送信しています…",
   "2209c5cc5fccb393": [
@@ -18291,14 +18291,14 @@
   ],
   "0832a03c4dc5eac4": "スレッドを作成しました",
   "0fe941491a870029": [
-    "You've been recording for ",
+    "録音時間は ",
     [
       "elapsed"
     ],
-    ". What you've said so far won't be transcribed."
+    " です。これまでに話した内容は文字起こしされません。"
   ],
-  "a3e158d4612946a5": "Discard this recording?",
-  "74e72049aee02e87": "Keep recording",
+  "a3e158d4612946a5": "この録音を破棄しますか？",
+  "74e72049aee02e87": "録音を続ける",
   "34a2e814d1437969": "マイクがブロックされています",
   "e7f7a1847aaf1a15": "マイクが見つかりません",
   "fd863349018b1913": "下書きを利用できません",
@@ -18776,7 +18776,7 @@
     " に一致するプルリクエストはありません。"
   ],
   "44de1e00d6788061": "このリポジトリにプルリクエストは見つかりませんでした。",
-  "098a676473feb153": "Could not continue on the next provider.",
+  "098a676473feb153": "次のプロバイダーで続行できませんでした。",
   "3dfea5720723bed0": "スレッドを再開できませんでした。",
   "6d933a30db34b594": "注釈を下書きに添付しました",
   "e6df81b10404ce9e": "現在送信できません。現在の操作を完了してから送信してください。",
@@ -19073,7 +19073,7 @@
   "8a93e58d6891b837": "対応済み",
   "6f1c7414253a4eeb": "対応済みを解除しています...",
   "728c07da35340d07": "対応済みを解除",
-  "8a2bea1df682031d": "Usage limit",
+  "8a2bea1df682031d": "使用量の上限",
   "a94e98bb5f6ae323": "スヌーズから戻りました",
   "cbf009f1ebed77fd": "このプロバイダーは会話履歴を元に戻す機能をサポートしていません。代わりに新しいスレッドを開始してください。",
   "9f12d507f01db6a8": [
@@ -19419,10 +19419,10 @@
   ],
   "f27e279e67a9c931": "バックエンドを追加しました",
   "7a8dae29148e27a5": "環境は保存され、アプリの起動時に再接続されます。",
-  "33597661e8219294": "Minimize window",
-  "d3099bdf8cc03611": "Restore window",
-  "81d8530121a8304a": "Maximize window",
-  "7316e487b69f764b": "Close window",
+  "33597661e8219294": "ウィンドウを最小化",
+  "d3099bdf8cc03611": "ウィンドウを元のサイズに戻す",
+  "81d8530121a8304a": "ウィンドウを最大化",
+  "7316e487b69f764b": "ウィンドウを閉じる",
   "558601d482b1febd": "キャプチャしたウィンドウが大きすぎて添付できません。",
   "93fbb6b070dc4427": "添付ファイルを 1 つ削除してから、もう一度キャプチャしてください。",
   "1da8e254fec84eb7": "キャプチャしたウィンドウを下書きに保存できませんでした。",
@@ -19756,7 +19756,7 @@
   "a7f7db481296601d": "インストール済み",
   "010a240f0d18e933": "バージョンはまだ確認されていません。",
   "ba30007427030d21": "なし",
-  "a942a6cc425bae72": "PR checks",
+  "a942a6cc425bae72": "PR チェック",
   "4c34950054e6bfaf": "グレースケール",
   "4616108b82f69568": "赤 / 緑 (1 型色覚)",
   "1d1ad81fc523bcc6": "緑 / 赤 (2 型色覚)",
@@ -20145,11 +20145,11 @@
   ],
   "d78cfeb7477ba03b": "この接続ではホストのファイルを読み取れません。",
   "900b31bfef2be835": [
-    "Point & comment (",
+    "範囲を指定してコメント（",
     [
       "shortcut"
     ],
-    ")"
+    "）"
   ],
   "9fff0b93f46f5dc7": "プレビューブラウザーでファイルを開く",
   "66d2a0e6e11d4d16": "ファイルエクスプローラーを非表示",
@@ -20431,8 +20431,8 @@
   "21737fd15a710fa9": "ファイルを開く",
   "25a3381da355603a": "ファイルを検索…",
   "12e0b17270235916": "ファイルを検索するにはプロジェクトを開いてください。",
-  "d6b21ff7a59e35da": "Could not attach crop",
-  "ab87ea152d3c6e62": "Drag to select",
+  "d6b21ff7a59e35da": "切り抜きを添付できませんでした",
+  "ab87ea152d3c6e62": "ドラッグして選択",
   "6717e2e8af697d48": "画像のデコードがキャンセルされました。",
   "3923e90b159dc12f": "この画像のデコードに時間がかかりすぎました。",
   "2f6d3ddf55da6c24": "画像デコーダーを読み込めませんでした。",
@@ -20645,34 +20645,34 @@
   "c82c2e3732669c2f": "添付ファイルの合計はメッセージあたり 10 MB までです。",
   "b8fa79bd3694a4d5": "このファイルは添付できません。画像は PNG、JPEG、GIF、WebP のいずれかである必要があります。",
   "4ac4425e9c5460e8": "この項目を読み込めませんでした。",
-  "4662633ab3f739ff": "Desktop 1",
+  "4662633ab3f739ff": "デスクトップ 1",
   "5ff3677287cd3a75": [
-    "Delete ",
+    "「",
     [
       "name"
     ],
-    "? Your threads will be kept."
+    "」を削除しますか？スレッドは残ります。"
   ],
   "b64ed51bb2100558": "AK Code Infinity",
-  "1db2dcd35639ca51": "New desktop",
-  "6e3f4c3fbae477e3": "Rename desktop",
-  "3029f1ffc1857cb1": "Delete desktop",
-  "abe9bcd0759bf287": "Add pane",
-  "ced63b45ce2a86b3": "Unavailable thread",
-  "ace4b6615ed13dfd": "Zoom to pane",
-  "b6d7ec28b5644aa7": "Remove pane",
-  "8ad1df9e16ad0615": "Spatial Canvas",
-  "a00a24e52acee0a3": "Add threads to work side by side. Drag the background to pan, or drag a pane by its title to move it.",
-  "29843138f217d89b": "Add a thread",
-  "83a9a39faf0d8d16": "Fit all",
+  "1db2dcd35639ca51": "新しいデスクトップ",
+  "6e3f4c3fbae477e3": "デスクトップの名前を変更",
+  "3029f1ffc1857cb1": "デスクトップを削除",
+  "abe9bcd0759bf287": "ペインを追加",
+  "ced63b45ce2a86b3": "利用できないスレッド",
+  "ace4b6615ed13dfd": "ペインにズーム",
+  "b6d7ec28b5644aa7": "ペインを削除",
+  "8ad1df9e16ad0615": "空間キャンバス",
+  "a00a24e52acee0a3": "スレッドを追加して並べて作業できます。背景をドラッグすると表示範囲が移動し、ペインのタイトルをドラッグするとペインが移動します。",
+  "29843138f217d89b": "スレッドを追加",
+  "83a9a39faf0d8d16": "すべてを画面に収める",
   "b214638e8352a8ed": [
-    "Needs you: ",
+    "要対応：",
     [
       "title"
     ]
   ],
   "3c5bd60cebed6cdb": [
-    "Reply to ",
+    "返信先：",
     [
       "title"
     ]
@@ -20837,13 +20837,13 @@
   "29d8b88c443dab1f": "最近更新",
   "b09ad1ea73a1d76c": "新しい順",
   "ee07a37a7d4fa36f": "次のページを読み込めませんでした。",
-  "6fa360e4dccb2a84": "Some issues need attention",
+  "6fa360e4dccb2a84": "対応が必要な Issue があります",
   "67975368ab390567": [
-    "Started ",
+    "スレッドを ",
     [
       "count"
     ],
-    " threads"
+    " 件開始しました"
   ],
   "2efc3a752cd1f1d3": [
     [
@@ -20861,7 +20861,7 @@
   ],
   "66f919cd9fe92841": "現在このトラッカーを読み取れません。",
   "e596b157564a563c": [
-    "Select ",
+    "選択：",
     [
       "issue"
     ],
@@ -20891,8 +20891,8 @@
   "50d0eefcbc70f840": "このフィルターに一致する Issue はありません。",
   "c9cae7bac5f42342": "さらに読み込む",
   "54f59582f641cbaf": "Issue",
-  "0a145a014f190afd": "Select all visible",
-  "4f113bb0bc732b3d": "Clear",
+  "0a145a014f190afd": "表示中の項目をすべて選択",
+  "4f113bb0bc732b3d": "選択を解除",
   "5e187b57c02408b8": "自分に割り当てられた Issue",
   "d10b9053652c352a": "アプリ",
   "e97ae06dbdd1bb66": "アクセス",
@@ -20997,7 +20997,7 @@
     " がサインインページを開いたら、許可する操作を選び、T3 Connect アカウントで承認してください。"
   ],
   "c9891dc3d7c338f5": "URL",
-  "79c45f10cdb4ed6b": "Baseline recorded",
+  "79c45f10cdb4ed6b": "基準値を記録しました",
   "1f2cb8dd96ddd135": "メッセージ",
   "0ecdc77e7853ea0b": [
     [
@@ -24003,8 +24003,8 @@
     ],
     " の操作"
   ],
-  "9dd1e1a0fccc4609": "Turn off auto-fix CI",
-  "bb21dcc9d64a8c6c": "Auto-fix CI and push",
+  "9dd1e1a0fccc4609": "CI の自動修正をオフにする",
+  "bb21dcc9d64a8c6c": "CI を自動修正してプッシュ",
   "37cf0f199f9afac1": "ウォッチを解除",
   "7d81dfc4935197f7": "変更を監視",
   "4b45e056cfaefaf6": "スレッドから除外",
@@ -24834,183 +24834,183 @@
   "556a695b117565ac": "ハブの URL",
   "b35256ca61016104": "ソースを追加",
   "27b770d3402abfa2": "詳細設定",
-  "5876c1de71f2cd49": "Migrated to AK Code",
-  "d964513b5ab54f91": "Migrated back to T3 Code",
+  "5876c1de71f2cd49": "AK Code に移行しました",
+  "d964513b5ab54f91": "T3 Code に戻しました",
   "4a07ce049cbe10dc": [
-    "Shared data at ",
+    "保存先 ",
     [
       "_gt_1"
     ],
-    " is ready for AK Code."
+    " の共有データを AK Code で使用できます。"
   ],
-  "11682612551022a1": "Restored official T3 Code settings while keeping your shared data.",
-  "f9bb39590f3c3d8e": "Migration failed",
-  "fe8a1f2df0d4dd9c": "Could not update migration settings.",
+  "11682612551022a1": "共有データを保持したまま、公式版 T3 Code の設定を復元しました。",
+  "f9bb39590f3c3d8e": "移行に失敗しました",
+  "fe8a1f2df0d4dd9c": "移行設定を更新できませんでした。",
   "1699c0d30609479a": [
-    "Reset data directory to ",
+    "データディレクトリを ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to apply."
+    " にリセットしました。適用するにはアプリまたはサービスを再起動してください。"
   ],
   "8f9e20edc9316bb0": [
-    "Saved existing data directory ",
+    "既存のデータディレクトリ ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to switch."
+    " を保存しました。切り替えるにはアプリまたはサービスを再起動してください。"
   ],
   "fa2b4e2c15060222": [
-    "Saved ",
+    "保存先：",
     [
       "_gt_1"
     ],
-    " (",
+    "（",
     [
       "_gt_2"
     ],
-    " items copied). Restart the app or service to switch."
+    " 件をコピー）。切り替えるにはアプリまたはサービスを再起動してください。"
   ],
-  "1b134ad6577fc888": "Data directory reset",
-  "f006f2e9adead2fb": "Data directory saved",
-  "008d630c64e956fc": "Could not move the data directory.",
-  "7e7531b590a83a02": "Added AK Code to GNOME / Linux applications",
-  "ba05e6705efcde4c": "Removed AK Code desktop launcher",
-  "07716a4bbdd69641": "Desktop launcher update failed",
-  "3cb4ce3c9d6ec082": "Could not update Linux desktop launcher.",
+  "1b134ad6577fc888": "データディレクトリをリセットしました",
+  "f006f2e9adead2fb": "データディレクトリを保存しました",
+  "008d630c64e956fc": "データディレクトリを移動できませんでした。",
+  "7e7531b590a83a02": "GNOME / Linux のアプリケーションに AK Code を追加しました",
+  "ba05e6705efcde4c": "AK Code のデスクトップランチャーを削除しました",
+  "07716a4bbdd69641": "デスクトップランチャーの更新に失敗しました",
+  "3cb4ce3c9d6ec082": "Linux デスクトップランチャーを更新できませんでした。",
   "647ae791965d6d36": [
-    "Installed headless akcode CLI (",
+    "ヘッドレス版 akcode CLI をインストールしました（",
     [
       "_gt_1"
     ],
-    ")"
+    "）"
   ],
   "6b6eb0b2a5ca60b5": [
-    "Installed at ",
+    "インストール先：",
     [
       "_gt_1"
     ],
-    " and restarted akcode.service."
+    "。akcode.service を再起動しました。"
   ],
   "3251f6e7d9fc3537": [
-    "Installed at ",
+    "インストール先：",
     [
       "_gt_1"
     ],
-    "."
+    "。"
   ],
-  "e2008e3f67f72d27": "Headless runtime install failed",
-  "858622f7ca36d21e": "Could not install the headless akcode runtime.",
-  "751c3fd297c6d111": "Enabled shell progress profile hook",
-  "6c9df8008b3c4ef3": "Removed shell progress profile hook",
-  "1680558bfb0ffe00": "Shell profiles are already up to date.",
-  "3a72fc647569d2dd": "Shell profile update failed",
-  "9dd00f316dc24973": "Could not update shell profile.",
+  "e2008e3f67f72d27": "ヘッドレスランタイムのインストールに失敗しました",
+  "858622f7ca36d21e": "ヘッドレス版 akcode ランタイムをインストールできませんでした。",
+  "751c3fd297c6d111": "シェルプロファイルの進捗表示フックを有効にしました",
+  "6c9df8008b3c4ef3": "シェルプロファイルの進捗表示フックを削除しました",
+  "1680558bfb0ffe00": "シェルプロファイルはすでに最新です。",
+  "3a72fc647569d2dd": "シェルプロファイルの更新に失敗しました",
+  "9dd00f316dc24973": "シェルプロファイルを更新できませんでした。",
   "87c2d7d732189ed7": "AK Code",
   "2d063ba73d485448": "T3 Code",
-  "6f98a2ba60baff4b": "This device is migrated to AK Code",
-  "66405d26efb607c2": "Switch seamlessly between T3 Code and AK Code",
-  "8519c99e248aa241": "AK Code and T3 Code share the same data folder and Electron profile, so your desktop sessions, paired Tailscale devices, and threads carry over with zero duplication.",
+  "6f98a2ba60baff4b": "このデバイスは AK Code に移行済みです",
+  "66405d26efb607c2": "T3 Code と AK Code をシームレスに切り替え",
+  "8519c99e248aa241": "AK Code と T3 Code は同じデータフォルダーと Electron プロファイルを共有するため、デスクトップのセッション、ペアリング済みの Tailscale デバイス、スレッドを複製せずに引き継げます。",
   "46195f4b45362224": [
-    "Active data folder: ",
+    "使用中のデータフォルダー：",
     [
       "path"
     ]
   ],
   "323b509d82b73559": [
-    "Pending after restart: ",
+    "再起動後に使用：",
     [
       "path"
     ]
   ],
-  "145533e0fea8d94b": "Migration wizard",
-  "735e1b1ef9681c4c": "Migrate back to T3 Code",
-  "b2ac481ed67679bd": "Migrate to AK Code",
-  "5590eb4cbdc817e0": "Move shared data directory to another drive or folder",
-  "95d2b43a4ecce25d": "Off by default so your existing ~/.t3 data stays in place. Tick to pick a new path (created automatically if missing).",
-  "e5607f09832a5283": "Reset to default (~/.t3)",
-  "fa5ea3971fc1593e": "Destination data directory",
-  "e3bd050dafc19c2c": "Move & save",
-  "e972aeb8eec93a16": "Detected drives:",
-  "e602302b40baea35": "Linux Desktop (AppImage & GNOME) + Headless CLI",
-  "64e967548ab92e1b": "Install the AppImage into ~/.local/share/akcode with a GNOME Applications launcher, or install the standalone headless akcode CLI & systemd user service.",
+  "145533e0fea8d94b": "移行ウィザード",
+  "735e1b1ef9681c4c": "T3 Code に戻す",
+  "b2ac481ed67679bd": "AK Code に移行",
+  "5590eb4cbdc817e0": "共有データディレクトリを別のドライブまたはフォルダーに移動",
+  "95d2b43a4ecce25d": "既存の ~/.t3 データを移動しないよう、既定ではオフです。オンにして新しいパスを選択してください。存在しない場合は自動で作成されます。",
+  "e5607f09832a5283": "既定値に戻す（~/.t3）",
+  "fa5ea3971fc1593e": "移動先のデータディレクトリ",
+  "e3bd050dafc19c2c": "移動して保存",
+  "e972aeb8eec93a16": "検出されたドライブ：",
+  "e602302b40baea35": "Linux デスクトップ（AppImage と GNOME）+ ヘッドレス CLI",
+  "64e967548ab92e1b": "AppImage を ~/.local/share/akcode にインストールして GNOME のアプリ一覧にランチャーを追加するか、単体のヘッドレス版 akcode CLI と systemd ユーザーサービスをインストールします。",
   "cb9ba7411ddbbd88": [
-    "Arch / AUR: ",
+    "Arch / AUR：",
     [
       "cmd"
     ]
   ],
-  "e67954255e07b8a5": "Remove GNOME launcher",
-  "6b32ff0b100e5476": "Add to GNOME launcher",
-  "43b1b98f70616be5": "Update headless akcode",
-  "a62c0f1abe703821": "Install headless akcode",
-  "55cf8b3c312c512e": "AppImage file path",
-  "8f4aa06f213702ee": "Shell progress & ETA profile hook",
-  "ab1e9b910eb87a85": "Commands inside AK Code already get progress env vars automatically. Enable this to also add AKCODE_PROGRESS=1 and ~/.local/bin to ~/.bashrc, ~/.zshrc, and fish for external terminals.",
-  "481e5e5cec18ea8f": "Remove shell hook",
-  "eb1b99e5899a2bfa": "Install in ~/.bashrc & zsh",
-  "3c55d32dedeba5be": "Pairing link copied",
-  "4b217aa979b1871f": "Could not copy pairing link",
-  "bded1fd91433db8f": "Saved default Git clone folder.",
+  "e67954255e07b8a5": "GNOME ランチャーを削除",
+  "6b32ff0b100e5476": "GNOME ランチャーに追加",
+  "43b1b98f70616be5": "ヘッドレス版 akcode を更新",
+  "a62c0f1abe703821": "ヘッドレス版 akcode をインストール",
+  "55cf8b3c312c512e": "AppImage ファイルのパス",
+  "8f4aa06f213702ee": "シェルプロファイルの進捗・完了予定表示フック",
+  "ab1e9b910eb87a85": "AK Code 内のコマンドには進捗表示用の環境変数が自動で渡されます。オンにすると外部ターミナル用に ~/.bashrc、~/.zshrc、fish にも AKCODE_PROGRESS=1 と ~/.local/bin を追加します。",
+  "481e5e5cec18ea8f": "シェルフックを削除",
+  "eb1b99e5899a2bfa": "~/.bashrc と zsh にインストール",
+  "3c55d32dedeba5be": "ペアリングリンクをコピーしました",
+  "4b217aa979b1871f": "ペアリングリンクをコピーできませんでした",
+  "bded1fd91433db8f": "Git の既定のクローン先フォルダーを保存しました。",
   "a01a8fa9e54460b8": [
-    "Saved data directory ",
+    "データディレクトリを保存しました：",
     [
       "_gt_1"
     ],
-    " (",
+    "（",
     [
       "_gt_2"
     ],
-    " items copied)."
+    " 件をコピー）。"
   ],
-  "d330949432e4b1ee": "Could not move data directory.",
-  "595f08df087f53c0": "No changes needed. Ready for the next step.",
+  "d330949432e4b1ee": "データディレクトリを移動できませんでした。",
+  "595f08df087f53c0": "変更は不要です。次のステップに進めます。",
   "588ffe79b0bf7c90": [
-    "Installed akcode ",
+    "akcode ",
     [
       "_gt_1"
     ],
-    " on ",
+    " をインストールしました。対象：",
     [
       "_gt_2"
     ]
   ],
   "74c8f5c937e0ee77": [
-    "Headless install failed on ",
+    "ヘッドレス版のインストールに失敗しました。対象：",
     [
       "_gt_1"
     ]
   ],
-  "7fab6c20c03152ce": "Could not install headless akcode runtime.",
+  "7fab6c20c03152ce": "ヘッドレス版 akcode ランタイムをインストールできませんでした。",
   "e2a73c91421ff7ff": [
-    "Migrated ",
+    "AK Code に移行済み：",
     [
       "_gt_1"
     ],
-    " of ",
+    " 台 / 全 ",
     [
       "_gt_2"
     ],
-    " devices to AK Code"
+    " 台"
   ],
   "5c5115087fb70297": [
-    "Migrated ",
+    "T3 Code に復元済み：",
     [
       "_gt_1"
     ],
-    " of ",
+    " 台 / 全 ",
     [
       "_gt_2"
     ],
-    " devices back to T3 Code"
+    " 台"
   ],
-  "ab28579456a1bf26": "Missing access permission",
+  "ab28579456a1bf26": "アクセス権限がありません",
   "b204615a83fd32d2": [
-    "This session cannot mint pairing QR codes for ",
+    "このセッションでは ",
     [
       "_gt_1"
     ],
-    "."
+    " のペアリング用 QR コードを発行できません。"
   ],
   "7d86416943bc5741": [
     "AK Code Mobile (",
@@ -25019,77 +25019,77 @@
     ],
     ")"
   ],
-  "325d5903c624254e": "Could not generate QR code",
-  "554dba55ff743554": "Pairing request failed.",
-  "37af7ea887a6a447": "No direct Tailscale or LAN endpoints available",
-  "79223c38f9536a34": "Enable Tailscale HTTPS or LAN sharing in Settings → Sharing & access first so your phone can reach these machines outside T3 Connect.",
-  "5b308c31f3cb3448": "AK Code All-in-One Migration Wizard",
-  "41f0e140fda59fd0": "Move your desktop, Tailscale/LAN hosts, data directory, and mobile app to AK Code in one place, or switch back to T3 Code anytime.",
-  "1d906b3b83adb506": "1. Profile & folders",
+  "325d5903c624254e": "QR コードを生成できませんでした",
+  "554dba55ff743554": "ペアリングリクエストに失敗しました。",
+  "37af7ea887a6a447": "Tailscale または LAN で直接接続できる接続先がありません",
+  "79223c38f9536a34": "スマートフォンから T3 Connect を介さずにこれらのマシンに接続できるよう、まず「設定」→「共有とアクセス」で Tailscale HTTPS または LAN 共有を有効にしてください。",
+  "5b308c31f3cb3448": "AK Code 一括移行ウィザード",
+  "41f0e140fda59fd0": "デスクトップ、Tailscale/LAN ホスト、データディレクトリ、モバイルアプリをまとめて AK Code に移行できます。いつでも T3 Code に戻せます。",
+  "1d906b3b83adb506": "1. プロファイルとフォルダー",
   "969b313621b587ea": [
-    "2. Migrate devices (",
+    "2. デバイスの移行（",
     [
       "_gt_1"
     ],
-    ")"
+    "）"
   ],
-  "fc8b8b965fb3fc10": "3. Mobile QR pairing",
-  "5c1ef4b638e5a400": "Desktop pairing & history carry over automatically",
+  "fc8b8b965fb3fc10": "3. モバイルの QR ペアリング",
+  "5c1ef4b638e5a400": "デスクトップのペアリングと履歴は自動で引き継がれます",
   "ad83f802e5840b7d": [
-    "AK Code Desktop reuses your existing T3 Code data directory and Electron profile (t3code-v2). Your ",
+    "AK Code Desktop は既存の T3 Code のデータディレクトリと Electron プロファイル（t3code-v2）を再利用します。接続中の ",
     [
       "_gt_1"
     ],
-    " connected environment(s), Tailscale/LAN credentials, and chats stay paired on desktop without re-pairing."
+    " 件の環境、Tailscale/LAN の認証情報、チャットをデスクトップで再ペアリングせずに引き継げます。"
   ],
-  "4d85ff768e5661ed": "Keep unchecked to stay on your current ~/.t3 folder without moving anything.",
-  "c9cc17f10586d167": "Suggested:",
-  "875a6e1e3b9f2d45": "If the folder doesn't exist yet, AK Code creates it and copies your data safely.",
-  "6043338e938bbfd4": "Optional: Default GitHub / Git clone folder",
-  "a20cb7cba444601d": "Git repo clones default here unless you choose another folder while cloning.",
-  "ca4c4cc572e55ea9": "Save folder choices",
-  "87de9f5f5562ecd0": "Switch every connected PC/server to AK Code in one go, or roll any device back to official T3 Code.",
-  "f9df746d0724d366": "Migrate all to AK Code",
-  "e47bbb060e68aa6d": "Migrate all back to T3 Code",
-  "38b829320011b2d9": "To AK Code",
-  "a287eb123c98672c": "Headless installed",
-  "f3fdf4d68d0ba959": "Install headless CLI",
-  "9055399ebe1259a6": "Back to T3",
-  "fec2bf28607ca62f": "One-scan QR for all direct & Tailscale devices",
-  "74be8dee7789a213": "Scan one QR code from AK Code Mobile (Add environment) to automatically add and re-pair every reachable PC or Mac outside of T3 Connect in one shot.",
-  "c87dfb21165b5347": "Regenerate all-in-one QR",
+  "4d85ff768e5661ed": "チェックを外したままにすると、データを移動せずに現在の ~/.t3 フォルダーを使い続けます。",
+  "c9cc17f10586d167": "推奨：",
+  "875a6e1e3b9f2d45": "フォルダーがまだない場合は、AK Code が作成してデータを安全にコピーします。",
+  "6043338e938bbfd4": "任意：GitHub / Git の既定のクローン先フォルダー",
+  "a20cb7cba444601d": "クローン時に別のフォルダーを選ばない限り、Git リポジトリはここにクローンされます。",
+  "ca4c4cc572e55ea9": "フォルダーの選択を保存",
+  "87de9f5f5562ecd0": "接続中のすべての PC とサーバーを一度に AK Code に切り替えたり、任意のデバイスを公式版 T3 Code に戻したりできます。",
+  "f9df746d0724d366": "すべて AK Code に移行",
+  "e47bbb060e68aa6d": "すべて T3 Code に戻す",
+  "38b829320011b2d9": "AK Code へ",
+  "a287eb123c98672c": "ヘッドレス版はインストール済み",
+  "f3fdf4d68d0ba959": "ヘッドレス CLI をインストール",
+  "9055399ebe1259a6": "T3 に戻す",
+  "fec2bf28607ca62f": "直接接続と Tailscale の全デバイスを一括登録する QR コード",
+  "74be8dee7789a213": "AK Code Mobile の「環境を追加」で QR コードを 1 回スキャンすると、T3 Connect を介さずに接続できるすべての PC と Mac が自動で追加され、再ペアリングされます。",
+  "c87dfb21165b5347": "一括登録用 QR コードを再生成",
   "f190965d32c28816": [
-    "Generate all-in-one QR (",
+    "一括登録用 QR コードを生成（",
     [
       "_gt_1"
     ],
-    ")"
+    "）"
   ],
-  "05e772fe7315d8bb": "No reachable Tailscale or LAN endpoints detected yet. Turn on Tailscale HTTPS or LAN sharing in Settings → Sharing & access, or generate individual pairing codes below.",
-  "8cf91ab310ce50b3": "All-in-one AK Code mobile migration QR",
+  "05e772fe7315d8bb": "Tailscale または LAN で接続できる接続先がまだ見つかりません。「設定」→「共有とアクセス」で Tailscale HTTPS または LAN 共有を有効にするか、下で個別のペアリングコードを生成してください。",
+  "8cf91ab310ce50b3": "AK Code モバイル一括移行用 QR コード",
   "faa50aefd0bec9bc": [
-    "Bundled devices (",
+    "一括登録の対象デバイス（",
     [
       "_gt_1"
     ],
-    ")"
+    "）"
   ],
   "69d23c2e0a8d3f25": [
-    "Skipped (localhost-only or no access): ",
+    "スキップ（localhost のみ、またはアクセス権なし）：",
     [
       "_gt_1"
     ]
   ],
-  "279446440be8979f": "Copy bundle for manual paste",
-  "834424e6bb03e92e": "Regenerate QR",
-  "5cb6f8619013a336": "Generate pairing QR",
+  "279446440be8979f": "手動貼り付け用に一括登録データをコピー",
+  "834424e6bb03e92e": "QR コードを再生成",
+  "5cb6f8619013a336": "ペアリング用 QR コードを生成",
   "452883132a8c8ad0": [
-    "Pairing QR code for ",
+    "ペアリング用 QR コードの対象：",
     [
       "_gt_1"
     ]
   ],
-  "89d5ea289dcd85af": "Copy pairing link",
+  "89d5ea289dcd85af": "ペアリングリンクをコピー",
   "2f0c483a5aea8b35": "アートワーク",
   "e1ade8e1d15f6e0d": "Nightly のアートワーク",
   "e37677a15b1dc4dc": "Dev のアートワーク",
@@ -25100,8 +25100,8 @@
   "3030dbd27556b44d": "チャットに合わせる",
   "6e884c1f8bd20472": "文字",
   "355a2fee28a2a337": "バー",
-  "561fc8c378980d59": "Show a blurred desktop behind the sidebar and chat.",
-  "93b80f43e7346082": "Couldn’t save the window setting. Try again.",
+  "561fc8c378980d59": "サイドバーとチャットの背後にデスクトップをぼかして表示します。",
+  "93b80f43e7346082": "ウィンドウ設定を保存できませんでした。もう一度お試しください。",
   "9d870d19f23c6721": "アートワークを表示するのは組み込みのテーマだけのため、このテーマではバージョン表示を使用します。",
   "054c67007b708d88": "アートワークを表示するのは組み込みのテーマだけです。",
   "ad0aa38ee9fe8b32": "Dev と Nightly の環境の見分け方を選択します。",
@@ -26242,9 +26242,9 @@
     " 分間オフラインになります。再起動すると実行中のエージェントは停止します。"
   ],
   "c56b618d212bf018": "再起動して回収",
-  "e5d2a535d4e2ea74": "Use Command or Ctrl with Shift or Alt and a letter, number, function key, or Space. Some system shortcuts are reserved.",
-  "87f6a7eb6f1eb1ac": "The shortcut is unavailable. Choose another combination.",
-  "bf5cc8c2ad8c519f": "Open a floating composer from any app. Press the shortcut again to close it.",
+  "e5d2a535d4e2ea74": "Command または Ctrl と Shift または Alt に、英字、数字、ファンクションキー、Space のいずれかを組み合わせてください。システムが予約しているショートカットは使えません。",
+  "87f6a7eb6f1eb1ac": "このショートカットは使えません。別の組み合わせを選んでください。",
+  "bf5cc8c2ad8c519f": "どのアプリからでもフローティング入力欄を開けます。同じショートカットをもう一度押すと閉じます。",
   "2f712bd044f73b7d": "環境を確認しています…",
   "3da1c6c4ef6f1238": [
     [
@@ -27497,10 +27497,10 @@
   "b0b7de4348cbbed4": "入力欄: ホスト",
   "2b3e2ac45686413a": "入力欄: ホストを順に切り替え",
   "bd193e3c7d88a4b3": "入力欄: 推論レベル",
-  "2c505ad9c63a6372": "Cycle reasoning effort",
-  "b250e52962fd739a": "Next model",
-  "c9a6d683caf9e51f": "Previous model",
-  "aa3988c9d65f3c8f": "Next thread needing attention",
+  "2c505ad9c63a6372": "推論レベルを順に切り替え",
+  "b250e52962fd739a": "次のモデル",
+  "c9a6d683caf9e51f": "前のモデル",
+  "aa3988c9d65f3c8f": "次の要対応スレッド",
   "1d680532b84734ad": "入力欄: 推論レベルを上げる",
   "30a5cf136d6077d4": "入力欄: 推論レベルを下げる",
   "79ebd059191bd73e": "入力欄: モード",
@@ -27536,7 +27536,7 @@
   "b9dfc7a0e0eda610": "閉じたタブを再度開く",
   "e18fd44f484b3828": "プレビュー: URL にフォーカス",
   "12d674360d35e41c": "プレビュー: ページ内を検索",
-  "1e8244f24fc2d973": "Preview: Point & comment",
+  "1e8244f24fc2d973": "プレビュー：範囲を指定してコメント",
   "1ff0e38c0910f5b9": [
     "スレッド: ジャンプ: ",
     [
@@ -27689,7 +27689,7 @@
   "a8db80235fa5f820": "保持するスキップされた実行をデフォルトに戻す",
   "b02798098387a77e": "保持するスキップされた実行",
   "bb45f1f3e73b1a88": "混在",
-  "ee27eb74450427f8": "Pre-warm draft sessions",
+  "ee27eb74450427f8": "下書き中にセッションを事前起動",
   "8c876bf61f962449": "対応しているプロバイダーでは、ターンの後、空の入力欄に次のメッセージの予測を表示します。Web とデスクトップでは Tab、モバイルではスペースで使用します。毎回、プランでキャッシュされたリクエストが 1 つ追加されます。開いているスレッドに変更を反映するには再起動が必要な場合があります。",
   "ab8c13ed56c1c28b": "次のプロンプトを提案",
   "bfe8496c33b2169d": "バックグラウンド圧縮",
@@ -28575,49 +28575,49 @@
   "3ee966dd3c55a8f6": "このプロバイダーの起動時に毎回設定されます (例: API キーやベース URL)。",
   "809c4cb33e21de85": "他の変数への変更は、印の付いた変数を修正すると保存されます。",
   "834ec34e71d9b2f0": "保存済みのシークレットの名前を変更したり、プレーンテキストにしたりするには、値をもう一度入力してください。",
-  "b428f54e6b169eee": "Stay on the current provider while healthy. Switch to the highest-ranked eligible model when remaining usage drops below your threshold or hits a confirmed limit.",
-  "1cd8a9b8de765194": "Fallback scope",
-  "3c4b2d8fca274f3c": "Service default",
-  "3f40ede3ac6fa250": "Following service default",
-  "c3152f6144a11849": "This device uses the service-wide fallback policy. Create a device override to customize it or explicitly disable fallback here.",
-  "d340f977620e5513": "This device override",
-  "c1e446ad0e1b669f": "Applies only to this device. Revert to follow the service default again.",
-  "e26a4f413a2dfa16": "Enable fallback on this device",
-  "1ee0f1b62c065792": "Enable provider fallback",
-  "857b9a0343b03aad": "Turn off to explicitly disable automatic fallback on this device while keeping the service default unchanged.",
-  "069acbcad460c1fc": "Automatically switch subagents to the highest-ranked eligible model when the current provider runs low or hits a limit.",
-  "1ed9bdd1ba76b02b": "Reset provider fallback to default",
-  "02b0c67e22304084": "Fallback order",
-  "4fd221d17a68b20d": "Checked from top to bottom when switching. Include the provider instance, exact model, and any model options.",
+  "b428f54e6b169eee": "現在のプロバイダーが正常な間は使い続けます。残量がしきい値を下回るか、上限への到達が確認されると、利用可能な最優先のモデルに切り替えます。",
+  "1cd8a9b8de765194": "フォールバックの適用範囲",
+  "3c4b2d8fca274f3c": "サービスの既定値",
+  "3f40ede3ac6fa250": "サービスの既定値を使用中",
+  "c3152f6144a11849": "このデバイスではサービス共通のフォールバック設定を使用しています。デバイス固有の設定を作成してカスタマイズするか、このデバイスでフォールバックを無効にできます。",
+  "d340f977620e5513": "このデバイス固有の設定",
+  "c1e446ad0e1b669f": "このデバイスにのみ適用されます。元に戻すとサービスの既定値が再び使われます。",
+  "e26a4f413a2dfa16": "このデバイスでフォールバックを有効にする",
+  "1ee0f1b62c065792": "プロバイダーのフォールバックを有効にする",
+  "857b9a0343b03aad": "オフにするとサービスの既定値を変更せずに、このデバイスでの自動フォールバックを無効にします。",
+  "069acbcad460c1fc": "現在のプロバイダーの残量が少なくなるか上限に達すると、サブエージェントを利用可能な最優先のモデルに自動で切り替えます。",
+  "1ed9bdd1ba76b02b": "プロバイダーのフォールバックを既定値に戻す",
+  "02b0c67e22304084": "フォールバックの優先順位",
+  "4fd221d17a68b20d": "切り替え時に上から順に確認します。プロバイダーのインスタンス、正確なモデル、必要なモデルオプションを指定してください。",
   "ae8745473cf98153": [
-    "Fallback model #",
+    "フォールバックモデル #",
     [
       "rank"
     ]
   ],
-  "6a8be1d0ef10c695": "Already in fallback order",
+  "6a8be1d0ef10c695": "すでにフォールバックの候補です",
   "5181e57c78cb3a34": [
-    "Move fallback model #",
+    "フォールバックモデル #",
     [
       "rank"
     ],
-    " up"
+    " を上に移動"
   ],
   "b9e0580254115052": [
-    "Move fallback model #",
+    "フォールバックモデル #",
     [
       "rank"
     ],
-    " down"
+    " を下に移動"
   ],
   "22f085df66107f05": [
-    "Remove fallback model #",
+    "削除するフォールバックモデル：#",
     [
       "rank"
     ]
   ],
-  "e67fe0f46b00a2a3": "Add model",
-  "8af92441f22de0fd": "Add model to fallback order",
+  "e67fe0f46b00a2a3": "モデルを追加",
+  "8af92441f22de0fd": "フォールバック候補にモデルを追加",
   "28ec7270cc39e13f": [
     [
       "count",
@@ -28627,36 +28627,36 @@
           [
             "count"
           ],
-          " ranked model"
+          "件のモデルに優先順位を設定済み"
         ],
         "other": [
           [
             "count"
           ],
-          " ranked models"
+          "件のモデルに優先順位を設定済み"
         ]
       }
     ]
   ],
-  "6177b4c8f44cf744": "Switch below",
-  "dc9236e425112985": "Switch away when the current provider's remaining usage drops below this percentage. Confirmed provider limits also trigger switching.",
-  "2950c4a751a4a9c1": "Decrease switch below percentage",
-  "d88e5c147338fe6c": "Switch below percentage",
-  "58ec2c1f0112a691": "Increase switch below percentage",
-  "7b6885f906648637": "Minimum destination",
-  "960f183050026c12": "Only switch to a ranked model whose provider has at least this much remaining usage.",
-  "44b08c38eb70508f": "Decrease minimum destination percentage",
-  "2ad4e8daa9825298": "Minimum destination percentage",
-  "99ea51ee5efb3230": "Increase minimum destination percentage",
-  "cc4bb8bfb49484bd": "Use reset credit before switching",
-  "ebe45b67eac5a563": "Automatically redeem one available reset credit on the current provider before falling back to another model.",
-  "c6bfbd36879c110f": "Include main threads",
-  "caae73b424f63b19": "Also apply automatic provider fallback to main threads, in addition to subagents.",
-  "5a2afb0bb263001a": "Configured per environment in Providers.",
-  "9338b89e211e242a": "Provider fallback",
-  "61d291b8fab44c87": "Switch to ranked fallback models when remaining usage drops below your threshold or hits a limit.",
-  "415be9664d98e332": "This device",
-  "db21a529c6c28f58": "Off",
+  "6177b4c8f44cf744": "切り替えのしきい値",
+  "dc9236e425112985": "現在のプロバイダーの残量がこの割合を下回ると切り替えます。上限への到達が確認された場合も切り替えます。",
+  "2950c4a751a4a9c1": "切り替えのしきい値を下げる",
+  "d88e5c147338fe6c": "切り替えのしきい値（%）",
+  "58ec2c1f0112a691": "切り替えのしきい値を上げる",
+  "7b6885f906648637": "切り替え先の最低残量",
+  "960f183050026c12": "優先順位を設定したモデルのうち、プロバイダーの残量がこの値以上のモデルにのみ切り替えます。",
+  "44b08c38eb70508f": "切り替え先の最低残量の割合を下げる",
+  "2ad4e8daa9825298": "切り替え先の最低残量（%）",
+  "99ea51ee5efb3230": "切り替え先の最低残量の割合を上げる",
+  "cc4bb8bfb49484bd": "切り替え前にリセット用クレジットを使用",
+  "ebe45b67eac5a563": "別のモデルに切り替える前に、現在のプロバイダーで利用可能なリセット用クレジットを 1 回分自動で使用します。",
+  "c6bfbd36879c110f": "メインスレッドを含める",
+  "caae73b424f63b19": "サブエージェントに加えてメインスレッドにもプロバイダーの自動フォールバックを適用します。",
+  "5a2afb0bb263001a": "「プロバイダー」で環境ごとに設定します。",
+  "9338b89e211e242a": "プロバイダーのフォールバック",
+  "61d291b8fab44c87": "残量がしきい値を下回るか上限に達すると、優先順位に従ってフォールバックモデルに切り替えます。",
+  "415be9664d98e332": "このデバイス",
+  "db21a529c6c28f58": "オフ",
   "09f4b6575da2ea05": [
     [
       "provider"
@@ -29922,9 +29922,9 @@
   "1a1bbef01a4c2aaf": "送信先",
   "5c4e7c23312b0d86": "送信先のスレッド",
   "8b479a8cc85ec5d8": "スレッドを検索",
-  "e1bc3a2f8022fcd1": "Desktop name",
+  "e1bc3a2f8022fcd1": "デスクトップ名",
   "50bf562c08934f5e": [
-    "Show pane ",
+    "表示するペイン：",
     [
       "number"
     ]
@@ -29932,8 +29932,8 @@
   "93b04434101c9bf1": "すべてのスレッドを検索...",
   "541e21fa1e96b792": "スケジュールタスクが未完成です",
   "e27927a14d0cbb8a": "タイトル、プロンプト、プロジェクト、モデルを追加してください。",
-  "805e715479a8cfd9": "Invalid watch gate",
-  "77e71a485c19d9a5": "Enter a target and a daily wake limit from 1 to 1440.",
+  "805e715479a8cfd9": "監視条件が無効です",
+  "77e71a485c19d9a5": "監視対象と、1～1440 の範囲で 1 日の起動回数の上限を入力してください。",
   "a401b88ac0ef40f3": "無効なフィルター",
   "c41d78e668dd462a": "署名シークレットが必要です",
   "7d244941d6f1de30": "署名ヘッダーとシークレットを入力してください。",
@@ -29995,10 +29995,10 @@
   "cfee91ca237c457d": "エンコード",
   "d8506254b2ca66a2": "シークレット",
   "0f9749e966e8230f": "変更なし",
-  "f19e9319e14f738a": "Changed",
-  "845136253955115f": "Daily limit reached",
-  "0f444fbe0cbfce72": "Probe failed",
-  "a0d0f650556aad66": "The first check records a baseline. Only changes wake the agent.",
+  "f19e9319e14f738a": "変更あり",
+  "845136253955115f": "1 日の上限に達しました",
+  "0f444fbe0cbfce72": "チェック失敗",
+  "a0d0f650556aad66": "初回チェックで基準値を記録します。変更があったときだけエージェントを起動します。",
   "ea6d8c4b707bfcba": [
     [
       "result"
@@ -30007,19 +30007,19 @@
     [
       "checkedAt"
     ],
-    " · Baseline ",
+    " · 基準値 ",
     [
       "baseline"
     ],
-    " · Last value ",
+    " · 直近の値 ",
     [
       "observed"
     ],
-    " · Wakes today ",
+    " · 本日の起動回数 ",
     [
       "wakes"
     ],
-    " · Consecutive errors ",
+    " · 連続エラー回数 ",
     [
       "errors"
     ]
@@ -30035,9 +30035,9 @@
       }
     ]
   ],
-  "8ae28774a24f6ebb": "Watch gate",
-  "6e23fb975a38da26": "Target",
-  "9a5b8bd5f020e704": "Daily wake limit",
+  "8ae28774a24f6ebb": "監視条件",
+  "6e23fb975a38da26": "監視対象",
+  "9a5b8bd5f020e704": "1 日の起動回数の上限",
   "663236966ce34e4c": "タスクを保存",
   "732147fca729ea83": "タスクを作成",
   "5baf27d764acc26d": "すべてのフィルターに一致した場合のみ実行します。それ以外のリクエストはフィルター済みとして記録されます。「いずれかに一致」の値はカンマで区切ってください。値にカンマを含めることはできません。",
@@ -30099,7 +30099,7 @@
   "aceef99b454c3fd2": "実行時刻",
   "06c1387ed52a09c7": "毎週",
   "c252355a8f2e8f2d": "実行間隔",
-  "999804903b96e402": "Watch gate",
+  "999804903b96e402": "監視条件",
   "a64cd4ce499fb678": "有効",
   "a8fad08ceff4e04f": "無効にしたタスクは保存されたままですが、実行されません。",
   "ac2bf5a209f469cb": "保存済み、入力すると置き換え",
@@ -30408,7 +30408,7 @@
   "8093a166374c3111": "パネルのアニメーション",
   "4289aa2fe13992f5": "言語",
   "3ac964c639e5b2de": "時刻の形式",
-  "92ee7b4b537c8062": "Wait for subagents before notifying",
+  "92ee7b4b537c8062": "サブエージェントの完了を待って通知",
   "652e3e4292197762": "スレッドが対応を求めるときだけ",
   "6a994710fa6038b8": "アプリ内通知",
   "34e6a30e96e3a25c": "プロジェクトのグループ化",
@@ -30444,7 +30444,7 @@
   "cdc4bd4153a3c440": "新しいスレッドのモード",
   "7977c8bfe083b169": "新しいワークツリーをリモートから開始",
   "31024bdb03ce8c2e": "プロジェクト追加のベースディレクトリ",
-  "9ff93a5b60955bf6": "Default Git clone folder",
+  "9ff93a5b60955bf6": "Git の既定のクローン先フォルダー",
   "0515115a707117e7": "ホスト別フォルダーにクローン",
   "40bd3f35b245e2d4": "ピン留め解除の確認",
   "266a7726c03920f2": "アーカイブの確認",
@@ -30462,7 +30462,7 @@
   ],
   "ca14743711c0ef6a": "テーマの設定を元に戻せませんでした",
   "6fe6f36c8f891637": "自動的に対応済みにするまでの非アクティブ日数",
-  "38ff6175a13ad5bd": "Delay completion alerts until the thread’s subagents finish.",
+  "38ff6175a13ad5bd": "スレッドのサブエージェントがすべて終了するまで完了通知を保留します。",
   "6274c9c302ffafc6": "サイドバー",
   "d3fcfd3978110b84": "プロジェクトのグループ化をデフォルトにリセット",
   "dc07aa37cbf0c321": "プロジェクトのグループ化",
@@ -30582,8 +30582,8 @@
   "e4ca6af30278cfd4": "新しいプロジェクト",
   "684552d8719c3a60": "空のままにすると、「プロジェクトを追加」のブラウザーを開いたときに \"~/\" を使用します。",
   "45d2bd7dfbb9f73a": "プロジェクト追加のベースディレクトリをデフォルトにリセット",
-  "dcbdef69b0fdc326": "Default folder where Git repos and GitHub URLs clone unless you choose another folder.",
-  "264d440e64367bc1": "Reset default Git clone folder to default",
+  "dcbdef69b0fdc326": "別のフォルダーを選択しない場合に Git リポジトリや GitHub URL からのクローンを保存する既定のフォルダーです。",
+  "264d440e64367bc1": "Git のクローン先フォルダーを既定値に戻す",
   "54eb3ed5fa2972b7": "ghq と同様に、上のフォルダーの下の github.com/owner/repo にクローンします。",
   "87925bc70e6eb4fb": "「ホスト別フォルダーにクローン」をデフォルトにリセット",
   "487cb8e319034ca3": "スヌーズ",
@@ -30934,7 +30934,7 @@
   "d09966287c279086": "サイドバーのスレッド行",
   "7d30d1a52baa9b9e": "各スレッド行に表示する内容と位置を選びます。",
   "6d49999f19231b80": "リセット",
-  "a050ec5391485cf4": "Could not update desktop settings.",
+  "a050ec5391485cf4": "デスクトップ設定を更新できませんでした。",
   "5a0b65cefe9ba43f": "レイアウト · 項目をドラッグして移動",
   "7a867ef413c4517b": "スペーサー",
   "0f7bd4a3bc5eb8e5": "「作業中」や「完了」などのスレッドのステータスは、時間の位置に表示されます。時間を非表示にすると、ステータスは上の行の末尾に残ります。",
@@ -31701,13 +31701,13 @@
     " ",
     "/ 30 秒"
   ],
-  "bd5351a590d4bb8b": "Worktree space",
-  "f6ffe03f3e6873fa": "Compare projects and worktrees on this disk. Scanning may take several minutes.",
-  "37c6f1071a63c1ca": "Cancel worktree scan",
-  "1ee7d745991d2241": "Rescan worktrees",
-  "ad3e268a806b68db": "Scan worktrees",
-  "38eb97f4859f3e6a": "Partial results. Some repositories or sizes are unavailable.",
-  "8dac594d4fecd6ac": "No worktrees found on this disk.",
+  "bd5351a590d4bb8b": "ワークツリーの使用容量",
+  "f6ffe03f3e6873fa": "このディスク上のプロジェクトとワークツリーを比較します。スキャンには数分かかる場合があります。",
+  "37c6f1071a63c1ca": "ワークツリーのスキャンをキャンセル",
+  "1ee7d745991d2241": "ワークツリーを再スキャン",
+  "ad3e268a806b68db": "ワークツリーをスキャン",
+  "38eb97f4859f3e6a": "一部の結果のみ表示しています。取得できないリポジトリまたはサイズがあります。",
+  "8dac594d4fecd6ac": "このディスクにワークツリーが見つかりません。",
   "cbb42ac83e50c305": [
     [
       "name"
@@ -31916,41 +31916,41 @@
   ],
   "9e2be427e443b069": "継承",
   "d292627e33bc2cc2": "カスタム",
-  "ab5dbf082caa561c": "Disable on this device",
-  "a9911470694a37af": "Customize for this device",
-  "992582830730c859": "Revert to service default",
-  "d40238433ae676c4": "No models in the fallback order yet. Add models in priority order.",
-  "d76f635ed9a84ba4": "Add model",
+  "ab5dbf082caa561c": "このデバイスで無効にする",
+  "a9911470694a37af": "このデバイス用にカスタマイズ",
+  "992582830730c859": "サービスの既定値に戻す",
+  "d40238433ae676c4": "フォールバック候補がありません。優先順位の高い順にモデルを追加してください。",
+  "d76f635ed9a84ba4": "モデルを追加",
   "3344b24b3189f6ca": [
-    "Maximum of ",
+    "モデル数の上限（",
     {
       "i": 1,
       "v": "v"
     },
-    " models reached."
+    " 件）に達しました。"
   ],
-  "c86cbdf8889a91b9": "Configure",
+  "c86cbdf8889a91b9": "設定する",
   "a899361f5deb3476": "ローカルファイルがある場合",
   "8c92f29a2b29adb5": "コミットされていない変更",
   "deb572d6e83f3818": "編集された追跡対象ファイル",
   "5efc044d1a29ed17": "リソースを監視するには、環境に接続してください。",
-  "2383175dffe9b8cf": "System settings view",
+  "2383175dffe9b8cf": "システム設定画面",
   "d87f14c8d9a1e099": "概要",
   "009d54a3c33f470b": "ストレージ",
-  "21a9ce5f4f97525c": "Open System Performance",
-  "ce1b3b55e7c701e9": "System Performance monitor",
-  "faa65cb6248bd0f6": "Open the dedicated btop-style view with live CPU core graphs, GPU sensors, network & disk I/O, and running processes. Also accessible from the bottom-right icon or sidebar.",
-  "d27eb15ed1ea2cda": "Launch monitor",
-  "3374aa7e90b20b78": "Live telemetry refresh interval",
-  "c1aa9f4da5b0cdde": "How often live system performance and thread details machine load refresh across desktop, web, and mobile.",
+  "21a9ce5f4f97525c": "システムパフォーマンスを開く",
+  "ce1b3b55e7c701e9": "システムパフォーマンスモニター",
+  "faa65cb6248bd0f6": "CPU コア別グラフ、GPU センサー、ネットワークとディスクの I/O、実行中のプロセスをリアルタイムで表示する btop 風の専用画面を開きます。右下のアイコンやサイドバーからも開けます。",
+  "d27eb15ed1ea2cda": "モニターを起動",
+  "3374aa7e90b20b78": "リアルタイム計測データの更新間隔",
+  "c1aa9f4da5b0cdde": "デスクトップ、ウェブ、モバイルでシステムパフォーマンスとスレッド詳細のマシン負荷を更新する頻度です。",
   "364aeca43f1ad1f4": [
-    "Every ",
+    "更新間隔：",
     [
       "seconds"
     ],
-    "s"
+    " 秒"
   ],
-  "201d23b39a70d0df": "Resume",
+  "201d23b39a70d0df": "再開",
   "8cbf2078ec8e4a63": [
     "稼働時間 ",
     [
@@ -31958,26 +31958,26 @@
     ]
   ],
   "28d75c4720a0a90a": [
-    "Live · ",
+    "リアルタイム · ",
     [
       "seconds"
     ],
-    "s"
+    " 秒"
   ],
-  "2170302ca69252e1": "Refresh interval",
+  "2170302ca69252e1": "更新間隔",
   "eebf9a4b0a40da66": "ディスク",
   "838eee122fb0396f": "ストレージを分析",
-  "4d97b0a3a6e1f31d": "CPU utilization history",
-  "f6ba7f681db26774": "Per-core load",
+  "4d97b0a3a6e1f31d": "CPU 使用率の推移",
+  "f6ba7f681db26774": "コア別負荷",
   "b1fbd3b63e44a0b0": [
     [
       "count"
     ],
-    " threads"
+    "スレッド"
   ],
-  "b851ffd1620b4f16": "Memory usage history",
+  "b851ffd1620b4f16": "メモリ使用量の推移",
   "33ca2af90dd004b2": [
-    "Used: ",
+    "使用中：",
     [
       "value"
     ],
@@ -31987,18 +31987,18 @@
     ]
   ],
   "dda421e722d6834f": [
-    "Cached: ",
+    "キャッシュ：",
     [
       "value"
     ]
   ],
   "f694b0a3dd204a14": [
-    "Available: ",
+    "利用可能：",
     [
       "value"
     ]
   ],
-  "29918fb389458519": "Swap",
+  "29918fb389458519": "スワップ",
   "f45c5612976eaac5": [
     [
       "total"
@@ -32032,52 +32032,52 @@
     " MHz"
   ],
   "9486ff1afc4ff540": [
-    "GPU utilization history for ",
+    "GPU 使用率の推移：",
     [
       "name"
     ]
   ],
   "05edf5e83e4fd6cc": "VRAM",
-  "46433698b8e45ee1": "Network throughput history",
-  "0b5953186230cfe1": "No active network interfaces.",
-  "f96ab7072a1c364e": "Disk I/O",
+  "46433698b8e45ee1": "ネットワーク転送速度の推移",
+  "0b5953186230cfe1": "アクティブなネットワークインターフェースがありません。",
+  "f96ab7072a1c364e": "ディスク I/O",
   "c13430d388f7ab75": [
-    "R ",
+    "読込 ",
     [
       "rate"
     ]
   ],
   "7d58a5322385c1ce": [
-    "W ",
+    "書込 ",
     [
       "rate"
     ]
   ],
-  "278d7dcbcbe2942a": "Disk read and write throughput history",
-  "2be95f7e1a1c1a1e": "Live block-device read and write throughput across mounted drives.",
-  "aeb06c11bb3a6327": "Disk I/O counters are warming up or unavailable on this host.",
+  "278d7dcbcbe2942a": "ディスクの読み書き速度の推移",
+  "2be95f7e1a1c1a1e": "マウント済みドライブ全体のブロックデバイスの読み書き速度をリアルタイムで表示します。",
+  "aeb06c11bb3a6327": "ディスク I/O カウンターは準備中、またはこのホストでは利用できません。",
   "514cefdb40afb1b7": [
     [
       "total"
     ],
-    " total · ",
+    "件中 ",
     [
       "running"
     ],
-    " running"
+    " 件実行中"
   ],
   "b67fa6a4b846b925": [
     [
       "total"
     ],
-    " total"
+    "件（合計）"
   ],
-  "b63425e5e11f44c4": "Sort processes",
-  "5ae1f34b06bc904e": "Filter by process name, user, or PID",
-  "0daaa1a23a40a80a": "Filter processes",
+  "b63425e5e11f44c4": "プロセスを並べ替え",
+  "5ae1f34b06bc904e": "プロセス名、ユーザー、PID で絞り込み",
+  "0daaa1a23a40a80a": "プロセスを絞り込み",
   "246babd79db1575e": "PID",
-  "fb8161b95b014827": "Process",
-  "6d9e35f578d63286": "User",
+  "fb8161b95b014827": "プロセス",
+  "6d9e35f578d63286": "ユーザー",
   "2a6bc8a2f4e05c87": "ディスク",
   "942e9e4d44638ccc": "この環境からディスク情報が届いていません。",
   "f8e6b8e7dab9ff43": "ディスクを選択",
@@ -33467,8 +33467,8 @@
   "4aff6a945816a99f": "指定した表記で書く名前や用語です。このデバイスに保存されます。",
   "745975a3581da25c": "文字起こしを整形",
   "5d9225bd1bc83965": "デフォルトではオフです。文字起こしと周辺の下書きテキストを整形モデルに送信します。音声は送信しません。",
-  "b572acaf88c596a7": "Press Enter while recording to finish transcription and send the message. Turn this off to review the text first.",
-  "6da4824eb2dafb57": "Send dictation on Enter",
+  "b572acaf88c596a7": "録音中に Enter を押すと文字起こしを完了してメッセージを送信します。先に内容を確認するにはオフにしてください。",
+  "6da4824eb2dafb57": "Enter で音声入力を送信",
   "0e41d5b23fff4d46": "指示",
   "ce53e96e7b145637": "整形のための独自の指示。",
   "0c21176a74dca79a": "句読点、数字、リスト、話し言葉での訂正を修正します。",
@@ -33537,13 +33537,13 @@
   "c987ec2fc859a611": "ワークツリーを表示する権限がありません。",
   "687143a2e1c07fbe": "ワークツリーを削除しました",
   "d4e4ce83f0ea9296": "ワークツリーを削除できませんでした",
-  "f3e02bc6e6de138f": "Worktree storage graph",
-  "be97cd47644f5de0": "Measured space",
+  "f3e02bc6e6de138f": "ワークツリーの使用容量グラフ",
+  "be97cd47644f5de0": "測定済みの容量",
   "8b1df3f4ec754a57": [
     [
       "count"
     ],
-    " worktrees"
+    "件のワークツリー"
   ],
   "7cacdfe809de97c9": "ブランチまたはパスを検索",
   "63201fdd70d5e2c4": "ワークツリーを検索",
@@ -33716,28 +33716,28 @@
     ],
     " 分で停止"
   ],
-  "36e9b6a5b074cbec": "Off on this device",
-  "764ba54ee0a0919d": "Off",
-  "733ae453e1c6c0c0": "On on this device · no models",
-  "95eea86ed512dc3e": "On · no models",
+  "36e9b6a5b074cbec": "このデバイスではオフ",
+  "764ba54ee0a0919d": "オフ",
+  "733ae453e1c6c0c0": "このデバイスではオン · モデルなし",
+  "95eea86ed512dc3e": "オン · モデルなし",
   "720b0eafb78f20ef": [
     [
       "count",
       "plural",
       {
         "one": [
-          "On on this device · ",
+          "このデバイスではオン · モデル ",
           [
             "count"
           ],
-          " model"
+          " 件"
         ],
         "other": [
-          "On on this device · ",
+          "このデバイスではオン · モデル ",
           [
             "count"
           ],
-          " models"
+          " 件"
         ]
       }
     ]
@@ -33748,18 +33748,18 @@
       "plural",
       {
         "one": [
-          "On · ",
+          "オン · モデル ",
           [
             "count"
           ],
-          " model"
+          " 件"
         ],
         "other": [
-          "On · ",
+          "オン · モデル ",
           [
             "count"
           ],
-          " models"
+          " 件"
         ]
       }
     ]
@@ -33985,8 +33985,8 @@
   "8892e553d5365d77": "テーマ",
   "3dd10a16cd11acfb": "外観 色 パレット カスタム インポート appearance colors theme",
   "72710f5a2462e0da": "色 境界線 インターフェイス colors borders",
-  "5d8d663493602b74": "Translucent window",
-  "b48eefbe3880be4d": "blur vibrancy transparency compositor Hyprland",
+  "5d8d663493602b74": "半透明のウィンドウ",
+  "b48eefbe3880be4d": "ぼかし ビブランシー 透明度 コンポジター Hyprland",
   "b6ed2aab885b4c44": "透明 透過 不透明 メニュー ダイアログ 入力欄 transparency",
   "621bd3cfb98d4ac9": "赤 緑 青 オレンジ 追加 削除 変更 件数 パレット 色覚 colorblind",
   "a85e5014889a9732": "幅 全幅 列 レイアウト メッセージ 入力欄 モニター wide width",
@@ -34018,7 +34018,7 @@
   "88a0f175a2ee5030": "ベータ 共有 ゲスト 招待 リンク チームメイト 閲覧 T3 Connect トンネル beta share guest",
   "250a9fc4b7e8bbda": "ベータ ワークフロー 永続 実行 自動化 ステップ スケジュール webhook フォルダー beta workflow",
   "ad9c3407cab83d7a": "ワークフロー 履歴 保持 削除 古い スキップ 実行 webhook workflow history retention skipped runs",
-  "182dac3267f6b4dd": "codex startup",
+  "182dac3267f6b4dd": "Codex 起動",
   "ab8f35e31aabf233": "ベータ 圧縮 コンテキスト コンテキストウィンドウ 要約 停止 compact Codex Claude Pi OpenCode",
   "d2f2aa0fd4e21fc9": "tab complete Tab 補完 オートコンプリート 次のプロンプト 次のメッセージを予測 Claude Codex ゴーストテキスト",
   "c6fcc247fc1ddb08": "次のプロンプトの提案をデフォルトにリセット",
@@ -34035,7 +34035,7 @@
   "dcbb63960222cddf": "音声 VAD Silero ポーズ ノイズ vad",
   "69b0b58c2f98cecc": "音声 文字起こし 言いよどみ えー あの クリーンアップ filler",
   "f9c66e42006b8ced": "文字起こし 仕上げ クリーンアップ プロバイダー プロンプト 後処理 polish",
-  "033ea30b3766946f": "voice finish transcription auto send",
+  "033ea30b3766946f": "音声 文字起こし 完了 自動送信",
   "38657e412d1087e0": "音声 STT ダウンロード Whisper Parakeet Canary Moonshine 精度 速度 ベンチマーク 言語 model",
   "9bd6e73a2b1ac6a1": "文字起こしのハードウェアとモデルのアンロード",
   "4e571ddcd370f1fc": "今すぐアンロード",
@@ -34051,7 +34051,7 @@
   "6481013eafb34fdb": "プルリクエスト 非アクティブ 自動対応済み マージ クローズ サイドバー auto-settle",
   "f1c5283ef348ebb4": "スレッド タイムアウト アクティビティ サイドバー timeout",
   "06fc34ffaa476b64": "通知 サウンド アラート 完了 入力 承認 デスクトップ notification sound",
-  "66f8f4c8de826183": "notifications background agents completion",
+  "66f8f4c8de826183": "通知 バックグラウンド エージェント 完了",
   "0aa70bdc67e51816": "通知 サウンド 静か 完了 承認 入力 失敗 notification sound",
   "e53926e46882fb86": "通知 トースト ポップアップ 完了 入力 承認 失敗 notification toast",
   "6cb68f069d92ec24": "テレメトリ",
@@ -34070,10 +34070,10 @@
   "9c14669e3cb7e075": "クリック ファイル パス チップ プレビュー ダイアログ ポップアップ モーダル 右パネル サイドパネル",
   "ab41235eeda43783": "インストール済み CLI バージョン 新しい 利用可能 Codex Claude Cursor Grok fx Kiro OpenCode copilot update",
   "e53f6cbec5550e10": "再開 実行中 アクティブ 中断 作業 再起動 マシン クラッシュ デスクトップ 更新 自動 resume",
-  "944b8cf514ffe5e4": "Global Quick Chat shortcut",
-  "5a19f61f2e36d9af": "Spotlight floating mini chat keyboard shortcut",
-  "1de3295610e3032f": "Dynamic Island macOS chats",
-  "fcfb7ce8dabb605a": "sleep power plugged in remote sessions",
+  "944b8cf514ffe5e4": "クイックチャットのグローバルショートカット",
+  "5a19f61f2e36d9af": "Spotlight フローティング ミニチャット キーボードショートカット",
+  "1de3295610e3032f": "ダイナミックアイランド macOS チャット",
+  "fcfb7ce8dabb605a": "スリープ 電源 接続中 リモートセッション",
   "613eaeb9848690c9": "caffeinate スリープ 防止 スリープしない 電源 ノートパソコン 蓋 inhibit sleep",
   "97da9f198299a802": "バランス パフォーマンス バッテリー節約 詳細 Git フェッチ プロバイダー ヘルス 更新 ホスト 電源 モニター アイドル ポリシー battery",
   "2daed4667c7dad3b": "デフォルト ワークスペース モード 下書き ローカル ワークツリー workspace",
@@ -34083,7 +34083,7 @@
   "67470327cb21eb7f": "新しいワークツリー 開始 リモート origin 最新 フェッチ済み ブランチ ローカル worktree remote",
   "00c6864b8b2efc98": "プロジェクト追加の開始場所",
   "c7b97f0636ba5228": "ベースディレクトリ フォルダー ブラウザー パス ホーム base directory",
-  "411a7de5c9536b00": "github git clone directory destination folder default",
+  "411a7de5c9536b00": "GitHub Git クローン ディレクトリ 保存先 フォルダー 既定",
   "3328b44c964ef58d": "ghq クローン 保存先 ホスト オーナー リポジトリ ルート レイアウト clone",
   "346ee1f3b271675a": "確認 スレッド ピン留め セクション unpin",
   "0c4d2d7a98d21e38": "確認 スレッド 2 回目のクリック インライン 操作 archive",
@@ -34105,8 +34105,8 @@
   "332163367a25e054": "モニター マシン 負荷 CPU GPU プロセッサ グラフィックス RAM メモリ 稼働時間 ディスク",
   "f3f616aec43d9505": "ストレージ分析",
   "617c27c862ff449d": "ディスク 使用量 ドライブ ボリューム スキャン 空き容量 フォルダー ファイル",
-  "8a36f689fd1bb11d": "AK Code migration & data folder",
-  "68016af80a20100e": "migrate akcode t3code switch back move data directory .t3 drive qr pairing wizard",
+  "8a36f689fd1bb11d": "AK Code への移行とデータフォルダー",
+  "68016af80a20100e": "移行 akcode t3code 切り替え 戻す 移動 データ ディレクトリ .t3 ドライブ QR ペアリング ウィザード",
   "4a235d1b7925d25e": "OTel OTLP テレメトリー エクスポート エンドポイント ログ トレース メトリクス Grafana",
   "ed563ada609c0b4a": "ログ トレース プロセス リソース履歴 失敗 スパン CPU メモリ diagnostics",
   "6d39b0ef101b8992": "報告 不具合 問題 t3 チーム 送信 フィードバック エージェント ツール 自動 依頼したとき",
@@ -34122,7 +34122,7 @@
   "f6457c64a3cc42bc": "エージェント CLI Codex Claude Cursor Grok fx Kiro OpenCode github copilot Antigravity Google サインイン サインアウト インストール サブスクリプション インスタンス 認証 API キー モデル 構成 バイナリ パス 構成ディレクトリ CODEX_HOME シャドウホーム エンドポイント 引数 環境変数 表示名 アクセントカラー カスタム お気に入り 非表示 自動圧縮 ネイティブセッション インポート 再開 agents",
   "6979c1e59fade2f9": "使用量ソース",
   "a1a6a5996a7a0957": "使用量 プロバイダー ソース CLIProxyAPI CLI プロキシ ハブ HTTP クォータ サブスクリプション 上限 管理キー Bearer トークン 追加 編集 削除 usage providers",
-  "48f50088720179a4": "fallback provider model order failover switch below percent threshold minimum destination auto redeem reset credit main threads subagents device override usage limits quota",
+  "48f50088720179a4": "フォールバック プロバイダー モデル 優先順位 フェイルオーバー 切り替え 割合 しきい値 切り替え先 最低残量 自動使用 リセット クレジット メインスレッド サブエージェント デバイス 個別設定 使用量 上限 割り当て",
   "9064800223f7e641": "テキスト生成",
   "4789486105d5b4aa": "モデル API APIキー OpenAI OpenRouter Anthropic Ollama LM Studio カスタム エンドポイント ベース URL スレッドタイトル コミットメッセージ model api",
   "ba742ef27be1950e": "ヘルスチェックの間隔",
@@ -34292,18 +34292,18 @@
   ],
   "2251f0d3881496b8": "スナップショットのショートカットを変更",
   "a294d1740aa48375": "ショートカットを押してください…",
-  "e4ff66d03cb1ae93": "Set shortcut",
-  "d190b2c81f134026": "Show active chats at the top of the screen. Right-click a chat to reply or pop it out.",
-  "514aee17581b4ca3": "Notch island",
-  "60d48eecbf53fadd": "Keep AK Code awake while agents work or remote sessions are connected. Releases on battery power.",
-  "025d8b3ca0e28e0b": "Keep awake on AC power",
+  "e4ff66d03cb1ae93": "ショートカットを設定",
+  "d190b2c81f134026": "進行中のチャットを画面上部に表示します。チャットを右クリックすると返信したり別ウィンドウで開いたりできます。",
+  "514aee17581b4ca3": "ノッチアイランド",
+  "60d48eecbf53fadd": "エージェントの作業中やリモートセッションの接続中は AK Code がスリープを防ぎます。バッテリー駆動時は解除されます。",
+  "025d8b3ca0e28e0b": "電源接続時はスリープを防ぐ",
   "9648647691fbd9e4": "ショートカットを変更",
   "5d79960ab601b701": "ショートカットを選択",
   "9569633d7b60853f": [
     [
       "count"
     ],
-    " awaiting approval"
+    "件が承認待ち"
   ],
   "9c10be58825b841c": [
     [
@@ -34314,13 +34314,13 @@
           [
             "count"
           ],
-          " needs your input"
+          "件が入力待ち"
         ],
         "other": [
           [
             "count"
           ],
-          " need your input"
+          "件が入力待ち"
         ]
       }
     ]
@@ -34329,13 +34329,13 @@
     [
       "count"
     ],
-    " with a guest request"
+    "件にゲストリクエストあり"
   ],
   "82c284fcc8b3ffcb": [
     [
       "count"
     ],
-    " finished"
+    "件完了"
   ],
   "2fbd421139ce3c29": "戻る",
   "c4828c33d09ed09c": "進む",
@@ -35322,9 +35322,9 @@
     ],
     " をインストールしてください。"
   ],
-  "1c5c9c9f9ad34439": "Select environment",
-  "fa9a7a54a7ed6ca0": "Connect an environment to monitor its live system performance.",
-  "16b381aa43505b1b": "System performance view",
+  "1c5c9c9f9ad34439": "環境を選択",
+  "fa9a7a54a7ed6ca0": "環境に接続してシステムパフォーマンスをリアルタイムで監視します。",
+  "16b381aa43505b1b": "システムパフォーマンス画面",
   "9e415f0ae5ad30e1": "プロバイダーの更新が中断されました",
   "aed147971ae54e39": "コピーできませんでした",
   "72d1c7bd9f9a10ec": "前の月",
@@ -35543,67 +35543,67 @@
     [
       "rate"
     ],
-    "%/h"
+    "%/時"
   ],
   "abd1ccd970056f68": [
-    "Empty ",
+    "使い切る時刻：",
     [
       "moment"
     ]
   ],
-  "22f257d19888e1d5": "Now",
-  "b817a53ef335d9b6": "Forecast",
-  "623090ac3362ffcf": "Estimate",
-  "3f1cc16d7765c4e2": "Drain rate",
-  "2f05db04cf099059": "Used",
-  "0d1fba492e883c0d": "Left",
-  "56930171441ef1e4": "Same as now",
-  "a3b399a89cc43526": "Twice as much",
-  "cf3f74945fb07574": "Half as much",
-  "f6988bb67c617c04": "No usage",
-  "4832b10bebaccd0c": "Simple",
-  "f8e5dd56dc46313a": "Detailed",
-  "b3f11f03195b5d6b": "Weekly",
-  "8566079a9b29c819": "Remaining",
+  "22f257d19888e1d5": "今すぐ",
+  "b817a53ef335d9b6": "予測",
+  "623090ac3362ffcf": "推定値",
+  "3f1cc16d7765c4e2": "消費速度",
+  "2f05db04cf099059": "使用済み",
+  "0d1fba492e883c0d": "残り",
+  "56930171441ef1e4": "現在と同じ",
+  "a3b399a89cc43526": "現在の 2 倍",
+  "cf3f74945fb07574": "現在の半分",
+  "f6988bb67c617c04": "使用なし",
+  "4832b10bebaccd0c": "シンプル",
+  "f8e5dd56dc46313a": "詳細",
+  "b3f11f03195b5d6b": "週間",
+  "8566079a9b29c819": "残量",
   "9b201817fb186545": [
-    "Limits view: ",
+    "上限の表示：",
     [
       "label"
     ]
   ],
-  "3db924ad1f25318b": "Limit",
-  "fd851429f0a18537": "Chart",
-  "3337bc791d7336ed": "Burn rate",
+  "3db924ad1f25318b": "上限",
+  "fd851429f0a18537": "グラフ",
+  "3337bc791d7336ed": "消費ペース",
   "4ee38da78bb8eaef": [
-    "Last ",
+    "過去 ",
     [
       "hours"
     ],
-    "h"
+    " 時間"
   ],
-  "9cfa95880730fec8": "Future usage",
-  "73e6aa94bb1ca60b": "Runs out",
-  "5a74920799d97544": "Not at this rate",
+  "9cfa95880730fec8": "今後の使用量",
+  "73e6aa94bb1ca60b": "使い切る時刻",
+  "5a74920799d97544": "このペースなら使い切りません",
   "9bf7ff8c8773b221": [
-    "Not by ",
+    "少なくとも次の時刻まで利用可能：",
     [
       "moment"
     ]
   ],
-  "07ec97fc0be859ab": "Next reset",
+  "07ec97fc0be859ab": "次のリセット",
   "26d43d93d33cb42c": [
-    "Burn rate, last ",
+    "消費ペース（過去 ",
     [
       "hours"
     ],
-    "h"
+    " 時間）"
   ],
   "6bbf019322d4310a": "上限 $0",
-  "ae9d00a284469a85": "used",
-  "2a8a3f04d471d165": "left",
+  "ae9d00a284469a85": "使用済み",
+  "2a8a3f04d471d165": "残り",
   "809a44f7d19a7a67": "使用量を管理",
   "8bd6f07136317c8f": "選択した環境には、サブスクリプションの上限を報告するプロバイダーがありません。",
-  "e5bf4339aa8c54a4": "Providers only report what is left now. Faded lines are estimated from your recent activity, until enough readings are recorded here.",
+  "e5bf4339aa8c54a4": "プロバイダーが報告するのは現在の残量のみです。測定データが十分に集まるまで、薄い線は最近の利用状況に基づく推定値を示します。",
   "2bebb2c9c65ced7b": "T3 Code では ChatGPT 接続の上限を表示できません。使用量は ChatGPT で確認するか、Codex CLI のサブスクリプションログインを使用するとここに上限が表示されます。",
   "d57eef71f53204b9": "コスト",
   "794c799ae95f95cd": "価格不明",
@@ -35681,7 +35681,7 @@
   "d818fe0e2e529c56": "API の推定額",
   "5966626a3cd05f14": "価格不明の使用量の詳細",
   "3871b65032981a52": "キャッシュによる節約",
-  "27312e23f26b66c7": "Saved by cached input, at API prices",
+  "27312e23f26b66c7": "キャッシュ入力による節約額（API 料金換算）",
   "d31a081b889a9bd7": "使用量の内訳",
   "867635f7b1a0258b": "時間",
   "1a0bf0162853daed": "日",
@@ -35693,7 +35693,7 @@
     ]
   ],
   "d78c305363efb01d": [
-    "Environments: ",
+    "環境：",
     [
       "label"
     ]
@@ -35733,7 +35733,7 @@
     ]
   ],
   "f978f81aa0fb1474": [
-    "Providers: ",
+    "プロバイダー：",
     [
       "label"
     ]
@@ -35752,7 +35752,7 @@
     [
       "cached"
     ],
-    " read from cache"
+    "をキャッシュから読み込み"
   ],
   "8a86175b5560c0b4": "内訳",
   "f144193ca84271f5": "コスト",
@@ -35771,28 +35771,28 @@
     ]
   ],
   "ffd6b67106e01e8f": [
-    "Pick at most ",
+    "選択できる日数は最大 ",
     [
       "days"
     ],
-    " days"
+    " 日です"
   ],
-  "2f6979b115976c25": "Pick an end day",
-  "e2eda3619661f16f": "1 day",
+  "2f6979b115976c25": "終了日を選択",
+  "e2eda3619661f16f": "1 日",
   "c7e43bbfea0fd611": [
     [
       "days"
     ],
-    " days"
+    "日間"
   ],
   "7b0199d3ec4e6846": [
-    "Usage period: ",
+    "使用量の集計期間：",
     [
       "period"
     ]
   ],
-  "d4450156e7f1c23a": "Choose usage period",
-  "0d1872759e70aa98": "Presets",
+  "d4450156e7f1c23a": "使用量の集計期間を選択",
+  "0d1872759e70aa98": "プリセット",
   "873ae13250e5bc5c": "すべての環境",
   "e051bdc6c63a0b4b": "接続されている環境はありません。",
   "b11af3f3da3d494e": "選択した環境のスキャン中は、合計は一部のみです。",
@@ -35888,9 +35888,9 @@
     },
     " としてカウント"
   ],
-  "c51246a4cd137354": "How each period splits between providers",
-  "7e8109c0773af4f6": "What each period adds up to",
-  "1e99b34d77b7dc68": "Chart view",
+  "c51246a4cd137354": "期間ごとのプロバイダー別内訳",
+  "7e8109c0773af4f6": "期間ごとの合計",
+  "1e99b34d77b7dc68": "グラフ表示",
   "5ea59c69eab27009": "プロバイダー別の 1 時間ごとの処理トークン",
   "c11edf3b18611877": "プロバイダー別の 1 時間ごとのコスト",
   "b29c533ced7a7884": "プロバイダー別の 1 日ごとの処理トークン",
@@ -35952,27 +35952,27 @@
   "00933e00ea3ba26b": "保存できませんでした。もう一度お試しください。",
   "99a4c3e88fad5453": "上限",
   "58fe0e0fec62cfdc": [
-    "Used up, back ",
+    "使用済み · 回復時刻：",
     [
       "moment"
     ]
   ],
-  "ea54380a121fd48a": "Used up",
+  "ea54380a121fd48a": "使い切りました",
   "f8af1683ada4bdd2": [
-    "At this pace, runs out ",
+    "このペースで使い切るのは ",
     [
       "moment"
     ]
   ],
-  "4b997bb57696eb88": "Enough at this pace",
-  "af0058aa40e2c9d9": "left this session",
-  "442f1e084403c93f": "left this week",
-  "61da1a6d5ba6e7eb": "left this month",
-  "01864634c6b4f17e": "used this session",
-  "1f594a84ac352ba1": "used this week",
-  "e169e1fdd728c64c": "used this month",
+  "4b997bb57696eb88": "このペースなら十分です",
+  "af0058aa40e2c9d9": "このセッションの残り",
+  "442f1e084403c93f": "今週の残り",
+  "61da1a6d5ba6e7eb": "今月の残り",
+  "01864634c6b4f17e": "このセッションで使用済み",
+  "1f594a84ac352ba1": "今週使用済み",
+  "e169e1fdd728c64c": "今月使用済み",
   "7fdea13c787cc4a3": [
-    "of ",
+    "/ 合計 ",
     [
       "capacity"
     ],
@@ -35982,31 +35982,31 @@
     [
       "percent"
     ],
-    "% of pooled quota used"
+    "% の共通利用枠を使用済み"
   ],
   "39ab58d7bad56cf3": [
     [
       "percent"
     ],
-    "% of pooled quota left"
+    "% の共通利用枠が残っています"
   ],
   "a208cf348d54270e": [
     [
       "limit"
     ],
-    " limit, how fast it drains"
+    "の上限、消費速度"
   ],
   "fb02d3f89ba4d330": [
     [
       "limit"
     ],
-    " limit, used over time"
+    "の上限、使用量の推移"
   ],
   "d2b988143a7ae6b3": [
     [
       "limit"
     ],
-    " limit, left over time"
+    "の上限、残量の推移"
   ],
   "d62deebbf56a21aa": "過去 24 時間",
   "31d67745f32ff01e": "7 日間",
@@ -36694,7 +36694,7 @@
   "c8f628c10dd40f1c": "再生",
   "434e56cd74e98446": "一時停止",
   "0da4aba6279bf564": [
-    "Load: ",
+    "負荷：",
     [
       "values"
     ]
@@ -38253,8 +38253,8 @@
   "8c4d63afc3ec27fc": "ディスク空き容量が少なくなっています",
   "efe351f7ec99eea8": "この応答を読み上げられませんでした。",
   "15dd6ee655517763": "読み上げを再開できませんでした。",
-  "00aa00878fa76f45": "Recent threads (20)",
-  "3d6de8a74e548339": "Last 10",
+  "00aa00878fa76f45": "最近のスレッド（20 件）",
+  "3d6de8a74e548339": "最新の 10 件",
   "f6b33f6c6ccc404d": "選択範囲の操作",
   "a64fc1719e73c34e": "ここから読み上げ",
   "96596a9c1cf43dcc": "読み上げできませんでした",
@@ -38472,14 +38472,14 @@
   "06dea1c0b1c820eb": "サブエージェントをパネルで開く",
   "ab3eb29c2afd79f9": "入力待ち",
   "cf6135da58d111a4": [
-    "Continue ",
+    "次のプロバイダーで「",
     [
       "threadTitle"
     ],
-    " on next provider"
+    "」を続行"
   ],
-  "e2a513cf61e49b76": "Could not continue on the next provider",
-  "d19be904271f02bb": "Continue on next provider",
+  "e2a513cf61e49b76": "次のプロバイダーで続行できませんでした",
+  "d19be904271f02bb": "次のプロバイダーで続行",
   "bb587c71ad619254": "サブエージェントを読み込めませんでした",
   "56a3cb02e961194c": "サブエージェントはまだありません",
   "1108860eb12b1a2c": "サブエージェント・プルリクエスト・変更のパネルを自動的に開く",

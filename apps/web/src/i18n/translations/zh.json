@@ -117,7 +117,7 @@
     ],
     " 的策略不允许使用项目的工作树布局命令。"
   ],
-  "cbc3c03f19d20954": "Start Codex while you compose a new local thread. Unused sessions close after a minute.",
+  "cbc3c03f19d20954": "在本地新会话中撰写消息时启动 Codex。闲置会话将在 1 分钟后关闭。",
   "b13dfb8a465528df": [
     "当智能体使用 ",
     [
@@ -1046,16 +1046,16 @@
       "detail"
     ]
   ],
-  "aedab532d7927ea8": "Safe to clean",
-  "561b11c2d961eeba": "Unsaved",
-  "854b71a5a19aa094": "Plan parallel tasks across connected providers",
-  "e07ed16048fc4cf3": "Swarm plan",
-  "359f72fef241a933": "Swarm running",
-  "0deed116afbecc69": "Swarm paused",
-  "dc849e4446ca903b": "Stopping swarm",
-  "6e6af059eb85a88d": "Swarm cancelled",
-  "9014158ac5a17f3b": "Swarm finished",
-  "5fd3e9d8430ef53c": "Queued",
+  "aedab532d7927ea8": "可安全清理",
+  "561b11c2d961eeba": "未保存",
+  "854b71a5a19aa094": "规划由多个已连接提供方并行执行的任务",
+  "e07ed16048fc4cf3": "智能体集群计划",
+  "359f72fef241a933": "智能体集群运行中",
+  "0deed116afbecc69": "智能体集群已暂停",
+  "dc849e4446ca903b": "正在停止智能体集群",
+  "6e6af059eb85a88d": "智能体集群任务已取消",
+  "9014158ac5a17f3b": "智能体集群任务已完成",
+  "5fd3e9d8430ef53c": "已排队",
   "89070b90c828c15d": [
     [
       "changeRequest"
@@ -2854,16 +2854,16 @@
   ],
   "3563fae05a6c0f6a": "已检查磁盘使用情况",
   "39b21b42aac3dd92": "已尝试检查磁盘使用情况",
-  "e160f517e5cb8746": "Checked provider fallback settings",
-  "26de6930a4c202b9": "Tried to check provider fallback settings",
-  "9d8fa5ca25934a8e": "Updated provider fallback settings",
-  "ae3a2fa11cd2bd05": "Tried to update provider fallback settings",
-  "1e06afa3bdc28f35": "Checked provider usage limits",
-  "67922e3813e6e17c": "Tried to check provider usage limits",
-  "4cfcc5c5e849931c": "Redeemed a provider reset credit",
-  "284afebf05e9266f": "Tried to redeem a provider reset credit",
-  "bf368f321bb4161e": "Resumed a subagent on the next provider",
-  "6725fb5cb23dea03": "Tried to resume a subagent on the next provider",
+  "e160f517e5cb8746": "已检查提供方故障转移设置",
+  "26de6930a4c202b9": "已尝试检查提供方故障转移设置",
+  "9d8fa5ca25934a8e": "已更新提供方故障转移设置",
+  "ae3a2fa11cd2bd05": "已尝试更新提供方故障转移设置",
+  "1e06afa3bdc28f35": "已检查提供方的用量限制",
+  "67922e3813e6e17c": "已尝试检查提供方的用量限制",
+  "4cfcc5c5e849931c": "已使用提供方的一次重置机会",
+  "284afebf05e9266f": "已尝试使用提供方的一次重置机会",
+  "bf368f321bb4161e": "已在下一个提供方上恢复子智能体的工作",
+  "6725fb5cb23dea03": "已尝试在下一个提供方上恢复子智能体的工作",
   "a58cca685a4c13ef": "已更改主机上的文件",
   "9ed4823dbcd4a528": "已尝试更改主机上的文件",
   "728106cc0344e6fd": [
@@ -5672,31 +5672,31 @@
     ]
   ],
   "877de42e0fd6a655": [
-    "Burn rate: ",
+    "消耗速度：",
     [
       "rate"
     ],
-    "%/h"
+    "%/小时"
   ],
   "09e75d10d8df6a08": [
-    "Lasts at least ",
+    "至少还能用 ",
     [
       "time"
     ]
   ],
-  "4357eaf8649ce216": "Empty now",
+  "4357eaf8649ce216": "已用尽",
   "dadd3b992139110f": [
-    "Runs out in ",
+    "用尽倒计时：",
     [
       "time"
     ]
   ],
   "c1463dda29d488d3": [
-    "Next reset: +",
+    "下次重置将恢复 ",
     [
       "percent"
     ],
-    "% in ",
+    "%，倒计时 ",
     [
       "time"
     ]
@@ -6025,8 +6025,8 @@
   "22f223ff60f70712": "还会发送错误报告、性能数据和自定义模型名称。",
   "501567d807c92c56": "T3 Code 是开源项目。遥测让我们了解有多少人在使用它，以及他们使用哪些提供商和模型。",
   "f5655e9e3559a718": "工作中",
-  "58c7c83e29411ad6": "Waiting for verification",
-  "8455fc924871e173": "Verifying",
+  "58c7c83e29411ad6": "等待验证",
+  "8455fc924871e173": "验证中",
   "8f87dd57633cf866": "待批准",
   "775c4a4f12684201": "需要你的输入",
   "0a85b907cb9dc873": "完成",
@@ -6082,46 +6082,46 @@
   "f000b56920d8deae": "正在启动",
   "552052a11ae4c14c": "闲置",
   "dabc7e89d6ead3ce": [
-    "No project or model available for ",
+    "找不到适用于 ",
     [
       "project"
     ],
-    "."
+    " 的项目或模型。"
   ],
   "11107d19edd91a53": [
-    "Fix ",
+    "修复 ",
     [
       "count"
     ],
-    " issues in ",
+    " 个问题，所属项目：",
     [
       "project"
     ]
   ],
   "c05a3302e9c07559": [
-    "Check ",
+    "重试前，请检查 ",
     [
       "project"
     ],
-    " for a new thread before retrying. The server did not confirm the launch."
+    " 中是否已有新会话。服务器尚未确认启动。"
   ],
   "8d85abb3b9daec34": [
-    "Could not start a thread for ",
+    "无法为 ",
     [
       "project"
     ],
-    "."
+    " 启动会话。"
   ],
   "875e92a9d3565614": [
-    "Thread started, but could not link ",
+    "会话已启动，但无法关联问题 ",
     [
       "issue"
     ],
-    " in ",
+    "（项目：",
     [
       "project"
     ],
-    "."
+    "）。"
   ],
   "24bf2a2ac26602d7": [
     [
@@ -6129,23 +6129,23 @@
       "plural",
       {
         "one": [
-          "Fix ",
+          "在新会话中修复 ",
           [
             "count"
           ],
-          " issue in new thread"
+          " 个问题"
         ],
         "other": [
-          "Fix ",
+          "在新会话中修复 ",
           [
             "count"
           ],
-          " issues in new thread"
+          " 个问题"
         ]
       }
     ]
   ],
-  "20aa88ed7da68488": "Could not start issue fixes.",
+  "20aa88ed7da68488": "无法开始修复问题。",
   "522d9cf03359e241": "等待中",
   "a9085ba0260e7e7b": "已完成",
   "8faa4d870b9d92cd": "已中断",
@@ -8945,13 +8945,13 @@
           [
             "count"
           ],
-          " earlier update"
+          " 条先前的更新"
         ],
         "other": [
           [
             "count"
           ],
-          " earlier updates"
+          " 条先前的更新"
         ]
       }
     ]
@@ -9661,25 +9661,25 @@
   "4650289399883fd1": "粉色",
   "24ad1d8afab5ea75": "玫红色",
   "a68bf71c12b601dc": [
-    "Auto-fix paused · No push · ",
+    "自动修复已暂停 · 未推送 · ",
     [
       "count"
     ]
   ],
   "2264e65b2db4a6de": [
-    "Auto-fix paused · Attempt limit · ",
+    "自动修复已暂停 · 已达尝试次数上限 · ",
     [
       "count"
     ]
   ],
   "38fe56d032a6f5a8": [
-    "Fixing CI · ",
+    "正在修复 CI · ",
     [
       "count"
     ]
   ],
   "565a801653fb4fe9": [
-    "Auto-fix CI · ",
+    "自动修复 CI · ",
     [
       "count"
     ]
@@ -10305,9 +10305,9 @@
   "93ba9bd4e6aea7c1": "你未保存的更改将丢失。",
   "30276660969a337e": "继续编辑",
   "68c3fc91482c027e": "关闭（Esc）",
-  "2630be3d4b0d2b37": "System performance",
+  "2630be3d4b0d2b37": "系统性能",
   "649294603dddda69": [
-    "Toggle main sidebar. ",
+    "切换主侧边栏的显示状态。",
     [
       "summary"
     ]
@@ -10315,7 +10315,7 @@
   "cfbdf75fdb0c8102": "自定义前端",
   "3fe91fa543770231": "配置…",
   "a348c948219c6dbf": "恢复内置前端",
-  "d060e58d4df2e285": "Commit and push",
+  "d060e58d4df2e285": "提交并推送",
   "9cf217639b7829ef": "切换主侧边栏",
   "5a5871ff4f304d82": [
     "切换主侧边栏 (",
@@ -10725,7 +10725,7 @@
   "9a9813c9ac981d18": "排查 issue",
   "e11e974339bb75ad": "由智能体排查 T3 Code 的问题并协助提交 issue",
   "f6386ab1adfc0f0a": "在当前会话中查找",
-  "4c6d5b2058f59f36": "Point & comment",
+  "4c6d5b2058f59f36": "选区并评论",
   "0a11016604287688": "在浏览器页面中查找",
   "1e4799a24780496c": "复制提示词链接",
   "e7c030ee935e6eff": "复制包含仓库与模型的提示词链接",
@@ -10743,9 +10743,9 @@
   "6e63446be265174c": "打开 issue",
   "c239ef746faef305": "在其他应用中使用 T3 Code（MCP）",
   "c4a57796810f295b": "打开工作流",
-  "44a2051a547cbd76": "Open Spatial Canvas",
+  "44a2051a547cbd76": "打开空间画布",
   "cb786d50180baabf": "打开用量",
-  "2967b58f71c5e056": "Open system performance",
+  "2967b58f71c5e056": "打开系统性能",
   "f870e34a14ad3a3c": "打开 Wrapped 2026",
   "43bf8f748f083289": "聚焦下一个工作区区域",
   "b67bb846c01caafa": "聚焦上一个工作区区域",
@@ -11577,9 +11577,9 @@
       }
     ]
   ],
-  "f9bb00f6bafcc339": "Commit and push unavailable",
-  "89c35461260dec58": "Check your branch, remote, pending changes and write access.",
-  "8aa898d5bddc3461": "Changes pushed",
+  "f9bb00f6bafcc339": "无法提交并推送",
+  "89c35461260dec58": "请检查分支、远程仓库、待处理的更改和写入权限。",
+  "8aa898d5bddc3461": "更改已推送",
   "a5dfa0d399b56a1b": "拉取失败",
   "3e45feb875ee8e83": "已拉取",
   "629d11d746318d75": "已是最新",
@@ -11717,25 +11717,25 @@
     [
       "total"
     ],
-    " completed · ",
+    " 已完成 · ",
     [
       "failed"
     ],
-    " failed"
+    " 个失败"
   ],
   "c94600b9aece42b7": [
-    "Up to ",
+    "最多同时运行 ",
     [
       "count"
     ],
-    " at once · Usage ceiling ",
+    " 个任务 · 用量上限 ",
     [
       "limit"
     ],
     "%"
   ],
   "b7734932966fd61e": [
-    "Verifier · ",
+    "验证方 · ",
     [
       "account"
     ],
@@ -11744,15 +11744,15 @@
       "model"
     ]
   ],
-  "c207c5f11fca31e0": "A probe failed. Resume to continue with the remaining tasks.",
+  "c207c5f11fca31e0": "试运行任务失败。请恢复运行以继续执行其余任务。",
   "b2ff45ceaa23b163": [
-    "Waiting for usage capacity · ",
+    "等待可用额度 · ",
     [
       "accounts"
     ]
   ],
   "ae7c360273ea22b8": [
-    "No usage data · ",
+    "暂无用量数据 · ",
     [
       "accounts"
     ]
@@ -12851,8 +12851,8 @@
   ],
   "2f664754d005d9a7": "未找到活动会话。",
   "6095e59daf8ac2d6": "已关联",
-  "994785d5648df938": "Terminal command finished",
-  "c82af0b76976e1cb": "Terminal needs input",
+  "994785d5648df938": "终端命令已执行完毕",
+  "c82af0b76976e1cb": "终端等待输入",
   "957f597e50409e51": "会话已完成",
   "641b628eee739c41": "需要批准",
   "c49b9856256d0529": "会话失败",
@@ -14642,8 +14642,8 @@
   "3c508acf751e65ff": "记录的内容（之后）",
   "d3d4906c67de01ee": "文件资源管理器",
   "3a046338454e5d36": "文件",
-  "b5deca4a57584623": "Connect a machine or open a project to use Quick Chat.",
-  "ea7391fbfd99602a": "Could not open Quick Chat",
+  "b5deca4a57584623": "请连接一台计算机或打开一个项目以使用快捷聊天。",
+  "ea7391fbfd99602a": "无法打开快捷聊天",
   "76711c22a3f59fcb": "复制错误报告时剪贴板 API 不可用。",
   "7a679c7892b828b7": "无法将错误报告复制到剪贴板。",
   "207c38a9d85f6d9a": "发生意外的路由错误。",
@@ -15157,9 +15157,9 @@
   ],
   "df82478034ae69c6": "编辑引用批注",
   "5eeb203080dd342c": "为引用添加批注",
-  "cb0d24691356e9db": "Region comment",
+  "cb0d24691356e9db": "选区评论",
   "8203f2f0724e25c3": "为选中的文字添加批注",
-  "a07a173813865736": "Enter to save the region comment. Shift+Enter for a new line.",
+  "a07a173813865736": "按 Enter 保存选区评论，按 Shift+Enter 换行。",
   "392f151cfaf9c7cc": "按 Enter 保存批注；按 Command/Ctrl+Enter 保存并发送；按 Shift+Enter 换行。",
   "719979312f837062": "添加批注（可选）…",
   "5faaba2f94d48413": "请缩短批注",
@@ -15270,7 +15270,7 @@
   "7caa0727e1cf8198": "这个会话超出了附件大小限制，请换一个较短的会话。",
   "c19f375703739cc3": "请确认它所在的环境已连接且为最新版本，然后重试。",
   "880f88aeff828c3d": "无法添加会话",
-  "d51ee2a5798c836c": "That file is on another machine.",
+  "d51ee2a5798c836c": "该文件位于另一台计算机上。",
   "e2255e49d1938b75": "这个服务器不支持文件附件。",
   "986d460ef539bde2": "展开输入框",
   "8c0b1d41a7ce30df": "请在设置中启用一个提供方",
@@ -16305,7 +16305,7 @@
       "v": "v"
     }
   ],
-  "39ffa14cd2534f52": "Fit",
+  "39ffa14cd2534f52": "适应窗口",
   "9bbecec926c3b695": "重试",
   "de5331276861cb54": "复制消息",
   "4e61e6a74e395adc": [
@@ -16519,7 +16519,7 @@
   "a034c6eed75c3256": "未找到已安装的编辑器",
   "88c91fd12cf0f7d7": "选择编辑器",
   "73194b698d566136": [
-    "Toggle thread details panel. Side chats: ",
+    "切换会话详情面板的显示状态。侧聊：",
     [
       "summary"
     ]
@@ -16534,7 +16534,7 @@
   ],
   "5dbd0ec36daececc": "切换会话详情",
   "8dfdf66ae756aae9": [
-    "Side chats: ",
+    "侧聊：",
     [
       "summary"
     ]
@@ -16940,11 +16940,11 @@
   "bfec903268f98568": "失败",
   "f89100d54ae622a7": "已取消",
   "80c1884a08d542b2": "已中断",
-  "85b817f4ed480aed": "Probe",
-  "0b5da43b5a664624": "Result",
-  "d4b3fe97dd0501a8": "Instructions",
-  "a7eb923c92109e8e": "Open worker",
-  "da20fbc1afe8b1ad": "Verifier",
+  "85b817f4ed480aed": "试运行任务",
+  "0b5da43b5a664624": "结果",
+  "d4b3fe97dd0501a8": "指令",
+  "a7eb923c92109e8e": "打开执行智能体",
+  "da20fbc1afe8b1ad": "验证方",
   "a004925201ea5f96": [
     "终端片段，",
     [
@@ -17200,7 +17200,7 @@
     ]
   ],
   "ce9c9b3cdc79aa96": [
-    "Temperature: ",
+    "温度：",
     [
       "_gt_1"
     ],
@@ -17699,14 +17699,14 @@
       "title"
     ]
   ],
-  "1d697363bcb20fdf": "Active progress",
+  "1d697363bcb20fdf": "当前进度",
   "a66b999aad7ffc17": [
-    "ETA ",
+    "预计剩余时间：",
     [
       "eta"
     ]
   ],
-  "1b6e1300ac4d6db6": "Dismiss progress",
+  "1b6e1300ac4d6db6": "隐藏进度",
   "d9923c1b9b9b32f5": "移动",
   "46a1f59b084a6fbe": "正在启动",
   "9d5919ee08628e3e": "运行中",
@@ -17982,19 +17982,19 @@
   "2e428efbedf8ca48": "上一轮",
   "97997b64983b4f64": "下一轮",
   "570979af44ad1b2d": "用户消息",
-  "a3994e1bb17c9224": "Drop to add to your message",
+  "a3994e1bb17c9224": "松开即可添加到消息",
   "d9569327842235c8": [
     [
       "count",
       "plural",
       {
-        "one": "Drop chat to attach",
+        "one": "松开即可附加聊天",
         "other": [
-          "Drop ",
+          "松开即可附加 ",
           [
             "count"
           ],
-          " chats to attach"
+          " 个聊天"
         ]
       }
     ]
@@ -18301,9 +18301,9 @@
       }
     }
   ],
-  "92e86f3874e8b4db": "Subagent hit usage limit",
-  "be81080e71122c66": "Subagent interrupted",
-  "835ddec388d1e9a2": "Continue on the next eligible provider while keeping this work.",
+  "92e86f3874e8b4db": "子智能体已达到用量上限",
+  "be81080e71122c66": "子智能体已中断",
+  "835ddec388d1e9a2": "保留当前工作成果，改用下一个符合条件的提供方继续。",
   "08e4f118ba567126": "正在等待重试",
   "46119b67f9a0235a": [
     [
@@ -18334,7 +18334,7 @@
   "a6fa2e924e9b2ab2": "重置后自动继续",
   "f10b3c4292c41962": "立即唤醒",
   "ed41217140d59b44": "重置后再处理",
-  "d7dffe88569a4099": "Continuing…",
+  "d7dffe88569a4099": "正在继续…",
   "114274f13a0c0d40": "此上下文已不可用。",
   "d709f5b9ca38b7d9": "正在发送…",
   "2209c5cc5fccb393": [
@@ -18437,14 +18437,14 @@
   ],
   "0832a03c4dc5eac4": "已创建会话",
   "0fe941491a870029": [
-    "You've been recording for ",
+    "已录音 ",
     [
       "elapsed"
     ],
-    ". What you've said so far won't be transcribed."
+    "。到目前为止录制的内容将不会转写。"
   ],
-  "a3e158d4612946a5": "Discard this recording?",
-  "74e72049aee02e87": "Keep recording",
+  "a3e158d4612946a5": "要丢弃这段录音吗？",
+  "74e72049aee02e87": "继续录音",
   "34a2e814d1437969": "麦克风被阻止",
   "e7f7a1847aaf1a15": "未找到麦克风",
   "fd863349018b1913": "草稿不可用",
@@ -18930,7 +18930,7 @@
     " 的 pull request。"
   ],
   "44de1e00d6788061": "这个仓库中没有 pull request。",
-  "098a676473feb153": "Could not continue on the next provider.",
+  "098a676473feb153": "无法在下一个提供方上继续。",
   "3dfea5720723bed0": "无法继续会话。",
   "6d933a30db34b594": "标注已附加到草稿",
   "e6df81b10404ce9e": "现在无法发送。请先完成当前操作再发送。",
@@ -19230,7 +19230,7 @@
   "8a93e58d6891b837": "已搞定",
   "6f1c7414253a4eeb": "正在恢复会话…",
   "728c07da35340d07": "恢复会话",
-  "8a2bea1df682031d": "Usage limit",
+  "8a2bea1df682031d": "用量上限",
   "a94e98bb5f6ae323": "已回到收件箱",
   "cbf009f1ebed77fd": "这个提供方不支持回退对话记录。请改为新建会话。",
   "9f12d507f01db6a8": [
@@ -19585,10 +19585,10 @@
   ],
   "f27e279e67a9c931": "已添加后端",
   "7a8dae29148e27a5": "已保存环境，应用启动时会自动重新连接。",
-  "33597661e8219294": "Minimize window",
-  "d3099bdf8cc03611": "Restore window",
-  "81d8530121a8304a": "Maximize window",
-  "7316e487b69f764b": "Close window",
+  "33597661e8219294": "最小化窗口",
+  "d3099bdf8cc03611": "还原窗口",
+  "81d8530121a8304a": "最大化窗口",
+  "7316e487b69f764b": "关闭窗口",
   "558601d482b1febd": "截取的窗口过大，无法附加。",
   "93fbb6b070dc4427": "请移除一个附件，然后重新截取。",
   "1da8e254fec84eb7": "无法将截取的窗口保存到草稿。",
@@ -19928,7 +19928,7 @@
   "a7f7db481296601d": "已安装",
   "010a240f0d18e933": "尚未检查版本。",
   "ba30007427030d21": "无",
-  "a942a6cc425bae72": "PR checks",
+  "a942a6cc425bae72": "PR 检查",
   "4c34950054e6bfaf": "灰度",
   "4616108b82f69568": "红 / 绿（红色盲）",
   "1d1ad81fc523bcc6": "绿 / 红（绿色盲）",
@@ -20320,11 +20320,11 @@
   ],
   "d78cfeb7477ba03b": "此连接无法读取主机文件。",
   "900b31bfef2be835": [
-    "Point & comment (",
+    "选区并评论（",
     [
       "shortcut"
     ],
-    ")"
+    "）"
   ],
   "9fff0b93f46f5dc7": "在预览浏览器中打开文件",
   "66d2a0e6e11d4d16": "隐藏文件浏览器",
@@ -20611,8 +20611,8 @@
   "21737fd15a710fa9": "打开文件",
   "25a3381da355603a": "搜索文件…",
   "12e0b17270235916": "打开一个项目以搜索其中的文件。",
-  "d6b21ff7a59e35da": "Could not attach crop",
-  "ab87ea152d3c6e62": "Drag to select",
+  "d6b21ff7a59e35da": "无法附加裁剪后的图片",
+  "ab87ea152d3c6e62": "拖动以选择",
   "6717e2e8af697d48": "已取消图片解码。",
   "3923e90b159dc12f": "此图片解码超时。",
   "2f6d3ddf55da6c24": "无法加载图片解码器。",
@@ -20826,34 +20826,34 @@
   "c82c2e3732669c2f": "每条消息的附件总大小不能超过 10 MB。",
   "b8fa79bd3694a4d5": "无法附加此文件。图片必须是 PNG、JPEG、GIF 或 WebP 格式。",
   "4ac4425e9c5460e8": "无法加载此项。",
-  "4662633ab3f739ff": "Desktop 1",
+  "4662633ab3f739ff": "桌面 1",
   "5ff3677287cd3a75": [
-    "Delete ",
+    "删除“",
     [
       "name"
     ],
-    "? Your threads will be kept."
+    "”吗？会话将保留。"
   ],
   "b64ed51bb2100558": "AK Code Infinity",
-  "1db2dcd35639ca51": "New desktop",
-  "6e3f4c3fbae477e3": "Rename desktop",
-  "3029f1ffc1857cb1": "Delete desktop",
-  "abe9bcd0759bf287": "Add pane",
-  "ced63b45ce2a86b3": "Unavailable thread",
-  "ace4b6615ed13dfd": "Zoom to pane",
-  "b6d7ec28b5644aa7": "Remove pane",
-  "8ad1df9e16ad0615": "Spatial Canvas",
-  "a00a24e52acee0a3": "Add threads to work side by side. Drag the background to pan, or drag a pane by its title to move it.",
-  "29843138f217d89b": "Add a thread",
-  "83a9a39faf0d8d16": "Fit all",
+  "1db2dcd35639ca51": "新建桌面",
+  "6e3f4c3fbae477e3": "重命名桌面",
+  "3029f1ffc1857cb1": "删除桌面",
+  "abe9bcd0759bf287": "添加窗格",
+  "ced63b45ce2a86b3": "会话不可用",
+  "ace4b6615ed13dfd": "缩放至窗格",
+  "b6d7ec28b5644aa7": "移除窗格",
+  "8ad1df9e16ad0615": "空间画布",
+  "a00a24e52acee0a3": "添加会话以并排工作。拖动背景可平移画布，拖动窗格标题可移动窗格。",
+  "29843138f217d89b": "添加会话",
+  "83a9a39faf0d8d16": "适应全部内容",
   "b214638e8352a8ed": [
-    "Needs you: ",
+    "等你处理：",
     [
       "title"
     ]
   ],
   "3c5bd60cebed6cdb": [
-    "Reply to ",
+    "回复 ",
     [
       "title"
     ]
@@ -21020,13 +21020,13 @@
   "29d8b88c443dab1f": "最近更新",
   "b09ad1ea73a1d76c": "最新",
   "ee07a37a7d4fa36f": "下一页加载失败。",
-  "6fa360e4dccb2a84": "Some issues need attention",
+  "6fa360e4dccb2a84": "有些问题需要处理",
   "67975368ab390567": [
-    "Started ",
+    "已启动 ",
     [
       "count"
     ],
-    " threads"
+    " 个会话"
   ],
   "2efc3a752cd1f1d3": [
     [
@@ -21044,7 +21044,7 @@
   ],
   "66f919cd9fe92841": "暂时无法读取此跟踪器。",
   "e596b157564a563c": [
-    "Select ",
+    "选择 ",
     [
       "issue"
     ],
@@ -21074,8 +21074,8 @@
   "50d0eefcbc70f840": "这些筛选条件下没有 issue。",
   "c9cae7bac5f42342": "加载更多",
   "54f59582f641cbaf": "issue",
-  "0a145a014f190afd": "Select all visible",
-  "4f113bb0bc732b3d": "Clear",
+  "0a145a014f190afd": "全选可见项",
+  "4f113bb0bc732b3d": "清除选择",
   "5e187b57c02408b8": "分配给我的 issue",
   "d10b9053652c352a": "应用",
   "e97ae06dbdd1bb66": "访问权限",
@@ -21184,7 +21184,7 @@
     " 打开登录页面时，选择它可以执行的操作，并使用你的 T3 Connect 账户批准。"
   ],
   "c9891dc3d7c338f5": "URL",
-  "79c45f10cdb4ed6b": "Baseline recorded",
+  "79c45f10cdb4ed6b": "已记录基准值",
   "1f2cb8dd96ddd135": "消息",
   "0ecdc77e7853ea0b": [
     [
@@ -24187,8 +24187,8 @@
     ],
     " 的操作"
   ],
-  "9dd1e1a0fccc4609": "Turn off auto-fix CI",
-  "bb21dcc9d64a8c6c": "Auto-fix CI and push",
+  "9dd1e1a0fccc4609": "关闭 CI 自动修复",
+  "bb21dcc9d64a8c6c": "自动修复 CI 并推送",
   "37cf0f199f9afac1": "停止关注",
   "7d81dfc4935197f7": "关注更改",
   "4b45e056cfaefaf6": "从会话中忽略",
@@ -25029,183 +25029,183 @@
   "556a695b117565ac": "中转站 URL",
   "b35256ca61016104": "添加来源",
   "27b770d3402abfa2": "高级",
-  "5876c1de71f2cd49": "Migrated to AK Code",
-  "d964513b5ab54f91": "Migrated back to T3 Code",
+  "5876c1de71f2cd49": "已迁移至 AK Code",
+  "d964513b5ab54f91": "已迁回 T3 Code",
   "4a07ce049cbe10dc": [
-    "Shared data at ",
+    "位于 ",
     [
       "_gt_1"
     ],
-    " is ready for AK Code."
+    " 的共享数据已可供 AK Code 使用。"
   ],
-  "11682612551022a1": "Restored official T3 Code settings while keeping your shared data.",
-  "f9bb39590f3c3d8e": "Migration failed",
-  "fe8a1f2df0d4dd9c": "Could not update migration settings.",
+  "11682612551022a1": "已恢复官方版 T3 Code 的设置，并保留共享数据。",
+  "f9bb39590f3c3d8e": "迁移失败",
+  "fe8a1f2df0d4dd9c": "无法更新迁移设置。",
   "1699c0d30609479a": [
-    "Reset data directory to ",
+    "数据目录已重置为 ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to apply."
+    "。请重启应用或服务以生效。"
   ],
   "8f9e20edc9316bb0": [
-    "Saved existing data directory ",
+    "已保存现有数据目录 ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to switch."
+    "。请重启应用或服务以切换。"
   ],
   "fa2b4e2c15060222": [
-    "Saved ",
+    "已保存至 ",
     [
       "_gt_1"
     ],
-    " (",
+    "（已复制 ",
     [
       "_gt_2"
     ],
-    " items copied). Restart the app or service to switch."
+    " 项）。请重启应用或服务以切换。"
   ],
-  "1b134ad6577fc888": "Data directory reset",
-  "f006f2e9adead2fb": "Data directory saved",
-  "008d630c64e956fc": "Could not move the data directory.",
-  "7e7531b590a83a02": "Added AK Code to GNOME / Linux applications",
-  "ba05e6705efcde4c": "Removed AK Code desktop launcher",
-  "07716a4bbdd69641": "Desktop launcher update failed",
-  "3cb4ce3c9d6ec082": "Could not update Linux desktop launcher.",
+  "1b134ad6577fc888": "数据目录已重置",
+  "f006f2e9adead2fb": "数据目录已保存",
+  "008d630c64e956fc": "无法移动数据目录。",
+  "7e7531b590a83a02": "已将 AK Code 添加到 GNOME / Linux 应用列表",
+  "ba05e6705efcde4c": "已移除 AK Code 桌面启动器",
+  "07716a4bbdd69641": "桌面启动器更新失败",
+  "3cb4ce3c9d6ec082": "无法更新 Linux 桌面启动器。",
   "647ae791965d6d36": [
-    "Installed headless akcode CLI (",
+    "已安装无界面版 akcode CLI（",
     [
       "_gt_1"
     ],
-    ")"
+    "）"
   ],
   "6b6eb0b2a5ca60b5": [
-    "Installed at ",
+    "已安装至 ",
     [
       "_gt_1"
     ],
-    " and restarted akcode.service."
+    " 并重启 akcode.service。"
   ],
   "3251f6e7d9fc3537": [
-    "Installed at ",
+    "已安装至 ",
     [
       "_gt_1"
     ],
-    "."
+    "。"
   ],
-  "e2008e3f67f72d27": "Headless runtime install failed",
-  "858622f7ca36d21e": "Could not install the headless akcode runtime.",
-  "751c3fd297c6d111": "Enabled shell progress profile hook",
-  "6c9df8008b3c4ef3": "Removed shell progress profile hook",
-  "1680558bfb0ffe00": "Shell profiles are already up to date.",
-  "3a72fc647569d2dd": "Shell profile update failed",
-  "9dd00f316dc24973": "Could not update shell profile.",
+  "e2008e3f67f72d27": "无界面运行时安装失败",
+  "858622f7ca36d21e": "无法安装无界面版 akcode 运行时。",
+  "751c3fd297c6d111": "已在 Shell 配置文件中启用进度显示钩子",
+  "6c9df8008b3c4ef3": "已从 Shell 配置文件中移除进度显示钩子",
+  "1680558bfb0ffe00": "Shell 配置文件已是最新。",
+  "3a72fc647569d2dd": "Shell 配置文件更新失败",
+  "9dd00f316dc24973": "无法更新 Shell 配置文件。",
   "87c2d7d732189ed7": "AK Code",
   "2d063ba73d485448": "T3 Code",
-  "6f98a2ba60baff4b": "This device is migrated to AK Code",
-  "66405d26efb607c2": "Switch seamlessly between T3 Code and AK Code",
-  "8519c99e248aa241": "AK Code and T3 Code share the same data folder and Electron profile, so your desktop sessions, paired Tailscale devices, and threads carry over with zero duplication.",
+  "6f98a2ba60baff4b": "此设备已迁移至 AK Code",
+  "66405d26efb607c2": "在 T3 Code 和 AK Code 之间无缝切换",
+  "8519c99e248aa241": "AK Code 和 T3 Code 共用同一数据文件夹和 Electron 配置文件，因此桌面会话、已配对的 Tailscale 设备和会话记录都能直接沿用，无需重复存储。",
   "46195f4b45362224": [
-    "Active data folder: ",
+    "当前数据文件夹：",
     [
       "path"
     ]
   ],
   "323b509d82b73559": [
-    "Pending after restart: ",
+    "重启后使用：",
     [
       "path"
     ]
   ],
-  "145533e0fea8d94b": "Migration wizard",
-  "735e1b1ef9681c4c": "Migrate back to T3 Code",
-  "b2ac481ed67679bd": "Migrate to AK Code",
-  "5590eb4cbdc817e0": "Move shared data directory to another drive or folder",
-  "95d2b43a4ecce25d": "Off by default so your existing ~/.t3 data stays in place. Tick to pick a new path (created automatically if missing).",
-  "e5607f09832a5283": "Reset to default (~/.t3)",
-  "fa5ea3971fc1593e": "Destination data directory",
-  "e3bd050dafc19c2c": "Move & save",
-  "e972aeb8eec93a16": "Detected drives:",
-  "e602302b40baea35": "Linux Desktop (AppImage & GNOME) + Headless CLI",
-  "64e967548ab92e1b": "Install the AppImage into ~/.local/share/akcode with a GNOME Applications launcher, or install the standalone headless akcode CLI & systemd user service.",
+  "145533e0fea8d94b": "迁移向导",
+  "735e1b1ef9681c4c": "迁回 T3 Code",
+  "b2ac481ed67679bd": "迁移至 AK Code",
+  "5590eb4cbdc817e0": "将共享数据目录移至其他驱动器或文件夹",
+  "95d2b43a4ecce25d": "默认关闭，以保留 ~/.t3 中的现有数据。勾选后可选择新路径，路径不存在时会自动创建。",
+  "e5607f09832a5283": "重置为默认值 (~/.t3)",
+  "fa5ea3971fc1593e": "目标数据目录",
+  "e3bd050dafc19c2c": "移动并保存",
+  "e972aeb8eec93a16": "检测到的驱动器：",
+  "e602302b40baea35": "Linux 桌面端（AppImage 和 GNOME）与无界面 CLI",
+  "64e967548ab92e1b": "将 AppImage 安装至 ~/.local/share/akcode 并添加 GNOME 应用启动器，或安装独立的无界面版 akcode CLI 和 systemd 用户服务。",
   "cb9ba7411ddbbd88": [
-    "Arch / AUR: ",
+    "Arch / AUR：",
     [
       "cmd"
     ]
   ],
-  "e67954255e07b8a5": "Remove GNOME launcher",
-  "6b32ff0b100e5476": "Add to GNOME launcher",
-  "43b1b98f70616be5": "Update headless akcode",
-  "a62c0f1abe703821": "Install headless akcode",
-  "55cf8b3c312c512e": "AppImage file path",
-  "8f4aa06f213702ee": "Shell progress & ETA profile hook",
-  "ab1e9b910eb87a85": "Commands inside AK Code already get progress env vars automatically. Enable this to also add AKCODE_PROGRESS=1 and ~/.local/bin to ~/.bashrc, ~/.zshrc, and fish for external terminals.",
-  "481e5e5cec18ea8f": "Remove shell hook",
-  "eb1b99e5899a2bfa": "Install in ~/.bashrc & zsh",
-  "3c55d32dedeba5be": "Pairing link copied",
-  "4b217aa979b1871f": "Could not copy pairing link",
-  "bded1fd91433db8f": "Saved default Git clone folder.",
+  "e67954255e07b8a5": "移除 GNOME 启动器",
+  "6b32ff0b100e5476": "添加到 GNOME 启动器",
+  "43b1b98f70616be5": "更新无界面版 akcode",
+  "a62c0f1abe703821": "安装无界面版 akcode",
+  "55cf8b3c312c512e": "AppImage 文件路径",
+  "8f4aa06f213702ee": "Shell 配置文件中的进度与预计完成时间钩子",
+  "ab1e9b910eb87a85": "AK Code 内的命令已自动获取进度环境变量。启用后还会在 ~/.bashrc、~/.zshrc 和 fish 中添加 AKCODE_PROGRESS=1 和 ~/.local/bin，供外部终端使用。",
+  "481e5e5cec18ea8f": "移除 Shell 钩子",
+  "eb1b99e5899a2bfa": "安装到 ~/.bashrc 和 zsh",
+  "3c55d32dedeba5be": "已复制配对链接",
+  "4b217aa979b1871f": "无法复制配对链接",
+  "bded1fd91433db8f": "已保存默认 Git 克隆文件夹。",
   "a01a8fa9e54460b8": [
-    "Saved data directory ",
+    "已保存数据目录 ",
     [
       "_gt_1"
     ],
-    " (",
+    "（已复制 ",
     [
       "_gt_2"
     ],
-    " items copied)."
+    " 项）。"
   ],
-  "d330949432e4b1ee": "Could not move data directory.",
-  "595f08df087f53c0": "No changes needed. Ready for the next step.",
+  "d330949432e4b1ee": "无法移动数据目录。",
+  "595f08df087f53c0": "无需更改，可以继续下一步。",
   "588ffe79b0bf7c90": [
-    "Installed akcode ",
+    "已安装 akcode ",
     [
       "_gt_1"
     ],
-    " on ",
+    "，目标设备：",
     [
       "_gt_2"
     ]
   ],
   "74c8f5c937e0ee77": [
-    "Headless install failed on ",
+    "无界面版安装失败，目标设备：",
     [
       "_gt_1"
     ]
   ],
-  "7fab6c20c03152ce": "Could not install headless akcode runtime.",
+  "7fab6c20c03152ce": "无法安装无界面版 akcode 运行时。",
   "e2a73c91421ff7ff": [
-    "Migrated ",
+    "已迁移至 AK Code 的设备：",
     [
       "_gt_1"
     ],
-    " of ",
+    " 台，共 ",
     [
       "_gt_2"
     ],
-    " devices to AK Code"
+    " 台"
   ],
   "5c5115087fb70297": [
-    "Migrated ",
+    "已迁回 T3 Code 的设备：",
     [
       "_gt_1"
     ],
-    " of ",
+    " 台，共 ",
     [
       "_gt_2"
     ],
-    " devices back to T3 Code"
+    " 台"
   ],
-  "ab28579456a1bf26": "Missing access permission",
+  "ab28579456a1bf26": "缺少访问权限",
   "b204615a83fd32d2": [
-    "This session cannot mint pairing QR codes for ",
+    "此会话无法为 ",
     [
       "_gt_1"
     ],
-    "."
+    " 生成配对二维码。"
   ],
   "7d86416943bc5741": [
     "AK Code Mobile (",
@@ -25214,77 +25214,77 @@
     ],
     ")"
   ],
-  "325d5903c624254e": "Could not generate QR code",
-  "554dba55ff743554": "Pairing request failed.",
-  "37af7ea887a6a447": "No direct Tailscale or LAN endpoints available",
-  "79223c38f9536a34": "Enable Tailscale HTTPS or LAN sharing in Settings → Sharing & access first so your phone can reach these machines outside T3 Connect.",
-  "5b308c31f3cb3448": "AK Code All-in-One Migration Wizard",
-  "41f0e140fda59fd0": "Move your desktop, Tailscale/LAN hosts, data directory, and mobile app to AK Code in one place, or switch back to T3 Code anytime.",
-  "1d906b3b83adb506": "1. Profile & folders",
+  "325d5903c624254e": "无法生成二维码",
+  "554dba55ff743554": "配对请求失败。",
+  "37af7ea887a6a447": "没有可通过 Tailscale 或局域网直连的端点",
+  "79223c38f9536a34": "请先在“设置 → 共享与访问”中启用 Tailscale HTTPS 或局域网共享，以便手机无需通过 T3 Connect 即可连接这些计算机。",
+  "5b308c31f3cb3448": "AK Code 一站式迁移向导",
+  "41f0e140fda59fd0": "在这里将桌面端、Tailscale/LAN 主机、数据目录和移动应用一并迁移至 AK Code，也可随时切回 T3 Code。",
+  "1d906b3b83adb506": "1. 配置文件和文件夹",
   "969b313621b587ea": [
-    "2. Migrate devices (",
+    "2. 迁移设备（",
     [
       "_gt_1"
     ],
-    ")"
+    "）"
   ],
-  "fc8b8b965fb3fc10": "3. Mobile QR pairing",
-  "5c1ef4b638e5a400": "Desktop pairing & history carry over automatically",
+  "fc8b8b965fb3fc10": "3. 移动端扫码配对",
+  "5c1ef4b638e5a400": "桌面端的配对信息和历史记录会自动保留",
   "ad83f802e5840b7d": [
-    "AK Code Desktop reuses your existing T3 Code data directory and Electron profile (t3code-v2). Your ",
+    "AK Code Desktop 会沿用现有的 T3 Code 数据目录和 Electron 配置文件 (t3code-v2)。桌面端会保留 ",
     [
       "_gt_1"
     ],
-    " connected environment(s), Tailscale/LAN credentials, and chats stay paired on desktop without re-pairing."
+    " 个已连接环境、Tailscale/LAN 凭据和聊天，无需重新配对。"
   ],
-  "4d85ff768e5661ed": "Keep unchecked to stay on your current ~/.t3 folder without moving anything.",
-  "c9cc17f10586d167": "Suggested:",
-  "875a6e1e3b9f2d45": "If the folder doesn't exist yet, AK Code creates it and copies your data safely.",
-  "6043338e938bbfd4": "Optional: Default GitHub / Git clone folder",
-  "a20cb7cba444601d": "Git repo clones default here unless you choose another folder while cloning.",
-  "ca4c4cc572e55ea9": "Save folder choices",
-  "87de9f5f5562ecd0": "Switch every connected PC/server to AK Code in one go, or roll any device back to official T3 Code.",
-  "f9df746d0724d366": "Migrate all to AK Code",
-  "e47bbb060e68aa6d": "Migrate all back to T3 Code",
-  "38b829320011b2d9": "To AK Code",
-  "a287eb123c98672c": "Headless installed",
-  "f3fdf4d68d0ba959": "Install headless CLI",
-  "9055399ebe1259a6": "Back to T3",
-  "fec2bf28607ca62f": "One-scan QR for all direct & Tailscale devices",
-  "74be8dee7789a213": "Scan one QR code from AK Code Mobile (Add environment) to automatically add and re-pair every reachable PC or Mac outside of T3 Connect in one shot.",
-  "c87dfb21165b5347": "Regenerate all-in-one QR",
+  "4d85ff768e5661ed": "保持未勾选即可继续使用当前的 ~/.t3 文件夹，不移动任何数据。",
+  "c9cc17f10586d167": "建议：",
+  "875a6e1e3b9f2d45": "如果文件夹尚不存在，AK Code 会创建文件夹并安全地复制数据。",
+  "6043338e938bbfd4": "可选：默认 GitHub / Git 克隆文件夹",
+  "a20cb7cba444601d": "克隆 Git 仓库时，除非另选文件夹，否则默认保存到这里。",
+  "ca4c4cc572e55ea9": "保存文件夹选择",
+  "87de9f5f5562ecd0": "将所有已连接的电脑和服务器一次性切换至 AK Code，或将任意设备切回官方版 T3 Code。",
+  "f9df746d0724d366": "全部迁移至 AK Code",
+  "e47bbb060e68aa6d": "全部迁回 T3 Code",
+  "38b829320011b2d9": "切换至 AK Code",
+  "a287eb123c98672c": "已安装无界面版",
+  "f3fdf4d68d0ba959": "安装无界面 CLI",
+  "9055399ebe1259a6": "返回 T3",
+  "fec2bf28607ca62f": "一次扫码添加所有直连和 Tailscale 设备",
+  "74be8dee7789a213": "在 AK Code Mobile 的“添加环境”中扫描一次二维码，即可自动添加并重新配对所有无需 T3 Connect 即可访问的 PC 和 Mac。",
+  "c87dfb21165b5347": "重新生成统一二维码",
   "f190965d32c28816": [
-    "Generate all-in-one QR (",
+    "生成统一二维码（",
     [
       "_gt_1"
     ],
-    ")"
+    "）"
   ],
-  "05e772fe7315d8bb": "No reachable Tailscale or LAN endpoints detected yet. Turn on Tailscale HTTPS or LAN sharing in Settings → Sharing & access, or generate individual pairing codes below.",
-  "8cf91ab310ce50b3": "All-in-one AK Code mobile migration QR",
+  "05e772fe7315d8bb": "尚未检测到可访问的 Tailscale 或局域网端点。请在“设置 → 共享与访问”中启用 Tailscale HTTPS 或局域网共享，或在下方单独生成配对码。",
+  "8cf91ab310ce50b3": "AK Code 移动端一键迁移二维码",
   "faa50aefd0bec9bc": [
-    "Bundled devices (",
+    "已打包的设备（",
     [
       "_gt_1"
     ],
-    ")"
+    "）"
   ],
   "69d23c2e0a8d3f25": [
-    "Skipped (localhost-only or no access): ",
+    "已跳过（仅限 localhost 或无访问权限）：",
     [
       "_gt_1"
     ]
   ],
-  "279446440be8979f": "Copy bundle for manual paste",
-  "834424e6bb03e92e": "Regenerate QR",
-  "5cb6f8619013a336": "Generate pairing QR",
+  "279446440be8979f": "复制配对包以手动粘贴",
+  "834424e6bb03e92e": "重新生成二维码",
+  "5cb6f8619013a336": "生成配对二维码",
   "452883132a8c8ad0": [
-    "Pairing QR code for ",
+    "配对二维码对应设备：",
     [
       "_gt_1"
     ]
   ],
-  "89d5ea289dcd85af": "Copy pairing link",
+  "89d5ea289dcd85af": "复制配对链接",
   "2f0c483a5aea8b35": "背景图",
   "e1ade8e1d15f6e0d": "Nightly 背景图",
   "e37677a15b1dc4dc": "开发版背景图",
@@ -25295,8 +25295,8 @@
   "3030dbd27556b44d": "与聊天一致",
   "6e884c1f8bd20472": "文字",
   "355a2fee28a2a337": "条形",
-  "561fc8c378980d59": "Show a blurred desktop behind the sidebar and chat.",
-  "93b80f43e7346082": "Couldn’t save the window setting. Try again.",
+  "561fc8c378980d59": "在侧边栏和聊天后方显示模糊的桌面背景。",
+  "93b80f43e7346082": "无法保存窗口设置，请重试。",
   "9d870d19f23c6721": "仅内置主题支持背景图，因此当前主题显示版本标签。",
   "054c67007b708d88": "仅内置主题支持背景图。",
   "ad0aa38ee9fe8b32": "选择开发版与 Nightly 环境的标识方式。",
@@ -26462,9 +26462,9 @@
     " 分钟内处于离线状态。重启时正在运行的智能体会停止。"
   ],
   "c56b618d212bf018": "重启并回收",
-  "e5d2a535d4e2ea74": "Use Command or Ctrl with Shift or Alt and a letter, number, function key, or Space. Some system shortcuts are reserved.",
-  "87f6a7eb6f1eb1ac": "The shortcut is unavailable. Choose another combination.",
-  "bf5cc8c2ad8c519f": "Open a floating composer from any app. Press the shortcut again to close it.",
+  "e5d2a535d4e2ea74": "请将 Command 或 Ctrl 与 Shift 或 Alt 组合，再加上字母键、数字键、功能键或 Space。部分快捷键由系统保留。",
+  "87f6a7eb6f1eb1ac": "此快捷键不可用，请选择其他组合。",
+  "bf5cc8c2ad8c519f": "从任意应用打开悬浮输入框。再次按下快捷键即可关闭。",
   "2f712bd044f73b7d": "正在检查环境…",
   "3da1c6c4ef6f1238": [
     [
@@ -27716,10 +27716,10 @@
   "b0b7de4348cbbed4": "输入框：选择主机",
   "2b3e2ac45686413a": "输入框：循环切换主机",
   "bd193e3c7d88a4b3": "输入框：选择推理强度",
-  "2c505ad9c63a6372": "Cycle reasoning effort",
-  "b250e52962fd739a": "Next model",
-  "c9a6d683caf9e51f": "Previous model",
-  "aa3988c9d65f3c8f": "Next thread needing attention",
+  "2c505ad9c63a6372": "循环切换推理强度",
+  "b250e52962fd739a": "下一个模型",
+  "c9a6d683caf9e51f": "上一个模型",
+  "aa3988c9d65f3c8f": "下一个待处理会话",
   "1d680532b84734ad": "输入框：提高推理强度",
   "30a5cf136d6077d4": "输入框：降低推理强度",
   "79ebd059191bd73e": "输入框：选择模式",
@@ -27755,7 +27755,7 @@
   "b9dfc7a0e0eda610": "重新打开已关闭的标签页",
   "e18fd44f484b3828": "预览：聚焦 URL",
   "12d674360d35e41c": "预览：在页面上查找",
-  "1e8244f24fc2d973": "Preview: Point & comment",
+  "1e8244f24fc2d973": "预览：选区并评论",
   "1ff0e38c0910f5b9": [
     "会话：跳转：",
     [
@@ -27914,7 +27914,7 @@
   "a8db80235fa5f820": "将保留的已跳过运行数重置为默认值",
   "b02798098387a77e": "保留的已跳过运行",
   "bb45f1f3e73b1a88": "各不相同",
-  "ee27eb74450427f8": "Pre-warm draft sessions",
+  "ee27eb74450427f8": "撰写草稿时预启动会话",
   "8c876bf61f962449": "对于支持的提供方，每轮回复完成后在空输入框中预测下一条消息。网页和桌面端按 Tab 使用，移动端按空格使用。每次预测都会在你的套餐上产生一次额外的缓存请求。已打开的会话可能需要重启才能应用更改。",
   "ab8c13ed56c1c28b": "建议下一条提示词",
   "bfe8496c33b2169d": "后台压缩",
@@ -28815,49 +28815,49 @@
   "3ee966dd3c55a8f6": "每次启动此提供方时设置，例如 API 密钥或基础 URL。",
   "809c4cb33e21de85": "修正标出的变量后，其他变量的更改才会保存。",
   "834ec34e71d9b2f0": "如需重命名已保存的敏感值或将其改为明文，请重新输入其值。",
-  "b428f54e6b169eee": "Stay on the current provider while healthy. Switch to the highest-ranked eligible model when remaining usage drops below your threshold or hits a confirmed limit.",
-  "1cd8a9b8de765194": "Fallback scope",
-  "3c4b2d8fca274f3c": "Service default",
-  "3f40ede3ac6fa250": "Following service default",
-  "c3152f6144a11849": "This device uses the service-wide fallback policy. Create a device override to customize it or explicitly disable fallback here.",
-  "d340f977620e5513": "This device override",
-  "c1e446ad0e1b669f": "Applies only to this device. Revert to follow the service default again.",
-  "e26a4f413a2dfa16": "Enable fallback on this device",
-  "1ee0f1b62c065792": "Enable provider fallback",
-  "857b9a0343b03aad": "Turn off to explicitly disable automatic fallback on this device while keeping the service default unchanged.",
-  "069acbcad460c1fc": "Automatically switch subagents to the highest-ranked eligible model when the current provider runs low or hits a limit.",
-  "1ed9bdd1ba76b02b": "Reset provider fallback to default",
-  "02b0c67e22304084": "Fallback order",
-  "4fd221d17a68b20d": "Checked from top to bottom when switching. Include the provider instance, exact model, and any model options.",
+  "b428f54e6b169eee": "当前提供方正常时继续使用。剩余额度低于设定的阈值或确认达到上限时，切换到符合条件且优先级最高的模型。",
+  "1cd8a9b8de765194": "故障转移适用范围",
+  "3c4b2d8fca274f3c": "服务默认设置",
+  "3f40ede3ac6fa250": "沿用服务默认设置",
+  "c3152f6144a11849": "此设备使用服务统一的故障转移策略。你可以为此设备单独设置策略，或在此设备上禁用故障转移。",
+  "d340f977620e5513": "此设备的自定义设置",
+  "c1e446ad0e1b669f": "仅适用于此设备。还原后将重新沿用服务默认设置。",
+  "e26a4f413a2dfa16": "在此设备上启用故障转移",
+  "1ee0f1b62c065792": "启用提供方故障转移",
+  "857b9a0343b03aad": "关闭后，此设备将禁用自动故障转移，服务默认设置保持不变。",
+  "069acbcad460c1fc": "当前提供方额度不足或达到上限时，自动将子智能体切换到符合条件且优先级最高的模型。",
+  "1ed9bdd1ba76b02b": "将提供方故障转移恢复为默认设置",
+  "02b0c67e22304084": "故障转移顺序",
+  "4fd221d17a68b20d": "切换时从上到下依次检查。请指定提供方实例、确切的模型以及所需的模型选项。",
   "ae8745473cf98153": [
-    "Fallback model #",
+    "备用模型 #",
     [
       "rank"
     ]
   ],
-  "6a8be1d0ef10c695": "Already in fallback order",
+  "6a8be1d0ef10c695": "已在故障转移列表中",
   "5181e57c78cb3a34": [
-    "Move fallback model #",
+    "将备用模型 #",
     [
       "rank"
     ],
-    " up"
+    " 上移"
   ],
   "b9e0580254115052": [
-    "Move fallback model #",
+    "将备用模型 #",
     [
       "rank"
     ],
-    " down"
+    " 下移"
   ],
   "22f085df66107f05": [
-    "Remove fallback model #",
+    "移除备用模型 #",
     [
       "rank"
     ]
   ],
-  "e67fe0f46b00a2a3": "Add model",
-  "8af92441f22de0fd": "Add model to fallback order",
+  "e67fe0f46b00a2a3": "添加模型",
+  "8af92441f22de0fd": "将模型添加到故障转移列表",
   "28ec7270cc39e13f": [
     [
       "count",
@@ -28867,36 +28867,36 @@
           [
             "count"
           ],
-          " ranked model"
+          " 个模型已排序"
         ],
         "other": [
           [
             "count"
           ],
-          " ranked models"
+          " 个模型已排序"
         ]
       }
     ]
   ],
-  "6177b4c8f44cf744": "Switch below",
-  "dc9236e425112985": "Switch away when the current provider's remaining usage drops below this percentage. Confirmed provider limits also trigger switching.",
-  "2950c4a751a4a9c1": "Decrease switch below percentage",
-  "d88e5c147338fe6c": "Switch below percentage",
-  "58ec2c1f0112a691": "Increase switch below percentage",
-  "7b6885f906648637": "Minimum destination",
-  "960f183050026c12": "Only switch to a ranked model whose provider has at least this much remaining usage.",
-  "44b08c38eb70508f": "Decrease minimum destination percentage",
-  "2ad4e8daa9825298": "Minimum destination percentage",
-  "99ea51ee5efb3230": "Increase minimum destination percentage",
-  "cc4bb8bfb49484bd": "Use reset credit before switching",
-  "ebe45b67eac5a563": "Automatically redeem one available reset credit on the current provider before falling back to another model.",
-  "c6bfbd36879c110f": "Include main threads",
-  "caae73b424f63b19": "Also apply automatic provider fallback to main threads, in addition to subagents.",
-  "5a2afb0bb263001a": "Configured per environment in Providers.",
-  "9338b89e211e242a": "Provider fallback",
-  "61d291b8fab44c87": "Switch to ranked fallback models when remaining usage drops below your threshold or hits a limit.",
-  "415be9664d98e332": "This device",
-  "db21a529c6c28f58": "Off",
+  "6177b4c8f44cf744": "低于此值时切换",
+  "dc9236e425112985": "当前提供方的剩余额度低于此百分比，或确认达到提供方上限时切换。",
+  "2950c4a751a4a9c1": "降低切换阈值百分比",
+  "d88e5c147338fe6c": "切换阈值百分比",
+  "58ec2c1f0112a691": "提高切换阈值百分比",
+  "7b6885f906648637": "目标最低剩余额度",
+  "960f183050026c12": "仅切换到优先级列表中提供方剩余额度不低于此值的模型。",
+  "44b08c38eb70508f": "降低目标最低剩余额度百分比",
+  "2ad4e8daa9825298": "目标最低剩余额度百分比",
+  "99ea51ee5efb3230": "提高目标最低剩余额度百分比",
+  "cc4bb8bfb49484bd": "切换前使用重置机会",
+  "ebe45b67eac5a563": "切换到其他模型前，自动使用当前提供方的一次可用重置机会。",
+  "c6bfbd36879c110f": "包括主会话",
+  "caae73b424f63b19": "除子智能体外，也对主会话启用提供方自动故障转移。",
+  "5a2afb0bb263001a": "在“智能体提供方”中按环境配置。",
+  "9338b89e211e242a": "提供方故障转移",
+  "61d291b8fab44c87": "剩余额度低于阈值或达到上限时，按优先级切换到备用模型。",
+  "415be9664d98e332": "此设备",
+  "db21a529c6c28f58": "关闭",
   "09f4b6575da2ea05": [
     "已复制 ",
     [
@@ -30191,9 +30191,9 @@
   "1a1bbef01a4c2aaf": "目标会话",
   "5c4e7c23312b0d86": "目标会话",
   "8b479a8cc85ec5d8": "搜索会话",
-  "e1bc3a2f8022fcd1": "Desktop name",
+  "e1bc3a2f8022fcd1": "桌面名称",
   "50bf562c08934f5e": [
-    "Show pane ",
+    "显示窗格 ",
     [
       "number"
     ]
@@ -30201,8 +30201,8 @@
   "93b04434101c9bf1": "搜索全部会话…",
   "541e21fa1e96b792": "定时任务信息不完整",
   "e27927a14d0cbb8a": "请填写标题、提示词，并选择项目和模型。",
-  "805e715479a8cfd9": "Invalid watch gate",
-  "77e71a485c19d9a5": "Enter a target and a daily wake limit from 1 to 1440.",
+  "805e715479a8cfd9": "监控条件无效",
+  "77e71a485c19d9a5": "请输入监控目标，并将每日唤醒次数上限设为 1 至 1440。",
   "a401b88ac0ef40f3": "筛选条件无效",
   "c41d78e668dd462a": "请填写签名凭据",
   "7d244941d6f1de30": "请填写签名请求头和凭据。",
@@ -30264,10 +30264,10 @@
   "cfee91ca237c457d": "编码",
   "d8506254b2ca66a2": "凭据",
   "0f9749e966e8230f": "保持不变",
-  "f19e9319e14f738a": "Changed",
-  "845136253955115f": "Daily limit reached",
-  "0f444fbe0cbfce72": "Probe failed",
-  "a0d0f650556aad66": "The first check records a baseline. Only changes wake the agent.",
+  "f19e9319e14f738a": "有变化",
+  "845136253955115f": "已达每日上限",
+  "0f444fbe0cbfce72": "检测失败",
+  "a0d0f650556aad66": "首次检测会记录基准值。只有发生变化时才会唤醒智能体。",
   "ea6d8c4b707bfcba": [
     [
       "result"
@@ -30276,19 +30276,19 @@
     [
       "checkedAt"
     ],
-    " · Baseline ",
+    " · 基准值 ",
     [
       "baseline"
     ],
-    " · Last value ",
+    " · 最新值 ",
     [
       "observed"
     ],
-    " · Wakes today ",
+    " · 今日唤醒次数 ",
     [
       "wakes"
     ],
-    " · Consecutive errors ",
+    " · 连续出错次数 ",
     [
       "errors"
     ]
@@ -30304,9 +30304,9 @@
       }
     ]
   ],
-  "8ae28774a24f6ebb": "Watch gate",
-  "6e23fb975a38da26": "Target",
-  "9a5b8bd5f020e704": "Daily wake limit",
+  "8ae28774a24f6ebb": "监控条件",
+  "6e23fb975a38da26": "监控目标",
+  "9a5b8bd5f020e704": "每日唤醒次数上限",
   "663236966ce34e4c": "保存任务",
   "732147fca729ea83": "创建任务",
   "5baf27d764acc26d": "仅在所有筛选条件都满足时运行。其他请求会记为已过滤。“属于以下值之一”的多个值用英文逗号分隔，值本身不能包含逗号。",
@@ -30368,7 +30368,7 @@
   "aceef99b454c3fd2": "运行时间",
   "06c1387ed52a09c7": "星期",
   "c252355a8f2e8f2d": "运行间隔",
-  "999804903b96e402": "Watch gate",
+  "999804903b96e402": "监控条件",
   "a64cd4ce499fb678": "已启用",
   "a8fad08ceff4e04f": "已停用的任务仍会保存，但不会运行。",
   "ac2bf5a209f469cb": "已保存，输入新值可替换",
@@ -30680,7 +30680,7 @@
   "8093a166374c3111": "面板动画",
   "4289aa2fe13992f5": "语言",
   "3ac964c639e5b2de": "时间格式",
-  "92ee7b4b537c8062": "Wait for subagents before notifying",
+  "92ee7b4b537c8062": "等待子智能体完成后再通知",
   "652e3e4292197762": "仅在会话需要你时",
   "6a994710fa6038b8": "应用内通知",
   "34e6a30e96e3a25c": "跨环境仓库分组",
@@ -30716,7 +30716,7 @@
   "cdc4bd4153a3c440": "新会话模式",
   "7977c8bfe083b169": "新工作树从远程分支开始",
   "31024bdb03ce8c2e": "添加项目的起始目录",
-  "9ff93a5b60955bf6": "Default Git clone folder",
+  "9ff93a5b60955bf6": "默认 Git 克隆文件夹",
   "0515115a707117e7": "克隆到主机文件夹",
   "40bd3f35b245e2d4": "取消置顶确认",
   "266a7726c03920f2": "归档确认",
@@ -30734,7 +30734,7 @@
   ],
   "ca14743711c0ef6a": "无法恢复主题设置",
   "6fe6f36c8f891637": "标为已搞定前的闲置天数",
-  "38ff6175a13ad5bd": "Delay completion alerts until the thread’s subagents finish.",
+  "38ff6175a13ad5bd": "等会话中的子智能体全部完成后再发送完成通知。",
   "6274c9c302ffafc6": "侧边栏",
   "d3fcfd3978110b84": "重置跨环境仓库分组为默认值",
   "dc07aa37cbf0c321": "跨环境仓库分组",
@@ -30853,8 +30853,8 @@
   "e4ca6af30278cfd4": "新项目",
   "684552d8719c3a60": "留空时，“添加项目”浏览器从“~/”打开。",
   "45d2bd7dfbb9f73a": "重置添加项目基础目录为默认值",
-  "dcbdef69b0fdc326": "Default folder where Git repos and GitHub URLs clone unless you choose another folder.",
-  "264d440e64367bc1": "Reset default Git clone folder to default",
+  "dcbdef69b0fdc326": "除非另选文件夹，否则 Git 仓库和 GitHub 链接对应的仓库默认克隆到这里。",
+  "264d440e64367bc1": "重置默认 Git 克隆文件夹",
   "54eb3ed5fa2972b7": "克隆的仓库会放到上方文件夹下的 github.com/owner/repo 中，与 ghq 相同。",
   "87925bc70e6eb4fb": "重置克隆到主机文件夹为默认值",
   "487cb8e319034ca3": "稍后处理",
@@ -31209,7 +31209,7 @@
   "d09966287c279086": "侧边栏线程行",
   "7d30d1a52baa9b9e": "选择每个线程行显示的内容及位置。",
   "6d49999f19231b80": "重置",
-  "a050ec5391485cf4": "Could not update desktop settings.",
+  "a050ec5391485cf4": "无法更新桌面端设置。",
   "5a0b65cefe9ba43f": "布局 · 拖动项目即可移动",
   "7a867ef413c4517b": "间隔",
   "0f7bd4a3bc5eb8e5": "线程的状态（例如“工作中”或“完成”）显示在时间的位置。隐藏时间后，状态会留在第一行末尾。",
@@ -31989,13 +31989,13 @@
     " ",
     "/ 30 秒"
   ],
-  "bd5351a590d4bb8b": "Worktree space",
-  "f6ffe03f3e6873fa": "Compare projects and worktrees on this disk. Scanning may take several minutes.",
-  "37c6f1071a63c1ca": "Cancel worktree scan",
-  "1ee7d745991d2241": "Rescan worktrees",
-  "ad3e268a806b68db": "Scan worktrees",
-  "38eb97f4859f3e6a": "Partial results. Some repositories or sizes are unavailable.",
-  "8dac594d4fecd6ac": "No worktrees found on this disk.",
+  "bd5351a590d4bb8b": "工作树占用空间",
+  "f6ffe03f3e6873fa": "比较此磁盘上的项目和工作树。扫描可能需要几分钟。",
+  "37c6f1071a63c1ca": "取消扫描工作树",
+  "1ee7d745991d2241": "重新扫描工作树",
+  "ad3e268a806b68db": "扫描工作树",
+  "38eb97f4859f3e6a": "仅显示部分结果。部分仓库或大小信息不可用。",
+  "8dac594d4fecd6ac": "此磁盘上未找到工作树。",
   "cbb42ac83e50c305": [
     "复制 ",
     [
@@ -32211,41 +32211,41 @@
   ],
   "9e2be427e443b069": "继承",
   "d292627e33bc2cc2": "自定义",
-  "ab5dbf082caa561c": "Disable on this device",
-  "a9911470694a37af": "Customize for this device",
-  "992582830730c859": "Revert to service default",
-  "d40238433ae676c4": "No models in the fallback order yet. Add models in priority order.",
-  "d76f635ed9a84ba4": "Add model",
+  "ab5dbf082caa561c": "在此设备上禁用",
+  "a9911470694a37af": "单独设置此设备",
+  "992582830730c859": "恢复服务默认设置",
+  "d40238433ae676c4": "故障转移列表中暂无模型。请按优先级添加模型。",
+  "d76f635ed9a84ba4": "添加模型",
   "3344b24b3189f6ca": [
-    "Maximum of ",
+    "已达到模型数量上限（",
     {
       "i": 1,
       "v": "v"
     },
-    " models reached."
+    " 个）。"
   ],
-  "c86cbdf8889a91b9": "Configure",
+  "c86cbdf8889a91b9": "配置",
   "a899361f5deb3476": "任何本地文件",
   "8c92f29a2b29adb5": "未提交的更改",
   "deb572d6e83f3818": "已编辑的跟踪文件",
   "5efc044d1a29ed17": "连接环境以监视其资源。",
-  "2383175dffe9b8cf": "System settings view",
+  "2383175dffe9b8cf": "系统设置视图",
   "d87f14c8d9a1e099": "概览",
   "009d54a3c33f470b": "存储空间",
-  "21a9ce5f4f97525c": "Open System Performance",
-  "ce1b3b55e7c701e9": "System Performance monitor",
-  "faa65cb6248bd0f6": "Open the dedicated btop-style view with live CPU core graphs, GPU sensors, network & disk I/O, and running processes. Also accessible from the bottom-right icon or sidebar.",
-  "d27eb15ed1ea2cda": "Launch monitor",
-  "3374aa7e90b20b78": "Live telemetry refresh interval",
-  "c1aa9f4da5b0cdde": "How often live system performance and thread details machine load refresh across desktop, web, and mobile.",
+  "21a9ce5f4f97525c": "打开系统性能",
+  "ce1b3b55e7c701e9": "系统性能监视器",
+  "faa65cb6248bd0f6": "打开 btop 风格的独立视图，实时查看 CPU 核心图表、GPU 传感器数据、网络和磁盘 I/O 及运行中的进程。也可从右下角图标或侧边栏打开。",
+  "d27eb15ed1ea2cda": "启动监视器",
+  "3374aa7e90b20b78": "实时遥测刷新间隔",
+  "c1aa9f4da5b0cdde": "桌面端、网页端和移动端的实时系统性能及会话详情中计算机负载的刷新频率。",
   "364aeca43f1ad1f4": [
-    "Every ",
+    "每 ",
     [
       "seconds"
     ],
-    "s"
+    " 秒"
   ],
-  "201d23b39a70d0df": "Resume",
+  "201d23b39a70d0df": "恢复",
   "8cbf2078ec8e4a63": [
     "运行时间 ",
     [
@@ -32253,26 +32253,26 @@
     ]
   ],
   "28d75c4720a0a90a": [
-    "Live · ",
+    "实时 · ",
     [
       "seconds"
     ],
-    "s"
+    " 秒"
   ],
-  "2170302ca69252e1": "Refresh interval",
+  "2170302ca69252e1": "刷新间隔",
   "eebf9a4b0a40da66": "磁盘",
   "838eee122fb0396f": "分析存储空间",
-  "4d97b0a3a6e1f31d": "CPU utilization history",
-  "f6ba7f681db26774": "Per-core load",
+  "4d97b0a3a6e1f31d": "CPU 使用率历史",
+  "f6ba7f681db26774": "各核心负载",
   "b1fbd3b63e44a0b0": [
     [
       "count"
     ],
-    " threads"
+    " 个线程"
   ],
-  "b851ffd1620b4f16": "Memory usage history",
+  "b851ffd1620b4f16": "内存用量历史",
   "33ca2af90dd004b2": [
-    "Used: ",
+    "已用：",
     [
       "value"
     ],
@@ -32282,18 +32282,18 @@
     ]
   ],
   "dda421e722d6834f": [
-    "Cached: ",
+    "缓存：",
     [
       "value"
     ]
   ],
   "f694b0a3dd204a14": [
-    "Available: ",
+    "可用：",
     [
       "value"
     ]
   ],
-  "29918fb389458519": "Swap",
+  "29918fb389458519": "交换空间",
   "f45c5612976eaac5": [
     "已用 ",
     [
@@ -32328,52 +32328,52 @@
     " MHz"
   ],
   "9486ff1afc4ff540": [
-    "GPU utilization history for ",
+    "GPU 使用率历史：",
     [
       "name"
     ]
   ],
   "05edf5e83e4fd6cc": "VRAM",
-  "46433698b8e45ee1": "Network throughput history",
-  "0b5953186230cfe1": "No active network interfaces.",
-  "f96ab7072a1c364e": "Disk I/O",
+  "46433698b8e45ee1": "网络吞吐量历史",
+  "0b5953186230cfe1": "没有活动的网络接口。",
+  "f96ab7072a1c364e": "磁盘 I/O",
   "c13430d388f7ab75": [
-    "R ",
+    "读取 ",
     [
       "rate"
     ]
   ],
   "7d58a5322385c1ce": [
-    "W ",
+    "写入 ",
     [
       "rate"
     ]
   ],
-  "278d7dcbcbe2942a": "Disk read and write throughput history",
-  "2be95f7e1a1c1a1e": "Live block-device read and write throughput across mounted drives.",
-  "aeb06c11bb3a6327": "Disk I/O counters are warming up or unavailable on this host.",
+  "278d7dcbcbe2942a": "磁盘读写吞吐量历史",
+  "2be95f7e1a1c1a1e": "实时显示已挂载驱动器上块设备的读写吞吐量。",
+  "aeb06c11bb3a6327": "磁盘 I/O 计数器正在初始化，或此主机不支持该功能。",
   "514cefdb40afb1b7": [
     [
       "total"
     ],
-    " total · ",
+    " 个进程 · ",
     [
       "running"
     ],
-    " running"
+    " 个运行中"
   ],
   "b67fa6a4b846b925": [
     [
       "total"
     ],
-    " total"
+    " 个进程"
   ],
-  "b63425e5e11f44c4": "Sort processes",
-  "5ae1f34b06bc904e": "Filter by process name, user, or PID",
-  "0daaa1a23a40a80a": "Filter processes",
+  "b63425e5e11f44c4": "进程排序",
+  "5ae1f34b06bc904e": "按进程名、用户或 PID 筛选",
+  "0daaa1a23a40a80a": "筛选进程",
   "246babd79db1575e": "PID",
-  "fb8161b95b014827": "Process",
-  "6d9e35f578d63286": "User",
+  "fb8161b95b014827": "进程",
+  "6d9e35f578d63286": "用户",
   "2a6bc8a2f4e05c87": "磁盘",
   "942e9e4d44638ccc": "此环境未报告任何磁盘。",
   "f8e6b8e7dab9ff43": "选择磁盘",
@@ -33799,8 +33799,8 @@
   "4aff6a945816a99f": "按你的习惯拼写姓名和术语，保存在此设备上。",
   "745975a3581da25c": "整理转写文本",
   "5d9225bd1bc83965": "默认关闭。仅将转写文本及附近的草稿文字发送给整理模型，不发送音频。",
-  "b572acaf88c596a7": "Press Enter while recording to finish transcription and send the message. Turn this off to review the text first.",
-  "6da4824eb2dafb57": "Send dictation on Enter",
+  "b572acaf88c596a7": "录音时按 Enter 即可完成转写并发送消息。关闭此选项可先核对文本。",
+  "6da4824eb2dafb57": "按 Enter 发送听写内容",
   "0e41d5b23fff4d46": "指令",
   "ce53e96e7b145637": "你自定义的整理指令。",
   "0c21176a74dca79a": "修正标点、数字、列表和口头更正。",
@@ -33872,13 +33872,13 @@
   "c987ec2fc859a611": "你没有查看工作树的权限。",
   "687143a2e1c07fbe": "已删除工作树",
   "d4e4ce83f0ea9296": "无法删除工作树",
-  "f3e02bc6e6de138f": "Worktree storage graph",
-  "be97cd47644f5de0": "Measured space",
+  "f3e02bc6e6de138f": "工作树存储空间图",
+  "be97cd47644f5de0": "已测量空间",
   "8b1df3f4ec754a57": [
     [
       "count"
     ],
-    " worktrees"
+    " 个工作树"
   ],
   "7cacdfe809de97c9": "查找分支或路径",
   "63201fdd70d5e2c4": "搜索工作树",
@@ -34052,28 +34052,28 @@
     ],
     " 分钟后停止"
   ],
-  "36e9b6a5b074cbec": "Off on this device",
-  "764ba54ee0a0919d": "Off",
-  "733ae453e1c6c0c0": "On on this device · no models",
-  "95eea86ed512dc3e": "On · no models",
+  "36e9b6a5b074cbec": "此设备已关闭",
+  "764ba54ee0a0919d": "关闭",
+  "733ae453e1c6c0c0": "此设备已开启 · 无模型",
+  "95eea86ed512dc3e": "已开启 · 无模型",
   "720b0eafb78f20ef": [
     [
       "count",
       "plural",
       {
         "one": [
-          "On on this device · ",
+          "此设备已开启 · ",
           [
             "count"
           ],
-          " model"
+          " 个模型"
         ],
         "other": [
-          "On on this device · ",
+          "此设备已开启 · ",
           [
             "count"
           ],
-          " models"
+          " 个模型"
         ]
       }
     ]
@@ -34084,18 +34084,18 @@
       "plural",
       {
         "one": [
-          "On · ",
+          "已开启 · ",
           [
             "count"
           ],
-          " model"
+          " 个模型"
         ],
         "other": [
-          "On · ",
+          "已开启 · ",
           [
             "count"
           ],
-          " models"
+          " 个模型"
         ]
       }
     ]
@@ -34324,8 +34324,8 @@
   "8892e553d5365d77": "主题",
   "3dd10a16cd11acfb": "外观 颜色 调色板 自定义 导入",
   "72710f5a2462e0da": "颜色 边框 界面",
-  "5d8d663493602b74": "Translucent window",
-  "b48eefbe3880be4d": "blur vibrancy transparency compositor Hyprland",
+  "5d8d663493602b74": "半透明窗口",
+  "b48eefbe3880be4d": "模糊 色彩增强 透明度 合成器 Hyprland",
   "b6ed2aab885b4c44": "透明 透明度 实色 菜单 对话框 输入框",
   "621bd3cfb98d4ac9": "红 绿 蓝 橙 新增 删除 更改 计数 调色板 色盲",
   "a85e5014889a9732": "宽 全宽 列 布局 消息 输入框 显示器",
@@ -34357,7 +34357,7 @@
   "88a0f175a2ee5030": "测试版 共享 访客 邀请 链接 队友 观看 t3 connect 隧道",
   "250a9fc4b7e8bbda": "测试版 工作流 workflow 持久 运行 自动化 步骤 计划 webhook 文件夹",
   "ad9c3407cab83d7a": "工作流 历史 保留 删除 旧的 已跳过 运行 webhook workflow history retention skipped runs",
-  "182dac3267f6b4dd": "codex startup",
+  "182dac3267f6b4dd": "Codex 启动",
   "ab8f35e31aabf233": "测试版 压缩 上下文 上下文窗口 摘要 停顿 compact codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete Tab 补全 自动补全 预测下一条提示词 下一条消息 Claude Codex 幽灵文本",
   "c6fcc247fc1ddb08": "重置下一个提示词建议为默认值",
@@ -34374,7 +34374,7 @@
   "dcbb63960222cddf": "语音 vad silero 停顿 噪音",
   "69b0b58c2f98cecc": "语音 转写 犹豫 嗯 呃 清理",
   "f9c66e42006b8ced": "语音 转写 润色 清理 提供方 提示词 后处理",
-  "033ea30b3766946f": "voice finish transcription auto send",
+  "033ea30b3766946f": "语音 完成 转写 自动发送",
   "38657e412d1087e0": "语音 stt 下载 whisper parakeet canary moonshine 准确率 速度 基准 语言",
   "9bd6e73a2b1ac6a1": "转写硬件与模型内存释放",
   "4e571ddcd370f1fc": "立即卸载",
@@ -34390,7 +34390,7 @@
   "6481013eafb34fdb": "PR 不活跃 自动搞定 合并 关闭 侧边栏",
   "f1c5283ef348ebb4": "会话 超时 活动 侧边栏",
   "06fc34ffaa476b64": "通知 声音 提醒 完成 输入 批准 桌面",
-  "66f8f4c8de826183": "notifications background agents completion",
+  "66f8f4c8de826183": "通知 后台 智能体 完成",
   "0aa70bdc67e51816": "通知 声音 静音 完成 已完成 批准 输入 失败",
   "e53926e46882fb86": "通知 提示 弹窗 完成 输入 批准 失败",
   "6cb68f069d92ec24": "遥测",
@@ -34409,10 +34409,10 @@
   "9c14669e3cb7e075": "点击 文件 路径 标签 预览 对话框 弹窗 模态 右侧面板 侧边面板",
   "ab41235eeda43783": "已安装 cli 版本 更新 可用 codex claude cursor grok fx kiro opencode copilot",
   "e53f6cbec5550e10": "恢复 运行中 活跃 中断 工作 重启 重新启动 机器 崩溃 桌面 更新 自动",
-  "944b8cf514ffe5e4": "Global Quick Chat shortcut",
-  "5a19f61f2e36d9af": "Spotlight floating mini chat keyboard shortcut",
-  "1de3295610e3032f": "Dynamic Island macOS chats",
-  "fcfb7ce8dabb605a": "sleep power plugged in remote sessions",
+  "944b8cf514ffe5e4": "快捷聊天全局快捷键",
+  "5a19f61f2e36d9af": "Spotlight 悬浮 迷你聊天 键盘快捷键",
+  "1de3295610e3032f": "灵动岛 macOS 聊天",
+  "fcfb7ce8dabb605a": "睡眠 接通电源 远程会话",
   "613eaeb9848690c9": "caffeinate 睡眠 阻止 保持唤醒 电源 笔记本 盖子 抑制",
   "97da9f198299a802": "平衡 性能 省电 高级 git 获取 提供方 健康 刷新 主机 电源 监控 空闲 策略",
   "2daed4667c7dad3b": "默认 工作区 模式 草稿 本地 工作树",
@@ -34422,7 +34422,7 @@
   "67470327cb21eb7f": "新工作树 从远程开始 origin 最新 已获取 分支 本地",
   "00c6864b8b2efc98": "添加项目的起始目录",
   "c7b97f0636ba5228": "基础目录 文件夹 浏览器 路径 主目录",
-  "411a7de5c9536b00": "github git clone directory destination folder default",
+  "411a7de5c9536b00": "GitHub Git 克隆 目录 目标 文件夹 默认",
   "3328b44c964ef58d": "ghq 克隆 目标 托管平台 所有者 仓库 根目录 布局",
   "346ee1f3b271675a": "询问 之前 会话 置顶 分区",
   "0c4d2d7a98d21e38": "询问 之前 会话 再次点击 行内 操作",
@@ -34444,8 +34444,8 @@
   "332163367a25e054": "监控 设备 负载 CPU GPU 处理器 显卡 RAM 内存 运行时间 磁盘",
   "f3f616aec43d9505": "存储分析器",
   "617c27c862ff449d": "磁盘 用量 驱动器 卷 扫描 空间 文件夹 文件",
-  "8a36f689fd1bb11d": "AK Code migration & data folder",
-  "68016af80a20100e": "migrate akcode t3code switch back move data directory .t3 drive qr pairing wizard",
+  "8a36f689fd1bb11d": "AK Code 迁移与数据文件夹",
+  "68016af80a20100e": "迁移 akcode t3code 切换 返回 移动 数据目录 .t3 驱动器 二维码 配对 向导",
   "4a235d1b7925d25e": "OTel OTLP 遥测 导出 端点 日志 追踪 指标 Grafana",
   "ed563ada609c0b4a": "日志 追踪 进程 资源历史 失败 span cpu 内存",
   "6d39b0ef101b8992": "报告 错误 问题 t3 团队 发送 反馈 智能体 工具 自动 当我要求时",
@@ -34461,7 +34461,7 @@
   "f6457c64a3cc42bc": "智能体 cli codex claude cursor grok fx kiro opencode github copilot antigravity google 登录 退出登录 安装 订阅 实例 身份验证 api 密钥 模型 配置 可执行文件 路径 配置目录 codex_home 影子主目录 端点 参数 环境变量 显示名称 强调色 自定义 收藏 隐藏 自动压缩 原生 运行实例 导入 恢复",
   "6979c1e59fade2f9": "用量来源",
   "a1a6a5996a7a0957": "用量 提供方 CLIProxyAPI CLI 代理 中转站 hub HTTP 配额 订阅 限制 管理 密钥 bearer 令牌 token 添加 编辑 移除",
-  "48f50088720179a4": "fallback provider model order failover switch below percent threshold minimum destination auto redeem reset credit main threads subagents device override usage limits quota",
+  "48f50088720179a4": "故障转移 提供方 模型 顺序 备用 切换 低于 百分比 阈值 最低 目标 自动使用 重置机会 主会话 子智能体 设备 自定义 用量 限制 额度",
   "9064800223f7e641": "文本生成器",
   "4789486105d5b4aa": "模型 api api 密钥 openai openrouter anthropic ollama lm studio 自定义 端点 base url 会话标题 提交信息",
   "ba742ef27be1950e": "健康检查间隔",
@@ -34632,18 +34632,18 @@
   ],
   "2251f0d3881496b8": "更改快照快捷键",
   "a294d1740aa48375": "按下快捷键…",
-  "e4ff66d03cb1ae93": "Set shortcut",
-  "d190b2c81f134026": "Show active chats at the top of the screen. Right-click a chat to reply or pop it out.",
-  "514aee17581b4ca3": "Notch island",
-  "60d48eecbf53fadd": "Keep AK Code awake while agents work or remote sessions are connected. Releases on battery power.",
-  "025d8b3ca0e28e0b": "Keep awake on AC power",
+  "e4ff66d03cb1ae93": "设置快捷键",
+  "d190b2c81f134026": "在屏幕顶部显示活跃聊天。右键点击聊天即可回复或在独立窗口中打开。",
+  "514aee17581b4ca3": "刘海岛",
+  "60d48eecbf53fadd": "智能体工作期间或远程会话连接时，让 AK Code 保持唤醒。使用电池供电时解除。",
+  "025d8b3ca0e28e0b": "接通电源时保持唤醒",
   "9648647691fbd9e4": "更改快捷键",
   "5d79960ab601b701": "选择快捷键",
   "9569633d7b60853f": [
     [
       "count"
     ],
-    " awaiting approval"
+    " 个待批准"
   ],
   "9c10be58825b841c": [
     [
@@ -34654,13 +34654,13 @@
           [
             "count"
           ],
-          " needs your input"
+          " 个等待你输入"
         ],
         "other": [
           [
             "count"
           ],
-          " need your input"
+          " 个等待你输入"
         ]
       }
     ]
@@ -34669,13 +34669,13 @@
     [
       "count"
     ],
-    " with a guest request"
+    " 个有访客请求"
   ],
   "82c284fcc8b3ffcb": [
     [
       "count"
     ],
-    " finished"
+    " 个已完成"
   ],
   "2fbd421139ce3c29": "后退",
   "c4828c33d09ed09c": "前进",
@@ -35657,9 +35657,9 @@
     ],
     "。"
   ],
-  "1c5c9c9f9ad34439": "Select environment",
-  "fa9a7a54a7ed6ca0": "Connect an environment to monitor its live system performance.",
-  "16b381aa43505b1b": "System performance view",
+  "1c5c9c9f9ad34439": "选择环境",
+  "fa9a7a54a7ed6ca0": "连接环境以实时监控其系统性能。",
+  "16b381aa43505b1b": "系统性能视图",
   "9e415f0ae5ad30e1": "提供方更新已中断",
   "aed147971ae54e39": "复制失败",
   "72d1c7bd9f9a10ec": "上个月",
@@ -35879,67 +35879,67 @@
     [
       "rate"
     ],
-    "%/h"
+    "%/小时"
   ],
   "abd1ccd970056f68": [
-    "Empty ",
+    "用尽时间：",
     [
       "moment"
     ]
   ],
-  "22f257d19888e1d5": "Now",
-  "b817a53ef335d9b6": "Forecast",
-  "623090ac3362ffcf": "Estimate",
-  "3f1cc16d7765c4e2": "Drain rate",
-  "2f05db04cf099059": "Used",
-  "0d1fba492e883c0d": "Left",
-  "56930171441ef1e4": "Same as now",
-  "a3b399a89cc43526": "Twice as much",
-  "cf3f74945fb07574": "Half as much",
-  "f6988bb67c617c04": "No usage",
-  "4832b10bebaccd0c": "Simple",
-  "f8e5dd56dc46313a": "Detailed",
-  "b3f11f03195b5d6b": "Weekly",
-  "8566079a9b29c819": "Remaining",
+  "22f257d19888e1d5": "现在",
+  "b817a53ef335d9b6": "预测",
+  "623090ac3362ffcf": "估算",
+  "3f1cc16d7765c4e2": "消耗速度",
+  "2f05db04cf099059": "已用",
+  "0d1fba492e883c0d": "剩余",
+  "56930171441ef1e4": "与当前相同",
+  "a3b399a89cc43526": "当前的两倍",
+  "cf3f74945fb07574": "当前的一半",
+  "f6988bb67c617c04": "不再使用",
+  "4832b10bebaccd0c": "简洁",
+  "f8e5dd56dc46313a": "详细",
+  "b3f11f03195b5d6b": "每周",
+  "8566079a9b29c819": "剩余额度",
   "9b201817fb186545": [
-    "Limits view: ",
+    "限额视图：",
     [
       "label"
     ]
   ],
-  "3db924ad1f25318b": "Limit",
-  "fd851429f0a18537": "Chart",
-  "3337bc791d7336ed": "Burn rate",
+  "3db924ad1f25318b": "限额",
+  "fd851429f0a18537": "图表",
+  "3337bc791d7336ed": "消耗速度",
   "4ee38da78bb8eaef": [
-    "Last ",
+    "过去 ",
     [
       "hours"
     ],
-    "h"
+    " 小时"
   ],
-  "9cfa95880730fec8": "Future usage",
-  "73e6aa94bb1ca60b": "Runs out",
-  "5a74920799d97544": "Not at this rate",
+  "9cfa95880730fec8": "未来用量",
+  "73e6aa94bb1ca60b": "用尽时间",
+  "5a74920799d97544": "按此速度不会用尽",
   "9bf7ff8c8773b221": [
-    "Not by ",
+    "至少可用至 ",
     [
       "moment"
     ]
   ],
-  "07ec97fc0be859ab": "Next reset",
+  "07ec97fc0be859ab": "下次重置",
   "26d43d93d33cb42c": [
-    "Burn rate, last ",
+    "过去 ",
     [
       "hours"
     ],
-    "h"
+    " 小时的消耗速度"
   ],
   "6bbf019322d4310a": "上限 $0",
-  "ae9d00a284469a85": "used",
-  "2a8a3f04d471d165": "left",
+  "ae9d00a284469a85": "已用",
+  "2a8a3f04d471d165": "剩余",
   "809a44f7d19a7a67": "管理用量",
   "8bd6f07136317c8f": "选中的环境上没有提供方报告订阅限制。",
-  "e5bf4339aa8c54a4": "Providers only report what is left now. Faded lines are estimated from your recent activity, until enough readings are recorded here.",
+  "e5bf4339aa8c54a4": "提供方仅报告当前剩余额度。在这里积累足够的测量数据前，浅色线条表示根据你近期的活动估算的数值。",
   "2bebb2c9c65ced7b": "T3 Code 无法显示 ChatGPT 连接的限制。请在 ChatGPT 中查看用量，或改用 Codex CLI 订阅登录以在这里查看限制。",
   "d57eef71f53204b9": "费用",
   "794c799ae95f95cd": "未定价",
@@ -36017,7 +36017,7 @@
   "d818fe0e2e529c56": "API 估算",
   "5966626a3cd05f14": "未定价用量的详情",
   "3871b65032981a52": "缓存节省",
-  "27312e23f26b66c7": "Saved by cached input, at API prices",
+  "27312e23f26b66c7": "缓存输入节省的费用（按 API 价格计算）",
   "d31a081b889a9bd7": "用量明细",
   "867635f7b1a0258b": "小时",
   "1a0bf0162853daed": "天",
@@ -36029,7 +36029,7 @@
     ]
   ],
   "d78c305363efb01d": [
-    "Environments: ",
+    "环境：",
     [
       "label"
     ]
@@ -36069,7 +36069,7 @@
     ]
   ],
   "f978f81aa0fb1474": [
-    "Providers: ",
+    "提供方：",
     [
       "label"
     ]
@@ -36088,7 +36088,7 @@
     [
       "cached"
     ],
-    " read from cache"
+    " 从缓存读取"
   ],
   "8a86175b5560c0b4": "明细",
   "f144193ca84271f5": "费用",
@@ -36107,28 +36107,28 @@
     ]
   ],
   "ffd6b67106e01e8f": [
-    "Pick at most ",
+    "最多可选 ",
     [
       "days"
     ],
-    " days"
+    " 天"
   ],
-  "2f6979b115976c25": "Pick an end day",
-  "e2eda3619661f16f": "1 day",
+  "2f6979b115976c25": "选择结束日期",
+  "e2eda3619661f16f": "1 天",
   "c7e43bbfea0fd611": [
     [
       "days"
     ],
-    " days"
+    " 天"
   ],
   "7b0199d3ec4e6846": [
-    "Usage period: ",
+    "用量统计周期：",
     [
       "period"
     ]
   ],
-  "d4450156e7f1c23a": "Choose usage period",
-  "0d1872759e70aa98": "Presets",
+  "d4450156e7f1c23a": "选择用量统计周期",
+  "0d1872759e70aa98": "预设",
   "873ae13250e5bc5c": "所有环境",
   "e051bdc6c63a0b4b": "未连接任何环境。",
   "b11af3f3da3d494e": "选中的环境仍在扫描，总计暂不完整。",
@@ -36227,9 +36227,9 @@
       "v": "v"
     }
   ],
-  "c51246a4cd137354": "How each period splits between providers",
-  "7e8109c0773af4f6": "What each period adds up to",
-  "1e99b34d77b7dc68": "Chart view",
+  "c51246a4cd137354": "各时段按提供方划分的用量",
+  "7e8109c0773af4f6": "各时段的用量总计",
+  "1e99b34d77b7dc68": "图表视图",
   "5ea59c69eab27009": "按提供方统计的每小时处理 token",
   "c11edf3b18611877": "按提供方统计的每小时费用",
   "b29c533ced7a7884": "按提供方统计的每日处理 token",
@@ -36291,27 +36291,27 @@
   "00933e00ea3ba26b": "无法保存，请重试。",
   "99a4c3e88fad5453": "限制",
   "58fe0e0fec62cfdc": [
-    "Used up, back ",
+    "已用尽，恢复时间：",
     [
       "moment"
     ]
   ],
-  "ea54380a121fd48a": "Used up",
+  "ea54380a121fd48a": "已用尽",
   "f8af1683ada4bdd2": [
-    "At this pace, runs out ",
+    "按此速度将用尽，预计时间：",
     [
       "moment"
     ]
   ],
-  "4b997bb57696eb88": "Enough at this pace",
-  "af0058aa40e2c9d9": "left this session",
-  "442f1e084403c93f": "left this week",
-  "61da1a6d5ba6e7eb": "left this month",
-  "01864634c6b4f17e": "used this session",
-  "1f594a84ac352ba1": "used this week",
-  "e169e1fdd728c64c": "used this month",
+  "4b997bb57696eb88": "按此速度额度充足",
+  "af0058aa40e2c9d9": "本次会话剩余",
+  "442f1e084403c93f": "本周剩余",
+  "61da1a6d5ba6e7eb": "本月剩余",
+  "01864634c6b4f17e": "本次会话已用",
+  "1f594a84ac352ba1": "本周已用",
+  "e169e1fdd728c64c": "本月已用",
   "7fdea13c787cc4a3": [
-    "of ",
+    "/ 总计 ",
     [
       "capacity"
     ],
@@ -36321,31 +36321,31 @@
     [
       "percent"
     ],
-    "% of pooled quota used"
+    "% 的共享额度已用"
   ],
   "39ab58d7bad56cf3": [
     [
       "percent"
     ],
-    "% of pooled quota left"
+    "% 的共享额度剩余"
   ],
   "a208cf348d54270e": [
     [
       "limit"
     ],
-    " limit, how fast it drains"
+    " 限额消耗速度"
   ],
   "fb02d3f89ba4d330": [
     [
       "limit"
     ],
-    " limit, used over time"
+    " 限额已用量变化趋势"
   ],
   "d2b988143a7ae6b3": [
     [
       "limit"
     ],
-    " limit, left over time"
+    " 限额剩余量变化趋势"
   ],
   "d62deebbf56a21aa": "过去 24 小时",
   "31d67745f32ff01e": "7 天",
@@ -37044,7 +37044,7 @@
   "c8f628c10dd40f1c": "播放",
   "434e56cd74e98446": "暂停",
   "0da4aba6279bf564": [
-    "Load: ",
+    "负载：",
     [
       "values"
     ]
@@ -38618,8 +38618,8 @@
   "8c4d63afc3ec27fc": "磁盘空间不足",
   "efe351f7ec99eea8": "无法朗读此回复。",
   "15dd6ee655517763": "无法继续朗读。",
-  "00aa00878fa76f45": "Recent threads (20)",
-  "3d6de8a74e548339": "Last 10",
+  "00aa00878fa76f45": "最近的会话（20 个）",
+  "3d6de8a74e548339": "最近 10 个",
   "f6b33f6c6ccc404d": "选区操作",
   "a64fc1719e73c34e": "从这里朗读",
   "96596a9c1cf43dcc": "无法朗读",
@@ -38837,14 +38837,14 @@
   "06dea1c0b1c820eb": "在面板中打开子智能体",
   "ab3eb29c2afd79f9": "需要输入",
   "cf6135da58d111a4": [
-    "Continue ",
+    "在下一个提供方上继续“",
     [
       "threadTitle"
     ],
-    " on next provider"
+    "”"
   ],
-  "e2a513cf61e49b76": "Could not continue on the next provider",
-  "d19be904271f02bb": "Continue on next provider",
+  "e2a513cf61e49b76": "无法在下一个提供方上继续",
+  "d19be904271f02bb": "在下一个提供方上继续",
   "bb587c71ad619254": "无法加载子智能体",
   "56a3cb02e961194c": "暂无子智能体",
   "1108860eb12b1a2c": "自动打开子智能体、PR 与更改面板",
