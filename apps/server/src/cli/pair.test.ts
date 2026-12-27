@@ -189,21 +189,27 @@ describe("t3 pair", () => {
   // The MagicDNS probe fails whenever the host cannot reach its own *.ts.net name,
   // so it cannot be what decides that the port is free.
   it.effect.each([
-    { target: "server", otherHost: "127.0.0.1" },
-    // The other app holds ::1 on the port of a dev server that is published at 127.0.0.1.
-    { target: "dev server", otherHost: "::1" },
+    { holder: "another app", dev: false, listener: "127.0.0.1", environmentId: "other", taken: 0 },
+    // ::1 on the port of a dev server that is published at 127.0.0.1.
+    { holder: "a dev rival", dev: true, listener: "::1", environmentId: "other", taken: 0 },
+    {
+      holder: "this dev server",
+      dev: true,
+      listener: "::1",
+      environmentId: testDescriptor.environmentId,
+      taken: 1,
+    },
   ])(
-    "leaves another app's Serve route alone when the host cannot reach its MagicDNS URL ($target)",
-    ({ target, otherHost }) =>
+    "takes a held Serve root only from itself when the host cannot reach its MagicDNS URL ($holder)",
+    ({ dev, listener, environmentId, taken }) =>
       withDescriptorServer((origin) =>
         // Another live app on loopback; a dead port's route may be taken back.
         withDescriptorServer(
           (otherAppOrigin) =>
             Effect.gen(function* () {
-              const devUrl =
-                target === "dev server"
-                  ? new URL(`http://localhost:${new URL(otherAppOrigin).port}`)
-                  : undefined;
+              const devUrl = dev
+                ? new URL(`http://localhost:${new URL(otherAppOrigin).port}`)
+                : undefined;
               const fetch = yield* FetchHttpClient.Fetch;
               const tailscaleCalls: Array<ReadonlyArray<string>> = [];
               const spawner = ChildProcessSpawner.make((command) => {
@@ -265,22 +271,24 @@ describe("t3 pair", () => {
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                 Effect.provideService(HostProcess.Platform, "linux"),
                 Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
-                  if (String(input).startsWith(origin)) return fetch(input, init);
+                  if ([origin, otherAppOrigin].some((local) => String(input).startsWith(local)))
+                    return fetch(input, init);
                   throw new TypeError("getaddrinfo ENOTFOUND host-a.tail.ts.net");
                 }),
                 Effect.exit,
               );
 
-              assert.deepEqual(
+              assert.lengthOf(
                 tailscaleCalls.filter((args) => args[0] === "serve" && args[1] !== "status"),
-                [],
+                taken,
               );
               assert.isTrue(Exit.isFailure(exit));
-              if (Exit.isFailure(exit)) {
+              if (Exit.isFailure(exit) && taken === 0) {
                 assert.instanceOf(Cause.squash(exit.cause), ServePortOccupiedError);
               }
             }),
-          otherHost,
+          listener,
+          { ...testDescriptor, environmentId },
         ),
       ).pipe(Effect.provide(layerCliRuntime)),
   );

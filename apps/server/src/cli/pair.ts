@@ -6,11 +6,7 @@ import {
 } from "@t3tools/contracts/environment";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  formatHostForUrl,
-  isWildcardHost,
-  namesReachingBindHost,
-} from "@t3tools/shared/hostClassification";
+import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
@@ -252,13 +248,7 @@ const isDevServerNotProxiableError = Schema.is(DevServerNotProxiableError);
 /** Publish the single-origin web dev port, which proxies the backend. Serve requires HTTP targets. */
 const resolveTailscaleLocalTarget = (
   state: PersistedServerRuntimeState,
-):
-  | {
-      readonly localPort: number;
-      readonly localHost?: string;
-      readonly names?: ReadonlyArray<string>;
-    }
-  | DevServerNotProxiableError => {
+): { readonly localPort: number; readonly localHost?: string } | DevServerNotProxiableError => {
   if (state.devUrl !== undefined) {
     const devUrl = new URL(state.devUrl);
     if (devUrl.protocol !== "http:") {
@@ -269,11 +259,10 @@ const resolveTailscaleLocalTarget = (
       ? { localPort }
       : { localPort, localHost: devUrl.hostname };
   }
-  const names = namesReachingBindHost(state.host);
   if (state.host !== undefined && !isWildcardHost(state.host)) {
-    return { localPort: state.port, localHost: formatHostForUrl(state.host), names };
+    return { localPort: state.port, localHost: formatHostForUrl(state.host) };
   }
-  return { localPort: state.port, names };
+  return { localPort: state.port };
 };
 
 const formatPairOutput = (input: {
@@ -526,11 +515,22 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     // The probe above fails whenever this host cannot reach its own MagicDNS name, so the Serve
     // config, not the probe, decides whether the port is free.
     const platform = yield* HostProcess.Platform;
-    const holder = yield* readTailscaleServeRootHolder(input.servePort, {
-      host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
-      port: localTarget.localPort,
-      ...(localTarget.names !== undefined ? { names: localTarget.names } : {}),
-    }).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
+    const holder = yield* readTailscaleServeRootHolder(
+      input.servePort,
+      {
+        host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
+        port: localTarget.localPort,
+      },
+      // A server or dev server may hold both loopback addresses, which no saved state records.
+      ({ host, port }) =>
+        probeEnvironmentDescriptor(`http://${formatHostForUrl(host)}:${String(port)}`).pipe(
+          Effect.map(
+            (probe) =>
+              probe._tag === "descriptor" &&
+              probe.descriptor.environmentId === input.target.descriptor.environmentId,
+          ),
+        ),
+    ).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }

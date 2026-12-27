@@ -1,7 +1,11 @@
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
-import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  namesReachingBindHost,
+  normalizeHostname,
+} from "@t3tools/shared/hostClassification";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -720,8 +724,10 @@ export const parseTailscaleServeRootHolders = (
 ): ReadonlyArray<TailscaleServeRootHolder> | undefined => {
   const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
   if (Option.isNone(status)) return undefined;
-  const ownNames = [target.host, ...(target.names ?? [])].map(normalizeHostname);
-  const rivalHost = { "127.0.0.1": "::1", "::1": "127.0.0.1" }[target.host];
+  const ownNames = [...namesReachingBindHost(target.host), ...(target.names ?? [])].map(
+    normalizeHostname,
+  );
+  const rivalHost = { "127.0.0.1": "::1", "0.0.0.0": "::1", "::1": "127.0.0.1" }[target.host];
   const config = status.value ?? undefined;
   const tcp: ReadonlyArray<TailscaleServeRootHolder> =
     config?.TCP?.[String(servePort)]?.TCPForward === undefined ? [] : [{ ours: false }];
@@ -769,9 +775,14 @@ const readTailscaleServeRootHolders = (servePort: number, target: ServeRootTarge
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
  * unclean exit leaves one), or another live server or app, whose route must be left alone.
+ * `servesUs` tells whether a listener found at the other loopback address is this server after all.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
-  function* (servePort: number, target: ServeRootTarget) {
+  function* <R = never>(
+    servePort: number,
+    target: ServeRootTarget,
+    servesUs?: (listener: LoopbackListener) => Effect.Effect<boolean, never, R>,
+  ) {
     const net = yield* NetService.NetService;
     const isLive = ({ host, port }: LoopbackListener) => net.hasListenerOnHost(port, host);
     const holders = yield* readTailscaleServeRootHolders(servePort, target);
@@ -780,7 +791,9 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
     const rivals = holders.flatMap((holder) => (holder.ours ? [holder.rival] : []));
     if (rivals.includes(undefined)) return "ours" as const;
     if (rivals[0] !== undefined) {
-      return (yield* isLive(rivals[0])) ? ("other" as const) : ("ours" as const);
+      const taken =
+        (yield* isLive(rivals[0])) && !(servesUs !== undefined && (yield* servesUs(rivals[0])));
+      return taken ? ("other" as const) : ("ours" as const);
     }
     const live = yield* Effect.forEach(holders, (holder) =>
       holder.ours || holder.loopback === undefined ? Effect.succeed(true) : isLive(holder.loopback),
