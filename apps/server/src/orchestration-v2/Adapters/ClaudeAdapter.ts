@@ -13765,13 +13765,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const turn = active ?? liveQuery.lastTurn;
             if (turn === null) return;
             const agent = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.agent_id)?.task;
+            const notice = claudeBlockedCallNotice(
+              message,
+              agent?.title ? `subagent "${agent.title}"` : "a subagent",
+            );
             yield* emitSystemNotice(
               turn,
-              `permission-denied:${message.tool_use_id}`,
-              claudeBlockedCallNotice(
-                message,
-                agent?.title ? `subagent "${agent.title}"` : "a subagent",
-              ),
+              // A retry in the same turn shares its row.
+              `permission-denied:${turn.providerTurnId}:${message.agent_id}:${NodeCrypto.hash("sha256", notice)}`,
+              notice,
               // A background agent can be blocked with no run left to store the notice.
               { level: "info", sessionScoped: active === null },
             );
