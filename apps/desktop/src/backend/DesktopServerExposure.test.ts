@@ -277,6 +277,26 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
+  it.effect("advertises the Ethernet address ahead of a VPN tunnel with a /32 netmask", () =>
+    withHarness(
+      {
+        ProtonVPN: [
+          { address: "10.2.0.2", netmask: "255.255.255.255", family: "IPv4", internal: false },
+        ],
+        Ethernet: [
+          { address: "192.168.178.22", netmask: "255.255.255.0", family: "IPv4", internal: false },
+        ],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.178.22");
+      }),
+    ),
+  );
+
   it.effect("advertises a br-* host bridge only when no other LAN address exists", () =>
     withHarness(
       {
