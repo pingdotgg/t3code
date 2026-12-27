@@ -40,6 +40,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
 import { EnvironmentDoctor } from "./EnvironmentDoctor.tsx";
 import { ListeningPorts } from "./ListeningPorts.tsx";
+import { ProviderLibrary } from "./ProviderLibrary.tsx";
 import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis.tsx";
 import { Note, TextBlock } from "./controls.tsx";
 
@@ -51,7 +52,7 @@ export function SystemMonitorScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const hosts = [...presentations].filter(([, host]) => host.connection.phase === "connected");
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(params.environmentId);
-  const [tab, setTab] = useState<"overview" | "storage" | "ports" | "doctor">(
+  const [tab, setTab] = useState<"overview" | "storage" | "ports" | "doctor" | "library">(
     params.ports ? "ports" : "overview",
   );
   const host =
@@ -89,6 +90,7 @@ export function SystemMonitorScreen() {
                 { value: "storage", label: m(msg("Storage")) },
                 { value: "ports", label: m(msg("Ports")) },
                 { value: "doctor", label: m(msg("Doctor")) },
+                { value: "library", label: m(msg("AI tools")) },
               ]}
               selected={tab}
               onSelect={setTab}
@@ -113,6 +115,19 @@ export function SystemMonitorScreen() {
                 key={host[0]}
                 environmentId={host[0]}
                 threadId={params.environmentId === host[0] ? (params.threadId ?? null) : null}
+              />
+            ) : tab === "library" ? (
+              <ProviderLibrary
+                key={host[0]}
+                environmentId={host[0]}
+                onOpen={(threadId) =>
+                  navigation.push("Thread", {
+                    environmentId: host[0],
+                    threadId,
+                    title: "",
+                    subtitle: "",
+                  })
+                }
               />
             ) : (
               <HostResources

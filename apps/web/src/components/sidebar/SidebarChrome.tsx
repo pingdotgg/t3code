@@ -1,4 +1,5 @@
 import {
+  TerminalIcon,
   ActivityIcon,
   InfinityIcon,
   ArrowLeftIcon,
@@ -359,6 +360,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<TerminalIcon />}
+            label={gt`Import CLI Session`}
+            onClick={() => {
+              closeMobileSidebar();
+              void navigate({ to: "/settings/system", hash: "session-import" });
+            }}
+          />
           <SidebarUtilityItem
             icon={<ActivityIcon />}
             label={gt`System performance`}

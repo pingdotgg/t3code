@@ -204,6 +204,7 @@ export const HostDevCacheCategory = Schema.Literals([
   "flutter",
   "node",
   "languages",
+  "ai-clis",
   "ai-tools",
   "docker",
 ]);

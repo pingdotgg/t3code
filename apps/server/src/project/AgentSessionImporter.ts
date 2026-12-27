@@ -167,6 +167,7 @@ const make = Effect.gen(function* () {
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput,
+    onlyThreadId?: ThreadId,
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-projects", cause })),
@@ -254,6 +255,7 @@ const make = Effect.gen(function* () {
         const threadId = ThreadId.make(
           `import:${source.providerInstanceId}:${source.providerSessionId}`,
         );
+        if (onlyThreadId !== undefined && threadId !== onlyThreadId) return;
         if (outcome._tag === "AlreadyImported") {
           importedThreadIds.add(threadId);
           return;

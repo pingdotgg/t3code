@@ -19,6 +19,7 @@ export const devCacheFilters = [
   "flutter",
   "node",
   "languages",
+  "ai-clis",
   "ai-tools",
   "docker",
 ] as const;
@@ -31,7 +32,8 @@ export const devCacheLabels = {
   flutter: msg("Flutter"),
   node: msg("Node"),
   languages: msg("Languages"),
-  "ai-tools": msg("AI CLIs"),
+  "ai-tools": msg("CLI versions"),
+  "ai-clis": msg("AI CLIs"),
   docker: msg("Docker"),
 };
 export function groupDevCaches(entries: readonly HostDevCacheEntry[], filter: Filter = "all") {

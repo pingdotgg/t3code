@@ -20,6 +20,7 @@ import {
   dockerContextChanged,
 } from "@t3tools/shared/devCacheMessages";
 import { isNetworkPath } from "@t3tools/shared/path";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { canChange, directory, folderSize, metadata, within, type Volume } from "./storageFiles.ts";
 
@@ -139,6 +140,18 @@ export function devCacheCatalog({ platform, home, environment }: Host) {
     1,
     "regenerable",
   );
+  add("codex-tmp", "ai-clis", join(home, ".codex/tmp"));
+  add("codex-log", "ai-clis", join(home, ".codex/log"));
+  add("codex-archives", "ai-clis", join(home, ".codex/sessions"), 3);
+  add("claude-debug", "ai-clis", join(home, ".claude/debug"));
+  add("claude-snapshots", "ai-clis", join(home, ".claude/shell-snapshots"));
+  add("claude-history", "ai-clis", join(home, ".claude/file-history"), 1);
+  add("claude-worktrees", "ai-clis", join(home, ".claude/worktrees"), 1);
+  add("opencode-cache", "ai-clis", join(home, ".cache/opencode"));
+  add("opencode-log", "ai-clis", join(home, ".local/share/opencode/log"));
+  const providers = join(home, ".t3/userdata/providers/antigravity");
+  add("antigravity-logs", "ai-clis", providers, 3);
+  add("antigravity-scratch", "ai-clis", providers, 4);
   return entries;
 }
 
@@ -316,16 +329,90 @@ const unusedVersions = Effect.fnUntraced(function* (
   return names.filter((name) => !active.includes(name) && compareVersion(name, cutoff) < 0);
 });
 
+// Only the two fixed ACP leaves may cross the app-data exclusion. Never expose a general storage path.
+function cacheVolume(host: CacheHost, file: string, antigravity: boolean) {
+  const volume = host.volumes.find((v) => within(v.mount, file));
+  if (!volume || !antigravity) return volume;
+  const root = NodePath.join(host.home, ".t3/userdata/providers/antigravity");
+  if (!within(root, file)) return undefined;
+  return { ...volume, privatePaths: volume.privatePaths.filter((p) => !within(p, root)) };
+}
+
+async function aiRevision(
+  volume: Volume,
+  file: string,
+  key: Key,
+  now: number,
+  signal: AbortSignal,
+) {
+  if (key === "antigravity-scratch") {
+    const brain = NodePath.join(
+      NodePath.dirname(NodePath.dirname(file)),
+      "brain",
+      NodePath.basename(file),
+    );
+    if (await metadata(brain)) return null;
+  }
+  const pending = [file];
+  const revisions: string[] = [];
+  const cold = key === "codex-archives" || key.startsWith("antigravity-");
+  const cutoff = now - 30 * 86400000;
+  while (pending.length) {
+    signal.throwIfAborted();
+    const current = pending.pop()!;
+    if (
+      /^(?:memory|brain|auth|tokens?|credentials?|secrets?|settings|\.credentials)(?:\.|$)/i.test(
+        NodePath.basename(current),
+      )
+    )
+      return null;
+    const info = await metadata(current);
+    if (
+      !info ||
+      revisions.length >= 10000 ||
+      !(await canChange(volume, current, info)) ||
+      (cold && Number(info.mtimeMs) > cutoff) ||
+      (info.isFile() && info.nlink !== 1n)
+    )
+      return null;
+    revisions.push(revision(current, info));
+    if (!info.isDirectory()) continue;
+    for await (const entry of await NodeFSP.opendir(current)) {
+      if (
+        key === "claude-worktrees" ||
+        entry.isSymbolicLink() ||
+        pending.length >= 10000 ||
+        (key === "codex-archives" && (!entry.isFile() || !entry.name.endsWith(".jsonl")))
+      )
+        return null;
+      pending.push(NodePath.join(current, entry.name));
+    }
+  }
+  return fingerprint(revisions.sort().join("-"));
+}
+
 async function children(volume: Volume, item: CatalogItem, signal: AbortSignal) {
   if (!item.depth) return [""];
   let names = [""];
   for (let depth = 0; depth < item.depth; depth++) {
     const next: string[] = [];
     for (const name of names) {
-      const folder = await directory(volume, NodePath.join(item.root, name));
+      const target = NodePath.join(item.root, name);
+      if (item.key.startsWith("antigravity-") && !(await metadata(target))) continue;
+      const folder = await directory(volume, target);
       for await (const child of await NodeFSP.opendir(folder)) {
         signal.throwIfAborted();
         if (child.name.startsWith(".") || child.isSymbolicLink()) continue;
+        if (item.key.startsWith("antigravity-")) {
+          if (depth === 1 && child.name !== "antigravity-acp") continue;
+          if (depth === 2 && child.name !== (item.key === "antigravity-logs" ? "logs" : "scratch"))
+            continue;
+        }
+        if (
+          item.key === "codex-archives" &&
+          !(depth === 0 ? /^\d{4}$/ : /^\d{2}$/).test(child.name)
+        )
+          continue;
         if (
           item.key === "claude-old-versions"
             ? child.isFile() && version.test(child.name)
@@ -378,6 +465,14 @@ function revision(file: string, info: NonNullable<Awaited<ReturnType<typeof meta
   );
 }
 
+function antigravityActive(host: CacheHost) {
+  return host.runningExecutables.pipe(
+    Effect.map((paths) =>
+      paths.some((p) => /antigravity|agy-acp|(?:^|[\\/])agy(?:\.exe)?$/i.test(p)),
+    ),
+    Effect.orElseSucceed(() => true),
+  );
+}
 const files = Effect.fnUntraced(function* (
   host: CacheHost,
   input: HostScanDevCachesInput,
@@ -388,6 +483,7 @@ const files = Effect.fnUntraced(function* (
   const requestedNames =
     requested && new Set([...requested].map((id) => id.replace(/:[0-9a-f]{24}$/, "")));
   let partial = false;
+  const now = yield* Clock.currentTimeMillis;
   const deadline = AbortSignal.timeout(120000);
   for (const item of devCacheCatalog(host)) {
     if (input.category && input.category !== item.category) continue;
@@ -402,7 +498,9 @@ const files = Effect.fnUntraced(function* (
       ![...requestedNames].some((id) => (item.depth ? id.startsWith(prefix) : id === prefix))
     )
       continue;
-    const volume = host.volumes.find((v) => within(v.mount, item.root));
+    const ai = item.category === "ai-clis";
+    const antigravity = item.key.startsWith("antigravity-");
+    const volume = cacheVolume(host, item.root, antigravity);
     if (!volume) continue;
     if (deadline.aborted) {
       partial = true;
@@ -424,6 +522,7 @@ const files = Effect.fnUntraced(function* (
         return [];
       }),
     );
+    if (antigravity && names.length && (yield* antigravityActive(host))) continue;
     for (const name of names) {
       if (deadline.aborted || entries.length >= 500) {
         partial = true;
@@ -436,8 +535,11 @@ const files = Effect.fnUntraced(function* (
         try: async (signal) => {
           const info = await inspect(volume, file, binary);
           if (!info || (item.key === "ccache" && !(await isCompilerCache(file)))) return null;
-          const current = revision(file, info);
-          const id = item.depth || item.key === "ccache" ? baseId + ":" + current : baseId;
+          const current = ai
+            ? await aiRevision(volume, file, item.key, now, AbortSignal.any([deadline, signal]))
+            : revision(file, info);
+          if (!current) return null;
+          const id = ai || item.depth || item.key === "ccache" ? baseId + ":" + current : baseId;
           if (requested) {
             revisions.set(file, current);
             return { id, sizeBytes: null, lastModifiedAt: Number(info.mtimeMs) };
@@ -464,7 +566,7 @@ const files = Effect.fnUntraced(function* (
           ...copy(item.key),
           ...candidate,
           path: file,
-          detail: item.key === "ccache" ? file : name,
+          detail: ai || item.key === "ccache" ? file : name,
           category: item.category,
           safety: item.safety,
           actionKind: "file",
@@ -602,15 +704,29 @@ const removeFile = Effect.fnUntraced(function* (
   host: CacheHost,
   file: string,
   expected: string | undefined,
-  binary: boolean,
+  entry: HostDevCacheEntry,
   mode: HostCleanDevCachesInput["mode"],
   recycle: Recycle,
 ) {
-  const volume = host.volumes.find((v) => within(v.mount, file));
+  const now = yield* Clock.currentTimeMillis;
+  const binary = entry.category === "ai-tools";
+  const ai =
+    entry.category === "ai-clis"
+      ? devCacheCatalog(host).find((item) =>
+          entry.id.startsWith((item.depth ? "subdir:" : "cache:") + item.key + ":"),
+        )
+      : undefined;
+  const antigravity = ai?.key.startsWith("antigravity-") === true;
+  const volume = cacheVolume(host, file, antigravity);
   const changed = failed(
     binary ? "Cache changed or protected. Scan again." : cacheDirectoryChanged,
   );
-  if (!volume) return yield* changed();
+  if (
+    !volume ||
+    (entry.category === "ai-clis" && !ai) ||
+    (antigravity && (yield* antigravityActive(host)))
+  )
+    return yield* changed();
   if (binary) {
     const name = NodePath.basename(file);
     // Re-read both the symlink and live processes immediately before removing a version.
@@ -630,7 +746,13 @@ const removeFile = Effect.fnUntraced(function* (
   yield* Effect.tryPromise({
     try: async () => {
       const info = await inspect(volume, file, binary);
-      if (!info || revision(file, info) !== expected) throw changed();
+      if (
+        !info ||
+        (ai
+          ? await aiRevision(volume, file, ai.key, now, AbortSignal.timeout(30000))
+          : revision(file, info)) !== expected
+      )
+        throw changed();
       if (mode === "permanent") await NodeFSP.rm(file, { recursive: !binary });
     },
     catch: changed,
@@ -677,14 +799,7 @@ export const cleanHostDevCaches = Effect.fn("HostStorage.cleanDevCaches")(functi
     const action: Effect.Effect<unknown, HostStorageError> =
       entry.path === null
         ? nativeAction(host, entry)
-        : removeFile(
-            host,
-            entry.path,
-            local.revisions.get(entry.path),
-            entry.category === "ai-tools",
-            input.mode,
-            recycle,
-          );
+        : removeFile(host, entry.path, local.revisions.get(entry.path), entry, input.mode, recycle);
     const error = yield* action.pipe(
       Effect.match({ onFailure: (e) => e.message, onSuccess: () => null }),
       Effect.uninterruptible,

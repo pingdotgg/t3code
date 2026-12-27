@@ -1,3 +1,4 @@
+import { TerminalIcon, BookOpenIcon } from "lucide-react";
 import { visibleRegionCommand } from "./files/regionShortcut";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestCommitAndPush } from "./chat/commitAndPush";
@@ -2109,6 +2110,26 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:session-import",
+    title: gt`Import CLI Session`,
+    searchTerms: ["terminal", "history", "transcript", "Claude", "Codex", "OpenCode"],
+    icon: <TerminalIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/system", hash: "session-import" });
+    },
+  });
+  actionItems.push({
+    kind: "action",
+    value: "action:ai-memory",
+    title: gt`Open AI Memory`,
+    searchTerms: ["instructions", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "memories", "Antigravity"],
+    icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/system", hash: "ai-memory" });
+    },
+  });
   actionItems.push({
     kind: "action",
     value: "action:system-performance",

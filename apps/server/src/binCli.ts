@@ -23,6 +23,7 @@ import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
 import type { mcpCommand } from "./cli/connect.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
+import type { importSessionCommand } from "./cli/importSession.ts";
 import type { cleanCommand } from "./cli/clean.ts";
 import type { autofixCommand } from "./cli/autofix.ts";
 import type { fallbackCommand } from "./cli/fallback.ts";
@@ -139,6 +140,7 @@ type LoadedCliSubcommand =
   | typeof projectCommand
   | typeof worktreeCommand
   | typeof threadCommand
+  | typeof importSessionCommand
   | typeof cleanCommand
   | typeof autofixCommand
   | typeof fallbackCommand
@@ -262,6 +264,11 @@ function makeSubcommandEntries(
       name: "usage",
       description: "Read usage and subscription limits as JSON from the running local server.",
       load: () => import("./cli/usage.ts").then((m) => m.usageCommand),
+    },
+    {
+      name: "import-session",
+      description: "List or import terminal sessions from Claude Code, Codex or OpenCode.",
+      load: () => import("./cli/importSession.ts").then((m) => m.importSessionCommand),
     },
     {
       name: "clean",

@@ -32,6 +32,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
+  [WS_METHODS.sessionImportList]: AuthFilesystemReadScope,
+  [WS_METHODS.sessionImportImport]: AuthOrchestrationOperateScope,
+  [WS_METHODS.aiMemoryList]: AuthFilesystemReadScope,
+  [WS_METHODS.aiMemoryRead]: AuthFilesystemReadScope,
+  [WS_METHODS.aiMemoryWrite]: AuthTerminalOperateScope,
+  [WS_METHODS.aiMemoryDelete]: AuthTerminalOperateScope,
   [WS_METHODS.serverScanHostDevCaches]: AuthFilesystemReadScope,
   [WS_METHODS.serverCleanHostDevCaches]: AuthTerminalOperateScope,
   [WS_METHODS.serverScanBuildArtifacts]: AuthFilesystemReadScope,
@@ -163,8 +169,12 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.sessionImportImport)
+    return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
   // Moving files outside a project is a host operation, beyond workspace-scoped editing.
   if (
+    method === WS_METHODS.aiMemoryWrite ||
+    method === WS_METHODS.aiMemoryDelete ||
     method === WS_METHODS.serverManageStorage ||
     method === WS_METHODS.serverCleanHostDevCaches ||
     method === WS_METHODS.serverCleanBuildArtifacts

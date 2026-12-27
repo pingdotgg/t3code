@@ -1,3 +1,5 @@
+import * as AiMemoryService from "./aiMemory/AiMemoryService.ts";
+import * as SessionImportService from "./sessionImport/SessionImportService.ts";
 import {
   AcpRegistryOperationError,
   type AcpRegistryDisableProviderInput,
@@ -3607,6 +3609,8 @@ const layerWsRpc = (
         const triage = yield* TriageService.TriageService;
         const doctor = yield* Doctor.EnvironmentDoctorService;
         const ports = yield* ListeningPorts.ListeningPortsService;
+        const sessionImport = yield* SessionImportService.SessionImportService;
+        const aiMemory = yield* AiMemoryService.AiMemoryService;
         const hostStorage = yield* HostStorage.HostStorage;
         const migration = yield* MigrationService.MigrationService;
         const progressReporter = yield* ProgressReporterService.ProgressReporterService;
@@ -4536,6 +4540,12 @@ const layerWsRpc = (
               maxFiles: config.traceMaxFiles,
             }),
           [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
+          [WS_METHODS.sessionImportList]: (input) => sessionImport.list(input),
+          [WS_METHODS.sessionImportImport]: (input) => sessionImport.import(input),
+          [WS_METHODS.aiMemoryList]: (input) => aiMemory.list(input),
+          [WS_METHODS.aiMemoryRead]: (input) => aiMemory.read(input),
+          [WS_METHODS.aiMemoryWrite]: (input) => aiMemory.write(input),
+          [WS_METHODS.aiMemoryDelete]: (input) => aiMemory.delete(input),
           [WS_METHODS.serverScanHostDevCaches]: (input) => hostStorage.scanHostDevCaches(input),
           [WS_METHODS.serverCleanHostDevCaches]: (input) => hostStorage.cleanHostDevCaches(input),
           [WS_METHODS.serverScanBuildArtifacts]: (input) => hostStorage.scanBuildArtifacts(input),

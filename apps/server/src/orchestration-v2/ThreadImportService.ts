@@ -86,6 +86,7 @@ export class ThreadImportService extends Context.Service<
   {
     readonly importThread: <E = never>(
       input: OrchestratorMcpThreadImportInput & {
+        readonly userImport?: boolean;
         readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
@@ -147,8 +148,8 @@ const make = Effect.gen(function* () {
           workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
-            createdBy: "agent",
-            creationSource: "mcp",
+            createdBy: input.userImport ? "user" : "agent",
+            creationSource: input.userImport ? "server" : "mcp",
             id: threadId,
             projectId: input.projectId,
             title: input.title,

@@ -378,3 +378,48 @@ it.live(
       expect(yield* fs.exists(link)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.live(
+  "revalidates AI cache contents, skips live work and separates archives from safe cleanup",
+  () =>
+    Effect.gen(function* () {
+      const { fs, host, at, write } = yield* fixture;
+      const logs = ".codex/log";
+      const archive = ".codex/sessions/2023/03/01";
+      const scratch = ".t3/userdata/providers/antigravity/local/antigravity-acp/scratch/old";
+      for (const file of [
+        logs + "/debug.log",
+        archive + "/rollout.jsonl",
+        scratch + "/note.txt",
+        ".claude/.credentials.json",
+        ".claude/settings.json",
+        ".claude/worktrees/live/.git",
+        ".claude/projects/demo/memory/MEMORY.md",
+        ".codex/tmp/auth.json",
+        ".claude/debug/memory/note.md",
+        ".local/share/opencode/opencode.db",
+      ])
+        yield* write(file);
+      for (const file of [archive + "/rollout.jsonl", archive, scratch + "/note.txt", scratch])
+        yield* fs.utimes(at(file), 1, 1);
+      host.volumes = host.volumes.map((v) => ({ ...v, privatePaths: [at(".t3")] }));
+      const { entries } = yield* scanHostDevCaches(host, { category: "ai-clis" });
+      expect(entries.map((e) => e.path).sort()).toEqual([archive, logs, scratch].map(at).sort());
+      expect(entries.filter((e) => e.safety === "regenerable").map((e) => e.path)).toEqual([
+        at(logs),
+      ]);
+      host.runningExecutables = Effect.succeed(["/bin/antigravity-acp"]);
+      yield* fs.writeFileString(at(logs + "/debug.log"), "new log data");
+      const recycled: string[] = [];
+      const result = yield* cleanHostDevCaches(
+        host,
+        { ids: entries.map((e) => e.id), mode: "trash" },
+        (file) =>
+          Effect.sync(() => {
+            recycled.push(file);
+          }),
+      );
+      expect(result.failed).toHaveLength(2);
+      expect(recycled).toEqual([at(archive)]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

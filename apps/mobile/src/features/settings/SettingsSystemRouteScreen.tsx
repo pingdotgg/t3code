@@ -42,6 +42,7 @@ import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { ThreadProgressCard } from "../threads/ThreadProgressCard";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
 import { ListeningPorts } from "./ListeningPorts";
+import { ProviderLibrary } from "./ProviderLibrary";
 import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { pushSettingsPage } from "./settings-navigation";
@@ -64,7 +65,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(
     route.params?.environmentId,
   );
-  const [tab, setTab] = useState<"overview" | "storage" | "ports" | "doctor">(
+  const [tab, setTab] = useState<"overview" | "storage" | "ports" | "doctor" | "library">(
     route.params?.ports ? "ports" : "overview",
   );
   const host =
@@ -110,6 +111,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
                 { value: "storage", label: gt`Storage` },
                 { value: "ports", label: gt`Ports` },
                 { value: "doctor", label: gt`Doctor` },
+                { value: "library", label: gt`AI tools` },
               ]}
               selected={tab}
               onSelect={setTab}
@@ -133,6 +135,12 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
                     ? (route.params?.threadId ?? null)
                     : null
                 }
+              />
+            ) : tab === "library" ? (
+              <ProviderLibrary
+                key={host.environmentId}
+                environmentId={host.environmentId}
+                onOpen={(threadId) => openThread({ environmentId: host.environmentId, threadId })}
               />
             ) : (
               <HostResources

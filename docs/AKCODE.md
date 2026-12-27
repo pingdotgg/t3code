@@ -222,7 +222,24 @@ Choose **Scan host caches** to inspect developer caches across the selected host
 
 With the server running, use `akcode clean scan --caches` or `akcode clean scan --artifacts`. Review the results, then run `akcode clean run --id <id> --yes` for host items or `akcode clean run --path <path> --yes` for project artifacts. Repeat the same flag to select multiple items. Files go to Trash unless you add `--permanent`.
 
+The **AI CLIs** filter separates regenerable caches from session archives, file history and scratch data. Review these items individually. Removing session archives can prevent native resume. Close the relevant CLI before cleanup.
+
 The host cleaner draws on [XcodesCleanupKit](https://github.com/XcodesOrg/XcodesCleanupKit) and [dev-cleaner](https://github.com/jemishavasoya/dev-cleaner), both MIT licensed.
+
+### CLI sessions and AI memory
+
+<p align="center">
+  <img src="./screenshots/ak-dark-session-import.png" width="49%" alt="Importing a terminal session into an Atlas project" />
+  <img src="./screenshots/ak-dark-ai-memory.png" width="49%" alt="Project instructions and global memory files" />
+</p>
+
+Open **Settings → System → CLI sessions** or search for **Import CLI Session**. On mobile, choose **Settings → System → AI tools**. The selected host scans local Claude Code, Codex and OpenCode sessions. Choose a destination project if the session folder does not match a registered project. Import copies conversation text into a thread without sending a prompt. Large sessions may include only part of the history. Choose **Open** to return to an imported thread.
+
+With the server running, use `akcode import-session list` and then `akcode import-session import --provider codex --session-id <id>`. Add `--project-id <id>` to choose another destination. For recent Claude Code or Codex sessions in the matching project, add `--resume-native` on first import to continue the original provider session.
+
+**AI memory** shows project instructions and provider memory files. Open a file to preview Markdown. Save checks for changes on disk, so if a file changed, copy your draft before reopening it. Antigravity artifacts are read-only. Confirming deletion permanently removes the file from the selected host.
+
+The importer was inspired by [Orca](https://github.com/stablyai/orca) (MIT).
 
 ---
 

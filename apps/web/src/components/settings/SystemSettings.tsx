@@ -27,20 +27,23 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
+import { ProviderLibrary } from "./ProviderLibrary";
 import { SystemStorage } from "./SystemStorage";
 
+function systemSection(hash: string) {
+  return ["system-storage", "environment-doctor", "ai-memory", "session-import"].includes(hash)
+    ? hash
+    : "system-overview";
+}
 export function SystemSettingsPanel() {
   const gt = useGT();
   const { environment } = useSettingsScope();
   const hash = useLocation({ select: (location) => location.hash });
   const [previousHash, setPreviousHash] = useState(hash);
-  const [section, setSection] = useState(
-    hash === "system-storage" || hash === "environment-doctor" ? hash : "system-overview",
-  );
+  const [section, setSection] = useState(systemSection(hash));
   if (hash !== previousHash) {
     setPreviousHash(hash);
-    if (hash === "system-storage" || hash === "system-overview" || hash === "environment-doctor")
-      setSection(hash);
+    setSection(systemSection(hash));
   }
   return (
     <SettingsPageContainer>
@@ -77,6 +80,7 @@ function SystemSettingsBody({
   const resources = snapshot && summarizeHostResources(snapshot);
   const summary = resources?.storage;
   const storage = section === "system-storage";
+  const library = section === "session-import" || section === "ai-memory";
 
   const handleIntervalChange = (next: string | null) => {
     const parsed = Number(next);
@@ -101,30 +105,49 @@ function SystemSettingsBody({
           <Toggle value="system-overview">{gt`Performance`}</Toggle>
           <Toggle value="system-storage">{gt`Storage`}</Toggle>
           <Toggle value="environment-doctor">{gt`Doctor`}</Toggle>
+          <Toggle value="session-import">{gt`CLI sessions`}</Toggle>
+          <Toggle value="ai-memory">{gt`AI memory`}</Toggle>
         </ToggleGroup>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void navigate({ to: "/system", search: { environmentId, tab: "ports" } })}
-        >{gt`Listening ports`}</Button>
-        <Button
-          variant="default"
-          size="sm"
-          onClick={() =>
-            void navigate({
-              to: "/system",
-              search: { environmentId, tab: storage ? "storage" : "overview" },
-            })
-          }
-        >
-          <ActivityIcon />
-          {gt`Open System Performance`}
-          <ArrowUpRightIcon />
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void navigate({ to: "/system", search: { environmentId, tab: "ports" } })
+            }
+          >{gt`Listening ports`}</Button>
+          {!library && (
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() =>
+                void navigate({
+                  to: "/system",
+                  search: { environmentId, tab: storage ? "storage" : "overview" },
+                })
+              }
+            >
+              <ActivityIcon />
+              {gt`Open System Performance`}
+              <ArrowUpRightIcon />
+            </Button>
+          )}
+        </div>
       </div>
 
       {section === "environment-doctor" ? (
         <EnvironmentDoctor environmentId={environmentId} />
+      ) : library ? (
+        <SettingsSection
+          {...setting(section === "session-import" ? "session-import" : "ai-memory")}
+          variant="plain"
+        >
+          <ProviderLibrary
+            key={section}
+            environmentId={environmentId}
+            mode={section === "session-import" ? "sessions" : "memory"}
+          />
+        </SettingsSection>
       ) : storage ? (
         <SettingsSection {...setting("system-storage")}>
           {query.error ? (
@@ -202,7 +225,7 @@ function SystemSettingsBody({
         </>
       )}
 
-      {section !== "environment-doctor" && (
+      {section !== "environment-doctor" && !library && (
         <AkCodeMigrationSection environmentId={environmentId} disks={summary?.disks ?? []} />
       )}
     </>
