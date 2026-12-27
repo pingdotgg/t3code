@@ -6,6 +6,8 @@ import * as NodeOS from "node:os";
 import {
   formatHostForUrl,
   isBenchmarkingAddressHost,
+  isTunnelInterfaceAddress,
+  NO_LINK_LAYER_MAC,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
@@ -150,8 +152,6 @@ const loopbackAddressFor = (host: string | undefined): string =>
 export const resolveLocalOrigin = (host: string | undefined, port: number): string =>
   `http://${formatHostForUrl(host && !isWildcardHost(host) ? normalizeHost(host) : loopbackAddressFor(host))}:${port}`;
 
-const POINT_TO_POINT_NETMASK = "255.255.255.255";
-
 const resolveHeadlessConnectionHost = (
   host: string | undefined,
   interfaces: NetworkInterfacesMap,
@@ -171,12 +171,9 @@ const resolveHeadlessConnectionHost = (
   const isLastResort = (name: string) => privateNetworkOnly && name.startsWith("br-");
   const interfaceEntries = Object.entries(interfaces)
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
-    .flatMap(([name, entries]) => {
-      const virtual = isVirtualInterface(name, platform);
-      if (privateNetworkOnly && virtual) return [];
-      const ordinary = !virtual && !name.startsWith("br-");
-      return (entries ?? []).map((entry) => ({ ...entry, ordinary }));
-    });
+    .flatMap(([name, entries]) =>
+      privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
+    );
   const eligibleIpv4Entries = interfaceEntries.filter(
     (entry) =>
       !entry.internal &&
@@ -198,18 +195,25 @@ const resolveHeadlessConnectionHost = (
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
   if (externalIpv4) {
-    // A private /32 has no neighbours on its link: a VPN tunnel that Windows can list ahead of
-    // Ethernet. A cloud NIC can carry one too, so only an ordinary interface's subnet replaces it.
+    // Windows can list a VPN tunnel ahead of Ethernet. A tailnet address stays as picked.
     const lanIpv4 =
-      externalIpv4.netmask === POINT_TO_POINT_NETMASK &&
+      isTunnelInterfaceAddress(externalIpv4) &&
       isPrivateNetworkAddress(externalIpv4.address) &&
       !isSharedAddressSpaceHost(externalIpv4.address)
-        ? externalIpv4Entries.find(
-            (entry) =>
-              entry.ordinary &&
-              entry.netmask !== POINT_TO_POINT_NETMASK &&
-              !isSharedAddressSpaceHost(entry.address),
-          )
+        ? Object.entries(interfaces)
+            .flatMap(([name, entries]) =>
+              isVirtualInterface(name, platform) || name.startsWith("br-") ? [] : (entries ?? []),
+            )
+            .find(
+              (entry) =>
+                !entry.internal &&
+                isIpv4Family(entry.family) &&
+                entry.mac !== NO_LINK_LAYER_MAC &&
+                isPrivateNetworkAddress(entry.address) &&
+                !isSharedAddressSpaceHost(entry.address) &&
+                !isBenchmarkingAddressHost(entry.address) &&
+                !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
+            )
         : undefined;
     return (lanIpv4 ?? externalIpv4).address;
   }

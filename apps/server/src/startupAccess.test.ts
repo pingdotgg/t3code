@@ -102,24 +102,46 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
   ).toBe("http://192.168.10.20:3773");
 });
 
-it("pairs over the LAN address ahead of a /32 VPN tunnel, but keeps a /32 NIC ahead of bridges", () => {
-  const tunnel = (address: string): NodeOS.NetworkInterfaceInfo => ({
+it("pairs over a NIC's LAN address ahead of a /32 VPN tunnel, and keeps every other first pick", () => {
+  // Node reports no MAC for a tunnel; `ipv4` builds one.
+  const nic = (address: string, mac = "60:45:bd:19:55:e6"): NodeOS.NetworkInterfaceInfo => ({
     ...ipv4(address),
+    mac,
+  });
+  const slash32 = (entry: NodeOS.NetworkInterfaceInfo): NodeOS.NetworkInterfaceInfo => ({
+    ...entry,
     netmask: "255.255.255.255",
   });
-  const cases: ReadonlyArray<[Record<string, NodeOS.NetworkInterfaceInfo[]>, string]> = [
-    [{ ProtonVPN: [tunnel("10.2.0.2")], Ethernet: [ipv4("192.168.178.22")] }, "192.168.178.22"],
-    [{ ens4: [tunnel("10.2.0.2")], "br-test": [ipv4("10.99.0.1")] }, "10.2.0.2"],
-    [{ ens4: [tunnel("10.2.0.2")], docker0: [ipv4("172.17.0.1")] }, "10.2.0.2"],
-    [{ ProtonVPN: [tunnel("10.2.0.2")], Tailscale: [ipv4("100.111.91.102")] }, "10.2.0.2"],
+  const vpn = slash32(ipv4("10.2.0.2"));
+  const cloudNic = slash32(nic("10.128.0.2"));
+  const cases: ReadonlyArray<
+    [NodeJS.Platform, Record<string, NodeOS.NetworkInterfaceInfo[]>, string]
+  > = [
+    ["win32", { ProtonVPN: [vpn], Ethernet: [nic("192.168.178.22")] }, "192.168.178.22"],
+    ["win32", { ProtonVPN: [vpn], Tailscale: [slash32(ipv4("100.111.91.102"))] }, "10.2.0.2"],
+    [
+      "win32",
+      {
+        OfficeVPN: [vpn],
+        "VMware Network Adapter VMnet1": [nic("192.168.56.1", "00:50:56:c0:00:01")],
+      },
+      "10.2.0.2",
+    ],
+    ["win32", { OfficeVPN: [vpn], "Ethernet 2": [nic("169.254.12.34")] }, "10.2.0.2"],
+    ["linux", { tun7: [vpn], wg0: [ipv4("10.8.0.1")] }, "10.2.0.2"],
+    ["linux", { tun7: [vpn], "br-test": [nic("10.99.0.1")] }, "10.2.0.2"],
+    ["linux", { tun7: [vpn], docker0: [nic("172.17.0.1")] }, "10.2.0.2"],
+    ["linux", { ens4: [cloudNic], incusbr0: [nic("10.76.1.1")] }, "10.128.0.2"],
+    ["linux", { ens4: [cloudNic], mynet0: [nic("172.18.0.1")] }, "10.128.0.2"],
+    ["linux", { ens4: [cloudNic], wg0: [ipv4("10.8.0.1")] }, "10.128.0.2"],
   ];
-  for (const [interfaces, expected] of cases) {
+  for (const [platform, interfaces, expected] of cases) {
     for (const privateNetworkOnly of [false, true]) {
       expect(
         resolveHeadlessConnectionString("0.0.0.0", 3773, {
           interfaces,
           privateNetworkOnly,
-          platform: "win32",
+          platform,
         }),
       ).toBe(`http://${expected}:3773`);
     }

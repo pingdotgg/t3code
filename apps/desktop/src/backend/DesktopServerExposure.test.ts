@@ -281,7 +281,13 @@ describe("DesktopServerExposure", () => {
     withHarness(
       {
         ProtonVPN: [
-          { address: "10.2.0.2", netmask: "255.255.255.255", family: "IPv4", internal: false },
+          {
+            address: "10.2.0.2",
+            netmask: "255.255.255.255",
+            mac: "00:00:00:00:00:00",
+            family: "IPv4",
+            internal: false,
+          },
         ],
         Ethernet: [
           { address: "192.168.178.22", netmask: "255.255.255.0", family: "IPv4", internal: false },
@@ -329,14 +335,26 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
-  it.effect("advertises a /32 NIC ahead of an isolated br-* bridge", () =>
+  it.effect("advertises a cloud NIC's /32 address ahead of a container bridge", () =>
     withHarness(
       {
         ens4: [
-          { address: "10.2.0.2", netmask: "255.255.255.255", family: "IPv4", internal: false },
+          {
+            address: "10.128.0.2",
+            netmask: "255.255.255.255",
+            mac: "42:01:0a:80:00:02",
+            family: "IPv4",
+            internal: false,
+          },
         ],
-        "br-test": [
-          { address: "10.99.0.1", netmask: "255.255.255.0", family: "IPv4", internal: false },
+        incusbr0: [
+          {
+            address: "10.76.1.1",
+            netmask: "255.255.255.0",
+            mac: "00:16:3e:aa:bb:cc",
+            family: "IPv4",
+            internal: false,
+          },
         ],
       },
       Effect.gen(function* () {
@@ -344,7 +362,7 @@ describe("DesktopServerExposure", () => {
         yield* serverExposure.configureFromSettings({ port: 4173 });
 
         const change = yield* serverExposure.setMode("network-accessible");
-        assert.equal(change.state.advertisedHost, "10.2.0.2");
+        assert.equal(change.state.advertisedHost, "10.128.0.2");
       }),
     ),
   );
