@@ -483,17 +483,18 @@ export function filterKeybindingRows(
   // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
   if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
   return rows.filter((row) => {
-    const hasAssignedBinding = !row.isUnassigned && row.binding !== null;
     return (
       matches(row.command) ||
       matches(commandLabel(row.command, resolve)) ||
-      (hasAssignedBinding &&
-        (matches(row.key) ||
-          matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
-          shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
-      ((row.isUnassigned || row.binding === null) && matchesUnassigned) ||
-      (!row.isUnassigned && matches(row.when)) ||
-      (!row.isUnassigned && !row.when && matchesAlways) ||
+      // An unassigned row hides its old shortcut and condition, so neither may match.
+      (row.isUnassigned
+        ? matchesUnassigned
+        : matches(row.key) ||
+          matches(row.when) ||
+          (!row.when && matchesAlways) ||
+          (row.binding !== null &&
+            (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
+              shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform)))) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))
     );
