@@ -7,7 +7,11 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import type { Nodes, Root } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
-import { markdownFileChips, type MarkdownLinkBase } from "~/components/chat/markdownFileChips";
+import {
+  markdownFileChips,
+  markdownImageFileLinkMeta,
+  type MarkdownLinkBase,
+} from "~/components/chat/markdownFileChips";
 import { renderedMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
@@ -69,11 +73,6 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
     }
     const meta = node.type === "element" ? chips.get(node) : undefined;
     if (meta && node.type === "element") {
-      if (tag === "img" && inLink) {
-        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
-        text += String(node.properties.alt ?? "") || meta.basename;
-        return;
-      }
       if (tag === "code" || tag === "img") {
         text += chipLabel(meta);
         return;
@@ -86,6 +85,14 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
         for (const child of node.children) visit(child, inPre, true);
       }
       return;
+    }
+    if (tag === "img" && inLink && node.type === "element") {
+      const imageMeta = markdownImageFileLinkMeta(node, base);
+      if (imageMeta) {
+        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+        text += String(node.properties.alt ?? "") || imageMeta.basename;
+        return;
+      }
     }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
