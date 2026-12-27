@@ -52,6 +52,75 @@ describe("acpMcpContext", () => {
       url: `${endpoint}/up/notes`,
     });
   });
+  it("passes non-blank Windows SystemRoot only to T3-generated stdio bridges", () => {
+    const endpoint = "http://127.0.0.1:3773/mcp";
+    const build = (platform: NodeJS.Platform, environment: NodeJS.ProcessEnv) =>
+      acpMcpContext(
+        {
+          environmentId: EnvironmentId.make("environment"),
+          threadId: ThreadId.make("thread"),
+          providerSessionId: "session",
+          providerInstanceId: ProviderInstanceId.make("fx"),
+          endpoint,
+          authorizationHeader: "Bearer session",
+          browserToolsAvailable: false,
+          tools: {
+            servers: [
+              {
+                name: McpServerName.make("notes"),
+                transport: {
+                  type: "http",
+                  url: `${endpoint}/up/notes`,
+                  headers: [{ name: "Authorization", value: "Bearer session", sensitive: true }],
+                },
+              },
+              {
+                name: McpServerName.make("local"),
+                transport: {
+                  type: "stdio",
+                  command: "C:\\tools\\local-mcp.exe",
+                  args: ["--stdio"],
+                  env: [{ name: "CUSTOM_FLAG", value: "1", sensitive: false }],
+                },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "",
+          },
+        },
+        { command: "C:\\Program Files\\T3\\T3.exe", entrypoint: undefined },
+        true,
+        undefined,
+        undefined,
+        undefined,
+        { platform, environment },
+      );
+
+    const winContext = build("win32", { SYSTEMROOT: "C:\\Windows" });
+    expect(winContext.servers.find((server) => server.name === "t3-code")).toMatchObject({
+      env: expect.arrayContaining([{ name: "SystemRoot", value: "C:\\Windows" }]),
+    });
+    expect(winContext.servers.find((server) => server.name === "notes")).toMatchObject({
+      env: expect.arrayContaining([{ name: "SystemRoot", value: "C:\\Windows" }]),
+    });
+    expect(winContext.servers.find((server) => server.name === "local")).toMatchObject({
+      env: [{ name: "CUSTOM_FLAG", value: "1" }],
+    });
+
+    for (const context of [
+      build("linux", { SystemRoot: "C:\\Windows" }),
+      build("win32", {}),
+      build("win32", { SystemRoot: "   " }),
+    ]) {
+      for (const name of ["t3-code", "notes"]) {
+        const server = context.servers.find((candidate) => candidate.name === name);
+        const env = server && "env" in server ? server.env : [];
+        expect(env).not.toEqual(
+          expect.arrayContaining([expect.objectContaining({ name: "SystemRoot" })]),
+        );
+      }
+    }
+  });
 });
 
 describe("acpUnnamedTextEndsInsideCode", () => {
