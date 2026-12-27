@@ -60,6 +60,8 @@ const SKIN_TONE_BASE = /\p{Emoji_Modifier_Base}\ufe0f?$/u;
 const widths = new Map<number, number>();
 
 function characterWidth(character: string, code: number): number {
+  // Han and Hangul are too many to remember.
+  if ((code >= 0x3250 && code <= 0xa4cf) || (code >= 0xac00 && code <= 0xd7a3)) return 2;
   let width = widths.get(code);
   if (width === undefined) {
     width = ZERO_WIDTH.test(character) ? 0 : WIDE.test(character) ? 2 : 1;
@@ -161,16 +163,26 @@ function foldLine(line: string, linePen: Pen) {
       }
     }
   }
+  const offset = column - characters.length;
+  let joiner = "";
+  if (measured && offset < 0 && column > 0) {
+    // Old text follows the cursor. An unfinished emoji sequence must not join it when folded again.
+    const base = column - (characters[column - 1] === "" ? 2 : 1);
+    const cell = characters[base]!;
+    if (cell.length > 1 && cell.endsWith(JOINER)) {
+      joiner = JOINER;
+      characters[base] = cell.slice(0, -1);
+    }
+  }
   let text = "";
   for (const [index, character] of characters.entries()) {
     if (styles[index] !== written) text += written = styles[index]!;
     text += character;
   }
   if (style !== written) text += style;
-  const offset = column - characters.length;
   const cursor =
     offset === 0 ? "" : column === 0 ? "\r" : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
-  return { text, cursor, pen };
+  return { text, cursor: cursor + joiner, pen };
 }
 
 function foldTerminalOutput(

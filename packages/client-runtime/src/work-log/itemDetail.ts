@@ -20,6 +20,7 @@ import {
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
@@ -660,8 +661,8 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
     case "notification":
       return item.detail?.trim() || null;
     case "command_execution": {
-      const output = commandItemOutput(item);
-      return output?.trim() ? output : null;
+      const output = terminalOutputPlainText(commandItemOutput(item) ?? "");
+      return output.trim() ? output : null;
     }
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);

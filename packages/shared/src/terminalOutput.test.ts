@@ -38,6 +38,7 @@ describe("appendTerminalOutput", () => {
     ["wide text padded over a longer line", "downloading\r下载完成   \n", "下载完成   \n"],
     ["short status over a skin-tone emoji", "👍🏽 FAIL\rOK     ", "OK     "],
     ["symbol shown as an emoji that backs up", "a ⚠️\b\bok", "a ok"],
+    ["joined emoji over an older emoji", "AB😀\r👩‍💻XY", "👩‍💻XY"],
     ["wide spinner that backs up", "a 完\b\b了\b\b\u001b[Kok", "a ok"],
     ["CRLF", "one\r\ntwo\r\n", "one\ntwo\n"],
     [
