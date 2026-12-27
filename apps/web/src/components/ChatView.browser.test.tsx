@@ -33,6 +33,11 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
+import {
+  HTML_RENDER_SELECTION_SCRIPT,
+  injectHtmlRenderBootstrap,
+} from "@t3tools/shared/htmlRender";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -85,7 +90,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
-import { act, stubGlobal } from "../../test/render";
+import { act, fakeTimers, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -1835,4 +1840,118 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
   );
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("cite-preview", 1);
+  const reply = thread.items[1]!;
+  const html =
+    injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;font:20px sans-serif"><span>Revenue</span><script>
+    parent.postMessage({ loaded: true }, "*");
+    addEventListener("message", ({ data }) => {
+      if (data.params?.shortcuts?.some(({ key }) => key === "u")) parent.postMessage({ canCite: true }, "*");
+    });
+  </script></body></html>`);
+  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({
+      // The open comment swallows the query the app adds to the URL.
+      relativeUrl: `data:text/html,${encodeURIComponent(`${html}${HTML_RENDER_SELECTION_SCRIPT}<!--`)}`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    }),
+  );
+  using _environment = installFakeEnvironment(
+    [
+      {
+        ...thread,
+        items: [
+          thread.items[0]!,
+          {
+            id: TurnItemId.make("cite-preview-render"),
+            threadId: thread.id,
+            runId: reply.runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: reply.startedAt,
+            completedAt: reply.completedAt,
+            updatedAt: reply.updatedAt,
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__html_render",
+            input: { title: "Chart", height: 200 },
+            output: {
+              structuredContent: {
+                htmlRender: { attachmentId: "cite-preview.html", title: "Chart", height: 200 },
+              },
+              content: [],
+            },
+          },
+          { ...reply, ordinal: 2 },
+        ],
+      },
+    ],
+    {
+      keybindings: [
+        ...DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          command: "chat.citeSelection",
+          shortcut: {
+            key: "u",
+            ctrlKey: true,
+            shiftKey: true,
+            altKey: false,
+            metaKey: false,
+            modKey: false,
+          },
+        },
+      ],
+    },
+  );
+  let loaded = false;
+  let canCite = false;
+  const listener = new AbortController();
+  using _listener = { [Symbol.dispose]: () => listener.abort() };
+  window.addEventListener(
+    "message",
+    ({ data }) => {
+      loaded ||= data?.loaded === true;
+      canCite ||= data?.canCite === true;
+    },
+    { signal: listener.signal },
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const chart = page.getByTitle("Chart");
+  await expect.element(chart).toBeInTheDocument();
+  // The frame loads lazily, once it is on screen.
+  chart.element().scrollIntoView();
+  await vi.waitFor(() => expect(loaded).toBe(true));
+  await userEvent.click(page.getByText("ran the tests"));
+  await userEvent.dblClick(chart, { position: { x: 20, y: 10 } });
+  await expect
+    .element(page.getByRole("button", { name: "Cite selection in composer" }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(canCite).toBe(true));
+
+  const windowFocused = new Promise((resolve) =>
+    window.addEventListener("focus", resolve, { once: true }),
+  );
+  const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
+  {
+    using _timers = fakeTimers();
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await windowFocused;
+    // ChatView refocuses the composer two frames after window focus.
+    await act(() => {
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+    });
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+  }
+
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
 });
