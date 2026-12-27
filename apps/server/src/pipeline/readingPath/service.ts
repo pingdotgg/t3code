@@ -13,9 +13,12 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 import type * as SqlError from "effect/sql/SqlError";
 
+import * as FeishuBridge from "../feishu/bridge.ts";
+import { notifyProjectOwner } from "../feishu/notifications.ts";
 import { buildVersion, fileRows } from "./diffBuilder.ts";
 import type { ReadingPathSourceError } from "./gitSource.ts";
 import { makeStore } from "./store.ts";
@@ -50,6 +53,8 @@ export class ReadingPathService extends Context.Service<
 
 const make = Effect.gen(function* () {
   const store = yield* makeStore;
+  const bridge = yield* Effect.serviceOption(FeishuBridge.FeishuBridge);
+  const scope = yield* Effect.scope;
   const targets = yield* makeTargets;
   const observe = Effect.fn("ReadingPathService.observe")((target: ReadingTarget) =>
     target.kind === "local" ? targets.local(target) : targets.pull(target),
@@ -92,7 +97,7 @@ const make = Effect.gen(function* () {
           if (latest.sha !== sha || latest.key !== observed.key)
             return yield* new ReadingPathConflict();
         }
-        return yield* store.save(
+        const snapshot = yield* store.save(
           {
             ...observed,
             version: sliced,
@@ -101,6 +106,14 @@ const make = Effect.gen(function* () {
           },
           current,
         );
+        if (target.kind === "pr" && target.projectId && Option.isSome(bridge)) {
+          yield* notifyProjectOwner(bridge.value, target.projectId, {
+            kind: "reading-chain",
+            text: `PR 阅读链已就绪：${snapshot.title}。请打开 Pipeline 查看。`,
+            dedupeKey: `reading-chain:${snapshot.targetKey.slice(0, 95)}:${snapshot.version.sha}`,
+          }).pipe(Effect.forkIn(scope));
+        }
+        return snapshot;
       }),
     );
   });

@@ -87,6 +87,9 @@
         "onnxruntime-node",
       ],
     },
+    "apps/feishu-relay": {
+      "entry": ["src/bin.ts!"],
+    },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.
       "entry": [

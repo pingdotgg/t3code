@@ -114,6 +114,12 @@ import * as BwsHttp from "./secrets/bwsHttp.ts";
 import * as PipelineKnowledge from "./pipeline/layer.ts";
 import * as CrystalClerk from "./pipeline/crystal/clerk.ts";
 import * as PipelineKnowledgeHttp from "./pipeline/http.ts";
+import * as FeishuBridge from "./pipeline/feishu/bridge.ts";
+import * as FeishuHttp from "./pipeline/feishu/http.ts";
+import * as FeishuNotifications from "./pipeline/feishu/notifications.ts";
+import * as FeishuSandbox from "./pipeline/feishu/sandbox.ts";
+import * as FeishuSynthesis from "./pipeline/feishu/synthesis.ts";
+import * as FeishuThreads from "./pipeline/feishu/threads.ts";
 import * as ReadingPathHttp from "./pipeline/readingPath/http.ts";
 import * as ReadingPath from "./pipeline/readingPath/service.ts";
 import * as PipelineKnowledgeReactor from "./pipeline/PipelineKnowledgeReactor.ts";
@@ -897,12 +903,21 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       );
     }),
   ),
+  FeishuThreads.layer,
 ).pipe(
   Layer.provideMerge(
     layerOrchestrationApplication.pipe(Layer.provideMerge(PipelineKnowledge.layerLive)),
   ),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
-  Layer.provideMerge(Layer.merge(MilestoneHub.layer, ReadingPath.layer)),
+  Layer.provideMerge(
+    Layer.merge(MilestoneHub.layer, ReadingPath.layer).pipe(
+      Layer.provideMerge(
+        FeishuBridge.layer.pipe(
+          Layer.provide(FeishuSandbox.layer.pipe(Layer.provide(FeishuSynthesis.layer))),
+        ),
+      ),
+    ),
+  ),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
@@ -1056,6 +1071,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(BwsHttp.layer),
       Layer.provide(PipelineKnowledgeHttp.layer),
       Layer.provide(ReadingPathHttp.layer),
+      Layer.provide(FeishuHttp.layer),
       Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
@@ -1527,6 +1543,7 @@ export const layerApplication = Layer.unwrap(
       // Discard unused forks before runtime shutdown closes the provider connections.
       layerBackgroundCompactionWorker,
       PipelineKnowledgeReactor.layer.pipe(Layer.provide(CrystalClerk.layer)),
+      FeishuNotifications.layer,
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,

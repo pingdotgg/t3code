@@ -42,7 +42,7 @@ const v2TableCount = Effect.gen(function* () {
 
 describe("runMigrations", () => {
   it.effect(
-    "upgrades Wave A with the Pipeline knowledge and reading path schemas exactly once",
+    "upgrades Wave A with Pipeline knowledge, Reading Paths, and Feishu intake exactly once",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -50,6 +50,7 @@ describe("runMigrations", () => {
         assert.deepStrictEqual(yield* runMigrations(), [
           [191, "PipelineKnowledge"],
           [192, "PipelineReadingPaths"],
+          [193, "PipelineFeishu"],
         ]);
         const rows = yield* sql<{ name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'pipeline_%'
@@ -64,6 +65,8 @@ describe("runMigrations", () => {
             "pipeline_crystal_processed_anchors",
             "pipeline_crystal_terms",
             "pipeline_crystals",
+            "pipeline_feishu_config",
+            "pipeline_feishu_tickets",
             "pipeline_reading_paths",
             "pipeline_reference_index_queue",
             "pipeline_reference_links",

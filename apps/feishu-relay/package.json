@@ -1,0 +1,29 @@
+{
+  "name": "@t3tools/feishu-relay",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "feishu-relay": "./dist/bin.mjs"
+  },
+  "type": "module",
+  "exports": {
+    "./relay": "./src/relay.ts"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "start": "node dist/bin.mjs",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.78.0",
+    "@t3tools/contracts": "workspace:*",
+    "cos-nodejs-sdk-v5": "2.15.4",
+    "effect": "catalog:",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

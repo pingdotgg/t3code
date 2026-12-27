@@ -6,6 +6,9 @@
     "./shared/definition": "./src/shared/definition.ts",
     "./server/driver": "./src/server/driver.ts"
   },
+  "scripts": {
+    "test": "vp test run"
+  },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-core": "workspace:*",

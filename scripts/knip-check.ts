@@ -21,6 +21,7 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const EXPORT_WORKSPACES = [
   "apps/server",
+  "apps/feishu-relay",
   "apps/desktop",
   "apps/web",
   "packages/client-runtime",

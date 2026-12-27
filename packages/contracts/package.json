@@ -34,6 +34,8 @@
     "./environment": "./src/environment.ts",
     "./environmentConnectHttp": "./src/environmentConnectHttp.ts",
     "./environmentHttp": "./src/environmentHttp.ts",
+    "./pipelineFeishu": "./src/pipelineFeishu.ts",
+    "./pipelineFeishuProtocol": "./src/pipelineFeishuProtocol.ts",
     "./pipelineKnowledge": "./src/pipelineKnowledge.ts",
     "./pipelineReadingPath": "./src/pipelineReadingPath.ts",
     "./filesystem": "./src/filesystem.ts",

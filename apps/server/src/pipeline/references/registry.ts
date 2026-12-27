@@ -148,15 +148,6 @@ const make = Effect.gen(function* () {
     ORDER BY instr(lower(json_extract(payload_json, '$.branch')), lower(${query})) > 0 DESC, updated_at DESC LIMIT 150
   `;
 
-  const linkedUris = (kind: PipelineReferenceKind, query: string) => sql<{
-    uri: string;
-    updatedAt: string;
-  }>`
-    SELECT to_uri AS uri, max(created_at) AS updatedAt FROM pipeline_reference_links
-    WHERE to_kind = ${kind}
-    GROUP BY to_uri ORDER BY instr(lower(to_uri), lower(${query})) > 0 DESC, updatedAt DESC LIMIT 150
-  `;
-
   const searchFiles = Effect.fn("ReferenceRegistry.searchFiles")(function* (
     scope: ReferenceScope,
     query: string,
@@ -326,15 +317,25 @@ const make = Effect.gen(function* () {
         ];
       }
       case "feishu": {
-        const known = yield* linkedUris(kind, query);
-        const rows = known.flatMap(({ uri, updatedAt }) => {
-          const ref = parseReferenceUri(uri);
-          return ref ? [{ uri, kind, title: ref.id, updatedAt }] : [];
-        });
-        if (narrowed && /^[\w.-]{2,160}$/.test(query) && !rows.some((row) => row.title === query)) {
-          rows.push({ uri: formatReferenceUri(kind, query), kind, title: query, updatedAt: "" });
-        }
-        return rows;
+        const rows = yield* sql<{
+          id: string;
+          text: string;
+          reply: string | null;
+          updatedAt: string;
+        }>`
+          SELECT id, text, reply_text AS reply, updated_at AS updatedAt FROM pipeline_feishu_tickets
+          ORDER BY (
+            instr(lower(text), lower(${query})) > 0 OR instr(lower(id), lower(${query})) > 0
+          ) DESC, updated_at DESC LIMIT 150
+        `;
+        return rows.map(({ id, text, reply, updatedAt }) => ({
+          uri: formatReferenceUri(kind, id),
+          kind,
+          title: squashText(text).slice(0, 90) || `Feishu #${id}`,
+          subtitle: id,
+          terms: text + " " + (reply ?? ""),
+          updatedAt,
+        }));
       }
     }
   });
@@ -581,8 +582,33 @@ const make = Effect.gen(function* () {
           : null;
       }
       case "feishu": {
-        const count = (yield* links.counts([ref.uri])).get(ref.uri) ?? 0;
-        return count > 0 ? { title: ref.id, summary: `Feishu ticket ${ref.id}` } : null;
+        const [ticket] = yield* sql<{
+          text: string;
+          reply: string | null;
+          threadId: string | null;
+          attachments: string;
+        }>`
+          SELECT text, reply_text AS reply, spawned_thread_id AS threadId, attachments_json AS attachments
+          FROM pipeline_feishu_tickets WHERE id = ${ref.id}
+        `;
+        if (!ticket) return null;
+        return {
+          title: squashText(ticket.text).slice(0, 90) || `Feishu #${ref.id}`,
+          summary: squashText(ticket.text || ticket.reply || "Feishu image ticket"),
+          ...(ticket.threadId === null ? {} : { threadId: ticket.threadId }),
+          ...(full
+            ? {
+                body: [
+                  ticket.text,
+                  ticket.reply,
+                  ticket.attachments !== "[]" ? ticket.attachments : null,
+                ]
+                  .filter(Boolean)
+                  .join("\n\n")
+                  .slice(0, extractFullLimit),
+              }
+            : {}),
+        };
       }
     }
   });

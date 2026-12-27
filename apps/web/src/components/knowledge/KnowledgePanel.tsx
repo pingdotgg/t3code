@@ -1,7 +1,7 @@
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatReferenceToken } from "@t3tools/shared/pipelineReferences";
-import { Gem, GitFork, Timer } from "lucide-react";
+import { Gem, GitFork, MessagesSquare, Timer } from "lucide-react";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -9,6 +9,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { CrystalPanel } from "./CrystalPanel";
+import { FeishuIntakePanel } from "./FeishuIntakePanel";
 import { ReferenceGraph } from "./ReferenceGraph";
 import { ScratchTray } from "./ScratchTray";
 
@@ -24,6 +25,7 @@ const views = [
   { id: "crystals", label: msg("Crystals"), icon: Gem },
   { id: "graph", label: msg("Reference graph"), icon: GitFork },
   { id: "scratch", label: msg("Scratch tray"), icon: Timer },
+  { id: "feishu", label: msg("Feishu intake"), icon: MessagesSquare },
 ] as const;
 
 export function KnowledgePanel(
@@ -88,6 +90,7 @@ export function KnowledgePanel(
           />
         ) : null}
         {active === "graph" ? <ReferenceGraph {...context} initialUri={graphUri} /> : null}
+        {active === "feishu" ? <FeishuIntakePanel {...context} /> : null}
         {active === "scratch" ? (
           <ScratchTray
             {...context}

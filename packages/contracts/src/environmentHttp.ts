@@ -12,6 +12,7 @@ import {
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
 import { BwsKeysQuery, BwsKeysResult, BwsVerifyInput, BwsVerifyResult } from "./bws.ts";
+import * as Feishu from "./pipelineFeishu.ts";
 import * as Knowledge from "./pipelineKnowledge.ts";
 import * as ReadingPath from "./pipelineReadingPath.ts";
 import { BrowserLinkTarget } from "./settings.ts";
@@ -977,6 +978,59 @@ class PipelineKnowledgeHttpApi extends HttpApiGroup.make("pipelineKnowledge")
   )
   .middleware(EnvironmentAuthenticatedAuth) {}
 
+const feishuEndpoint = {
+  headers: OptionalBearerHeaders,
+  error: [
+    EnvironmentAuthInvalidError,
+    EnvironmentScopeRequiredError,
+    EnvironmentInternalError,
+    Feishu.PipelineFeishuInvalid,
+    Feishu.PipelineFeishuMissing,
+    Feishu.PipelineFeishuUnavailable,
+  ],
+} as const;
+
+class PipelineFeishuHttpApi extends HttpApiGroup.make("pipelineFeishu")
+  .add(
+    HttpApiEndpoint.get("config", "/api/pipeline/feishu/config", {
+      ...feishuEndpoint,
+      success: Feishu.PipelineFeishuConfig,
+    }),
+    HttpApiEndpoint.put("setConfig", "/api/pipeline/feishu/config", {
+      ...feishuEndpoint,
+      payload: Feishu.PipelineFeishuConfig,
+      success: Feishu.PipelineFeishuConfig,
+    }),
+    HttpApiEndpoint.get("status", "/api/pipeline/feishu/status", {
+      ...feishuEndpoint,
+      success: Feishu.PipelineFeishuConnection,
+    }),
+    HttpApiEndpoint.post("testConnection", "/api/pipeline/feishu/test-connection", {
+      ...feishuEndpoint,
+      success: Feishu.PipelineFeishuConnection,
+    }),
+    HttpApiEndpoint.get("tickets", "/api/pipeline/feishu/tickets", {
+      ...feishuEndpoint,
+      success: Schema.Array(Feishu.PipelineFeishuTicket),
+    }),
+    HttpApiEndpoint.post("notify", "/api/pipeline/feishu/notify", {
+      ...feishuEndpoint,
+      payload: Feishu.PipelineFeishuNotify,
+      success: HttpApiSchema.NoContent,
+    }),
+    HttpApiEndpoint.post("prepareThread", "/api/pipeline/feishu/tickets/:id/prepare-thread", {
+      ...feishuEndpoint,
+      params: Feishu.PipelineFeishuPath,
+      success: Feishu.PipelineFeishuPreparedThread,
+    }),
+    HttpApiEndpoint.post("startThread", "/api/pipeline/feishu/tickets/:id/start-thread", {
+      ...feishuEndpoint,
+      params: Feishu.PipelineFeishuPath,
+      success: Feishu.PipelineFeishuPreparedThread,
+    }),
+  )
+  .middleware(EnvironmentAuthenticatedAuth) {}
+
 class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").add(
   HttpApiEndpoint.post("diff", "/api/pull-requests/diff", {
     headers: OptionalBearerHeaders,
@@ -1389,6 +1443,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentBwsHttpApi)
   .add(PipelineKnowledgeHttpApi)
   .add(PipelineReadingPathHttpApi)
+  .add(PipelineFeishuHttpApi)
   .add(EnvironmentPreviewHttpApi)
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentVoiceHttpApi)
