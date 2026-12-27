@@ -8,9 +8,13 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command } from "effect/cli";
-import { HttpClient, HttpClientError, HttpClientResponse, UrlParams } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as UrlParams from "effect/http/UrlParams";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   buildDiscordReleaseAnnouncement,

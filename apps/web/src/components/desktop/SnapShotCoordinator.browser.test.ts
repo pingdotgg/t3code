@@ -1,12 +1,10 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type DesktopBridge,
-  type DesktopSnapShotEvent,
-  type DesktopSnapShotId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopBridge,
+  DesktopSnapShotEvent,
+  DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -135,64 +133,51 @@ describe("open question delivery", () => {
 });
 
 describe("durable snapshot delivery", () => {
-  it.each([false])(
-    "retains a capture on quota failure and retries without duplicates (staged: %s)",
-    async (staged) => {
-      using _env = setup();
-      const target = scopeThreadRef(environmentId, ThreadId.make("quota-thread"));
-      const capture = {
-        id: "12345678-1234-1234-1234-123456789abc",
-        name: "window.png",
-        mimeType: "image/png" as const,
-        sizeBytes: 68,
-        dataUrl:
-          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
-        source: {
-          kind: "snap-shot" as const,
-          capturedAt: "2026-09-01T00:00:00.000Z",
-          appName: "Editor",
-          windowTitle: "main.ts",
-        },
-      };
-      const acknowledgeSnapShot = vi.fn(async () => undefined);
-      const bridge = {
-        readSnapShot: async () => capture,
-        acknowledgeSnapShot,
-      } as unknown as DesktopBridge;
-      const write = storage.setItem.getMockImplementation()!;
-      storage.setItem.mockImplementation(() => {
-        throw new Error("QuotaExceededError");
-      });
-      try {
-        if (staged) {
-          const store = useComposerDraftStore.getState();
-          store.addImage(target, {
-            type: "image",
-            ...capture,
-            previewUrl: capture.dataUrl,
-            file: new File([new Uint8Array([1, 2, 3])], capture.name, { type: capture.mimeType }),
-          });
-          void store.syncPersistedAttachments(target, [capture]);
-        }
-        await expect(deliverSnapShot(bridge, capture, () => target)).rejects.toThrow(
-          "could not be saved",
-        );
-        expect(acknowledgeSnapShot).not.toHaveBeenCalled();
-        expect(
-          useComposerDraftStore.getState().getComposerDraft(target)?.nonPersistedImageIds,
-        ).toContain(capture.id);
-        storage.setItem.mockImplementation(write);
-        await deliverSnapShot(bridge, capture, () => target);
-        expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
-        expect(useComposerDraftStore.getState().getComposerDraft(target)?.images).toHaveLength(1);
-        expect(
-          useComposerDraftStore.getState().getComposerDraft(target)?.persistedAttachments,
-        ).toHaveLength(1);
-      } finally {
-        storage.setItem.mockImplementation(write);
-      }
-    },
-  );
+  it("retains a capture on quota failure and retries without duplicates", async () => {
+    using _env = setup();
+    const target = scopeThreadRef(environmentId, ThreadId.make("quota-thread"));
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abc",
+      name: "window.png",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+      source: {
+        kind: "snap-shot" as const,
+        capturedAt: "2026-09-01T00:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+      },
+    };
+    const acknowledgeSnapShot = vi.fn(async () => undefined);
+    const bridge = {
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot,
+    } as unknown as DesktopBridge;
+    const write = storage.setItem.getMockImplementation()!;
+    storage.setItem.mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    try {
+      await expect(deliverSnapShot(bridge, capture, () => target)).rejects.toThrow(
+        "could not be saved",
+      );
+      expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(target)?.nonPersistedImageIds,
+      ).toContain(capture.id);
+      storage.setItem.mockImplementation(write);
+      await deliverSnapShot(bridge, capture, () => target);
+      expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
+      expect(useComposerDraftStore.getState().getComposerDraft(target)?.images).toHaveLength(1);
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(target)?.persistedAttachments,
+      ).toHaveLength(1);
+    } finally {
+      storage.setItem.mockImplementation(write);
+    }
+  });
 
   it("retains a capture whose save was deferred by a failed storage read", async () => {
     using _env = setup();

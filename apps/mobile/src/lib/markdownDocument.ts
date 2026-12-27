@@ -17,7 +17,7 @@ import {
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
-import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
+import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
@@ -536,7 +536,7 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
-  return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths).length > 0 };
+  return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths, true).length > 0 };
 }
 
 /** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
@@ -604,16 +604,15 @@ function transformNativeMarkdown(
     ) {
       const start = node.position.start.offset;
       const raw = source.slice(start, node.position.end.offset);
-      for (const { index, path } of absoluteFilePathMatches(raw, drivePaths)) {
+      for (const { index, path, href } of absoluteFilePathMatches(raw, drivePaths)) {
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
-        const escaped = path.replace(/[\\[\]&]/g, "\\$&");
+        const escape = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          // A path in prose holds no escapes: `%20` in it is part of the file's name.
-          content: `[${escaped}](<${escaped.replaceAll("%", "%25")}>)`,
+          content: `[${escape(path)}](<${escape(href)}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -794,7 +793,7 @@ export function parseMarkdownDocument(markdown: string): Root {
 
 export function markdownForNativeRendering(
   markdown: string,
-  fileLink: RegExp,
+  fileLink: RegExp | undefined,
   documentChecks?: FileLinkChecks,
 ): string {
   return transformNativeMarkdown(
@@ -851,8 +850,6 @@ export function markdownWithFileEmbeds(
   visit(root);
   return { markdown: applyMarkdownEdits(markdown, edits), fileHrefs };
 }
-
-const DIRECTION_MARK = { ltr: "‎", rtl: "‏" } as const;
 
 // Like web, an inline formula only counts when the prose around it gives no direction.
 function proseText(node: MarkdownNode, skipMath: boolean): string {

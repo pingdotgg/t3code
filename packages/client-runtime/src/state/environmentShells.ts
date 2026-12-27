@@ -1,15 +1,14 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId,
-  type ExecutionEnvironmentDescriptor,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -37,6 +36,7 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
 import {
   type EnvironmentRpcInput,
   subscribeDynamicWithInput,
@@ -262,6 +262,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
+  const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
@@ -547,6 +548,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
+    const deletedThreads = new Map<ThreadId, number>();
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -611,6 +613,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         break;
       }
       if (item.kind !== "snapshot" && item.kind !== "synchronized") {
+        // Noted before the deltas apply: the full list that replaces dropped ones names no deletes.
+        if (
+          item.kind === "thread.removed" &&
+          item.deleted &&
+          item.sequence > (Option.getOrUndefined(next.snapshot)?.snapshotSequence ?? 0)
+        ) {
+          deletedThreads.set(item.threadId, item.sequence);
+        }
         deltas.push(item);
         continue;
       }
@@ -624,7 +634,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           const wasWaiting = waiting;
           waiting = false;
           const currentSnapshot = next.snapshot.value;
-          const snapshot =
+          const caughtUp =
             wasWaiting &&
             allowThroughSequence &&
             !receivedAuthoritativeSnapshot &&
@@ -632,6 +642,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             item.throughSequence > currentSnapshot.snapshotSequence
               ? { ...currentSnapshot, snapshotSequence: item.throughSequence }
               : currentSnapshot;
+          // The server accepted the cursor, so later events extend it under the server's own id.
+          const snapshot =
+            item.eventLogId === undefined || item.eventLogId === caughtUp.eventLogId
+              ? caughtUp
+              : { ...caughtUp, eventLogId: item.eventLogId };
           next = {
             ...next,
             snapshot: snapshot === currentSnapshot ? next.snapshot : Option.some(snapshot),
@@ -723,6 +738,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       nextOrigin =
         identity === null ? undefined : { ...identity, snapshotAt: yield* Clock.currentTimeMillis };
       yield* Ref.set(origin, nextOrigin);
+    }
+    if (deletedThreads.size > 0) {
+      yield* Effect.forEach(
+        deletedThreads,
+        ([threadId, sequence]) => threads.forget({ environmentId, threadId }, sequence),
+        { discard: true },
+      ).pipe(Effect.forkIn(stateScope));
     }
     if (next === initial) return receivedAuthoritativeSnapshot;
     if (pendingLinkIds !== undefined && Option.isSome(next.snapshot)) {
@@ -906,16 +928,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     session: Effect.Effect<RpcSession | undefined>,
   ) {
     const held = yield* SubscriptionRef.get(state);
-    const resumeFrom =
+    const resumable =
       Option.isSome(held.snapshot) &&
       canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis)
-        ? held.snapshot.value.snapshotSequence
+        ? held.snapshot.value
         : undefined;
     // HTTP and the socket must agree, or omitted children would return through the socket.
     const answer = yield* snapshotLoader.load(prepared, {
       omitIdleSubagents: identity?.omitIdleSubagents === true,
       omitOlderSettled: identity?.omitOlderSettled === true,
-      ...(resumeFrom === undefined ? {} : { resumeFrom }),
+      ...(resumable === undefined ? {} : { resumeFrom: resumable.snapshotSequence }),
+      ...(resumable?.eventLogId === undefined ? {} : { eventLogId: resumable.eventLogId }),
     });
     if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
     if ("resumable" in answer.value) return { kind: "resumable" } satisfies HttpShellOutcome;
@@ -1223,6 +1246,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             ? { ...omission, requestCompletionMarker: true as const }
             : {
                 afterSequence: current.snapshot.value.snapshotSequence,
+                ...(current.snapshot.value.eventLogId === undefined
+                  ? {}
+                  : { eventLogId: current.snapshot.value.eventLogId }),
                 // Only rows the client already held may be refused; a cursor from the snapshot just
                 // loaded falls back to the socket snapshot, so a refusal cannot loop.
                 ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),

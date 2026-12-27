@@ -3,7 +3,8 @@ import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Undici from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect, vi } from "vite-plus/test";
 
@@ -102,6 +103,21 @@ describe("trustSystemCertificates", () => {
         type === "system" ? [TEST_CERT] : [NodeTls.rootCertificates[0]!],
       setDefaultCACertificates: () => expect.unreachable("OpenSSL roots cannot be replaced"),
     });
+  });
+
+  it("skips an expired system CA", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2127, 0, 1) });
+    try {
+      trustSystemCertificates({
+        getCACertificates: (type) => {
+          if (type === "system") return [TEST_CERT];
+          return type === "default" ? [NodeTls.rootCertificates[0]!] : [];
+        },
+        setDefaultCACertificates: () => expect.unreachable("The only new CA has expired"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.effect.each([

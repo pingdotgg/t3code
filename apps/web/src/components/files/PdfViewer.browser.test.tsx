@@ -89,6 +89,8 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
   try {
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
+    container.role = "dialog";
+    container.tabIndex = -1;
     await using screen = await render(<PdfViewer src={url} title="Planning PDF" />, {
       container,
     });
@@ -104,7 +106,8 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
     const find = screen.getByRole("searchbox", { name: "Find in PDF" });
     await expect.element(find).not.toBeInTheDocument();
-    region.focus();
+    // A file dialog opens with focus outside the viewer.
+    container.focus();
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     await expect.element(find).toHaveFocus();
     await find.fill("quarterly outlook");
@@ -237,6 +240,9 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     await expect
       .element(screen.getByRole("button", { name: "Load anyway" }))
       .not.toBeInTheDocument();
+    // The document had not loaded when the connection came back.
+    await screen.rerender(<PdfViewer key="missing" src={url} title="Missing PDF" reconnects={1} />);
+    await expect.element(screen.getByRole("button", { name: "Load anyway" })).toBeVisible();
 
     fetch
       .mockResolvedValueOnce(new Response(null, { status: 413 }))

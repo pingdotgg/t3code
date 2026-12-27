@@ -1,12 +1,12 @@
 import {
   STATIC_KEYBINDING_COMMANDS,
-  type ClientSettings,
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   createKeybindingShortcutMatcher,
@@ -467,7 +467,9 @@ export function filterKeybindingRows(
 ): ReadonlyArray<KeybindingRow> {
   const textQuery = foldSearchText(query.trim());
   if (textQuery.length === 0) return rows;
-  if (textQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
+  if (textQuery === "+") {
+    return rows.filter((row) => !row.isUnassigned && row.binding?.shortcut.key === "+");
+  }
   const matches = (text: string) => foldSearchText(text).includes(textQuery);
   const matchesUnassigned = matches(
     resolve(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
@@ -484,13 +486,15 @@ export function filterKeybindingRows(
     return (
       matches(row.command) ||
       matches(commandLabel(row.command, resolve)) ||
-      matches(row.key) ||
-      ((row.isUnassigned || row.binding === null) && matchesUnassigned) ||
-      (row.binding !== null &&
-        (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
-          shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
-      matches(row.when) ||
-      (!row.isUnassigned && !row.when && matchesAlways) ||
+      // An unassigned row hides its old shortcut and condition, so neither may match.
+      (row.isUnassigned
+        ? matchesUnassigned
+        : matches(row.key) ||
+          matches(row.when) ||
+          (!row.when && matchesAlways) ||
+          (row.binding !== null &&
+            (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
+              shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform)))) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))
     );

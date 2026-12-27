@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -61,7 +62,12 @@ describe("HtmlRender", () => {
       const png = path.join(directory, "private.png");
       yield* fileSystem.writeFile(png, PNG_BYTES);
 
-      for (const html of [`<img src="${png}">`, `<p title="<head>">"${png}"</p>`]) {
+      for (const html of [
+        `<img src="${png}">`,
+        `<p title="<head>">"${png}"</p>`,
+        `<math><annotation-xml encoding="application/xml" title='Example encoding="text/html"'><title/></annotation-xml></math><img src="${png}">`,
+        `<svg><mi><title/></mi></svg><img src="${png}">`,
+      ]) {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
@@ -73,6 +79,10 @@ describe("HtmlRender", () => {
       );
       yield* htmlRender.prepare(
         `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t3-missing/a.png'</textarea><plaintext>Saved "${png}"`,
+        false,
+      );
+      yield* htmlRender.prepare(
+        `<svg><foreignObject><textarea/>Example: <img src="${png}"></textarea></foreignObject></svg>`,
         false,
       );
     }).pipe(Effect.provide(layerTest)),
@@ -532,6 +542,38 @@ describe("HtmlRender", () => {
         expect(texts).toContain("secret: none");
         expect(texts.join(" ")).not.toContain("abc123");
       }).pipe(Effect.scoped, Effect.provide(layerHtmlRender(executable)));
+    }),
+  );
+
+  it.live("words console messages as Chrome's console does", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const preview = yield* htmlRender.preview({
+          localImages: true,
+          html: `<script>
+            console.log("%c Loaded", "color: green; font-weight: bold");
+            console.error("Invalid DOM property '%s'. Did you mean '%s'?%s", "class", "className", " at ul");
+            console.log("%d of %i rows, %f%%", 3, 7.9, 42.5, "extra");
+            console.log("100% done %s");
+            console.log("%s: %d", "%s", "item", 42);
+            console.dir("literal %c", { depth: null });
+            console.assert(false, "total is %d", 3);
+          </script>`,
+        });
+
+        expect(preview.consoleMessages.map(({ text }) => text)).toEqual([
+          " Loaded",
+          "Invalid DOM property 'class'. Did you mean 'className'? at ul",
+          "3 of 7 rows, 42.5% extra",
+          "100% done %s",
+          "item: 42",
+          "literal %c Object",
+          "Assertion failed: total is 3",
+        ]);
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),
   );
 
