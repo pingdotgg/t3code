@@ -99,6 +99,7 @@
     "./provider-update": "./src/providerUpdate.ts",
     "./provider-update-all": "./src/providerUpdateAll.ts",
     "./text-generators": "./src/textGenerators.ts",
+    "./usage-chart": "./src/usageChart.ts",
     "./usage-sources": "./src/usageSources.ts",
     "./chatgpt-accounts": "./src/chatGptAccounts.ts",
     "./provider-sign-in": "./src/providerSignIn.ts",

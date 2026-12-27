@@ -1,3 +1,4 @@
+import type { UsageBarView } from "@t3tools/client-runtime/usage-chart";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 import { useMemo } from "react";
 
@@ -10,6 +11,7 @@ export interface UsageDailyChartProps {
   readonly days: readonly string[];
   readonly daily: readonly DailyTotals[];
   readonly metric: UsageChartMetric;
+  readonly view: UsageBarView;
   readonly height: number;
   readonly onSelectIndex?: (index: number | null) => void;
 }
@@ -23,7 +25,7 @@ export function UsageDailyChart(props: UsageDailyChartProps) {
   const colors = useProviderColors();
 
   const dataJson = useMemo(() => {
-    const chartDays = buildChartDays(props.days, props.daily, props.metric);
+    const chartDays = buildChartDays(props.days, props.daily, props.metric, props.view);
     return JSON.stringify(
       chartDays.map((bucket) => ({
         day: bucket.day,
@@ -35,7 +37,7 @@ export function UsageDailyChart(props: UsageDailyChartProps) {
         })),
       })),
     );
-  }, [props.days, props.daily, props.metric, colors]);
+  }, [props.days, props.daily, props.metric, props.view, colors]);
 
   return (
     <UsageChartView

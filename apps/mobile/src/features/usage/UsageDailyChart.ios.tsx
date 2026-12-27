@@ -1,3 +1,4 @@
+import type { UsageBarView } from "@t3tools/client-runtime/usage-chart";
 import { Chart, Host, type ChartDataPoint } from "@expo/ui/swift-ui";
 import { frame } from "@expo/ui/swift-ui/modifiers";
 
@@ -10,13 +11,14 @@ export interface UsageDailyChartProps {
   readonly days: readonly string[];
   readonly daily: readonly DailyTotals[];
   readonly metric: UsageChartMetric;
+  readonly view: UsageBarView;
   readonly height: number;
 }
 
-export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChartProps) {
+export function UsageDailyChart({ days, daily, metric, height, view }: UsageDailyChartProps) {
   const colors = useProviderColors();
 
-  const data: ChartDataPoint[] = buildChartDays(days, daily, metric).flatMap((day) =>
+  const data: ChartDataPoint[] = buildChartDays(days, daily, metric, view).flatMap((day) =>
     day.values.map((entry) => ({
       x: day.day,
       y: entry.value,

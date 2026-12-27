@@ -24,6 +24,13 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 
 ## 2. Usage Forecasts, Even-Pace Limit Bars & Custom Date Ranges
 
+On **Usage → Tokens** or **Cost**, web and desktop default to **Lines** for comparing providers. Choose **Amount** to see stacked totals or **Share** to compare percentages. Mobile starts with **Amount** and also offers **Share**. Empty periods stay blank in Share.
+
+<p align="center">
+  <img src="./screenshots/ak-usage-lines.png" width="95%" alt="Daily token usage by provider in Lines view" />
+  <img src="./screenshots/ak-usage-share.png" width="95%" alt="Provider percentages with daily totals underneath" />
+</p>
+
 <p align="center">
   <img src="./screenshots/ak-better-usage.png" width="49%" alt="AK Code pooled quota forecast and even-pace limit bars" />
   <img src="./screenshots/ak-better-usage-calendar.png" width="49%" alt="AK Code usage custom date-range picker and breakdown" />

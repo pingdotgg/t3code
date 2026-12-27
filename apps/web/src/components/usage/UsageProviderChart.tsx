@@ -15,7 +15,6 @@ import {
 import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
 import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
-import type { DitherSeries } from "~/lib/ditherPlot";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { UsageChartView } from "./usagePagePreferences";
 import { axisPeriods, focusMask, niceScale, periodAt } from "./periodPlot";
@@ -24,15 +23,11 @@ import { observeResize } from "~/lib/observeResize";
 
 const TICK_COUNT = 4;
 const NONE_LOADING: ReadonlySet<UsageProviderKind> = new Set();
-/** Below this share of the busiest period, the split between providers says nothing. */
-const QUIET = 0.002;
-
 export type UsageChartMetric = "tokens" | "cost";
 
 interface UsageProviderChartProps {
   readonly providers: readonly UsageProviderKind[];
   readonly view?: UsageChartView;
-  /** Shows the switch between views. Only several providers have a split to show. */
   readonly onViewChange?: (view: UsageChartView) => void;
   /** Dims every other provider. */
   readonly highlighted?: UsageProviderKind | null;
@@ -153,22 +148,6 @@ function smoothCurve(points: readonly Point[]): readonly CurveSegment[] {
   return segments;
 }
 
-/** The curve's height at a position. Control points sit at thirds, so x runs evenly along a segment. */
-function curveAt(segments: readonly CurveSegment[], x: number): number {
-  const position = x * segments.length;
-  const index = Math.min(segments.length - 1, Math.floor(position));
-  const segment = segments[index];
-  if (segment === undefined) return 0;
-  const t = position - index;
-  const u = 1 - t;
-  return (
-    u ** 3 * segment.from.y +
-    3 * u * u * t * segment.c1.y +
-    3 * u * t * t * segment.c2.y +
-    t ** 3 * segment.to.y
-  );
-}
-
 const PLACEHOLDER_TICKS = Array.from({ length: TICK_COUNT + 1 }, (_, index) => index);
 
 interface ProviderValues {
@@ -177,58 +156,19 @@ interface ProviderValues {
   readonly loading: boolean;
 }
 
-/** Reads a smooth line through the middle of every period, flat before the first and after the last. */
-function smoothValues(values: readonly number[]) {
-  const curve = smoothCurve(values.map((y, x) => ({ x, y })));
-  const last = values.length - 1;
-  return (x: number) =>
-    curve.length === 0
-      ? (values[0] ?? 0)
-      : Math.max(0, curveAt(curve, Math.min(1, Math.max(0, (x * values.length - 0.5) / last))));
-}
-
-function buildSeries(
-  view: UsageChartView,
-  providers: readonly ProviderValues[],
-  totals: readonly number[],
-  max: number,
-): readonly Omit<DitherSeries, "strength">[] {
-  const count = totals.length;
-  const peak = Math.max(...totals, 0);
-  const color = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].color;
-
-  if (view === "share") {
-    const curves = providers.map((entry) => smoothValues(entry.values));
-    // The amounts are smoothed, then split, so the bands always fill the square exactly.
-    const edge = (x: number, upTo: number) => {
-      const amounts = curves.map((curve) => curve(x));
-      const total = amounts.reduce((sum, amount) => sum + amount, 0);
-      if (total <= peak * QUIET) return 0;
-      return amounts.slice(0, upTo).reduce((sum, amount) => sum + amount, 0) / total;
-    };
-    return providers.map(({ provider }, index) => ({
-      key: provider,
-      color: color(provider),
-      base: (x) => edge(x, index),
-      top: (x) => edge(x, index + 1),
-    }));
-  }
-
-  return providers.map(({ provider }, index) => {
-    const upTo = (x: number, columns: number, end: number) => {
-      const period = periodAt(x, columns, count);
-      if (period === null || max === 0) return 0;
-      return (
-        providers.slice(0, end).reduce((sum, entry) => sum + (entry.values[period] ?? 0), 0) / max
-      );
-    };
-    return {
-      key: provider,
-      color: color(provider),
-      base: (x, columns) => upTo(x, columns, index),
-      top: (x, columns) => upTo(x, columns, index + 1),
-    };
-  });
+function providerLine(values: readonly number[], max: number) {
+  const step = 960 / values.length;
+  const points = values.map((value, index) => ({
+    x: (index + 0.5) * step,
+    y: max === 0 ? 260 : 260 * (1 - value / max),
+  }));
+  const first = points[0];
+  if (!first) return "";
+  if (points.length === 1) return `M0,${first.y} H960`;
+  const curve = smoothCurve(points).map(
+    ({ c1, c2, to }) => `C${c1.x},${c1.y} ${c2.x},${c2.y} ${to.x},${to.y}`,
+  );
+  return `M0,${first.y} H${first.x} ${curve.join(" ")} H960`;
 }
 
 function UsageChartTooltip({
@@ -447,7 +387,7 @@ function formatAxisUsd(ticks: readonly number[], locale: string) {
 
 export function UsageProviderChart({
   providers,
-  view: preferredView = "daily",
+  view: preferredView = "lines",
   onViewChange,
   highlighted = null,
   loadingProviders = NONE_LOADING,
@@ -484,8 +424,11 @@ export function UsageProviderChart({
     })
     .filter((entry) => entry.values.some((value) => value > 0))
     .toSorted((a, b) => providers.indexOf(a.provider) - providers.indexOf(b.provider));
-  const view = stacked.length > 1 ? preferredView : "daily";
-  const peak = Math.max(...totalValues, 0);
+  const view = preferredView === "share" && stacked.length < 2 ? "lines" : preferredView;
+  const peak =
+    view === "lines"
+      ? stacked.reduce((max, entry) => Math.max(max, ...entry.values), 0)
+      : Math.max(...totalValues, 0);
   const waiting = peak === 0 && loadingProviders.size > 0;
   // Labels show whole tokens or whole cents, so finer steps would repeat a label.
   const scale =
@@ -500,14 +443,27 @@ export function UsageProviderChart({
   const strip = stacked.find((entry) => entry.provider === highlighted);
   const stripValues = strip?.values ?? totalValues;
   const stripPeak = Math.max(...stripValues, 0);
-  const series = buildSeries(view, stacked, totalValues, scale.max);
-  const pointAt = (event: React.MouseEvent<HTMLDivElement>) => {
-    const { left, bottom, width, height } = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - left) / width;
-    const level = (bottom - event.clientY) / height;
-    const band = series.findIndex((entry) => level < entry.top(x, width));
-    setPointed(stacked[band]?.provider ?? null);
-  };
+  const lines =
+    view === "lines"
+      ? stacked.map((entry) => ({
+          provider: entry.provider,
+          path: providerLine(entry.values, scale.max),
+          opacity: strength(entry),
+          color: PROVIDER_PRESENTATION[entry.provider].color,
+        }))
+      : [];
+  const bars =
+    view === "lines"
+      ? []
+      : columns.map((column, index) => {
+          const max = view === "share" ? column.total : scale.max;
+          let bottom = 0;
+          return stacked.map((entry) => {
+            const height = max > 0 ? (entry.values[index] ?? 0) / max : 0;
+            bottom += height;
+            return { entry, height, top: 1 - bottom };
+          });
+        });
   const version = JSON.stringify([view, metric, periods, stacked, scale.max, highlighted]);
 
   const format = (value: number) =>
@@ -529,12 +485,14 @@ export function UsageProviderChart({
 
   return (
     <div className="@container/usage-chart flex h-full flex-col gap-1">
-      {onViewChange && stacked.length > 1 ? (
-        <div className="mb-3 ms-14 flex min-h-8 items-center justify-between gap-3">
+      {onViewChange && stacked.length > 0 ? (
+        <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-3 @xl/usage-chart:ms-14">
           <p className="hidden min-w-0 text-xs text-muted-foreground @xl/usage-chart:block">
             {view === "share"
               ? gt`How each period splits between providers`
-              : gt`What each period adds up to`}
+              : view === "lines"
+                ? gt`Usage by provider`
+                : gt`What each period adds up to`}
           </p>
           <ToggleGroup
             className="ms-auto"
@@ -543,11 +501,16 @@ export function UsageProviderChart({
             value={[view]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "share" || value === "daily") onViewChange(value);
+              if (value === "lines" || value === "share" || value === "daily") onViewChange(value);
             }}
           >
-            <Toggle value="share">{gt`Share`}</Toggle>
+            <Toggle value="lines">{gt`Lines`}</Toggle>
             <Toggle value="daily">{gt`Amount`}</Toggle>
+            {stacked.length > 1 ? (
+              <Toggle value="share">{gt({
+                context: "proportion of usage by provider",
+              })`Share`}</Toggle>
+            ) : null}
           </ToggleGroup>
         </div>
       ) : null}
@@ -585,12 +548,8 @@ export function UsageProviderChart({
           format={format}
           formatTooltipPeriod={formatTooltipPeriod}
         >
-          <div
-            className="relative min-h-0 flex-1"
-            onMouseMove={view === "share" ? pointAt : undefined}
-            onMouseLeave={() => setPointed(null)}
-          >
-            {view === "daily"
+          <div className="relative min-h-0 flex-1" onMouseLeave={() => setPointed(null)}>
+            {view !== "share"
               ? scale.ticks.map((tick) => (
                   <div
                     key={tick}
@@ -601,13 +560,49 @@ export function UsageProviderChart({
                 ))
               : null}
             <Focusable>
-              <UsageDitherPlot
-                version={version}
-                series={series.map((entry, index) => ({
-                  ...entry,
-                  strength: strength(stacked[index]!),
-                }))}
-              />
+              <svg
+                aria-hidden
+                className="size-full overflow-visible"
+                viewBox="0 0 960 260"
+                preserveAspectRatio="none"
+              >
+                {lines.map(({ provider, path, color, opacity }) => (
+                  <path
+                    key={provider}
+                    d={`${path} V260 H0 Z`}
+                    fill={color}
+                    fillOpacity={0.12 * opacity}
+                  />
+                ))}
+                {lines.map(({ provider, path, color, opacity }) => (
+                  <path
+                    key={provider}
+                    d={path}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={2}
+                    opacity={opacity}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {bars.map((bands, index) => (
+                  <g key={periods[index]} transform={`translate(${(960 * index) / bars.length} 0)`}>
+                    {bands.map(({ entry, height, top }) => (
+                      <rect
+                        key={entry.provider}
+                        x={48 / bars.length}
+                        y={top * 260}
+                        width={864 / bars.length}
+                        height={height * 260}
+                        fill={PROVIDER_PRESENTATION[entry.provider].color}
+                        opacity={strength(entry) * 0.85}
+                        onMouseEnter={() => setPointed(entry.provider)}
+                        onMouseLeave={() => setPointed(null)}
+                      />
+                    ))}
+                  </g>
+                ))}
+              </svg>
             </Focusable>
           </div>
           {view === "share" ? (

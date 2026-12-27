@@ -1,16 +1,13 @@
+import {
+  buildUsageChartDays,
+  type UsageBarView,
+  type UsageChartMetric,
+} from "@t3tools/client-runtime/usage-chart";
+export type { UsageChartMetric } from "@t3tools/client-runtime/usage-chart";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
 import { PROVIDER_ORDER } from "./usageProviders.ts";
-
-export type UsageChartMetric = "cost" | "tokens";
-
-export interface UsageChartDay {
-  readonly day: string;
-  readonly total: number;
-  /** Bottom-first, empty providers left out. */
-  readonly values: readonly { readonly provider: UsageProviderKind; readonly value: number }[];
-}
 
 export interface UsageChartBar {
   readonly day: string;
@@ -19,24 +16,14 @@ export interface UsageChartBar {
   readonly segments: readonly { readonly provider: UsageProviderKind; readonly height: number }[];
 }
 
-/** Raw stacked totals per period, preserving PROVIDER_ORDER for interactive scrubbing. */
 export function buildChartDays(
   days: readonly string[],
   daily: readonly DailyTotals[],
   metric: UsageChartMetric,
-): readonly UsageChartDay[] {
-  const byDay = new Map(daily.map((totals) => [totals.day, totals]));
-  return days.map((day) => {
-    const totals = byDay.get(day);
-    const values = PROVIDER_ORDER.flatMap((provider) => {
-      const entry = totals?.byProvider.get(provider);
-      const value = entry === undefined ? 0 : metric === "cost" ? entry.costUsd : entry.totalTokens;
-      return value > 0 ? [{ provider, value }] : [];
-    });
-    return { day, values, total: values.reduce((sum, entry) => sum + entry.value, 0) };
-  });
+  view?: UsageBarView,
+) {
+  return buildUsageChartDays(PROVIDER_ORDER, days, daily, metric, view);
 }
-
 /** One stacked bar per period, scaled so the tallest period fills `height`. */
 export function buildChartBars(
   days: readonly string[],

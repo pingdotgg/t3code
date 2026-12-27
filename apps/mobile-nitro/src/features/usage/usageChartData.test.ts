@@ -47,6 +47,9 @@ describe("buildChartBars", () => {
   });
 
   it("preserves raw totals and provider breakdowns in buildChartDays for scrubbing", () => {
+    const shares = buildChartDays(days, daily, "cost", "share");
+    expect(shares.map((bucket) => bucket.total)).toEqual([100, 0, 100]);
+    expect(shares[0]?.values.map(({ value }) => value)).toEqual([25, 75]);
     const buckets = buildChartDays(days, daily, "cost");
     expect(buckets).toEqual([
       {

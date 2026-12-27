@@ -511,7 +511,7 @@ export function UsagePage() {
               <UsageOverview
                 pinned={pinned}
                 setPinned={setPinned}
-                chartView={preferences.chartView ?? "share"}
+                chartView={preferences.chartView ?? "lines"}
                 onChartViewChange={(chartView) => updatePreferences({ chartView })}
                 merged={merged}
                 shownWindow={shownWindow}

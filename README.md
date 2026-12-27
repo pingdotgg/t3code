@@ -60,6 +60,13 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
 
 ### Usage Forecasts, Even-Pace Bars & Custom Date Ranges
 
+On **Usage → Tokens** or **Cost**, web and desktop default to **Lines** for comparing providers. Choose **Amount** to see stacked totals or **Share** to compare percentages. Mobile starts with **Amount** and also offers **Share**. Empty periods stay blank in Share.
+
+<p align="center">
+  <img src="./docs/screenshots/ak-usage-lines.png" width="95%" alt="Daily token usage by provider in Lines view" />
+  <img src="./docs/screenshots/ak-usage-share.png" width="95%" alt="Provider percentages with daily totals underneath" />
+</p>
+
 <table>
   <tr>
     <td width="50%">

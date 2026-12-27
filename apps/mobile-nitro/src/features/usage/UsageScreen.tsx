@@ -1,3 +1,4 @@
+import type { UsageBarView } from "@t3tools/client-runtime/usage-chart";
 import { usageWindowSelection } from "@t3tools/client-runtime/state/usageRange";
 import { UsageDateRangePicker } from "./UsageDateRangePicker.tsx";
 import { useAtomValue } from "@effect/atom-react";
@@ -624,6 +625,7 @@ function ChartCard(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
+  const [barView, setBarView] = useState<UsageBarView>("amount");
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const axisLabel = (index: number, day: string) =>
     props.hourly
@@ -687,7 +689,21 @@ function ChartCard(props: {
         )}
       </View>
       {hasActivity ? (
+        <SegmentedControl
+          options={[
+            { value: "amount", label: m(msg("Amount")) },
+            {
+              value: "share",
+              label: m(msg({ context: "proportion of usage by provider" })`Share`),
+            },
+          ]}
+          selected={barView}
+          onSelect={setBarView}
+        />
+      ) : null}
+      {hasActivity ? (
         <UsageDailyChart
+          view={barView}
           days={props.days}
           daily={props.daily}
           metric={props.metric}

@@ -1,3 +1,4 @@
+import type { UsageBarView } from "@t3tools/client-runtime/usage-chart";
 import { usageWindowSelection } from "@t3tools/client-runtime/state/usageRange";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
@@ -566,11 +567,19 @@ function ChartCard(props: {
 }) {
   const { merged, metric } = props;
   const locale = useLocale();
+  const gt = useGT();
+  const [barView, setBarView] = useState<UsageBarView>("amount");
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
   const chart = hasActivity ? (
-    <UsageDailyChart days={props.days} daily={props.daily} metric={metric} height={height} />
+    <UsageDailyChart
+      view={barView}
+      days={props.days}
+      daily={props.daily}
+      metric={metric}
+      height={height}
+    />
   ) : (
     <View style={{ height }} className="items-center justify-center">
       <Text className="text-base text-foreground-muted">
@@ -589,6 +598,16 @@ function ChartCard(props: {
         <UsageSummary merged={merged} metric={metric} />
       )}
 
+      {hasActivity ? (
+        <SegmentedControl
+          options={[
+            { value: "amount", label: gt`Amount` },
+            { value: "share", label: gt({ context: "proportion of usage by provider" })`Share` },
+          ]}
+          selected={barView}
+          onSelect={setBarView}
+        />
+      ) : null}
       {props.fill ? (
         // Absolute so the measured slot can shrink again when the neighbour gets shorter.
         <View
