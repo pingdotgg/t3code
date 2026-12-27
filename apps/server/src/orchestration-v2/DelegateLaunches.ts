@@ -244,7 +244,6 @@ function reconcileQuota(
     let accountReport = provider;
     if (
       model === undefined &&
-      provider.driver === "claudeAgent" &&
       provider.partial &&
       usageLimits.windows.some(
         (w) =>
