@@ -18,6 +18,7 @@ import { MarkdownFindContext } from "~/components/chat/markdownFindContext";
 import { formatThreadFindCount } from "~/components/chat/threadFind";
 import {
   collectFindRuns,
+  findMatchRect,
   type FindRun,
   findRunRange,
   revealFolded,
@@ -104,31 +105,24 @@ function indexRowMatches(row: Element, query: string): RowMatches {
 }
 
 /** The first match whose bottom is below `top`, or the match count when there is none. */
-function firstMatchBelow(matches: RowMatches, top: number): number {
+function firstMatchBelow(row: Element, matches: RowMatches, top: number): number {
   const count = matches.offsets.length;
-  const isBelow = (index: number) =>
-    (matchRange(matches, index)?.getBoundingClientRect().bottom ?? 0) > top;
+  const isBelow = (index: number) => {
+    const range = matchRange(matches, index);
+    return range !== null && findMatchRect(range, row).bottom > top;
+  };
   if (count <= MAX_SCANNED_FOR_VIEW) {
     for (let index = 0; index < count; index++) if (isBelow(index)) return index;
     return count;
   }
-  // A hidden match, such as one in a diagram's searchable source, has an empty box out of order.
-  const firstShown = (index: number, end: number): [number, DOMRect | null] => {
-    for (; index < end; index++) {
-      const rect = matchRange(matches, index)?.getBoundingClientRect();
-      if (rect?.height) return [index, rect];
-    }
-    return [end, null];
-  };
   let low = 0;
   let high = count;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    const [probe, rect] = firstShown(mid, high);
-    if (!rect || rect.bottom > top) high = mid;
-    else low = probe + 1;
+    if (isBelow(mid)) high = mid;
+    else low = mid + 1;
   }
-  return firstShown(low, count)[0];
+  return low;
 }
 
 // File searches in the same window share registrations but remove only their own ranges.
@@ -288,7 +282,7 @@ export function RenderedMarkdownFind(props: {
         last = rowIndex(row);
         if (row.getBoundingClientRect().bottom <= top) continue;
         const matches = rows.get(row)!;
-        const occurrence = firstMatchBelow(matches, top);
+        const occurrence = firstMatchBelow(row, matches, top);
         if (occurrence < matches.offsets.length) return { row: last, occurrence };
       }
       return { row: last + 1, occurrence: 0 };
