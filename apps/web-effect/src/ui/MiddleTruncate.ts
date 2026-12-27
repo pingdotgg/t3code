@@ -79,7 +79,7 @@ export const CopyWithoutSegmentBreak = Mount.makeStream(
 export const FitMiddleTruncateHead = Mount.makeStream(
   "FitMiddleTruncateHead",
   { args: { head: Schema.String } },
-  (node: HTMLElement) =>
+  (node: HTMLElement, _args, changes) =>
     Stream.callback<never>(
       Effect.fnUntraced(function* () {
         yield* Effect.acquireRelease(
@@ -91,6 +91,8 @@ export const FitMiddleTruncateHead = Mount.makeStream(
           }),
           (observer) => Effect.sync(() => observer.disconnect()),
         );
+        // A new head can keep the same box size, so it is fitted again here, not only on resize.
+        yield* Stream.runForEach(changes, () => Effect.sync(() => scheduleFit(node)));
       }),
     ),
 );
