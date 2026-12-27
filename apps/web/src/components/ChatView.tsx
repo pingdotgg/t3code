@@ -306,6 +306,7 @@ import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadA
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import {
   deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKey,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -2976,6 +2977,13 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey,
     activeThreadShell,
     threadDriver: lockedProvider,
+    titleSettings:
+      activeProject && activeProjectSettings.sources.textGenerationModelSelection === "project"
+        ? {
+            project: deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings),
+            checkout: derivePhysicalProjectKey(activeProject),
+          }
+        : undefined,
     activeLatestRun,
     limitRecoveryHoldsSnooze,
     activeProjectCwd,

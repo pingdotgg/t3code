@@ -288,27 +288,19 @@ it.effect("offers one retry for this client's failed initial title and drops it 
       },
     };
     h.registry.set(snapshot, { ...SNAPSHOT, snapshotSequence: 3, threads: [failed] });
-    let shown = 0;
-    let dismissed = 0;
-    const watch = () =>
-      h.commands.watchInitialTitleFailure(h.registry, ref, () => {
-        shown++;
-        return () => {
-          dismissed++;
-        };
-      });
-    const stop = watch();
+    const notice = h.commands.titleRetryAtom(ref);
+    const stop = h.registry.mount(notice);
+    const retry = h.registry.get(notice);
+    expect(typeof retry).toBe("function");
     h.registry.set(snapshot, {
       ...SNAPSHOT,
       snapshotSequence: 4,
       threads: [{ ...failed, title: "Chosen" }],
     });
-    expect(dismissed).toBe(1);
+    expect(h.registry.get(notice)).toBe(null);
+    yield* Effect.promise(retry!);
+    expect(yield* Queue.size(h.requests)).toBe(0);
     stop();
-    const unwatch = watch();
-    h.registry.set(snapshot, { ...SNAPSHOT, snapshotSequence: 5, threads: [failed] });
-    unwatch();
-    expect(shown).toBe(1);
   }),
 );
 

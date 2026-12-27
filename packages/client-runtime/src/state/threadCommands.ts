@@ -4,12 +4,13 @@ import {
   type ThreadId,
   type EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -17,6 +18,8 @@ import { msg } from "gt-i18n";
 
 import { translatableMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
+import { threadKey } from "./entities.ts";
+import { selectThreadShell } from "./threadShell.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 
@@ -32,8 +35,6 @@ import {
   runAtomCommand,
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
-import { threadKey } from "./entities.ts";
-import { selectThreadShell } from "./threadShell.ts";
 import {
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
@@ -380,8 +381,30 @@ export function createThreadEnvironmentAtoms<R, E>(
         }),
     }),
   };
+  // The sender can open or return to the thread during the 45-second initial title job.
+  type TitleRequest = { id: CommandId; title: string; ref: ScopedThreadRef };
+  const consumed = new WeakSet<TitleRequest>();
+  const initial = Atom.family((_key: string) =>
+    Atom.make<TitleRequest | null>(null).pipe(Atom.setIdleTTL("1 minute")),
+  );
   const commands = {
     ...sent,
+    startTurn: {
+      ...sent.startTurn,
+      run(registry, target) {
+        const { environmentId, input } = target;
+        const { titleSeed: title, threadId } = input;
+        const ref = { environmentId, threadId };
+        if (!title) return sent.startTurn.run(registry, target);
+        const row = selectThreadShell(registry.get(snapshotAtom(environmentId)), ref)?.source;
+        if (row?.latestUserMessageAt) return sent.startTurn.run(registry, target);
+        const onSent = (id: CommandId) => {
+          input.onSent?.(id);
+          registry.set(initial(threadKey(ref)), { id, title, ref });
+        };
+        return sent.startTurn.run(registry, { environmentId, input: { ...input, onSent } });
+      },
+    } satisfies typeof sent.startTurn,
     delete: rowAction(sent.delete),
     archive: rowAction(sent.archive),
     unarchive: rowAction(sent.unarchive),
@@ -435,113 +458,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
   );
   const renameMetadata = early(commands.updateMetadata, ThreadShellUpdates.rename);
-  // A draft can send before its thread screen mounts. Only this client knows it sent the request.
-  type InitialTitle = {
-    readonly id: CommandId;
-    readonly title: string;
-    readonly history: EnvironmentShellState["commandHistory"];
-  };
-  const initialTitle = Atom.family((_key: string) =>
-    Atom.make<InitialTitle | null>(null).pipe(Atom.setIdleTTL("5 seconds")),
-  );
-  const shown = new WeakSet<InitialTitle>();
-  const startTurn: typeof commands.startTurn = {
-    label: commands.startTurn.label,
-    run: (registry, target) => {
-      const { environmentId, input } = target;
-      const { titleSeed, threadId } = input;
-      if (titleSeed === undefined) return commands.startTurn.run(registry, target);
-      const ref = { environmentId, threadId };
-      return commands.startTurn.run(registry, {
-        environmentId,
-        input: {
-          ...input,
-          onSent(id) {
-            input.onSent?.(id);
-            const thread = selectThreadShell(
-              registry.get(snapshotAtom(environmentId)),
-              ref,
-            )?.source;
-            if (
-              thread?.latestUserMessageAt != null ||
-              thread?.lastTitleRegeneration?.requestId === id
-            )
-              return;
-            registry.set(initialTitle(threadKey(ref)), {
-              id,
-              title: titleSeed,
-              history: registry.get(commandHistoryAtom(environmentId)),
-            });
-          },
-        },
-      });
-    },
-  };
-  const watchInitialTitleFailure = (
-    registry: AtomRegistry.AtomRegistry,
-    ref: ScopedThreadRef,
-    show: (retry: () => Promise<boolean>) => void | (() => void),
-  ) => {
-    const pending = initialTitle(threadKey(ref));
-    const { environmentId } = ref;
-    const failure = Atom.make((get) => {
-      const sent = get(pending);
-      if (!sent) return null;
-      if (
-        get(disconnectedAtom(environmentId)) ||
-        get(commandHistoryAtom(environmentId)) !== sent.history
-      )
-        return false;
-      const thread = selectThreadShell(get(snapshotAtom(environmentId)), ref)?.source;
-      if (!thread || thread.latestUserMessageAt == null) return null;
-      if (
-        thread.title !== sent.title ||
-        thread.archivedAt !== null ||
-        thread.deletedAt !== null ||
-        thread.latestRunStopRequested ||
-        thread.status === "interrupted" ||
-        thread.status === "cancelled"
-      )
-        return false;
-      if (thread.titleRegeneration?.requestId === sent.id) return null;
-      const last = thread.lastTitleRegeneration;
-      return thread.titleRegeneration == null &&
-        last?.requestId === sent.id &&
-        last.status === "failed"
-        ? sent
-        : false;
-    });
-    let dismiss: void | (() => void);
-    const unsubscribe = registry.subscribe(
-      failure,
-      (sent) => {
-        dismiss?.();
-        dismiss = undefined;
-        if (sent === false) registry.set(pending, null);
-        if (!sent || shown.has(sent)) return;
-        shown.add(sent);
-        dismiss = show(async () => {
-          if (registry.get(failure) !== sent) return true;
-          registry.set(pending, null);
-          const result = await runAtomCommand(
-            registry,
-            regenerateTitle,
-            { environmentId, input: { threadId: ref.threadId } },
-            { reportFailure: false },
-          );
-          return result._tag === "Failure"
-            ? isAtomCommandInterrupted(result) || isAtomCommandOutcomeUnknown(result)
-            : result.value?.status !== "failed";
-        });
-      },
-      { immediate: true },
-    );
-    return () => {
-      unsubscribe();
-      dismiss?.();
-      registry.set(pending, null);
-    };
-  };
   const regenerateTitle = {
     label: commands.armTitleRegeneration.label,
     run: (
@@ -570,10 +486,68 @@ export function createThreadEnvironmentAtoms<R, E>(
         ),
       ),
   };
+  const titleRetry = Atom.family((key: string | null) =>
+    Atom.make<(() => Promise<boolean>) | null>((get) => {
+      if (!key) return null;
+      const pending = initial(key);
+      const request = get(pending);
+      if (!request || consumed.has(request)) return null;
+      const { id, title, ref } = request;
+      const { environmentId, threadId } = ref;
+      const { registry } = get;
+      const dismiss = () => get.set(pending, null);
+      get.subscribe(commandHistoryAtom(environmentId), dismiss);
+      get.subscribe(disconnectedAtom(environmentId), (offline) => {
+        if (offline) dismiss();
+      });
+      let retrying = false;
+      const retry = async () => {
+        if (retrying || Option.isNone(get.self())) return true;
+        retrying = true;
+        get.setSelf(null);
+        const result = await runAtomCommand(
+          registry,
+          regenerateTitle,
+          { environmentId, input: { threadId } },
+          { reportFailure: false },
+        );
+        if (Option.isNone(get.self())) return true;
+        dismiss();
+        return result._tag === "Success"
+          ? result.value?.status !== "failed"
+          : isAtomCommandInterrupted(result) || isAtomCommandOutcomeUnknown(result);
+      };
+      const check = (snapshot: OrchestrationV2ShellSnapshot | null) => {
+        if (retrying) return;
+        const row = selectThreadShell(snapshot, ref)?.source;
+        if (!row?.latestUserMessageAt) return;
+        if (row.title !== title || row.archivedAt || row.deletedAt) return dismiss();
+        if (
+          row.latestRunStopRequested ||
+          row.status === "interrupted" ||
+          row.status === "cancelled"
+        )
+          return dismiss();
+        if (row.titleRegeneration?.requestId === id) return;
+        const last = row.lastTitleRegeneration;
+        if (row.titleRegeneration || last?.requestId !== id || last.status !== "failed")
+          return dismiss();
+        if (consumed.has(request)) return;
+        consumed.add(request);
+        // oxlint-disable-next-line effecttsgo/global-timers -- this notification lives on the client atom, outside an Effect runtime
+        const timer = setTimeout(() => {
+          if (!retrying) dismiss();
+        }, 10_000);
+        get.addFinalizer(() => clearTimeout(timer));
+        get.setSelf(retry);
+      };
+      get.subscribe(snapshotAtom(environmentId), check, { immediate: true });
+      return null;
+    }).pipe(Atom.setIdleTTL(0)),
+  );
   return {
     ...commands,
-    startTurn,
-    watchInitialTitleFailure,
+    titleRetryAtom: (ref: ScopedThreadRef | null) => titleRetry(ref && threadKey(ref)),
     regenerateTitle,
     rowActionsAtom,
     mcpSignedInAtom,

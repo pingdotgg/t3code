@@ -152,7 +152,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
-import { Toast } from "../../components/ui/Toast";
+import { Button } from "../../components/ui/Button";
 import { useBarInset, useBarOverlap } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
@@ -419,43 +419,23 @@ function ThreadViewEffects(props: {
   );
   const gt = useGT();
   const top = useBarInset() + 8;
-  const [retry, setRetry] = useState<(() => Promise<boolean>) | null>(null);
-  const environmentId = threadRef?.environmentId;
-  const threadId = threadRef?.threadId;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe only while this screen can offer a retry
-  useEffect(() => {
-    if (!environmentId || !threadId || !props.canOperate) return;
-    return threadEnvironment.watchInitialTitleFailure(
-      appAtomRegistry,
-      { environmentId, threadId },
-      (action) => {
-        setRetry(() => action);
-        const timer = setTimeout(() => setRetry(null), 10_000);
-        return () => {
-          clearTimeout(timer);
-          setRetry(null);
-        };
-      },
-    );
-  }, [environmentId, threadId, props.canOperate]);
-  if (!retry || !threadRef || !props.canOperate) return null;
+  const retry = useAtomValue(threadEnvironment.titleRetryAtom(props.canOperate ? threadRef : null));
+  if (!retry) return null;
+  const onPress = async () => {
+    if (!(await retry()))
+      Dialog.alert(
+        gt`Could not regenerate title`,
+        gt`Check the text generation model in Settings → Threads on web or desktop.`,
+      );
+  };
   return (
-    <View className="absolute inset-x-3 z-[100]" style={{ top }} pointerEvents="box-none">
-      <Toast
-        tone="warning"
-        message={gt`Title generation failed.`}
-        onDismiss={() => setRetry(null)}
-        action={{
-          label: gt`Retry`,
-          onPress: async () => {
-            if (!(await retry())) {
-              Dialog.alert(
-                gt`Could not regenerate title`,
-                gt`Check the text generation model in Settings → Threads on web or desktop.`,
-              );
-            }
-          },
-        }}
+    <View className="absolute inset-x-3 z-[100]" style={{ top }}>
+      <Button
+        fullWidth
+        icon="arrow.clockwise"
+        tone="danger"
+        label={gt`Title generation failed. Retry`}
+        onPress={onPress}
       />
     </View>
   );
