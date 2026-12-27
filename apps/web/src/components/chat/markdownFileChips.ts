@@ -25,7 +25,6 @@ export function markdownImageFileLinkMeta(
   node: Element,
   base: MarkdownLinkBase,
 ): MarkdownFileLinkMeta | null {
-  if (node.tagName !== "img") return null;
   const source = chatMarkdownImageSource(node.properties);
   if (!source) return null;
   const image = classifyMarkdownImageSource(source.classifiedSrc, base.dir);

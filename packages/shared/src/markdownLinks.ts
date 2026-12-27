@@ -1193,7 +1193,7 @@ const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (href: string, from: number, to: number, start: number) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
 ) {
@@ -1252,7 +1252,7 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start);
     }
   }
 }
@@ -1296,10 +1296,9 @@ export function blankMarkdownCode(text: string): string {
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
-    if (image) {
-      while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
-    }
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start) => {
+    // Links in an image's alt text and images in a link's label are not links of their own.
+    while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
     if (href) hrefs.push({ href, offset: from });
   });
   return hrefs.map(({ href }) => href);
