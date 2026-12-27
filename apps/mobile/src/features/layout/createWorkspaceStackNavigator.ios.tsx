@@ -397,13 +397,22 @@ function WorkspaceColumns(
               layout.variant === "medium",
             )
       }
-      onDisplayModeWillChange={({ nativeEvent }) => {
-        if (layout.variant !== "medium") return;
-        if (nativeEvent.nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
-        else if (nativeEvent.nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
+      onDisplayModeWillChange={({ nativeEvent: { currentDisplayMode, nextDisplayMode } }) => {
+        const medium = layout.variant === "medium";
+        // Rotating the Duo changes the mode too, before its new variant arrives.
+        if (sidebarByOrientation && !medium) return;
+        // UIKit docks a swiped-in sidebar on a later prop update or in the background, so the
+        // swipe has to count as showing it. Collapsing and expanding never pass through oneOver.
+        if (nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
+        else if (
+          nextDisplayMode === "secondaryOnly" &&
+          (medium || currentDisplayMode === "oneOverSecondary")
+        )
+          setPrimarySidebarVisible(false);
       }}
       displayModeButtonVisibility="never"
-      presentsWithGesture
+      // Closing the inspector to make room would cancel the swipe halfway; the button can do both.
+      presentsWithGesture={!panes.primarySidebarNeedsAuxiliaryRoom}
       showInspector={showInspector}
       onInspectorHide={hideInspector}
       columnMetrics={{
