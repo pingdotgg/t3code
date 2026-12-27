@@ -96,6 +96,17 @@ export class PullRequestWatchService extends Context.Service<
   }
 >()("t3/pullRequest/PullRequestWatchService") {}
 
+function linkedPullRequest(thread: OrchestrationV2ThreadShell, target: ResolvedTarget) {
+  const links = threadPullRequestsOf(thread).filter((link) => link.source !== "stack-dismissed");
+  return (
+    links.find((link) => threadPullRequestKeysEqual(link, target)) ??
+    links.find((link) => {
+      const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
+      return named !== undefined && threadPullRequestKeysEqual(named, target);
+    })
+  );
+}
+
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -159,16 +170,7 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
-    const visibleLinks = threadPullRequestsOf(thread).filter(
-      (link) => link.source !== "stack-dismissed",
-    );
-    // A link made before a repository rename keeps the old name, while its URL names the new one.
-    const before =
-      visibleLinks.find((link) => threadPullRequestKeysEqual(link, target)) ??
-      visibleLinks.find((link) => {
-        const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
-        return named !== undefined && threadPullRequestKeysEqual(named, target);
-      });
+    const before = linkedPullRequest(thread, target);
     const key = before ?? target;
     const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
     if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
@@ -295,10 +297,8 @@ const make = Effect.gen(function* () {
       detail: PullRequestDetail,
     ) {
       if (!detail.headSha || detail.state !== "open") return;
-      const watch = threadPullRequestsOf(thread).find((link) =>
-        threadPullRequestKeysEqual(link, target),
-      )?.watch;
-      if (watch?.until !== "merged") return;
+      const link = linkedPullRequest(thread, target);
+      if (link?.watch?.until !== "merged") return;
       const pending = detail.checks
         .filter((check) => check.status === "pending" && !check.placeholder)
         .map((check) => check.name);
@@ -308,7 +308,13 @@ const make = Effect.gen(function* () {
         type: "thread.pull-request-watch.checks-reopen",
         commandId: CommandId.make(`server:pr-watch-observed:${thread.id}:${uuid}`),
         threadId: thread.id,
-        observed: { ...normalizeThreadPullRequestKey(target), headSha: detail.headSha, pending },
+        observed: {
+          ...normalizeThreadPullRequestKey(link),
+          startedAt: link.watch.startedAt,
+          completions: link.watch.checkCompletions ?? 0,
+          headSha: detail.headSha,
+          pending,
+        },
       });
     },
     Effect.catchCause((cause) => Effect.logWarning("recording pending checks failed", cause)),

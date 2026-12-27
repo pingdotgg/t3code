@@ -4326,6 +4326,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     observed: Schema.optional(
       Schema.Struct({
         ...ThreadPullRequestKey.fields,
+        startedAt: IsoDateTime,
+        completions: NonNegativeInt,
         headSha: TrimmedNonEmptyString,
         pending: Schema.Array(TrimmedNonEmptyString),
       }),

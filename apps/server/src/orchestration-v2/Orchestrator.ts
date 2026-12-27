@@ -6921,6 +6921,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (
               observed &&
               (link.watch.until !== "merged" ||
+                link.watch.startedAt !== observed.startedAt ||
+                (link.watch.checkCompletions ?? 0) !== observed.completions ||
                 link.watch.headSha !== observed.headSha ||
                 link.watch.passedChecks.length === 0 ||
                 link.watch.owedChecks?.length ||
