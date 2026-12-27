@@ -173,18 +173,14 @@ const resolveHeadlessConnectionHost = (
     .flatMap(([name, entries]) =>
       privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
     );
-  const virtualEntries = new Set(
-    Object.entries(interfaces).flatMap(([name, entries]) =>
-      isVirtualInterface(name, platform) ? (entries ?? []) : [],
-    ),
-  );
+  const isWindowsHostAdapter = (entry: NodeOS.NetworkInterfaceInfo) =>
+    platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac);
   const eligibleIpv4Entries = interfaceEntries.filter(
     (entry) =>
       !entry.internal &&
       isIpv4Family(entry.family) &&
       (!privateNetworkOnly ||
-        (isPrivateNetworkAddress(entry.address) &&
-          !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)))),
+        (isPrivateNetworkAddress(entry.address) && !isWindowsHostAdapter(entry))),
   );
   // Proxy TUN adapters use 198.18.0.0/15 for fake-IP routing; use one only when nothing else is
   // external, since falling back to loopback would point the scanning device at itself.
@@ -199,12 +195,16 @@ const resolveHeadlessConnectionHost = (
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
   if (externalIpv4) {
-    // Docker and VM bridges are never a better answer than the tunnel; a cloud NIC can look like one.
-    const lanIpv4 = isLikelyTunnelAddress(externalIpv4)
-      ? externalIpv4Entries.find(
-          (entry) => !isLikelyTunnelAddress(entry) && !virtualEntries.has(entry),
-        )
-      : undefined;
+    if (!isLikelyTunnelAddress(externalIpv4)) return externalIpv4.address;
+    // Docker and VM networks are never a better answer than the tunnel; a cloud NIC can look like one.
+    const isVirtualEntry = (entry: NodeOS.NetworkInterfaceInfo) =>
+      isWindowsHostAdapter(entry) ||
+      Object.entries(interfaces).some(
+        ([name, entries]) => isVirtualInterface(name, platform) && entries?.includes(entry),
+      );
+    const lanIpv4 = externalIpv4Entries.find(
+      (entry) => !isLikelyTunnelAddress(entry) && !isVirtualEntry(entry),
+    );
     return (lanIpv4 ?? externalIpv4).address;
   }
   if (privateNetworkOnly) {

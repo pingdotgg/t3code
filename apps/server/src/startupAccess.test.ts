@@ -135,6 +135,9 @@ it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exis
 
 it("pairs over a /32 VPN tunnel only when no LAN address exists", () => {
   const tunnel = { ...ipv4("10.2.0.2"), netmask: "255.255.255.255", cidr: "10.2.0.2/32" };
+  const vmnet = {
+    "VMware Network Adapter VMnet1": [{ ...ipv4("192.168.56.1"), mac: "00:50:56:c0:00:01" }],
+  };
   const hostFor = (
     interfaces: NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]>,
     privateNetworkOnly: boolean,
@@ -147,8 +150,14 @@ it("pairs over a /32 VPN tunnel only when no LAN address exists", () => {
 
   for (const privateNetworkOnly of [true, false]) {
     expect(
-      hostFor({ ProtonVPN: [tunnel], Ethernet: [ipv4("192.168.178.22")] }, privateNetworkOnly),
+      hostFor(
+        { ProtonVPN: [tunnel], ...vmnet, Ethernet: [ipv4("192.168.178.22")] },
+        privateNetworkOnly,
+      ),
     ).toBe("http://192.168.178.22:3773");
+    expect(hostFor({ ProtonVPN: [tunnel], ...vmnet }, privateNetworkOnly)).toBe(
+      "http://10.2.0.2:3773",
+    );
     // Some cloud NICs have a /32 too, and must stay ahead of Docker's bridge.
     expect(hostFor({ ens4: [tunnel], docker0: [ipv4("172.17.0.1")] }, privateNetworkOnly)).toBe(
       "http://10.2.0.2:3773",
