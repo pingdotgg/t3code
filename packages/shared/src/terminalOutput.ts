@@ -49,8 +49,8 @@ const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ES
 const MAX_COLUMN = 256;
 /** Characters that take two columns, as programs assume when they pad or back up over a line. */
 const WIDE =
-  /^[\u1100-\u115f\u2e80-\u3029\u302e-\u303e\u3041-\u3247\u3250-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe1f\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1f200}-\u{1f2ff}\u{20000}-\u{3fffd}]|^(?![\u{1f1e6}-\u{1f1ff}])\p{Emoji_Presentation}/u;
-const ZERO_WIDTH = /^[\p{Mn}\p{Me}\u200b-\u200d\u2060]/u;
+  /[\u1100-\u115f\u2e80-\u3029\u302e-\u303e\u3041-\u3247\u3250-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe1f\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1f200}-\u{1f2ff}\u{20000}-\u{3fffd}]|(?![\u{1f1e6}-\u{1f1ff}])\p{Emoji_Presentation}/u;
+const ZERO_WIDTH = /[\p{Mn}\p{Me}\u200b-\u200d\u2060]/u;
 
 function simplifyControl(sequence: string, unfinishedString?: string, escape = ""): string {
   if (unfinishedString !== undefined) return unfinishedString + escape;
@@ -70,6 +70,8 @@ function foldLine(line: string, linePen: Pen) {
   let style = penSgr(pen);
   let written = style;
   let column = 0;
+  // Few lines need their characters measured, and progress bars redraw often.
+  const measured = WIDE.test(line) || ZERO_WIDTH.test(line);
   // The second column of a wide character holds "". Changing one half blanks the other.
   const splitWide = (at: number) => {
     if (characters[at] === "") characters[at - 1] = characters[at] = " ";
@@ -100,7 +102,12 @@ function foldLine(line: string, linePen: Pen) {
         styles[blank] = PLAIN_SGR;
       }
       for (const character of token) {
-        // Most output is ASCII, which needs no lookup.
+        if (!measured) {
+          characters[column] = character;
+          styles[column] = style;
+          column += 1;
+          continue;
+        }
         if (character > "\u02ff" && ZERO_WIDTH.test(character) && column > 0) {
           characters[column - (characters[column - 1] === "" ? 2 : 1)] += character;
           continue;
