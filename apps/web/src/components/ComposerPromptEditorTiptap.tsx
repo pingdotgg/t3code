@@ -36,6 +36,7 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
   Fragment,
+  Mark,
   Slice,
   type Node as ProseMirrorNode,
   type NodeType,
@@ -964,24 +965,60 @@ function isInCode(view: EditorView): boolean {
     schema,
   } = view.state;
   if (schema.marks.code?.isInSet($from.marks())) return true;
-  const sourceType = schema.marks[MARKDOWN_SOURCE_MARK];
-  if (!sourceType) return false;
+  const at = $from.parentOffset;
+  const units = shownCodeUnits($from.parent, at, at);
+  return Boolean(units[at - 1] || units[at]);
+}
+
+/**
+ * Like `isInCode`, but a selection counts only when all of it is text of one code span. Dragging
+ * with the mouse leaves the span styled; selecting with the keyboard shows its source.
+ */
+function isSelectionInInlineCode(view: EditorView): boolean {
+  const { empty, $from, $to } = view.state.selection;
+  if (empty) return isInCode(view);
+  if (!$from.sameParent($to)) return false;
+  const { parent, parentOffset: from } = $from;
+  const to = $to.parentOffset;
+  const marks = $from.nodeAfter?.marks ?? [];
+  if (marks.some((mark) => mark.type.name === "code")) {
+    // Touching spans that differ in styling are separate pieces of code.
+    let sameSpan = true;
+    parent.nodesBetween(from, to, (node) => {
+      sameSpan &&= Mark.sameSet(node.marks, marks);
+    });
+    return sameSpan;
+  }
+  const units = shownCodeUnits(parent, from, to);
+  for (let at = from; at < to; at += 1) if (!units[at]) return false;
+  return true;
+}
+
+/** `isInCode` reads only the start of a selection, which at a styled span's edge is outside it. */
+function pastesIntoCode(view: EditorView): boolean {
+  return isInCode(view) || isSelectionInInlineCode(view);
+}
+
+/**
+ * Which characters are code in the shown source that touches `start` to `end`. Shown source keeps
+ * its delimiters as text, so it has to be parsed.
+ */
+function shownCodeUnits(parent: ProseMirrorNode, start: number, end: number): boolean[] {
   const regions: { from: number; to: number }[] = [];
-  $from.parent.forEach((child, offset) => {
-    if (!sourceType.isInSet(child.marks)) return;
+  parent.forEach((child, offset) => {
+    if (!child.marks.some((mark) => mark.type.name === MARKDOWN_SOURCE_MARK)) return;
     const last = regions.at(-1);
     if (last?.to === offset) last.to += child.nodeSize;
     else regions.push({ from: offset, to: offset + child.nodeSize });
   });
-  const caret = $from.parentOffset;
-  const region = regions.find(({ from, to }) => from <= caret && caret <= to);
-  if (!region) return false;
-  // Shown source keeps its delimiters as text, so parse it to see whether the caret sits in a code span.
-  const units = inlineMarkdownUnitMarks(
-    $from.parent.textBetween(region.from, region.to, undefined, "￼"),
-  );
-  const at = caret - region.from;
-  return Boolean(units[at - 1]?.includes("code") || units[at]?.includes("code"));
+  const units: boolean[] = [];
+  for (const { from, to } of regions) {
+    if (to < start || from > end) continue;
+    inlineMarkdownUnitMarks(parent.textBetween(from, to, undefined, "\uFFFC")).forEach(
+      (marks, index) => (units[from + index] = marks?.includes("code") ?? false),
+    );
+  }
+  return units;
 }
 
 function isComposingSelectAll(view: EditorView, event: KeyboardEvent) {
@@ -1586,7 +1623,7 @@ function ComposerPromptEditorTiptapInner(
     const { text: pastedText } = paste;
     if (!pastedText) return false;
     const onNewLine = newLineAt !== undefined;
-    // Paste verbatim inside fences; markdown parsing would split blocks and create unsupported chips.
+    // Paste verbatim inside code; markdown parsing would split code spans or blocks and create chips.
     if (!onNewLine && isInCodeBlock(view)) {
       const { from, to } = view.state.selection;
       view.dispatch(
@@ -1594,6 +1631,14 @@ function ComposerPromptEditorTiptapInner(
           view.state.tr.insertText(pastedText, from, to),
           "paste",
         ).scrollIntoView(),
+      );
+      return true;
+    }
+    if (!onNewLine && !pastedText.includes("`") && isSelectionInInlineCode(view)) {
+      const text = pastedText.replace(/\r\n?|\n/g, " ");
+      const { from, to } = view.state.selection;
+      view.dispatch(
+        markAsClipboardEdit(view.state.tr.insertText(text, from, to), "paste").scrollIntoView(),
       );
       return true;
     }
@@ -2097,7 +2142,8 @@ function ComposerPromptEditorTiptapInner(
           const captured = capturedPastes.current.get(event);
           capturedPastes.current.delete(event);
           const paste =
-            captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
+            captured ??
+            readPastedComposerClipboard(clipboardData, literalText || pastesIntoCode(view));
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
           if (!insertClipboardText(view, paste)) return false;
@@ -2163,7 +2209,7 @@ function ComposerPromptEditorTiptapInner(
     onPaste(event, (plainTextOnly) => {
       const paste = readPastedComposerClipboard(
         event.clipboardData,
-        plainTextOnly || literalText || (editor !== null && isInCode(editor.view)),
+        plainTextOnly || literalText || (editor !== null && pastesIntoCode(editor.view)),
       );
       capturedPastes.current.set(event.nativeEvent, paste);
       return paste;

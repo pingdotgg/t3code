@@ -471,13 +471,13 @@ describe("evaluatePullRequestWatch", () => {
     const first = evaluatePullRequestWatch(watch(), detail({ checks: [test, staging] }), noRemarks);
     assert.deepEqual(first.changes, [{ kind: "checks-awaiting-approval", checks: [staging] }]);
 
-    // Older versions saved the run URL for a held job.
+    // v0.1.17 saved the bare run URL even when the first read sent no notice.
     const legacy = evaluatePullRequestWatch(
-      { ...first.next, awaitingApproval: [run(1)] },
+      watch({ headSha: first.next.headSha, awaitingApproval: [run(1)] }),
       detail({ checks: [test, staging] }),
       noRemarks,
     );
-    assert.deepEqual(legacy.changes, []);
+    assert.deepEqual(legacy.changes, first.changes);
     assert.deepEqual(legacy.next.awaitingApproval, first.next.awaitingApproval);
 
     const missed = evaluatePullRequestWatch(first.next, detail({ checks: [test] }), noRemarks);
@@ -526,6 +526,15 @@ describe("evaluatePullRequestWatch", () => {
     const gated = detail({ checks: [bot, approval] });
     const first = evaluatePullRequestWatch(watch(), gated, noRemarks);
     assert.deepEqual(first.changes, [{ kind: "checks-awaiting-approval", checks: [approval] }]);
+
+    const heldOnly = detail({ checks: [approval] });
+    const upgraded = evaluatePullRequestWatch(
+      watch({ headSha: first.next.headSha, awaitingApproval: [run(1)] }),
+      heldOnly,
+      noRemarks,
+    );
+    assert.deepEqual(upgraded.changes, first.changes);
+    assert.deepEqual(evaluatePullRequestWatch(upgraded.next, heldOnly, noRemarks).changes, []);
 
     // GitHub's approval read can answer empty while the rest of the checks read fine.
     const missing = evaluatePullRequestWatch(first.next, detail({ checks: [bot] }), noRemarks);
