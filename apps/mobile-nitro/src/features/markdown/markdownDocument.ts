@@ -1,6 +1,6 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
-import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
-import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
+import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
