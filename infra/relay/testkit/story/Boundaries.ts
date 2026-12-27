@@ -453,8 +453,7 @@ export interface FakeIdentityUser {
 const makeFakeIdentityProvider = () => {
   const emailLookups: string[] = [];
   const users = new Map<string, IdentityProvider.IdentityUserEmails>();
-  const sessionTokens = new Map<string, { readonly sub?: string; readonly aud?: unknown }>();
-  const oauthTokens = new Map<string, { readonly sub: string }>();
+  const tokens = new Map<string, { readonly sub: string; readonly kind: "session" | "oauth" }>();
 
   const addUser = (
     userId: string,
@@ -463,7 +462,6 @@ const makeFakeIdentityProvider = () => {
       readonly verifiedEmails?: ReadonlyArray<string>;
       readonly sessionToken?: string;
       readonly oauthToken?: string;
-      readonly audience?: unknown;
     },
   ): FakeIdentityUser => {
     const primaryEmail = options?.email === undefined ? `${userId}@example.test` : options.email;
@@ -471,38 +469,24 @@ const makeFakeIdentityProvider = () => {
     const sessionToken = options?.sessionToken ?? `session-${userId}`;
     const oauthToken = options?.oauthToken ?? `oauth-${userId}`;
     users.set(userId, { primaryEmail, verifiedEmails });
-    sessionTokens.set(sessionToken, {
-      sub: userId,
-      aud: options?.audience === undefined ? Crypto.TEST_CLERK_AUDIENCE : options.audience,
-    });
-    oauthTokens.set(oauthToken, { sub: userId });
+    tokens.set(sessionToken, { sub: userId, kind: "session" });
+    tokens.set(oauthToken, { sub: userId, kind: "oauth" });
     return { userId, sessionToken, oauthToken, primaryEmail, verifiedEmails };
   };
 
   const service = IdentityProvider.IdentityProvider.of({
-    verifySessionToken: (token) => {
-      const match = sessionTokens.get(token);
+    verifyToken: (token) => {
+      const match = tokens.get(token);
       return match
         ? Effect.succeed(match)
         : Effect.fail(
             new IdentityProvider.IdentityProviderError({
-              operation: "verify_session_token",
-              cause: new Error("Invalid session token"),
+              operation: "verify_token",
+              cause: new Error("Invalid token"),
             }),
           );
     },
-    verifyOAuthToken: (token) => {
-      const match = oauthTokens.get(token);
-      return match
-        ? Effect.succeed(match)
-        : Effect.fail(
-            new IdentityProvider.IdentityProviderError({
-              operation: "verify_oauth_token",
-              cause: new Error("Invalid OAuth token"),
-            }),
-          );
-    },
-    getUserEmails: (userId) => {
+    getUserEmails: ({ userId }) => {
       emailLookups.push(userId);
       const user = users.get(userId);
       return user
@@ -519,10 +503,8 @@ const makeFakeIdentityProvider = () => {
   return {
     users,
     emailLookups,
-    sessionTokens,
-    oauthTokens,
     addUser,
-    layer: Layer.succeed(IdentityProvider.IdentityProvider, service),
+    service,
   };
 };
 
@@ -870,6 +852,7 @@ const makeRealSqliteHookInbox = (
 };
 
 export interface RelayContextOptions {
+  readonly identityProvider?: IdentityProvider.IdentityProvider["Service"];
   readonly config?: Partial<RelayConfiguration.RelayConfiguration["Service"]>;
   readonly recordSpans?: boolean;
 }
@@ -899,9 +882,6 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     fcmServiceAccount: Redacted.make(keys.fcmServiceAccountJson),
     apnsDeliveryJobSigningSecret: Redacted.make("apns-story-delivery-secret"),
     managedEndpointConnectorTokenKey: Redacted.make("connector-token-story-key"),
-    clerkSecretKey: Redacted.make("sk_test_story"),
-    clerkPublishableKey: "pk_test_story",
-    clerkJwtAudience: Crypto.TEST_CLERK_AUDIENCE,
     clerkWebhookSigningSecret: Redacted.make(Crypto.TEST_CLERK_WEBHOOK_SECRET),
     cloudMintPrivateKey: Redacted.make(keys.cloudMintPrivateKey),
     cloudMintPublicKey: keys.cloudMintPublicKey,
@@ -991,7 +971,12 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
     Layer.provideMerge(cloudflare.layer.pipe(Layer.provide(CloudflareApiPause.layer))),
     Layer.provideMerge(Layer.mergeAll(hookInbox.layer, layerAccountEmails, layerQueues)),
-    Layer.provideMerge(identity.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        IdentityProvider.IdentityProvider,
+        options.identityProvider ?? identity.service,
+      ),
+    ),
     Layer.provideMerge(http.layer),
     Layer.provideMerge(pglite.layer),
     Layer.provideMerge(Layer.succeed(RelayConfiguration.RelayConfiguration, config)),

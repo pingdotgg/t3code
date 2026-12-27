@@ -18,8 +18,7 @@ import * as ApnsDeliveryQueue from "./agentActivity/ApnsDeliveryQueue.ts";
 import * as FcmDeliveryQueueConsumer from "./agentActivity/FcmDeliveryQueueConsumer.ts";
 import * as FcmDeliveryQueueSender from "./agentActivity/FcmDeliveryQueueSender.ts";
 import { CloudMintKeyPair } from "./auth/CloudMintKeyPair.ts";
-import * as ClerkHttpClient from "./auth/ClerkHttpClient.ts";
-import * as IdentityProvider from "./auth/IdentityProvider.ts";
+import * as ConfiguredIdentity from "./auth/ConfiguredIdentity.ts";
 import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as RelayConfiguration from "./Config.ts";
 import * as DatabaseHealth from "./databaseHealth.ts";
@@ -114,24 +113,7 @@ export const layer = Api.make(
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
     const tunnelReleaseQueueSender = yield* Cloudflare.Queues.WriteQueue(tunnelReleaseQueue);
 
-    const clerkSecretKey = yield* Config.Redacted("CLERK_SECRET_KEY");
-    const clerkPublishableKey = yield* Config.String("CLERK_PUBLISHABLE_KEY");
-    const clerkJwtAudience = yield* Config.String("CLERK_JWT_AUDIENCE");
-    const clerkWebhookSigningSecret = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("CLERK_WEBHOOK_SIGNING_SECRET")),
-        (value) => Redacted.value(value).trim().length > 0,
-      ),
-    );
-    const t3ChatLinkSecret = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("T3CHAT_LINK_SECRET")),
-        (value) => Redacted.value(value).trim().length > 0,
-      ),
-    );
-    const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
-      Config.withDefault("https://t3.chat"),
-    );
+    const identity = yield* ConfiguredIdentity.load;
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
@@ -245,10 +227,7 @@ export const layer = Api.make(
         ...(fcmServiceAccount ? { fcmServiceAccount } : {}),
         apns: apnsCredentials,
         apnsDeliveryJobSigningSecret: yield* apnsDeliveryJobSigningSecret,
-        clerkSecretKey,
-        clerkPublishableKey,
-        clerkJwtAudience,
-        ...(clerkWebhookSigningSecret ? { clerkWebhookSigningSecret } : {}),
+        ...identity.settings,
         cloudMintPrivateKey: yield* cloudMintPrivateKey,
         cloudMintPublicKey: yield* cloudMintPublicKey,
         managedEndpointBaseDomain: yield* managedEndpointZoneName,
@@ -257,9 +236,6 @@ export const layer = Api.make(
         legacyManagedEndpointCleanupMode,
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
         managedEndpointConnectorTokenKey: yield* connectorTokenKey,
-        ...(t3ChatLinkSecret
-          ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
-          : {}),
       });
     });
 
@@ -365,12 +341,7 @@ export const layer = Api.make(
           layerTunnelReleaseQueueSender,
         ),
       ),
-      Layer.provideMerge(
-        IdentityProvider.layerClerk.pipe(
-          Layer.provide(ClerkHttpClient.layer),
-          Layer.provide(RelayRuntime.layerWebcrypto),
-        ),
-      ),
+      Layer.provideMerge(identity.layer.pipe(Layer.provide(RelayRuntime.layerWebcrypto))),
       Layer.provideMerge(layerDb),
       Layer.provideMerge(layerConfig),
     );

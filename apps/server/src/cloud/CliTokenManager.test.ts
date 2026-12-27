@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Digest from "effect/crypto/Digest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -278,9 +281,192 @@ it.effect.each([
     ),
 );
 
+const issuer = "https://login.example.test/tenant";
+const oidcEnv = {
+  T3CODE_OIDC_ISSUER: issuer,
+  T3CODE_OIDC_CLIENT_ID: "t3-app",
+  T3CODE_RELAY_URL: "https://relay.example.test",
+};
+const discovery = {
+  issuer,
+  authorization_endpoint: issuer + "/authorize",
+  token_endpoint: issuer + "/token",
+  jwks_uri: issuer + "/keys",
+  device_authorization_endpoint: issuer + "/device",
+};
+const makeOidcProvider = Effect.fnUntraced(function* () {
+  // openid-client checks the wall clock and schedules its device polling on JS timers.
+  yield* Effect.acquireRelease(
+    Effect.sync(() => vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: 0 })),
+    () => Effect.sync(() => vi.useRealTimers()),
+  );
+  const { jwk, alice, bob } = yield* Effect.promise(async () => {
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+      "verify",
+    ]);
+    const jwk = {
+      ...(await crypto.subtle.exportKey("jwk", pair.publicKey)),
+      kid: "key",
+      use: "sig",
+      alg: "ES256",
+    };
+    const sign = async (sub: string) => {
+      const header = Base64Url.encode(JSON.stringify({ typ: "JWT", alg: "ES256", kid: "key" }));
+      const body = Base64Url.encode(
+        JSON.stringify({ iss: issuer, aud: "t3-app", sub, exp: 3600, iat: 0 }),
+      );
+      const input = header + "." + body;
+      const signature = await crypto.subtle.sign(
+        { name: "ECDSA", hash: "SHA-256" },
+        pair.privateKey,
+        new TextEncoder().encode(input),
+      );
+      return input + "." + Base64Url.encode(new Uint8Array(signature));
+    };
+    return { jwk, alice: await sign("alice"), bob: await sign("bob") };
+  });
+  const requests: RecordedTokenRequest[] = [];
+  const server = {
+    idToken: alice,
+    issuer,
+    error: null as string | null,
+  };
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    requests.push({ url, params: new URLSearchParams(String(init?.body ?? "")) });
+    if (url === issuer + "/.well-known/openid-configuration") {
+      return Response.json({
+        ...discovery,
+        issuer: server.issuer,
+        id_token_signing_alg_values_supported: ["ES256"],
+      });
+    }
+    if (url === discovery.jwks_uri) return Response.json({ keys: [jwk] });
+    if (url === discovery.device_authorization_endpoint) {
+      return new Response(DEVICE_AUTHORIZATION_BODY, {
+        headers: { "content-type": "application/json" },
+      });
+    }
+    assert.equal(url, discovery.token_endpoint);
+    if (server.error) return Response.json({ error: server.error }, { status: 400 });
+    return Response.json({
+      access_token: "opaque",
+      id_token: server.idToken,
+      expires_in: 300,
+      token_type: "Bearer",
+    });
+  };
+  return { requests, server, fetch, alice, bob };
+});
+
+it.effect(
+  "keeps existing credentials isolated across changes to the relay, provider or account",
+  () =>
+    Effect.gen(function* () {
+      const secrets = Layer.succeedContext(yield* Layer.build(layerSeededSecretStore));
+      const { fetch, alice, bob, requests, server } = yield* makeOidcProvider();
+      const withProvider = (env: Readonly<Record<string, string>>) =>
+        Effect.provide(
+          CliTokenManager.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                FetchHttpClient.layer,
+                secrets,
+                ExternalLauncher.layer.pipe(Layer.provide(NodeServices.layer)),
+                NodeServices.layer,
+                NodeCrypto.layer,
+              ),
+            ),
+            Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+            Layer.provideMerge(Layer.succeed(FetchHttpClient.Fetch, fetch)),
+          ),
+        );
+      const storeExpired = (manager: CliTokenManager.CloudCliTokenManager["Service"]) =>
+        manager.store({
+          accessToken: "old",
+          refreshToken: "refresh-me",
+          expiresAtEpochMs: 0,
+          subject: "alice",
+        });
+      yield* Effect.gen(function* () {
+        const manager = yield* CliTokenManager.CloudCliTokenManager;
+        assert.isTrue(Option.isNone(yield* manager.getExisting));
+        yield* storeExpired(manager);
+      }).pipe(withProvider(oidcEnv));
+      for (const env of [
+        TEST_ENV,
+        { ...oidcEnv, T3CODE_RELAY_URL: "https://other.example.test" },
+        { ...oidcEnv, T3CODE_OIDC_CLIENT_ID: "other" },
+        { ...oidcEnv, T3CODE_OIDC_ISSUER: issuer + "/other" },
+      ]) {
+        const result = yield* CliTokenManager.CloudCliTokenManager.use((m) => m.getExisting).pipe(
+          withProvider(env),
+        );
+        assert.isTrue(Option.isNone(result));
+      }
+      assert.deepEqual(requests, []);
+      yield* Effect.gen(function* () {
+        const manager = yield* CliTokenManager.CloudCliTokenManager;
+        const token = Option.getOrThrow(yield* manager.getExisting);
+        assert.equal(token.accessToken, alice);
+        assert.equal(token.refreshToken, "refresh-me");
+        assert.equal(token.expiresAtEpochMs, 3600000);
+        yield* storeExpired(manager);
+        server.issuer = issuer + "/different";
+        const before = requests.length;
+        assert.isTrue(yield* Effect.isFailure(manager.getExisting));
+        assert.deepEqual(
+          requests.slice(before).map((r) => r.url),
+          [issuer + "/.well-known/openid-configuration"],
+        );
+        server.issuer = issuer;
+        server.idToken = bob;
+        assert.isTrue(yield* Effect.isFailure(manager.getExisting));
+        server.idToken = alice.split(".").slice(0, 2).join(".") + "." + bob.split(".")[2];
+        assert.isTrue(yield* Effect.isFailure(manager.getExisting));
+        server.error = "invalid_grant";
+        const failure = yield* Effect.flip(manager.getExisting);
+        assert.isTrue(
+          CliTokenManager.isCloudCliCredentialRefreshError(failure) && failure.requiresLogin,
+        );
+      }).pipe(withProvider(oidcEnv));
+    }),
+);
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "CliTokenManager.deviceAuthorizationLogin",
   (it) => {
+    it.effect("binds the OIDC device code to a PKCE verifier and selects the ID token", () =>
+      Effect.gen(function* () {
+        const { fetch, alice, requests } = yield* makeOidcProvider();
+        const prompt = yield* Deferred.make<void>();
+        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() =>
+          Deferred.succeed(prompt, undefined).pipe(Effect.asVoid),
+        ).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FetchHttpClient.Fetch, fetch),
+              FetchHttpClient.layer,
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: oidcEnv })),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(prompt);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5000));
+        const { token } = yield* Fiber.join(fiber);
+        assert.equal(token.accessToken, alice);
+        const verifier = requests[2]!.params.get("code_verifier")!;
+        const digest = yield* Digest.Digest;
+        const challenge = Base64Url.encode(
+          yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)),
+        );
+        assert.equal(requests[1]!.params.get("code_challenge_method"), "S256");
+        assert.equal(requests[1]!.params.get("code_challenge"), challenge);
+      }),
+    );
+
     it.effect("requests a device code, shows it, and polls until Clerk grants the token", () =>
       Effect.gen(function* () {
         const server: DeviceFlowServer = {

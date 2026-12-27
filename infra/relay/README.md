@@ -54,13 +54,13 @@ Install dependencies from the repository root, then run relay-focused checks fro
 ```sh
 vp install
 cd infra/relay
-vp test run
+vp test run --config ../../vite.config.ts
 ```
 
 To run a smaller test set while iterating:
 
 ```sh
-vp test run stories/AuthAndLinking.story.ts
+vp test run --config ../../vite.config.ts stories/AuthAndLinking.story.ts
 ```
 
 Story suites (`stories/*.story.ts`) boot the real relay runtime (`src/runtime.ts`) via
@@ -103,7 +103,15 @@ vp run --filter t3code-relay deploy
 The stack provisions the Cloudflare Worker and queues, managed endpoint resources, database
 connectivity, and relay tracing resources. Copy [`infra/relay/.env.example`](./.env.example) to
 `infra/relay/.env` and fill in the deployment-specific values before deploying. Alchemy loads that
-file from the relay directory. Runtime secrets include Clerk, APNs, and optional FCM credentials. Set
+file from the relay directory.
+
+The default identity provider is Clerk. For a self-hosted deployment with OIDC clients, see
+[OpenID Connect setup](../../docs/operations/02_connect-setup.md#self-hosted-relay-with-openid-connect).
+To support another provider, implement [IdentityProvider](./src/auth/IdentityProvider.ts) as an
+Effect layer and select it in [ConfiguredIdentity](./src/auth/ConfiguredIdentity.ts). The provider
+owns token validation, stable account IDs and verified email lookup.
+
+Push delivery uses APNs and optional FCM credentials. Set
 `APNS_ENABLED=false` for an Android-only development deployment without Apple credentials. Production adopts
 the configured API and tunnel DNS zones as retained Cloudflare resources. Personal stages reference
 the production-owned zones.

@@ -6,6 +6,8 @@ import {
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import * as ConnectOidc from "@t3tools/shared/connectOidc";
+import * as Option from "effect/Option";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -25,7 +27,7 @@ declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefined;
 
-const CLOUD_CLI_OAUTH_LOOPBACK_PORT = 34338;
+export const CLOUD_CLI_OAUTH_LOOPBACK_PORT = 34338;
 const CLOUD_CLI_OAUTH_SCOPES = CONNECT_OAUTH_SCOPES;
 
 function validateRelayUrl(value: string) {
@@ -204,5 +206,28 @@ export function makeCloudCliOAuthConfig({
 }
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
+
+// Require an explicit relay with OIDC. A partial override must never send an enterprise
+// credential to the hosted relay or fall back to a stored Clerk credential.
+export const cliOidcSettings = Effect.gen(function* () {
+  const issuer = yield* Config.option(Config.schema(ConnectOidc.Issuer, "T3CODE_OIDC_ISSUER"));
+  const clientId = yield* Config.option(
+    Config.schema(Schema.NonEmptyString.check(Schema.isTrimmed()), "T3CODE_OIDC_CLIENT_ID"),
+  );
+  if (Option.isNone(issuer) && Option.isNone(clientId)) return undefined;
+  if (Option.isNone(issuer) || Option.isNone(clientId)) {
+    return yield* Effect.fail(
+      new Config.ConfigError(
+        new ConfigProvider.SourceError({
+          message: "Set both T3CODE_OIDC_ISSUER and T3CODE_OIDC_CLIENT_ID for OIDC sign-in.",
+        }),
+      ),
+    );
+  }
+  const relay = yield* Config.NonEmptyString("T3CODE_RELAY_URL").pipe(
+    Config.mapEffect(validateRelayUrl),
+  );
+  return { issuer: issuer.value, clientId: clientId.value, relay };
+});
 
 export { hasCloudPublicConfig };

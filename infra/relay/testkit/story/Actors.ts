@@ -467,6 +467,7 @@ export const User = {
   exchangeDpop: (
     user: Runner.UserRef,
     options?: {
+      readonly auth?: "session" | "oauth";
       readonly dpop?: Runner.DpopRef;
       readonly clientId?: RelayPublicClientId;
       readonly scope?: string;
@@ -500,7 +501,7 @@ export const User = {
           }
           const form = new URLSearchParams({
             grant_type: RelayDpopTokenExchangeGrantType,
-            subject_token: identity.sessionToken,
+            subject_token: options?.auth === "oauth" ? identity.oauthToken : identity.sessionToken,
             subject_token_type: RelayJwtSubjectTokenType,
             requested_token_type: RelayAccessTokenType,
             resource: Crypto.TEST_RELAY_ISSUER,

@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
+import { NOW, idTokenEnv, makeOidc } from "../testkit/Identity.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -16,7 +17,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   const story = Story.make({ name: "auth-and-linking" });
 
   it.effect(
-    "authenticates via session JWT or OAuth fallback and surfaces Cloudflare pauses with Retry-After",
+    "authenticates via session or OAuth tokens and surfaces Cloudflare pauses with Retry-After",
     () => {
       const alice = Story.User.ref("user_auth");
       const pausedHost = Story.Host.ref("env-paused");
@@ -41,6 +42,90 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.header("retry-after", "45"),
       );
     },
+  );
+
+  it.effect(
+    "a self-hosted client discovers sign-in, links a host and exchanges a device proof",
+    () =>
+      Effect.gen(function* () {
+        const { build, signId } = yield* makeOidc();
+        const identity = yield* build(idTokenEnv);
+        const owner = Story.User.ref(`oidc:${idTokenEnv.OIDC_ISSUER}|user_1`, {
+          sessionToken: yield* signId(),
+        });
+        const box = Story.Host.ref("env-oidc-id");
+        const run = Story.make({
+          name: "oidc-id",
+          identityProvider: identity,
+          startTime: NOW * 1000,
+        });
+        yield* run(
+          Story.do("discover relay", ({ http }) =>
+            http("GET", "/.well-known/t3-relay").pipe(Effect.asVoid),
+          ),
+          Story.ok({
+            oidc: { issuer: idTokenEnv.OIDC_ISSUER, clientId: idTokenEnv.OIDC_AUDIENCE },
+            managedTunnels: true,
+          }),
+          Story.User.link(owner, box),
+          Story.User.listEnvironments(owner),
+          Story.ok({ environments: [{ environmentId: box.id }] }),
+          Story.User.exchangeDpop(owner),
+          Story.ok(),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("uses the configured OIDC provider across relay HTTP routes", () =>
+    Effect.gen(function* () {
+      const { identity, sign, server } = yield* makeOidc();
+      const sessionToken = yield* sign();
+      const oauthToken = yield* sign({ client_id: "cli" });
+      const { sub } = yield* identity.verifyToken(sessionToken);
+      const owner = Story.User.ref(sub, { sessionToken, oauthToken });
+      const wrongAudience = Story.User.ref("other", {
+        sessionToken: yield* sign({ aud: "wrong" }),
+      });
+      const box = Story.Host.ref("env-oidc");
+      const email = "owner@example.test";
+      server.user = { sub: "user_1", email, email_verified: true };
+      const oidcStory = Story.make({
+        name: "oidc",
+        identityProvider: identity,
+        startTime: NOW * 1000,
+      });
+      yield* oidcStory(
+        Story.User.listEnvironments(wrongAudience),
+        Story.status(401),
+        Story.User.listEnvironments(owner, { auth: "oauth" }),
+        Story.ok({ environments: [] }),
+        Story.User.exchangeDpop(owner, { auth: "oauth" }),
+        Story.status(401),
+        Story.User.exchangeDpop(owner),
+        Story.ok(),
+        Story.Host.requestEnrollment(box, { address: email }),
+        Story.ok(),
+        Story.User.listHostRequests(owner),
+        Story.ok({ requests: [{ status: "pending" }] }),
+        Story.do("remove verification", () => {
+          server.user = { sub: "user_1", email, email_verified: false };
+        }),
+        Story.User.approveHostRequest(owner, box),
+        Story.status(404),
+        Story.do("verify again", () => {
+          server.user = { sub: "user_1", email, email_verified: true };
+        }),
+        Story.User.approveHostRequest(owner, box),
+        Story.ok({ status: "approved" }),
+        Story.Host.pollEnrollment(box),
+        Story.ok(),
+        Story.Host.linkEnrollment(box),
+        Story.ok({ cloudUserId: sub }),
+        Story.User.listEnvironments(owner, { auth: "oauth" }),
+        Story.ok({ environments: [{ environmentId: box.id }] }),
+      );
+      expect(server.userAuthorization).toBe(`Bearer ${sessionToken}`);
+    }).pipe(Effect.scoped),
   );
 
   it.effect(

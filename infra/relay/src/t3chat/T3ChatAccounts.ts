@@ -10,7 +10,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { RelayT3ChatLink } from "@t3tools/contracts/relay";
+import { type RelayClientPrincipal, RelayT3ChatLink } from "@t3tools/contracts/relay";
 
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
@@ -60,9 +60,9 @@ export class T3ChatAccounts extends Context.Service<
   T3ChatAccounts,
   {
     readonly available: boolean;
-    readonly createLinkUrl: (input: {
-      readonly userId: string;
-    }) => Effect.Effect<string, T3ChatNotConfigured | ClerkUserLookupFailed>;
+    readonly createLinkUrl: (
+      principal: RelayClientPrincipal["Service"],
+    ) => Effect.Effect<string, T3ChatNotConfigured | ClerkUserLookupFailed>;
     readonly getLink: (input: {
       readonly userId: string;
     }) => Effect.Effect<RelayT3ChatLink | null, T3ChatNotConfigured | T3ChatRequestFailed>;
@@ -115,9 +115,9 @@ export const make = Effect.gen(function* () {
   });
 
   const lookupClerkPrimaryEmail = Effect.fn("relay.t3chat.lookup_clerk_primary_email")(function* (
-    userId: string,
+    principal: RelayClientPrincipal["Service"],
   ) {
-    return yield* identityProvider.getUserEmails(userId).pipe(
+    return yield* identityProvider.getUserEmails(principal).pipe(
       Effect.flatMap(({ primaryEmail }) =>
         primaryEmail
           ? Effect.succeed(primaryEmail)
@@ -143,7 +143,7 @@ export const make = Effect.gen(function* () {
     available: settings !== undefined,
     createLinkUrl: Effect.fn("relay.t3chat.create_link_url")(function* (input) {
       const { baseUrl, linkSecret } = yield* requireSettings;
-      const email = yield* lookupClerkPrimaryEmail(input.userId);
+      const email = yield* lookupClerkPrimaryEmail(input);
       const now = yield* DateTime.now;
       const token = signLinkToken(Redacted.value(linkSecret), {
         sub: input.userId,
