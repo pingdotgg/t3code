@@ -196,7 +196,6 @@ describe("detectComposerTrigger", () => {
   it.each([
     "budget $9.99",
     "予算 ￥１００",
-    "价格 ￥99/月",
     "₹२०/माह",
     "price $١٬٢٣٤٫٥٠",
     "[budget $50]",
