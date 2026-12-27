@@ -70,6 +70,10 @@ export function LabsScreen() {
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const foldBackgroundUpdates = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.foldBackgroundUpdates,
+  );
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -101,6 +105,21 @@ export function LabsScreen() {
           title={m(msg("Group color background"))}
           value={groupTint}
           onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+        />
+      </GroupedSection>
+      <GroupedSection
+        key="chat"
+        title={m(msg("Chat"))}
+        footer={m(
+          msg(
+            "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Fold background updates"))}
+          value={foldBackgroundUpdates}
+          onChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
         />
       </GroupedSection>
       {threadGroups.length === 0 ? null : (
