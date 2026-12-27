@@ -445,7 +445,7 @@ it.effect(
         )
         .toExist();
 
-      // An operator moves a queued message down and back up; the server renumbers the queue.
+      // An operator moves a queued message down and back up; the server gives it a new place.
       yield* play.click(
         Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Move down" })),
       );
@@ -453,8 +453,8 @@ it.effect(
         .expect(Locator.inside(queuedRow(1), Locator.text("Then ship it", { exact: false })))
         .toExist();
       assert.deepStrictEqual(queuedRuns(), [
-        ["run-2", 2],
-        ["run-3", 1],
+        ["run-2", 3],
+        ["run-3", 2],
       ]);
       yield* play.click(
         Locator.inside(queuedRow(2), HtmlLocator.role("button", { name: "Move up" })),
