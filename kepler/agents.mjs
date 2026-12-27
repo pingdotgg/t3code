@@ -6,7 +6,9 @@ import { catalog } from "./catalog.mjs";
 import { digest, check } from "./study.mjs";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
-const binary = NodePath.join(root, "apps/server/src/bin.ts");
+const source = NodePath.join(root, "apps/server/src/bin.ts");
+const packaged = !NodeFS.existsSync(source);
+const binary = packaged ? NodePath.join(root, "apps/server/dist/bin.mjs") : source;
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
 // The host owns authentication. No credentials, source text or questions on the command line.
@@ -50,8 +52,10 @@ export function bridge(home) {
     },
     async start() {
       check(
-        NodeFS.existsSync(NodePath.join(root, "apps/web/dist/index.html")) &&
-          NodeFS.existsSync(NodePath.join(root, "apps/server/node_modules/effect")),
+        packaged
+          ? NodeFS.existsSync(NodePath.join(root, "apps/server/dist/client/index.html"))
+          : NodeFS.existsSync(NodePath.join(root, "apps/web/dist/index.html")) &&
+              NodeFS.existsSync(NodePath.join(root, "apps/server/node_modules/effect")),
         "Build the host first. See README.md for agent setup.",
       );
       for (const dir of [inbox, NodePath.join(profile, "userdata")])

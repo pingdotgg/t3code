@@ -49,7 +49,14 @@ NodeTest.test(
           const { stdout } = await exec(
             process.execPath,
             [
-              NodePath.resolve(import.meta.dirname, "../../apps/server/src/bin.ts"),
+              NodePath.resolve(
+                import.meta.dirname,
+                NodeFS.existsSync(
+                  NodePath.resolve(import.meta.dirname, "../../apps/server/src/bin.ts"),
+                )
+                  ? "../../apps/server/src/bin.ts"
+                  : "../../apps/server/dist/bin.mjs",
+              ),
               "thread",
               "start",
               "--base-dir",

@@ -1,4 +1,5 @@
-import { ResearchRoom } from "./ResearchRoom";
+import { OrbitIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -3815,7 +3816,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
-            <ResearchRoom />
+            <Link
+              to="/"
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm font-medium hover:bg-muted"
+              activeProps={{ className: "bg-muted" }}
+              activeOptions={{ exact: true }}
+            >
+              <OrbitIcon size={16} />
+              <T>Research room</T>
+            </Link>
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={

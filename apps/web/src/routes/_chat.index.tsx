@@ -12,6 +12,7 @@ import { NoProjectsHero } from "../components/NoProjectsHero";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
+import { ResearchRoom } from "../components/ResearchRoom";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
@@ -41,7 +42,26 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <IndexDraftLanding />;
+  return <WorkspaceLanding />;
+}
+function WorkspaceLanding() {
+  const gt = useGT();
+  const projects = useProjects();
+  const primary = usePrimaryEnvironment();
+  if (!projects.some((p) => p.environmentId === primary?.environmentId))
+    return <IndexDraftLanding />;
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("home", 1, gt`Research room`)}
+      role="main"
+      className="h-dvh min-h-0 overflow-hidden"
+    >
+      <WorkspacePageHeader electron={isElectron} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <ResearchRoom />
+      </div>
+    </SidebarInset>
+  );
 }
 
 function IndexDraftLanding() {

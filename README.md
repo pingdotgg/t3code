@@ -2,7 +2,7 @@
 
 **One research project, several AI conversations.**
 
-Kepler is an early, unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). It is independent of T3 Tools, Inc. and is neither affiliated with nor endorsed by it. This developer preview runs locally in a browser. Some inherited screens and technical labels still refer to the upstream product. There is no Kepler desktop installer yet.
+Kepler is an early, unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). It is independent of T3 Tools, Inc. and is neither affiliated with nor endorsed by it. This developer preview runs locally in a browser. Some inherited screens and technical labels still refer to the upstream product. Desktop preview packages launch this same workspace.
 
 ## Start the chat workspace
 
@@ -22,16 +22,44 @@ The launcher creates a local Research folder under `~/.kepler` on first use. You
 
 Open **Settings → Providers**. Use the host’s existing provider sign-in flows. For [Codex](docs/user/providers-codex.md), select sign-in with an eligible ChatGPT account. For [Claude Code](docs/user/providers-claude.md), choose Claude subscription when offered. Check the active account and how usage will be charged before sending. API credentials and provider console billing are separate choices. Kepler does not pool subscriptions, bypass quotas, or turn arbitrary consumer chat plans into API access.
 
-### Work alone or with several models
+### Work with a team
 
-Start a normal chat for one-on-one work, file attachments and follow-up questions. Use **Research room** in the sidebar for a round across models on the primary host.
+1. Choose a local project in **Research room**. **Show developer tools** reveals Git, issues, pull request and terminal controls if you need them. Hiding controls does not restrict agent permissions.
+2. Select up to four models. **Group chat** sends your question to each in its own supervised chat. Review the recipients, workspace and user message before every send. Look for approvals or errors under **Open chat**.
+3. On a follow-up, all selected recipients see the earlier group questions and completed answers, even if a model just joined. They do not see private follow-ups from individual chats unless you include them. Pending replies block review unless you explicitly skip them. Changing the context during review requires a fresh review. Every round is started by you. There is no background model loop.
+4. **Ask** starts an independent round. For **Critique** or **Synthesize**, check the replies to share in Project conversations. **Verify** also requires checked evidence and asks the selected models to assess each claim against it. These actions create separate chats.
+5. The 80,000-character limit covers the entire outgoing message. Keep just the latest exchange to shorten an ongoing discussion. **New discussion** clears the local group transcript and keeps the individual chats.
 
-1. Choose a project. Enter a question and add up to four models. The picker uses the host’s current catalog. Check the actual model in Providers when an adapter reports only a default.
-2. Save citation and page information alongside source excerpts. Check only the excerpts you intend to send. **Find exact quote** searches these excerpts literally. A match does not establish that a conclusion is correct.
-3. Choose **Ask**, review the message, then send. Each model gets its own normal chat. Check **Open chat** for permissions, errors, stopping and follow-ups.
-4. Select completed replies and choose **Critique** or **Synthesize**. Select the recipients for this round. Review before each send. Earlier answers are snapshots. A later edit to an original chat does not update a selection already made.
+The browser remembers a discussion per project. It stores prior answers locally and retrieves the latest group replies from the host. A fresh browser will see the host chats but will not inherit local group history, bookmarks or indexed pages. Treat model responses as untrusted. Shared project files and provider tools can expose material outside the preview. This setup cannot guarantee blinded conditions.
 
-Each round creates fresh chats in the same project. This is researcher-directed collaboration. Chats may share files, provider state and tools. They are unsuitable for blinded experiments without separate controls. The message preview shows the user message, not every system instruction or tool result. The host can contact configured services. Source excerpts are saved in this browser’s local storage per project. Removing an excerpt leaves copies in sent chats and provider records. Unsaved room selections are temporary. Keep independent backups.
+### Collect and check evidence
+
+- **Find papers** sends only the typed search to Crossref or Europe PMC. Look up a DOI, title or topic. Open the publisher record, save an abstract, or bookmark a citation with no abstract. A bookmark cannot be selected as evidence.
+- **Search local PDFs** extracts text from every page into this browser's project index. Search for words together on a page. Expand the paper and save a relevant page as an excerpt. Check the original for multi-column text, table layout, formulas and page numbering. The displayed number is the PDF page position. Scans require separate OCR. Encrypted files, files over 64 MB, over 2,000 pages or over 12 million extracted characters are unsupported.
+- **Add excerpt** accepts a citation and pasted text. Select excerpts to include them. **Find exact quote** highlights literal text. Sending a page shares extracted text. The PDF index itself stays in this browser.
+- **Citation review** compares the first 100 bracketed source references such as [S1] with the excerpts in the sent message. It shows a nearby claim and the sentence with the most overlapping words. It flags unknown identifiers, weak overlap, missing numbers, quotation mismatches and possible changes of direction or negation. The direction checks target English. This can miss unsupported statements, omit uncited claims and flag correct paraphrases. Verify the source yourself.
+- Source numbers restart on every send. Review the selected evidence on each follow-up. Removing a local excerpt or index leaves sent copies, saved excerpts, earlier transcript content and provider records intact. Browser data is subject to storage quotas and eviction. Keep your own originals.
+
+### Desktop packages
+
+The desktop launcher starts a loopback host and opens the research workspace in your default browser. It includes Node and the built client and host. Configure eligible provider sign-ins on that computer. Keep the profile private. Closing a tab leaves the host running. **Stop Kepler** interrupts active work. On macOS use the stop command inside the app's Contents/MacOS folder.
+
+Build on the target operating system after the web build above. Use the pinned Node distribution with its matching LICENSE file. Set KEPLER_NODE_LICENSE to that file if it is outside the distribution directory.
+
+```sh
+(cd apps/server && node --run build:bundle)
+node kepler/package.mjs dist/kepler
+```
+
+The build produces a Debian package with dpkg-deb, a macOS package with pkgbuild or a Windows installer with NSIS on PATH. The manual Build Kepler installers workflow makes test artifacts only. These are unsigned previews. Validate on each native OS, review third-party licenses and sign packages before general distribution.
+
+Test an extracted Debian installation on a machine with port 4467 free.
+
+```sh
+dest=$(mktemp -d)
+dpkg-deb -x dist/kepler/*.deb "$dest"
+KEPLER_BUNDLE="$dest/opt/kepler" node --test kepler/test/desktop.mjs
+```
 
 ## Optional study checker
 
@@ -89,10 +117,10 @@ Use **Refresh** to retrieve the latest results and **Stop run** to cancel active
 
 ## Storage and limits
 
-- The research view runs on loopback port 4466. Agent mode also uses 4467. Set `KEPLER_HOME` to use a different local profile, including when pairing. The default is `~/.kepler`. Keep this folder outside shared or synced study repositories.
+- The optional study checker runs on loopback port 4466. The research room and agent mode use 4467. Set `KEPLER_HOME` to use a different local profile, including when pairing. The default is `~/.kepler`. Keep this folder outside shared or synced study repositories.
 - Kepler stores study data in a local SQLite database. Stored source digests describe the trimmed text, not the original file bytes. Records are not separately encrypted. Explicitly save edits before leaving a view. Exports include saved work only.
 - Study deletion removes the local study record. Host history, task inputs, session folders, database remnants, provider records and exported files can persist. Do not enter identifiable patient data, secrets or other confidential information.
-- This preview supports one evolving source per study and explicit model selection. Automated PDF extraction into the source library, literature search, OpenDiscovery exchange, formal blinded evaluation, manuscript publishing and packaged desktop or mobile clients are outside this first version.
+- Only the optional study checker is limited to one evolving source per study. The research room is for the local web client. The inherited mobile clients do not include it. OpenDiscovery exchange, blinded evaluation and manuscript publishing are outside this preview.
 - Never install a workflow from an untrusted source. Agent mode copies the bundled workflow into the dedicated host profile. If it changes, finish active runs and test the new version in a fresh profile.
 
 ## Development
@@ -107,4 +135,4 @@ After the host build, stop any running Kepler agent host and run the integration
 node --test kepler/test/host.mjs
 ```
 
-Kepler's research code lives in [kepler/](kepler/). The host is in [apps/server](apps/server) and the existing developer client is in [apps/web](apps/web). The [upstream technical documentation](docs/README.md) describes the inherited code. Its download links, publishing workflows and release instructions belong to the upstream project. Preserve the [MIT license](LICENSE), [third-party notices](docs/user/open-source-licenses.md) and [trademark policy](TRADEMARK.md).
+Kepler’s [research room](apps/web/src/components/ResearchRoom.tsx) uses [shared prompt handling](packages/client-runtime/src/researchRoom.ts). The [launcher and study checker](kepler/) are separate from the [web components](apps/web/src/components/). The host is in [apps/server](apps/server) and the existing developer client is in [apps/web](apps/web). The [upstream technical documentation](docs/README.md) describes the inherited code. Its download links, publishing workflows and release instructions belong to the upstream project. Preserve the [MIT license](LICENSE), [third-party notices](docs/user/open-source-licenses.md) and [trademark policy](TRADEMARK.md).

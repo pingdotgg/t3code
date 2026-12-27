@@ -1,8 +1,14 @@
+import * as NodeFS from "node:fs";
 // Test-only ACP responder. Always returns synthetic material via the fork's own entrypoint.
 import * as NodeReadline from "node:readline";
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
-const binary = NodePath.resolve(import.meta.dirname, "../../apps/server/src/bin.ts");
+const binary = NodePath.resolve(
+  import.meta.dirname,
+  NodeFS.existsSync(NodePath.resolve(import.meta.dirname, "../../apps/server/src/bin.ts"))
+    ? "../../apps/server/src/bin.ts"
+    : "../../apps/server/dist/bin.mjs",
+);
 let endpoint;
 for await (const line of NodeReadline.createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);

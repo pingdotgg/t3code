@@ -644,7 +644,10 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
 it("a draft opened with a pull request chip starts with the caret after the chip", async () => {
   using _environment = installFakeEnvironment([]);
   await using app = await openApp("/");
-  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Research room" })).toBeVisible();
+  await expect
+    .element(page.getByRole("combobox", { name: "Research project" }))
+    .toHaveValue(PROJECT_ID);
 
   // Mirrors "Ask a question": open a new draft, then write the handoff once navigation resolves.
   const draftId = DraftId.make("draft-52584");
@@ -1835,4 +1838,36 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
   );
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("launches one supervised chat per selected provider only after review", async () => {
+  using _environment = installFakeEnvironment([], { providers: [CODEX_PROVIDER, CLAUDE_PROVIDER] });
+  const calls: unknown[] = [];
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input) => {
+    calls.push(input);
+    return Effect.never;
+  });
+  await using _app = await openApp("/");
+  await expect.element(page.getByRole("heading", { name: "Research room" })).toBeVisible();
+  const models = page.getByRole("combobox", { name: "Add a model" });
+  await page.getByLabelText("Research question").fill("Which estimates disagree?");
+  await models.selectOptions(page.getByRole("option", { name: /gpt-5\.4/i }));
+  await models.selectOptions(page.getByRole("option", { name: /claude-opus-4-6/i }));
+  await page.getByRole("button", { name: "Review message" }).click();
+  expect(calls).toHaveLength(0);
+  await page.getByRole("button", { name: "Send to selected models" }).click();
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  for (const instanceId of ["codex", "claudeAgent"]) {
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        projectId: PROJECT_ID,
+        modelSelection: expect.objectContaining({ instanceId }),
+        initialMessage: expect.objectContaining({
+          text: expect.stringContaining("Which estimates disagree?"),
+        }),
+        runtimeMode: "approval-required",
+        workspaceStrategy: { type: "root" },
+      }),
+    );
+  }
 });

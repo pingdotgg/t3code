@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { roomChoices, roomPrompt } from "./researchRoom.ts";
+import { firstGroupAnswer, roomChoices, roomPrompt } from "./researchRoom.ts";
 
 const reader: ServerProvider = {
   instanceId: ProviderInstanceId.make("reader"),
@@ -54,4 +54,22 @@ describe("research room", () => {
     ]);
     expect(changed[0]?.key).not.toEqual(choices[0]?.key);
   });
+});
+
+it("never includes later private chats even if the group run is missing", () => {
+  const messages = [
+    { role: "assistant", runId: "group" },
+    { role: "assistant", runId: "private" },
+  ];
+  const later = { id: "private", ordinal: 2 };
+  expect(firstGroupAnswer([later, { id: "group", ordinal: 1 }], messages)).toEqual(messages[0]);
+  expect(firstGroupAnswer([later], messages)).toBeUndefined();
+  expect(
+    roomPrompt(
+      "verify",
+      "Review",
+      [{ title: "A", text: "Evidence" }],
+      [{ title: "Model", text: "Claim" }],
+    ),
+  ).toContain("insufficient evidence");
 });

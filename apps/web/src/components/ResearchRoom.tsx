@@ -1,6 +1,11 @@
+import { useLocalStorage } from "../hooks/useLocalStorage";
+import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  firstGroupAnswer,
+  auditCitations,
+  evidenceAtSend,
   maxRoomCharacters,
   roomChoices,
   roomPrompt,
@@ -22,8 +27,9 @@ import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { ResearchLibrary } from "./ResearchLibrary";
 import { Button } from "./ui/button";
-import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "./ui/dialog";
+import { useDeveloperTools } from "../hooks/useResearchTools";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 
@@ -46,23 +52,109 @@ function readShelf(key: string): Source[] {
   return [];
 }
 
+type Discussion = { history: RoomExcerpt[]; question: string; ids: string[]; team: string[] };
+function readDiscussion(key: string): Discussion | null {
+  try {
+    const data = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (
+      typeof data?.question === "string" &&
+      Array.isArray(data.ids) &&
+      data.ids.length <= 4 &&
+      data.ids.every((id: unknown) => typeof id === "string") &&
+      Array.isArray(data.team) &&
+      data.team.every((id: unknown) => typeof id === "string") &&
+      Array.isArray(data.history) &&
+      data.history.every(
+        (r: RoomExcerpt) => typeof r?.title === "string" && typeof r.text === "string",
+      )
+    )
+      return data;
+  } catch {
+    return null;
+  }
+  return null;
+}
+function useParticipant(thread: EnvironmentThreadShell | undefined) {
+  const projection = useThreadProjection(
+    thread ? scopeThreadRef(thread.environmentId, thread.id) : null,
+  )?.projection;
+  if (!thread || !projection) return null;
+  const run = projection.runs.find((r) => r.ordinal === 1);
+  const answer = firstGroupAnswer(projection.runs, projection.messages);
+  if (!answer?.text || answer.streaming || run?.status !== "completed") return null;
+  return {
+    title: run.modelSelection.instanceId + " / " + run.modelSelection.model,
+    text: answer.text,
+  };
+}
+function CitationAudit({ prompt, answer }: { prompt: string; answer: string }) {
+  const gt = useGT();
+  const sources = evidenceAtSend(prompt);
+  if (!sources.length) return null;
+  const rows = auditCitations(answer, sources);
+  const labels = {
+    unknown: gt`Unknown source`,
+    number: gt`Check numbers`,
+    direction: gt`Check direction or negation`,
+    quote: gt`Quote mismatch`,
+    weak: gt`Little wording in common`,
+  };
+  return (
+    <details className="rounded-lg border p-2 text-xs">
+      <summary className="cursor-pointer font-medium">
+        <T>Citation review</T> ·{" "}
+        {rows.length
+          ? rows.filter((row) => row.issues.length).length + " / " + rows.length + " " + gt`flagged`
+          : gt`No source markers found`}
+      </summary>
+      <p className={subtle}>
+        <T>
+          First 100 references. Compare the claim with the closest sentence. Wording checks cannot
+          establish scientific support.
+        </T>
+      </p>
+      {rows.map((row, i) => (
+        <div
+          key={row.id + ":" + row.claim + ":" + String(i)}
+          className="mt-2 space-y-1 border-t pt-2 break-words"
+        >
+          <strong>
+            [{row.id}] {row.title}
+          </strong>
+          <p>{row.claim}</p>
+          <blockquote className="border-l-2 pl-2 text-muted-foreground">{row.passage}</blockquote>
+          <p className="font-medium">
+            {row.issues.length
+              ? row.issues.map((issue) => labels[issue]).join(" · ")
+              : gt`No wording flags`}
+          </p>
+        </div>
+      ))}
+    </details>
+  );
+}
+
 function Reply({
   thread,
   selected,
   toggle,
-  close,
+  group = false,
 }: {
   thread: EnvironmentThreadShell;
   selected: boolean;
+  group?: boolean;
   toggle: (s: Source) => void;
-  close: () => void;
 }) {
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   const projection = useThreadProjection(ref)?.projection;
-  const answer = projection?.messages.findLast(
-    (m) => m.role === "assistant" && m.runId === thread.latestRun?.runId,
-  );
-  const name = thread.modelSelection.instanceId + " / " + thread.modelSelection.model;
+  const messages = projection?.messages ?? [];
+  const second = messages.findIndex((m, i) => i > 0 && m.role === "user");
+  const answer = group
+    ? firstGroupAnswer(projection?.runs ?? [], messages)
+    : messages.findLast((m) => m.role === "assistant" && m.runId === thread.latestRun?.runId);
+  const model =
+    projection?.runs.find((r) => r.id === answer?.runId)?.modelSelection ?? thread.modelSelection;
+  const name = model.instanceId + " / " + model.model;
   const ready = answer && !answer.streaming && thread.latestRun?.status === "completed";
   return (
     <article className={card}>
@@ -71,7 +163,7 @@ function Reply({
         <Link
           to="/$environmentId/$threadId"
           params={buildThreadRouteParams(ref)}
-          onClick={close}
+
           className="shrink-0 underline"
         >
           <T>Open chat</T>
@@ -90,7 +182,16 @@ function Reply({
       ) : (
         <p className={subtle}>{thread.latestRun?.status}</p>
       )}
-      {ready && answer.text ? (
+      {answer?.text && !answer.streaming && (
+        <CitationAudit
+          prompt={
+            messages.findLast((m) => m.role === "user" && m.runId === answer.runId)?.text ??
+            (group || second < 0 ? (messages[0]?.text ?? "") : "")
+          }
+          answer={answer.text}
+        />
+      )}
+      {ready && answer.text && !group ? (
         <label className="flex items-center gap-2 text-xs">
           <input
             type="checkbox"
@@ -104,7 +205,7 @@ function Reply({
   );
 }
 
-function ProjectRoom({ project, close }: { project: EnvironmentProject; close: () => void }) {
+function ProjectRoom({ project }: { project: EnvironmentProject }) {
   const gt = useGT();
   const providers = useAtomValue(primaryServerProvidersAtom);
   const choices = roomChoices(providers);
@@ -117,8 +218,28 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
     .sort((a, b) => (b.latestUserMessageAt ?? "").localeCompare(a.latestUserMessageAt ?? ""));
   const [offset, setOffset] = useState(0);
   const [question, setQuestion] = useState("");
-  const [phase, setPhase] = useState<RoomPhase>("ask");
-  const [picks, setPicks] = useState<string[]>([]);
+  const discussionKey = "kepler:group:v1:" + project.environmentId + ":" + project.id;
+  const [discussion, setDiscussion] = useState(() => readDiscussion(discussionKey));
+  const [phase, setPhase] = useState<RoomPhase>("group");
+  const [picks, setPicks] = useState<string[]>(() => discussion?.team ?? []);
+  const participants = discussion?.ids.map((id) => threads.find((t) => t.id === id)) ?? [];
+  const answers = [
+    useParticipant(participants[0]),
+    useParticipant(participants[1]),
+    useParticipant(participants[2]),
+    useParticipant(participants[3]),
+  ].filter((a) => a !== null);
+  const [trimHistory, setTrimHistory] = useState(false);
+  const history = discussion
+    ? [
+        ...(trimHistory ? [] : discussion.history),
+        { title: gt`Researcher`, text: discussion.question },
+        ...answers,
+      ]
+    : [];
+  const [partial, setPartial] = useState(false);
+  const pending = phase === "group" && participants.length > answers.length;
+  const [reviewed, setReviewed] = useState("");
   const [replies, setReplies] = useState<Source[]>([]);
   const shelfKey = "kepler:sources:v1:" + project.environmentId + ":" + project.id;
   const [sources, setSources] = useState(() => readShelf(shelfKey));
@@ -130,15 +251,23 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
   const [sending, setSending] = useState(false);
   const lock = useRef(false);
   const [notice, setNotice] = useState("");
-  const active = sources.filter((s) => included.includes(s.id));
-  const prompt = roomPrompt(phase, question, active, replies);
+  const active = sources.filter((s) => s.text && included.includes(s.id));
+  const prompt = roomPrompt(
+    phase,
+    question,
+    active,
+    phase === "group" ? [...history, ...replies] : replies,
+  );
   const team = choices.filter((c) => picks.includes(c.key));
   const valid =
     question.trim() &&
     prompt.length <= maxRoomCharacters &&
     team.length > 0 &&
     team.length === picks.length &&
-    (phase === "ask" || replies.length > 0);
+    (phase !== "verify" || active.length > 0) &&
+    (!preview || reviewed === prompt) &&
+    (!pending || partial) &&
+    (phase === "ask" || phase === "group" || replies.length > 0);
   function save(next: Source[]) {
     try {
       if (JSON.stringify(readShelf(shelfKey)) !== JSON.stringify(sources)) {
@@ -156,16 +285,24 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
   }
   async function send() {
     if (!valid || !preview || lock.current) return;
+    if (
+      phase === "group" &&
+      JSON.stringify(readDiscussion(discussionKey)) !== JSON.stringify(discussion)
+    ) {
+      setNotice(gt`The discussion changed in another tab. Reopen this room.`);
+      return;
+    }
+    const ids = team.map(() => newThreadId());
     lock.current = true;
     setSending(true);
     setNotice("");
     const results = await Promise.allSettled(
-      team.map(async ({ modelSelection }) => {
+      team.map(async ({ modelSelection }, index) => {
         const createdAt = new Date().toISOString();
         const result = await start({
           environmentId: project.environmentId,
           input: {
-            threadId: newThreadId(),
+            threadId: ids[index]!,
             message: { messageId: newMessageId(), role: "user", text: prompt, attachments: [] },
             modelSelection,
             runtimeMode: "approval-required",
@@ -201,7 +338,28 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
             failed.map((f) => f.label).join(", ")
         : gt`Sent. Follow the replies below or open a chat to continue.`,
     );
-    setPicks([]);
+    if (phase === "group" && failed.length < team.length) {
+      const next = {
+        history,
+        question: question.trim(),
+        ids: ids.filter((_, i) => !failed.includes(team[i]!)),
+        team: picks,
+      };
+      setDiscussion(next);
+      setTrimHistory(false);
+      setQuestion("");
+      setPartial(false);
+      if (JSON.stringify(readDiscussion(discussionKey)) !== JSON.stringify(discussion)) {
+        setNotice(gt`Sent, but another tab changed the group. Reopen this room before continuing.`);
+      } else
+        try {
+          localStorage.setItem(discussionKey, JSON.stringify(next));
+        } catch {
+          setNotice(
+            gt`Sent, but group history could not be saved. Individual chats remain available.`,
+          );
+        }
+    } else if (phase !== "group") setPicks([]);
     setReplies([]);
     setOffset(0);
     setPreview(false);
@@ -238,7 +396,7 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
             </p>
           )}
           <pre className="max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs whitespace-pre-wrap break-words">
-            {prompt}
+            {reviewed}
           </pre>
           <div className="flex gap-2">
             <Button variant="outline" disabled={sending} onClick={() => setPreview(false)}>
@@ -251,20 +409,124 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
         </div>
       ) : (
         <>
+          {phase === "group" && discussion && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <strong>
+                  <T>Shared discussion</T>
+                </strong>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        gt`Clear this group history? Individual chats and saved sources will remain.`,
+                      )
+                    )
+                      return;
+                    if (
+                      JSON.stringify(readDiscussion(discussionKey)) !== JSON.stringify(discussion)
+                    ) {
+                      setNotice(gt`The discussion changed in another tab. Reopen this room.`);
+                      return;
+                    }
+                    try {
+                      localStorage.removeItem(discussionKey);
+                    } catch {
+                      setNotice(gt`Could not clear the local history.`);
+                      return;
+                    }
+                    setDiscussion(null);
+                    setTrimHistory(false);
+                    setPartial(false);
+                    setReplies([]);
+                    setIncluded([]);
+                    setQuestion("");
+                    setNotice("");
+                  }}
+                >
+                  <T>New discussion</T>
+                </Button>
+              </div>
+              {discussion.history.length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-xs">
+                    <T>Earlier messages included in this discussion</T> ·{" "}
+                    {discussion.history.length}
+                  </summary>
+                  <div className="max-h-72 overflow-auto">
+                    {discussion.history.map((item, i) => (
+                      <div
+                        className="border-b py-2 whitespace-pre-wrap break-words"
+                        key={item.title + ":" + String(i)}
+                      >
+                        <strong>{item.title}</strong>
+                        <p>{item.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+              <p className="rounded-xl bg-muted p-3 whitespace-pre-wrap break-words">
+                {discussion.question}
+              </p>
+              <div className="grid gap-2 md:grid-cols-2">
+                {participants.map((thread, i) =>
+                  thread ? (
+                    <Reply
+                      key={thread.id}
+                      thread={thread}
+                      group
+
+                      selected={false}
+                      toggle={() => {}}
+                    />
+                  ) : (
+                    <p className={subtle} key={discussion.ids[i]}>
+                      <T>Waiting for chat or chat unavailable.</T>
+                    </p>
+                  ),
+                )}
+              </div>
+              {pending && (
+                <label className="flex gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={partial}
+                    onChange={(e) => setPartial(e.target.checked)}
+                  />
+                  <T>Continue without unfinished or unavailable replies</T>
+                </label>
+              )}
+            </div>
+          )}
           <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             <div className="min-w-0 space-y-3">
               <div className="flex flex-wrap gap-1">
-                {(["ask", "critique", "synthesis"] as const).map((id, i) => (
+                {(["group", "ask", "critique", "synthesis", "verify"] as const).map((id, i) => (
                   <Button
                     key={id}
                     variant={phase === id ? "default" : "outline"}
                     aria-pressed={phase === id}
                     onClick={() => setPhase(id)}
                   >
-                    {[gt`Ask`, gt`Critique`, gt`Synthesize`][i]}
+                    {[gt`Group chat`, gt`Ask`, gt`Critique`, gt`Synthesize`, gt`Verify`][i]}
                   </Button>
                 ))}
               </div>
+              <p className={subtle}>
+                {phase === "group"
+                  ? gt`The team sees earlier group questions and completed answers on each follow-up. Check the recipients and sources before sending.`
+                  : gt`Only selected replies and excerpts are shared with each model.`}
+              </p>
+              {phase === "verify" && (
+                <p className={subtle}>
+                  <T>
+                    Select replies and source excerpts. A model will check each claim against the
+                    excerpts and report missing or contradictory evidence.
+                  </T>
+                </p>
+              )}
               <Textarea
                 aria-label={gt`Research question`}
                 rows={4}
@@ -317,7 +579,7 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
                   </div>
                 );
               })}
-              <Link to="/settings/providers" className="text-xs underline" onClick={close}>
+              <Link to="/settings/providers" className="text-xs underline">
                 <T>Providers</T>
               </Link>
             </div>
@@ -328,6 +590,21 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
               <p className={subtle}>
                 <T>Saved in this browser for this project. Check excerpts to share them.</T>
               </p>
+              <ResearchLibrary
+                scope={shelfKey}
+                save={(s) => {
+                  if (sources.some((item) => item.title === s.title && item.text === s.text)) {
+                    setNotice(gt`Already saved.`);
+                    return;
+                  }
+                  if (save([...sources, { ...s, id: newMessageId() }]))
+                    setNotice(
+                      s.text
+                        ? gt`Saved. Check the excerpt to share it.`
+                        : gt`Reference saved without evidence.`,
+                    );
+                }}
+              />
               <div className="max-h-56 space-y-2 overflow-auto">
                 {sources.map((s) => {
                   const match = quote ? s.text.indexOf(quote) : -1;
@@ -336,6 +613,7 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
                       <label className="flex items-center gap-2 break-all">
                         <input
                           type="checkbox"
+                          disabled={!s.text}
                           checked={included.includes(s.id)}
                           onChange={(e) =>
                             setIncluded(
@@ -354,7 +632,7 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
                       )}
                       <details open={match >= 0}>
                         <summary className="cursor-pointer text-xs">
-                          <T>Inspect excerpt</T>
+                          {s.text ? gt`Inspect excerpt` : gt`Reference only`}
                         </summary>
                         <p className="whitespace-pre-wrap break-words">
                           {match < 0 ? (
@@ -451,10 +729,23 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
                 </Button>
               </div>
             ))}
-            {phase !== "ask" && !replies.length && (
+            {phase !== "ask" && phase !== "group" && !replies.length && (
               <p className={subtle}>
                 <T>Select replies below for this round.</T>
               </p>
+            )}
+            {phase === "group" && discussion && discussion.history.length > 0 && (
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={trimHistory}
+                  onChange={(e) => setTrimHistory(e.target.checked)}
+                />
+                <T>
+                  Keep only the latest exchange for future rounds. Older chats remain in the
+                  project.
+                </T>
+              </label>
             )}
             {prompt.length > maxRoomCharacters && (
               <p role="alert">
@@ -465,6 +756,7 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
               disabled={!valid}
               onClick={() => {
                 setNotice("");
+                setReviewed(prompt);
                 setPreview(true);
               }}
             >
@@ -497,7 +789,7 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
               <Reply
                 key={t.id}
                 thread={t}
-                close={close}
+
                 selected={replies.some((r) => r.id === t.id)}
                 toggle={(s) =>
                   setReplies(
@@ -517,60 +809,55 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
 
 export function ResearchRoom() {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
+  const [developer, setDeveloper] = useDeveloperTools();
   const environment = usePrimaryEnvironmentId();
   const projects = useProjects().filter((p) => p.environmentId === environment);
-  const [id, setId] = useState("");
+  const [id, setId] = useLocalStorage("kepler:project:" + environment, "", Schema.String);
   const project =
     projects.find((p) => p.id === id) ??
     (!id ? (projects.find((p) => p.title === "Research") ?? projects[0]) : undefined);
   return (
-    <>
-      <Button className="w-full justify-start" variant="ghost" onClick={() => setOpen(true)}>
-        <OrbitIcon />
-        <T>Research room</T>
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="sm:max-w-4xl">
-          <DialogHeader>
-            <DialogTitle>
-              <T>Research room</T>
-            </DialogTitle>
-            <p className={subtle}>
-              <T>
-                Ask several models independently. Choose which answers to share for critique or
-                synthesis.
-              </T>
-            </p>
-          </DialogHeader>
-          <DialogPanel>
-            <select
-              className={field}
-              aria-label={gt`Research project`}
-              value={project?.id ?? ""}
-              onChange={(e) => setId(e.target.value)}
-            >
-              {!project && <option value="">{gt`Select a project`}</option>}
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-            {project ? (
-              <ProjectRoom
-                key={project.environmentId + ":" + project.id}
-                project={project}
-                close={() => setOpen(false)}
-              />
-            ) : (
-              <p>
-                <T>Open a local project first.</T>
-              </p>
-            )}
-          </DialogPanel>
-        </DialogPopup>
-      </Dialog>
-    </>
+    <section className="mx-auto w-full max-w-6xl space-y-6 px-5 pt-4 pb-20 md:px-10">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 text-sm font-medium tracking-wide text-muted-foreground">
+            <OrbitIcon size={18} /> <T>Kepler</T>
+          </div>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            <T>Research room</T>
+          </h1>
+        </div>
+        <div className="w-full space-y-2 sm:w-64">
+          <select
+            className={field}
+            aria-label={gt`Research project`}
+            value={project?.id ?? ""}
+            onChange={(e) => setId(e.target.value)}
+          >
+            {!project && <option value="">{gt`Select a project`}</option>}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={developer}
+              onChange={(e) => setDeveloper(e.target.checked)}
+            />
+            <T>Show developer tools</T>
+          </label>
+        </div>
+      </div>
+      {project ? (
+        <ProjectRoom key={project.environmentId + ":" + project.id} project={project} />
+      ) : (
+        <p>
+          <T>Open a local project first.</T>
+        </p>
+      )}
+    </section>
   );
 }

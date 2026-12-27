@@ -1,0 +1,49 @@
+name: Build Kepler installers
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis --yes --no-progress
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+      - name: Build client and bundled host
+        shell: bash
+        run: |
+          vp run --filter @t3tools/web build
+          (cd apps/server && node --run build:bundle)
+      - name: Make native package
+        run: node kepler/package.mjs dist/kepler
+      - name: Test installed Linux launcher
+        if: runner.os == 'Linux'
+        run: |
+          dpkg-deb -x dist/kepler/*.deb "$RUNNER_TEMP/installed"
+          export KEPLER_BUNDLE="$RUNNER_TEMP/installed/opt/kepler"
+          node --test kepler/test/desktop.mjs
+          mkdir -p "$KEPLER_BUNDLE/kepler/test"
+          cp kepler/test/{host,reader}.mjs "$KEPLER_BUNDLE/kepler/test/"
+          cd "$KEPLER_BUNDLE"
+          ./node --test kepler/test/host.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kepler-${{ runner.os }}-${{ runner.arch }}
+          path: dist/kepler/Kepler-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
