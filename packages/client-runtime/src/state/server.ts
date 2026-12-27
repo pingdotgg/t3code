@@ -1761,6 +1761,18 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:configure-shell-progress",
       tag: WS_METHODS.serverConfigureShellProgress,
     }),
+    progressTasks: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:progress-tasks",
+      idleTtlMs: 0,
+      staleTimeMs: 1_500,
+      refreshIntervalMs: 2_000,
+      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverListProgressTasks>) =>
+        request(WS_METHODS.serverListProgressTasks, input).pipe(Effect.timeout("4 seconds")),
+    }),
+    dismissProgressTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:dismiss-progress-task",
+      tag: WS_METHODS.serverDismissProgressTask,
+    }),
     hostResources: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:host-resources",
       idleTtlMs: 0,

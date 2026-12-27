@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
+import * as ProgressReporterService from "../progress/ProgressReporterService.ts";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ResourceMonitorProcessTableEntry } from "@t3tools/contracts/resourceTelemetry";
 import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
@@ -2260,6 +2261,15 @@ interface TerminalManagerOptions {
     ProviderInstanceTerminalEnvironment,
     TerminalProviderInstanceNotFoundError | TerminalProviderEnvironmentError
   >;
+  progressEnvFor?: (input: {
+    readonly threadId: string;
+    readonly terminalId: string;
+  }) => Record<string, string>;
+  onTerminalOutput?: (input: {
+    readonly threadId: string;
+    readonly terminalId: string;
+    readonly chunk: string;
+  }) => void;
 }
 
 interface ProviderInstanceTerminalEnvironment {
@@ -2359,6 +2369,9 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const progressReporterOption = yield* Effect.serviceOption(
+    ProgressReporterService.ProgressReporterService,
+  );
   const path = yield* Path.Path;
   const resolveProviderInstanceEnvironment = Effect.fn(
     "terminal.resolveProviderInstanceEnvironment",
@@ -2392,6 +2405,12 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     registerTerminalProcesses: portDiscovery.registerTerminalProcesses,
     unregisterTerminal: portDiscovery.unregisterTerminal,
     resolveProviderInstanceEnvironment,
+    ...(Option.isSome(progressReporterOption)
+      ? {
+          progressEnvFor: progressReporterOption.value.terminalEnvFor,
+          onTerminalOutput: progressReporterOption.value.ingestTerminalOutput,
+        }
+      : {}),
   });
 });
 
@@ -3661,12 +3680,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
+    const effectiveSpawnEnv = options.progressEnvFor
+      ? {
+          ...options.progressEnvFor({
+            threadId: session.threadId,
+            terminalId: session.terminalId,
+          }),
+          ...spawnEnv,
+        }
+      : spawnEnv;
     const launch = yield* agentScope
       .wrap({
         command: lookup.success,
         args: candidate.args ?? [],
         name: "terminal",
-        env: spawnEnv,
+        env: effectiveSpawnEnv,
         survivesRestart: true,
       })
       .pipe(withShellPreparationTimeout);
@@ -3678,7 +3706,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: session.cwd,
         cols: session.cols,
         rows: session.rows,
-        env: spawnEnv,
+        env: effectiveSpawnEnv,
       }),
     );
 
@@ -3815,6 +3843,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               liveHistories.set(session.history, Deferred.makeUnsafe<void>());
               // onExit may replay an exit immediately; accept it before subscribing.
               session.unsubscribeData = spawnResult.process.onData((data) => {
+                options.onTerminalOutput?.({
+                  threadId: session.threadId,
+                  terminalId: session.terminalId,
+                  chunk: data,
+                });
                 if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
                   return;
                 }

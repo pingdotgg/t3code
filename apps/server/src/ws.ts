@@ -338,6 +338,7 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as MigrationService from "./migration/MigrationService.ts";
+import * as ProgressReporterService from "./progress/ProgressReporterService.ts";
 import * as HostStorage from "./resourceTelemetry/HostStorage.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -3600,6 +3601,7 @@ const layerWsRpc = (
         const triage = yield* TriageService.TriageService;
         const hostStorage = yield* HostStorage.HostStorage;
         const migration = yield* MigrationService.MigrationService;
+        const progressReporter = yield* ProgressReporterService.ProgressReporterService;
         const hostResources = yield* HostResources.HostResources;
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const relayClient = yield* RelayClient.RelayClient;
@@ -4499,6 +4501,8 @@ const layerWsRpc = (
             migration.installHeadlessRuntime(input),
           [WS_METHODS.serverConfigureShellProgress]: (input) =>
             migration.configureShellProgress(input),
+          [WS_METHODS.serverListProgressTasks]: (input) => progressReporter.listTasks(input),
+          [WS_METHODS.serverDismissProgressTask]: (input) => progressReporter.dismissTask(input),
           [WS_METHODS.serverGetHostResources]: (input) =>
             input.detailed
               ? hostResources.readDetailed

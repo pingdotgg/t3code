@@ -28,6 +28,7 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { SubagentContinuationCard } from "./SubagentContinuationCard";
+import { ThreadProgressCard } from "./ThreadProgressCard";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
@@ -2105,6 +2106,10 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       canOperate={props.canOperateThread && !props.missingWorkspace}
                       queueHeld={props.onResumeQueue !== null}
+                    />
+                    <ThreadProgressCard
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

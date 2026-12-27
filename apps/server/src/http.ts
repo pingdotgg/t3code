@@ -78,6 +78,8 @@ import {
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
 } from "./auth/http.ts";
+import { ProgressReportHttpInput } from "@t3tools/contracts/progress";
+import * as ProgressReporterService from "./progress/ProgressReporterService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import {
   browserApiCorsAllowedHeaders,
@@ -91,6 +93,7 @@ import { allowLongUpload } from "./httpResponseErrorGuard.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
+const PROGRESS_REPORT_PATH = "/api/progress";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
@@ -824,7 +827,36 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   ),
 );
 
-const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([OTLP_TRACES_PROXY_PATH]);
+const decodeProgressReportInput = Schema.decodeUnknownEffect(ProgressReportHttpInput);
+
+// Local loopback endpoint for akcode-progress CLI tools (e.g. oneios-tool) and build hooks.
+export const layerProgressReportRoute = HttpRouter.add(
+  "POST",
+  PROGRESS_REPORT_PATH,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const progress = yield* ProgressReporterService.ProgressReporterService;
+    const authHeader = request.headers.authorization ?? "";
+    const tokenHeader = request.headers["x-akcode-progress-token"] ?? "";
+    const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const provided = bearer || tokenHeader;
+    if (!provided || provided !== progress.token) {
+      return HttpServerResponse.text("Unauthorized", { status: 401 });
+    }
+    const body = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+    const parsed = yield* decodeProgressReportInput(body).pipe(Effect.option);
+    if (Option.isNone(parsed)) {
+      return HttpServerResponse.text("Invalid progress payload", { status: 400 });
+    }
+    const snapshot = yield* progress.reportHttp(parsed.value);
+    return HttpServerResponse.jsonUnsafe(snapshot, { status: 200 });
+  }).pipe(Effect.withTracerEnabled(false)),
+);
+
+const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([
+  OTLP_TRACES_PROXY_PATH,
+  PROGRESS_REPORT_PATH,
+]);
 
 // HttpRouter.serve builds routes privately; provide the server-wide TracerDisabledWhen to the served layer.
 const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((request) => {

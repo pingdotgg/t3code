@@ -61,6 +61,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { ProgressDismissInput, ProgressListInput, ProgressListResult } from "./progress.ts";
 import {
   ServerHeadlessRuntimeInput,
   ServerHeadlessRuntimeResult,
@@ -730,6 +731,8 @@ export const WS_METHODS = {
   serverInstallLinuxDesktopLauncher: "server.installLinuxDesktopLauncher",
   serverInstallHeadlessRuntime: "server.installHeadlessRuntime",
   serverConfigureShellProgress: "server.configureShellProgress",
+  serverListProgressTasks: "server.listProgressTasks",
+  serverDismissProgressTask: "server.dismissProgressTask",
   serverGetHostResources: "server.getHostResources",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
@@ -1425,6 +1428,18 @@ const WsServerConfigureShellProgressRpc = Rpc.make(WS_METHODS.serverConfigureShe
   payload: ServerShellProgressInput,
   success: ServerShellProgressResult,
   error: Schema.Union([ServerMigrationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerListProgressTasksRpc = Rpc.make(WS_METHODS.serverListProgressTasks, {
+  payload: ProgressListInput,
+  success: ProgressListResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerDismissProgressTaskRpc = Rpc.make(WS_METHODS.serverDismissProgressTask, {
+  payload: ProgressDismissInput,
+  success: Schema.Struct({ dismissed: Schema.Boolean }),
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, {
@@ -3029,6 +3044,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerInstallLinuxDesktopLauncherRpc,
   WsServerInstallHeadlessRuntimeRpc,
   WsServerConfigureShellProgressRpc,
+  WsServerListProgressTasksRpc,
+  WsServerDismissProgressTaskRpc,
   WsServerGetHostResourcesRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,

@@ -252,6 +252,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HistoryReads from "./diagnostics/HistoryReads.ts";
 import * as MigrationService from "./migration/MigrationService.ts";
+import * as ProgressReporterService from "./progress/ProgressReporterService.ts";
 import * as HostStorage from "./resourceTelemetry/HostStorage.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
@@ -612,6 +613,7 @@ const layerTerminal = TerminalManager.layer(
   Layer.provide(layerPtyAdapter),
   Layer.provide(layerPortScanner),
   Layer.provide(layerNativeTelemetry),
+  Layer.provide(ProgressReporterService.layer),
 );
 
 const layerPreview = Layer.empty.pipe(
@@ -901,6 +903,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       WorktreeManagement.layer,
       HostStorage.layer.pipe(Layer.provide(ProcessRunner.layer)),
       MigrationService.layer,
+      ProgressReporterService.layer,
     ).pipe(
       Layer.provide(ProjectionStoreV2.layer),
       Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
@@ -1064,6 +1067,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
+    ServerHttp.layerProgressReportRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     TailscalePairingHttp.layer,
     ServerHttp.layerAssetRoute,

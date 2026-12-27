@@ -50,6 +50,7 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
+import { ThreadProgressBar } from "./chat/ThreadProgressBar";
 import {
   subagentFallbackBannerItem,
   useUsageLimitRecoveryBannerItem,
@@ -4554,6 +4555,9 @@ export default function ChatView(props: ChatViewProps) {
                       onOpenThread={onOpenRelatedThreadStable}
                     />
                     <div className="relative">
+                      {!isDraftHeroState ? (
+                        <ThreadProgressBar environmentId={environmentId} threadId={threadId} />
+                      ) : null}
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}

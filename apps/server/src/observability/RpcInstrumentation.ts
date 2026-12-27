@@ -116,6 +116,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverInstallLinuxDesktopLauncher]: "server",
   [WS_METHODS.serverInstallHeadlessRuntime]: "server",
   [WS_METHODS.serverConfigureShellProgress]: "server",
+  [WS_METHODS.serverListProgressTasks]: "server",
+  [WS_METHODS.serverDismissProgressTask]: "server",
   [WS_METHODS.serverGetHostResources]: "server",
   [WS_METHODS.serverGetProcessResourceHistory]: "server",
   [WS_METHODS.serverGetResourceTelemetryHistory]: "server",
