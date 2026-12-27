@@ -76,6 +76,7 @@ import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
 import {
   pullRequestFindingKey,
+  readableFailure,
   type PullRequestChatSubject,
   type PullRequestCodeReveal,
   type PullRequestFinding,
@@ -88,6 +89,10 @@ import { fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
+import {
+  type AtomCommandResult,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   buildFileDiffContentVersion,
@@ -1348,13 +1353,23 @@ function PullRequestCodeTab({
   };
 
   const runThreadCommand = useStableCallback(
-    async (label: string, run: () => Promise<{ readonly _tag: string }>): Promise<boolean> => {
+    async (
+      label: string,
+      run: () => Promise<AtomCommandResult<unknown, unknown>>,
+      failureHint?: string,
+    ): Promise<boolean> => {
       if (threadPending) return false;
       setThreadPending(true);
       const result = await run();
       setThreadPending(false);
       if (result._tag === "Failure") {
-        toastManager.add({ type: "error", title: label });
+        toastManager.add({
+          type: "error",
+          title: label,
+          ...(failureHint === undefined
+            ? {}
+            : { description: readableFailure(squashAtomCommandFailure(result), failureHint) }),
+        });
         return false;
       }
       onRefresh();
@@ -1396,11 +1411,14 @@ function PullRequestCodeTab({
         return result.value;
       }}
       onReply={(body) =>
-        runThreadCommand(messages(msg("Reply could not be posted")), () =>
-          replyToThread({
-            environmentId,
-            input: { ...reference, threadId: thread.id, body },
-          }),
+        runThreadCommand(
+          messages(msg("Reply could not be posted")),
+          () =>
+            replyToThread({
+              environmentId,
+              input: { ...reference, threadId: thread.id, body },
+            }),
+          messages(msg("Something went wrong. Try again.")),
         )
       }
       canEditComment={(comment) =>

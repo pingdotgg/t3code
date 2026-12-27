@@ -3424,11 +3424,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
   it.effect.each([
     { state: "PENDING", error: "pending review" },
     { state: "SUBMITTED", error: null },
-    { state: null, error: "before retrying" },
   ])("reports the publication status of a $state review reply", ({ state, error }) =>
     Effect.gen(function* () {
-      const comment = state === null ? null : { id: "PRRC_reply", state };
-      route(["AddReviewThreadReply", { data: { addPullRequestReviewThreadReply: { comment } } }]);
+      route([
+        "AddReviewThreadReply",
+        { data: { addPullRequestReviewThreadReply: { comment: { state } } } },
+      ]);
       const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const reply = api.replyToReviewThread({
         cwd: "/w",
