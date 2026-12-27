@@ -433,7 +433,7 @@ describe("GitLabIssueTracker", () => {
       expect(page.items[0]?.key).toBe("42");
       // A host that ignores with_labels_details still sends names, which keep their chips.
       expect(page.items[0]?.labels).toEqual([{ name: "bug", color: null }]);
-      expect(page.nextCursor).toBe("4");
+      expect(page.nextCursor).toBe("offset:3");
     }),
   );
 
