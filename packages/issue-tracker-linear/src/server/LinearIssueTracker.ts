@@ -4,6 +4,7 @@
  * picks the team's first state of that type, as Linear's own "Done" and "Canceled" do.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type {
   IssueActor,
@@ -69,8 +70,6 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 };
 
 const COMMENTS_PAGE = 50;
-/** 2,000 history entries and 1,000 attachments: past that an issue page stops being readable. */
-const ACTIVITY_PAGES = 20;
 const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 /** The order Linear lists a workflow in; within a type, its own `position` decides. */
 const STATE_TYPE_ORDER = [
@@ -329,23 +328,32 @@ interface ActivityPage<Node> {
 }
 
 /**
- * Every node of a connection, each kept once. Stops at a page that adds nothing, because Linear's
- * cursors have repeated a page before (an issue's labels), and at `ACTIVITY_PAGES`.
+ * Every node of a connection past `start`, each kept once, to the connection's end. Stops early
+ * only at a page that adds nothing, because Linear's cursors have repeated a page before (an
+ * issue's labels).
  */
-const readAll = Effect.fnUntraced(function* <Node extends { readonly id: string }, E>(
-  page: (after: string | null) => Effect.Effect<ActivityPage<Node>, E>,
+const readRest = Effect.fnUntraced(function* <Node, E>(
+  start: string | null,
+  idOf: (node: Node) => string,
+  page: (after: string) => Effect.Effect<ActivityPage<Node>, E>,
 ) {
   const nodes = new Map<string, Node>();
-  let after: string | null = null;
-  for (let read = 0; read < ACTIVITY_PAGES; read++) {
+  let after = start;
+  while (after !== null) {
     const next: ActivityPage<Node> = yield* page(after);
     const before = nodes.size;
-    for (const node of next.nodes) if (!nodes.has(node.id)) nodes.set(node.id, node);
-    if (next.nextCursor === null || nodes.size === before) break;
-    after = next.nextCursor;
+    for (const node of next.nodes) if (!nodes.has(idOf(node))) nodes.set(idOf(node), node);
+    after = nodes.size === before ? null : next.nextCursor;
   }
   return [...nodes.values()];
 });
+
+/** Where the detail's history and attachments each carry on; null for a list that is whole. */
+const ActivityCursor = Schema.fromJsonString(
+  Schema.Tuple([Schema.NullOr(Schema.String), Schema.NullOr(Schema.String)]),
+);
+const encodeActivityCursor = Schema.encodeSync(ActivityCursor);
+const decodeActivityCursor = Schema.decodeUnknownOption(ActivityCursor);
 
 const notFound = (operation: string) =>
   new IssueTrackerError({
@@ -530,6 +538,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           { concurrency: 2 },
         );
         const viewer = me?.id ?? null;
+        const historyCursor = LinearApi.nextCursor(issue.history.pageInfo);
+        const attachmentsCursor = LinearApi.nextCursor(issue.attachments.pageInfo);
         return {
           ...toSummary(issue, issue.comments.nodes.length),
           body: issue.description ?? "",
@@ -544,20 +554,31 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           events: toEvents(issue.history.nodes),
           linkedPullRequests: toLinkedPullRequests(issue.attachments.nodes),
           // Only said here: the detail stays one request, and `getIssueActivity` reads the rest.
-          ...(issue.history.pageInfo.hasNextPage || issue.attachments.pageInfo.hasNextPage
-            ? { activityTruncated: true }
-            : {}),
+          ...(historyCursor === null && attachmentsCursor === null
+            ? {}
+            : { activityCursor: encodeActivityCursor([historyCursor, attachmentsCursor]) }),
         };
       }),
 
       getIssueActivity: Effect.fn("LinearIssueTracker.getIssueActivity")(function* (input) {
         const identifier = yield* requireIdentifier("getIssueActivity", input.key);
+        const cursor = decodeActivityCursor(input.cursor);
+        if (Option.isNone(cursor)) {
+          return yield* failed("getIssueActivity", "This is not a cursor an issue handed over.");
+        }
+        const [historyCursor, attachmentsCursor] = cursor.value;
         const [history, attachments] = yield* Effect.all(
           [
-            input.linksOnly === true
-              ? Effect.succeed([])
-              : readAll((after) => linear.getHistory({ identifier, after })),
-            readAll((after) => linear.getAttachments({ identifier, after })),
+            readRest(
+              input.linksOnly === true ? null : historyCursor,
+              (entry: LinearApi.LinearHistoryEntry) => entry.id,
+              (after) => linear.getHistory({ identifier, after }),
+            ),
+            readRest(
+              attachmentsCursor,
+              (attachment: LinearApi.LinearAttachment) => attachment.url,
+              (after) => linear.getAttachments({ identifier, after }),
+            ),
           ],
           { concurrency: 2 },
         );

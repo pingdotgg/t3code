@@ -179,8 +179,6 @@ export interface LinearIssue extends Schema.Struct.Type<typeof LinearIssue.field
  * An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration.
  */
 export const LinearAttachment = Schema.Struct({
-  /** The unique identifier of the entity. */
-  id: Shared.ID,
   /** The URL of the external resource this attachment links to. Also serves as a unique identifier for the attachment within an issue; no two attachments on the same issue can share the same URL. */
   url: Schema.String,
   /** Content for the title line in the Linear attachment widget. */
@@ -426,7 +424,7 @@ export const T3Issue = GraphQL.query("T3Issue", {
       { name: "LinearComment", body: ["on Comment{id body createdAt url user{...LinearUser}botActor{...LinearBot}reactions{...LinearReaction}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "LinearReaction", body: ["on Reaction{id emoji user{...LinearUser}}"] },
-      { name: "LinearAttachment", body: ["on Attachment{id url title sourceType metadata}"] },
+      { name: "LinearAttachment", body: ["on Attachment{url title sourceType metadata}"] },
       { name: "LinearHistory", body: ["on IssueHistory{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
       { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
@@ -504,7 +502,7 @@ export const T3IssueAttachments = GraphQL.query("T3IssueAttachments", {
       { name: "issue", body: ["(id:$", "id", "){attachments(first:50 after:$", "after", "){nodes{...LinearAttachment}pageInfo{...LinearPageInfo}}}"] }
     ],
     fragments: [
-      { name: "LinearAttachment", body: ["on Attachment{id url title sourceType metadata}"] },
+      { name: "LinearAttachment", body: ["on Attachment{url title sourceType metadata}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
     ]
   },

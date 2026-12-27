@@ -426,7 +426,7 @@ describe("issue toolkit handlers", () => {
             closesIssue: false,
           });
           const rateLimited = yield* Ref.make(false);
-          const activityReads = yield* Ref.make<ReadonlyArray<boolean | undefined>>([]);
+          const activityReads = yield* Ref.make<ReadonlyArray<readonly [string, unknown]>>([]);
           const linear = makeLinearTracker({
             getIssue: ({ key }) =>
               Effect.succeed({
@@ -436,10 +436,10 @@ describe("issue toolkit handlers", () => {
                 displayKey: key,
                 linkedPullRequests: [link(1)],
                 // ENG-8 fits in the detail, so nothing more is read for it.
-                ...(key === "ENG-7" ? { activityTruncated: true } : {}),
+                ...(key === "ENG-7" ? { activityCursor: "page-2" } : {}),
               }),
-            getIssueActivity: ({ linksOnly }) =>
-              Ref.update(activityReads, (reads) => [...reads, linksOnly]).pipe(
+            getIssueActivity: ({ cursor, linksOnly }) =>
+              Ref.update(activityReads, (reads) => [...reads, [cursor, linksOnly] as const]).pipe(
                 Effect.andThen(Ref.get(rateLimited)),
                 Effect.flatMap((limited) =>
                   limited
@@ -451,7 +451,7 @@ describe("issue toolkit handlers", () => {
                           detail: "Linear's rate limit was reached.",
                         }),
                       )
-                    : Effect.succeed({ events: [], linkedPullRequests: [link(1), link(2)] }),
+                    : Effect.succeed({ events: [], linkedPullRequests: [link(2)] }),
                 ),
               ),
           });
@@ -468,7 +468,7 @@ describe("issue toolkit handlers", () => {
           expect(yield* urls("ENG-8")).toEqual([link(1).url]);
           expect(yield* Ref.get(activityReads)).toEqual([]);
           expect(yield* urls("ENG-7")).toEqual([link(1).url, link(2).url]);
-          expect(yield* Ref.get(activityReads)).toEqual([true]);
+          expect(yield* Ref.get(activityReads)).toEqual([["page-2", true]]);
           yield* Ref.set(rateLimited, true);
           expect(yield* urls("ENG-7")).toEqual([link(1).url]);
         }),

@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { createIssueCommentPager, withIssueActivity } from "@t3tools/client-runtime/state/issues";
+import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
+import { withIssueActivity } from "@t3tools/contracts/issue";
 import type {
   IssueActor,
   IssueComment,
@@ -746,9 +747,10 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const detailAtom = issues.detail(target);
   const detailResult = useAtomValue(detailAtom);
   const firstPage = AsyncResult.getOrElse(detailResult, () => null);
-  const activityAtom = issues.activity(target);
-  const activityResult: Atom.Type<typeof activityAtom> = useAtomValue(
-    firstPage?.activityTruncated === true ? activityAtom : IDLE_ACTIVITY_ATOM,
+  const activityResult: Atom.Type<ReturnType<typeof issues.activity>> = useAtomValue(
+    firstPage?.activityCursor === undefined
+      ? IDLE_ACTIVITY_ATOM
+      : issues.activity(target, firstPage.activityCursor),
   );
   const activity = AsyncResult.getOrElse(activityResult, () => null);
   const detail = useMemo(

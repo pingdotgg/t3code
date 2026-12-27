@@ -17,7 +17,9 @@ import {
   IssueUnavailableError,
   issueTrackerBindingScopes,
   type IssueTrackerAccountId,
+  withIssueActivity,
   type IssueActivity,
+  type IssueActivityInput,
   type IssueCandidates,
   type IssueCandidatesInput,
   type IssueCommentInput,
@@ -231,8 +233,8 @@ export class IssueService extends Context.Service<
     readonly detail: (
       input: IssueDetailInput & { readonly brief?: boolean },
     ) => Effect.Effect<IssueDetail, IssueError>;
-    /** Every event and linked change request of an issue whose detail said `activityTruncated`. */
-    readonly activity: (input: IssueRef) => Effect.Effect<IssueActivity, IssueError>;
+    /** Every event and linked change request past the `activityCursor` of a detail. */
+    readonly activity: (input: IssueActivityInput) => Effect.Effect<IssueActivity, IssueError>;
     /**
      * A brief detail with every linked change request, for a reader that shows no events. `issue`
      * is a detail already read. A later page that fails leaves the first page of links in place.
@@ -758,7 +760,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const readActivity = (input: IssueRef, linksOnly: boolean) =>
+  const readActivity = (input: IssueActivityInput, linksOnly: boolean) =>
     requireProject(input).pipe(
       Effect.flatMap((project) =>
         project.api.getIssueActivity === undefined
@@ -769,6 +771,7 @@ const make = Effect.gen(function* () {
                 host: project.host,
                 scope: project.scope,
                 key: input.key,
+                cursor: input.cursor,
                 linksOnly,
               })
               .pipe(Effect.mapError(toIssueError("activity"))),
@@ -781,9 +784,9 @@ const make = Effect.gen(function* () {
     "IssueService.detailWithLinks",
   )(function* ({ issue, ...ref }) {
     const read = issue ?? (yield* detail({ ...ref, brief: true }));
-    if (read.activityTruncated !== true) return read;
-    return yield* readActivity(ref, true).pipe(
-      Effect.map(({ linkedPullRequests }) => ({ ...read, linkedPullRequests })),
+    if (read.activityCursor === undefined) return read;
+    return yield* readActivity({ ...ref, cursor: read.activityCursor }, true).pipe(
+      Effect.map((later) => withIssueActivity(read, later)),
       Effect.catch((error) =>
         Effect.logWarning("Reading an issue's later linked pull requests failed").pipe(
           Effect.annotateLogs({ tracker: ref.tracker, key: ref.key, error }),

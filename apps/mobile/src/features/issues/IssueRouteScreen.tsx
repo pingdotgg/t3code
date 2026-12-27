@@ -2,9 +2,10 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { createIssueCommentPager, withIssueActivity } from "@t3tools/client-runtime/state/issues";
+import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
+import { withIssueActivity } from "@t3tools/contracts/issue";
 import type {
   IssueComment,
   IssueCommentAudience,
@@ -530,7 +531,9 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const firstPage = detailQuery.data;
   const activityQuery = useEnvironmentQuery(
-    firstPage?.activityTruncated === true ? issueEnvironment.activity(target) : null,
+    firstPage?.activityCursor === undefined
+      ? null
+      : issueEnvironment.activity(target, firstPage.activityCursor),
   );
   const activity = activityQuery.data;
   const detail = useMemo(

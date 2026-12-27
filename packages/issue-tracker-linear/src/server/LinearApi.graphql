@@ -87,7 +87,6 @@ fragment LinearIssue on Issue {
 }
 
 fragment LinearAttachment on Attachment {
-  id
   url
   title
   sourceType

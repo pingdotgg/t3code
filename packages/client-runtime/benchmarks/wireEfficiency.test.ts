@@ -1122,8 +1122,9 @@ const measureLinearBadgeReads = Effect.fn("WireEfficiency.measureLinearBadgeRead
     commentsCursor: null,
     events: [event("first")],
     linkedPullRequests: [],
-    activityTruncated: true,
+    activityCursor: "page-2",
   };
+  let rereadHeld: Deferred.Deferred<void> | undefined;
   let detailReads = 0;
   let activityReads = 0;
   let badgeReads = 0;
@@ -1131,8 +1132,9 @@ const measureLinearBadgeReads = Effect.fn("WireEfficiency.measureLinearBadgeRead
   yield* Story.make({ name: "wire-linear-badge-reads", hosts: [host] })(
     Story.Host.configure(host, "serve a Linear issue whose detail is its first page", (h) => {
       h.setRpcHandler(WS_METHODS.issuesDetail, ({ socket, request }) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           detailReads += 1;
+          if (detailReads > 1) yield* Deferred.await(rereadHeld!);
           socket.sendExitSuccess(
             request.id,
             encodeIssueDetail({ ...detail, commentCount: detailReads }),
@@ -1145,7 +1147,7 @@ const measureLinearBadgeReads = Effect.fn("WireEfficiency.measureLinearBadgeRead
           socket.sendExitSuccess(
             request.id,
             encodeIssueActivity({
-              events: [event("first"), event(`later-${activityReads}`)],
+              events: [event(`later-${activityReads}`)],
               linkedPullRequests: [],
             }),
           );
@@ -1159,7 +1161,10 @@ const measureLinearBadgeReads = Effect.fn("WireEfficiency.measureLinearBadgeRead
         const issues = createIssueEnvironmentAtoms(Atom.runtime(state.runtimeLayer()));
         const target = { environmentId: ENV_ID, input };
         const mount = (atom: Atom.Atom<unknown>) =>
-          Effect.addFinalizer(() => Effect.sync(state.atomRegistry.mount(atom)));
+          Effect.acquireRelease(
+            Effect.sync(() => state.atomRegistry.mount(atom)),
+            (unmount) => Effect.sync(unmount),
+          );
 
         const badge = issues.detail(target, "sidebar");
         yield* mount(badge);
@@ -1167,19 +1172,24 @@ const measureLinearBadgeReads = Effect.fn("WireEfficiency.measureLinearBadgeRead
         badgeReads = detailReads + activityReads;
 
         const page = issues.detail(target);
-        const activity = issues.activity(target);
+        const activity = issues.activity(target, "page-2");
         yield* mount(page);
         yield* mount(activity);
         const shown = () =>
           readAtomValue(state.atomRegistry, activity).pipe(
             Effect.map(({ events }) => events.map(({ id }) => id)),
           );
-        expect(yield* shown()).toEqual(["first", "later-1"]);
+        expect(yield* shown()).toEqual(["later-1"]);
 
-        // A state change made on the page rereads the detail; the newest events come with it.
+        // A state change made on the page rereads the detail; the newest events come with it,
+        // in one read once the detail has answered and none while it is on its way.
+        rereadHeld = yield* Deferred.make<void>();
         state.atomRegistry.refresh(page);
+        for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow;
+        expect([detailReads, activityReads]).toEqual([2, 1]);
+        yield* Deferred.succeed(rereadHeld, undefined);
         yield* readAtomValue(state.atomRegistry, page);
-        expect(yield* shown()).toEqual(["first", "later-2"]);
+        expect(yield* shown()).toEqual(["later-2"]);
         expect([detailReads, activityReads]).toEqual([2, 2]);
       }),
     ),

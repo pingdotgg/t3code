@@ -127,17 +127,17 @@ export class LinearApi extends Context.Service<
       { readonly nodes: ReadonlyArray<LinearComment>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
-    /** One page of an issue's history, oldest first; `after` absent asks for the first. */
+    /** One page of an issue's history past a cursor, oldest first. */
     readonly getHistory: (input: {
       readonly identifier: string;
-      readonly after: string | null;
+      readonly after: string;
     }) => Effect.Effect<
       { readonly nodes: ReadonlyArray<LinearHistory>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
     readonly getAttachments: (input: {
       readonly identifier: string;
-      readonly after: string | null;
+      readonly after: string;
     }) => Effect.Effect<
       { readonly nodes: ReadonlyArray<LinearAttachment>; readonly nextCursor: string | null },
       IssueTrackerError
@@ -242,7 +242,7 @@ const toTrackerError = (
     : fail(operation, "failed", `Linear returned HTTP ${reason.status} with an unexpected body.`);
 };
 
-const nextCursor = (pageInfo: {
+export const nextCursor = (pageInfo: {
   readonly hasNextPage: boolean;
   readonly endCursor: string | null;
 }) => (pageInfo.hasNextPage ? pageInfo.endCursor : null);

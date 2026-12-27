@@ -221,6 +221,7 @@ import {
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
   IssueActivity,
+  IssueActivityInput,
   IssueCandidates,
   IssueCandidatesInput,
   IssueCommentInput,
@@ -235,7 +236,6 @@ import {
   IssueListResult,
   IssueOperationError,
   IssueReactionInput,
-  IssueRef,
   IssueScopeRef,
   IssueSetStateInput,
   IssueSummariesInput,
@@ -1680,7 +1680,7 @@ const WsIssuesCommentsRpc = Rpc.make(WS_METHODS.issuesComments, {
 });
 
 const WsIssuesActivityRpc = Rpc.make(WS_METHODS.issuesActivity, {
-  payload: IssueRef,
+  payload: IssueActivityInput,
   success: IssueActivity,
   error: IssueRpcError,
 });

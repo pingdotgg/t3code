@@ -288,10 +288,11 @@ export const IssueDetail = Schema.Struct({
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
   /**
-   * The tracker holds more events or linked change requests than this read carries. A surface
-   * that shows them reads `issues.activity`; one that needs only the issue's state does not.
+   * Where events and linked change requests carry on, when the tracker holds more than this read
+   * carries. A surface that shows them reads `issues.activity` from here; one that needs only the
+   * issue's state does not.
    */
-  activityTruncated: Schema.optionalKey(Schema.Boolean),
+  activityCursor: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type IssueDetail = typeof IssueDetail.Type;
 
@@ -302,12 +303,36 @@ export const IssueDetailInput = Schema.Struct({
 });
 export type IssueDetailInput = typeof IssueDetailInput.Type;
 
-/** Every event and linked change request of an issue whose detail said `activityTruncated`. */
+/** Every event and linked change request past the cursor a detail handed over. */
+export const IssueActivityInput = Schema.Struct({
+  ...IssueRef.fields,
+  cursor: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+});
+export type IssueActivityInput = typeof IssueActivityInput.Type;
+
 export const IssueActivity = Schema.Struct({
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
 });
 export type IssueActivity = typeof IssueActivity.Type;
+
+/** The detail with the activity past its cursor laid after its own, each event and link once. */
+export function withIssueActivity(
+  detail: IssueDetail,
+  activity: IssueActivity | null,
+): IssueDetail {
+  if (detail.activityCursor === undefined || activity === null) return detail;
+  const events = new Set(detail.events.map((event) => event.id));
+  const links = new Set(detail.linkedPullRequests.map((link) => link.url));
+  return {
+    ...detail,
+    events: [...detail.events, ...activity.events.filter((event) => !events.has(event.id))],
+    linkedPullRequests: [
+      ...detail.linkedPullRequests,
+      ...activity.linkedPullRequests.filter((link) => !links.has(link.url)),
+    ],
+  };
+}
 
 /** Older comments, one page past a cursor the detail or a previous page handed over. */
 export const IssueCommentsPageInput = Schema.Struct({

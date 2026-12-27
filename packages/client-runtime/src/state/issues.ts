@@ -2,7 +2,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
   IssueListResult,
-  type IssueActivity,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -471,6 +470,20 @@ export function createIssueEnvironmentAtoms<R, E>(
       registry.refresh(detail(target));
       if (input.tracker === "gitlab") registry.refresh(summary(target));
     });
+  const activity = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:issues:activity",
+    tag: WS_METHODS.issuesActivity,
+    staleTimeMs: 30_000,
+    // One primitive per answer of the detail: its `waiting` and a failed reread change nothing.
+    refreshTrigger: ({ environmentId, input: { cursor: _, ...input } }) =>
+      Atom.map(detail({ environmentId, input }), (result) => {
+        const answer =
+          result._tag === "Failure" ? Option.getOrNull(result.previousSuccess) : result;
+        return answer?._tag === "Success"
+          ? `${answer.timestamp} ${answer.value.updatedAt} ${answer.value.commentCount}`
+          : null;
+      }),
+  });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
@@ -545,23 +558,12 @@ export function createIssueEnvironmentAtoms<R, E>(
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /**
-     * The events and linked pull requests a detail left out, for the surface that shows them and
-     * only once the detail says `activityTruncated`. Reread with each answer of that detail, so a
-     * state change made here shows up; the newest events are the ones a detail leaves out.
+     * The events and linked pull requests past a detail's `activityCursor`, for the surface that
+     * shows them. Reread with each answer of that detail, so a state change made here shows up:
+     * the newest events are the ones a detail leaves out.
      */
-    activity: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:issues:activity",
-      tag: WS_METHODS.issuesActivity,
-      staleTimeMs: 30_000,
-      // The answer and when it came: a reread that brings the same detail back still counts,
-      // and a failed one does not.
-      refreshTrigger: (target) =>
-        Atom.map(detail(target), (result) => {
-          const answer =
-            result._tag === "Failure" ? Option.getOrNull(result.previousSuccess) : result;
-          return answer?._tag === "Success" ? [answer.timestamp, answer.value] : null;
-        }),
-    }),
+    activity: (target: IssueTarget, cursor: string) =>
+      activity({ environmentId: target.environmentId, input: { ...target.input, cursor } }),
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
     comments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:comments",
@@ -620,16 +622,6 @@ export function createIssueEnvironmentAtoms<R, E>(
       onSuccess: refreshDetail,
     }),
   };
-}
-
-/** The detail with the whole of its activity, once that has been read. */
-export function withIssueActivity(
-  detail: IssueDetail,
-  activity: IssueActivity | null,
-): IssueDetail {
-  return detail.activityTruncated !== true || activity === null
-    ? detail
-    : { ...detail, events: activity.events, linkedPullRequests: activity.linkedPullRequests };
 }
 
 export interface IssueListTarget {

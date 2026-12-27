@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
-import { createIssueCommentPager, withIssueActivity } from "@t3tools/client-runtime/state/issues";
+import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
   issueAssigneeHeld,
@@ -17,6 +17,7 @@ import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-reques
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { withIssueActivity } from "@t3tools/contracts/issue";
 import type {
   IssueAssigneeCandidate,
   IssueComment,
@@ -477,9 +478,9 @@ export function IssueDetailPanel({
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
   const activityQuery = useEnvironmentQuery(
-    detail?.activityTruncated === true
-      ? issueEnvironment.activity({ environmentId, input: reference })
-      : null,
+    detail?.activityCursor === undefined
+      ? null
+      : issueEnvironment.activity({ environmentId, input: reference }, detail.activityCursor),
   );
   const refreshError =
     detailQuery.error !== null && !detailQuery.isPending

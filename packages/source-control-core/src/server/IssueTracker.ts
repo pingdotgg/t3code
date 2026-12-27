@@ -98,8 +98,8 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly commentsUnavailable?: boolean;
   readonly events: ReadonlyArray<IssueEvent>;
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
-  /** More events or linked change requests exist than this read carries; see `getIssueActivity`. */
-  readonly activityTruncated?: boolean;
+  /** Where events and linked change requests carry on; absent once this read carries them all. */
+  readonly activityCursor?: string;
 }
 
 /**
@@ -158,12 +158,12 @@ export interface IssueTrackerApi {
   ) => Effect.Effect<TrackerIssueLink, IssueTrackerError>;
 
   /**
-   * Every event and linked change request, for an issue whose detail said `activityTruncated`.
+   * Every event and linked change request past the `activityCursor` that `getIssue` handed over.
    * Kept out of `getIssue` so a read that needs only the issue never waits for later pages.
    * `linksOnly` leaves the events out for a reader that shows none.
    */
   readonly getIssueActivity?: (
-    input: IssueTarget & { readonly linksOnly?: boolean },
+    input: IssueTarget & { readonly cursor: string; readonly linksOnly?: boolean },
   ) => Effect.Effect<IssueActivity, IssueTrackerError>;
 
   /** One page of older comments past a cursor `getIssue` or a previous page handed over. */

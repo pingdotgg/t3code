@@ -84,7 +84,6 @@ const historyEntry = (id: string, toTitle: string) => ({
 });
 
 const pullRequestAttachment = (number: number) => ({
-  id: `att_${number}`,
   url: `https://github.com/acme/web/pull/${number}`,
   title: `PR ${number}`,
   sourceType: "github",
@@ -326,14 +325,12 @@ describe("LinearIssueTracker", () => {
             attachments: {
               nodes: [
                 {
-                  id: "att_1",
                   url: "https://github.com/acme/web/pull/12",
                   title: "Fix it",
                   sourceType: "github",
                   metadata: { status: "merged" },
                 },
                 {
-                  id: "att_2",
                   url: "https://example.test/doc",
                   title: "Doc",
                   sourceType: null,
@@ -399,104 +396,113 @@ describe("LinearIssueTracker", () => {
       expect(detail.linkedPullRequests).toEqual([
         expect.objectContaining({ repository: "acme/web", number: 12, state: "merged" }),
       ]);
-      expect(detail.activityTruncated).toBeUndefined();
+      expect(detail.activityCursor).toBeUndefined();
 
       const missing = yield* Effect.flip(api.getIssue({ ...target, key: "123" }));
       expect(missing.reason).toBe("not-found");
     }),
   );
 
-  it.effect("keeps the detail to one request and reads later history and links apart", () =>
-    Effect.gen(function* () {
-      const historyPages: Record<string, { nodes: unknown[]; pageInfo: unknown }> = {
-        first: {
-          nodes: [historyEntry("h1", "One")],
-          pageInfo: { hasNextPage: true, endCursor: "h_2" },
-        },
-        h_2: {
-          // Overlaps the page before it; the entry is kept once.
-          nodes: [historyEntry("h1", "One"), historyEntry("h2", "Two")],
-          pageInfo: { hasNextPage: true, endCursor: "h_3" },
-        },
-        // A cursor that repeats its page ends the read instead of looping.
-        h_3: {
-          nodes: [historyEntry("h2", "Two")],
-          pageInfo: { hasNextPage: true, endCursor: "h_3" },
-        },
-      };
-      const attachmentPages: Record<string, { nodes: unknown[]; pageInfo: unknown }> = {
-        first: {
-          nodes: [pullRequestAttachment(1)],
-          pageInfo: { hasNextPage: true, endCursor: "a_2" },
-        },
-        a_2: { nodes: [pullRequestAttachment(2)], pageInfo: LAST_PAGE },
-      };
-      const { tracker, requests } = fakeLinear({
-        T3Viewer: () => ({
-          viewer: JULIUS,
-          organization: { urlKey: "acme" },
-          teams: { nodes: [] },
-        }),
-        T3Issue: () => ({
-          issue: {
-            ...bareDetail("ENG-7"),
-            history: historyPages["first"],
-            attachments: attachmentPages["first"],
+  it.effect(
+    "keeps the detail to one request and reads later history and links from its cursor",
+    () =>
+      Effect.gen(function* () {
+        // 25 pages of one entry each: more than any page limit a read might stop at.
+        const historyPage = (after: unknown) => {
+          const page = typeof after === "string" ? Number(after.slice(2)) : 1;
+          return {
+            nodes: [historyEntry(`h${page}`, `Title ${page}`)],
+            pageInfo: page < 25 ? { hasNextPage: true, endCursor: `h_${page + 1}` } : LAST_PAGE,
+          };
+        };
+        const attachmentPages: Record<string, { nodes: unknown[]; pageInfo: unknown }> = {
+          first: {
+            nodes: [pullRequestAttachment(1)],
+            pageInfo: { hasNextPage: true, endCursor: "a_2" },
           },
-        }),
-        T3IssueHistory: ({ after }) => ({
-          issue: { history: historyPages[typeof after === "string" ? after : "first"] },
-        }),
-        T3IssueAttachments: ({ after }) => ({
-          issue: { attachments: attachmentPages[typeof after === "string" ? after : "first"] },
-        }),
-      });
-      const api = yield* tracker;
-      const operations = () => requests.map((request) => request.operation).sort();
+          a_2: {
+            // Overlaps the page before it; the link is kept once.
+            nodes: [pullRequestAttachment(2), pullRequestAttachment(2)],
+            pageInfo: { hasNextPage: true, endCursor: "a_3" },
+          },
+          // A cursor that repeats its page ends the read instead of looping.
+          a_3: {
+            nodes: [pullRequestAttachment(2)],
+            pageInfo: { hasNextPage: true, endCursor: "a_3" },
+          },
+        };
+        const { tracker, requests } = fakeLinear({
+          T3Viewer: () => ({
+            viewer: JULIUS,
+            organization: { urlKey: "acme" },
+            teams: { nodes: [] },
+          }),
+          T3Issue: () => ({
+            issue: {
+              ...bareDetail("ENG-7"),
+              history: historyPage(null),
+              attachments: attachmentPages["first"],
+            },
+          }),
+          T3IssueHistory: ({ after }) => ({ issue: { history: historyPage(after) } }),
+          T3IssueAttachments: ({ after }) => ({
+            issue: { attachments: attachmentPages[String(after)] },
+          }),
+        });
+        const api = yield* tracker;
+        const count = (operation: string) =>
+          requests.filter((request) => request.operation === operation).length;
 
-      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
-      expect(detail.activityTruncated).toBe(true);
-      expect(detail.events.map((event) => event.detail)).toEqual(["One"]);
-      expect(operations()).toEqual(["T3Issue", "T3Viewer"]);
+        const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+        expect(detail.events.map((event) => event.detail)).toEqual(["Title 1"]);
+        expect(requests.map((request) => request.operation).sort()).toEqual([
+          "T3Issue",
+          "T3Viewer",
+        ]);
+        const cursor = detail.activityCursor!;
+        expect(cursor).toBeDefined();
 
-      requests.length = 0;
-      const activity = yield* api.getIssueActivity({ ...target, key: "ENG-7" });
-      expect(activity.events.map((event) => event.detail)).toEqual(["One", "Two"]);
-      expect(activity.linkedPullRequests.map((link) => link.number)).toEqual([1, 2]);
-      expect(operations()).toEqual([
-        "T3IssueAttachments",
-        "T3IssueAttachments",
-        "T3IssueHistory",
-        "T3IssueHistory",
-        "T3IssueHistory",
-      ]);
+        requests.length = 0;
+        const activity = yield* api.getIssueActivity({ ...target, key: "ENG-7", cursor });
+        // Only what the detail left out: page one is not read again.
+        expect(activity.events.map((event) => event.detail)).toEqual(
+          Array.from({ length: 24 }, (_, index) => `Title ${index + 2}`),
+        );
+        expect(activity.linkedPullRequests.map((link) => link.number)).toEqual([2]);
+        expect([count("T3IssueHistory"), count("T3IssueAttachments")]).toEqual([24, 2]);
 
-      requests.length = 0;
-      const links = yield* api.getIssueActivity({ ...target, key: "ENG-7", linksOnly: true });
-      expect(links.linkedPullRequests.map((link) => link.number)).toEqual([1, 2]);
-      expect(operations()).toEqual(["T3IssueAttachments", "T3IssueAttachments"]);
-    }),
+        requests.length = 0;
+        const links = yield* api.getIssueActivity({
+          ...target,
+          key: "ENG-7",
+          cursor,
+          linksOnly: true,
+        });
+        expect(links.linkedPullRequests.map((link) => link.number)).toEqual([2]);
+        expect([count("T3IssueHistory"), count("T3IssueAttachments")]).toEqual([0, 2]);
+      }),
   );
 
   it.effect("fails the activity read when a later page does, rather than calling it whole", () =>
     Effect.gen(function* () {
       const { tracker } = fakeLinear({
         T3IssueHistory: ({ after }) =>
-          after === null
+          after === "h_2"
             ? {
                 issue: {
                   history: {
-                    nodes: [historyEntry("h1", "One")],
-                    pageInfo: { hasNextPage: true, endCursor: "h_2" },
+                    nodes: [historyEntry("h2", "Two")],
+                    pageInfo: { hasNextPage: true, endCursor: "h_3" },
                   },
                 },
               }
             : new Response("", { status: 429 }),
-        T3IssueAttachments: () => ({ issue: { attachments: { nodes: [], pageInfo: LAST_PAGE } } }),
       });
       const api = yield* tracker;
-      const error = yield* Effect.flip(api.getIssueActivity({ ...target, key: "ENG-7" }));
-      expect(error.reason).toBe("rate-limited");
+      const read = (cursor: string) =>
+        Effect.flip(api.getIssueActivity({ ...target, key: "ENG-7", cursor }));
+      expect((yield* read(JSON.stringify(["h_2", null]))).reason).toBe("rate-limited");
+      expect((yield* read("not a cursor")).reason).toBe("failed");
     }),
   );
 
