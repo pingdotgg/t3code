@@ -406,6 +406,10 @@ export function ViewedImagesTimelineRow({
   );
 }
 
+function isLabelClipped(label: HTMLSpanElement | null) {
+  return label !== null && label.scrollWidth > label.clientWidth;
+}
+
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
@@ -471,7 +475,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     if (!label || !shouldMeasureLabel || !previewText) return;
     let active = true;
     const stop = observeResize(label, () => {
-      const cutOff = label.scrollWidth > label.clientWidth;
+      const cutOff = isLabelClipped(label);
       if (opensFileName) {
         setLabelCutOff(cutOff);
       } else {
@@ -735,6 +739,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       onOpenThread={ctx.onOpenThread}
     />
   );
+  const handleRowToggle = () => {
+    // Input can arrive after the text or available width changes but before the observer reports it.
+    if (!expanded && labelOnly && !isLabelClipped(labelRef.current)) {
+      setLabelCutOff(false);
+      return;
+    }
+    toggleExpanded();
+  };
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,
@@ -744,7 +756,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
-            toggleExpanded();
+            handleRowToggle();
           }
         },
       }
@@ -770,7 +782,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 event.stopPropagation();
                 return;
               }
-              toggleExpanded();
+              handleRowToggle();
             }
           : undefined
       }
