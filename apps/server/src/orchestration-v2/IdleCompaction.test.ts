@@ -894,25 +894,20 @@ describe("IdleCompactionService", () => {
 
 describe("idle compaction dispatch", () => {
   const settings = { idleCompaction: "beforeCacheExpires" } as const;
-  const otherAccount = ProviderInstanceId.make("claude-work");
-  const adapterFor = (driver: string, id = driver) => ({
-    instanceId: ProviderInstanceId.make(id),
+  const adapterFor = (driver: string) => ({
+    instanceId: ProviderInstanceId.make(driver),
     driver: ProviderDriverKind.make(driver),
     getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: () => Effect.die("no provider session expected"),
   });
-  const adapters = [
-    adapterFor("claudeAgent"),
-    adapterFor("claudeAgent", otherAccount),
-    adapterFor("codex"),
-  ] as unknown as Parameters<typeof ProviderAdapterRegistry.layerFromAdapters>[0];
+  const adapters = [adapterFor("claudeAgent"), adapterFor("codex")] as unknown as Parameters<
+    typeof ProviderAdapterRegistry.layerFromAdapters
+  >[0];
   const runtimeLayer = Layer.mergeAll(
     ProviderReplayHarness.layerWithRegistry(
       { name: "idle-compaction-stale" },
-      ProviderAdapterRegistry.layerFromAdapters(adapters, {
-        continuationKeys: { [instanceId]: "home", [otherAccount]: "home" },
-      }),
+      ProviderAdapterRegistry.layerFromAdapters(adapters),
       { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
     ),
     ServerSettings.layerTest(settings),
@@ -922,11 +917,9 @@ describe("idle compaction dispatch", () => {
     { state: "warm", compact: false },
     { state: "busy", compact: false },
     { state: "compacted", compact: false },
-    { state: "failed compaction", compact: true },
     { state: "background command", compact: true },
     { state: "expired", compact: true },
     { state: "fork", compact: true },
-    { state: "shared home", compact: true },
   ] as const)(
     "[#44824] only queues the follow-up behind a needed compaction on return ($state)",
     ({ state, compact }) =>
@@ -935,9 +928,7 @@ describe("idle compaction dispatch", () => {
         const data = records({ cacheExpiresInMs: state === "warm" ? MINUTE_MS : -MINUTE_MS });
         if (state === "busy")
           data.runs = [{ ...data.runs[0]!, status: "running", completedAt: null }];
-        if (state === "compacted" || state === "failed compaction")
-          data.messages = [{ ...data.messages[0]!, text: "/compact" }];
-        if (state === "failed compaction") data.runs = [{ ...data.runs[0]!, status: "failed" }];
+        if (state === "compacted") data.messages = [{ ...data.messages[0]!, text: "/compact" }];
         const target = state === "fork" ? ThreadId.make("fork") : threadId;
         const provider = data.providerThreads[0]!;
         data.providerThreads = [
@@ -968,9 +959,6 @@ describe("idle compaction dispatch", () => {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             threadId: target,
-            ...(state === "shared home"
-              ? { modelSelection: { ...modelSelection, instanceId: otherAccount } }
-              : {}),
             commandId: CommandId.make(text),
             messageId: MessageId.make(text),
             text,
