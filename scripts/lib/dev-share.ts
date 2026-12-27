@@ -172,7 +172,8 @@ export const shareDevServer = Effect.fn("devShare.shareDevServer")(function* (in
       });
     }),
   );
-  if (holder === "other") {
+  // A root by name on this port may go to another machine or app.
+  if (holder === "other" || holder === "unknown") {
     return yield* new DevServePortTakenError({ webPort: input.webPort });
   }
 

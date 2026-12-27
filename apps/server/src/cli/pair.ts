@@ -6,7 +6,11 @@ import {
 } from "@t3tools/contracts/environment";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
+import {
+  formatHostForUrl,
+  isWildcardHost,
+  normalizeHostname,
+} from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
@@ -521,22 +525,17 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
         port: localTarget.localPort,
       },
-      // A root by name on this port may go to another machine or app, so what it dials has to
-      // answer as this environment, unless the tailnet URL above already did.
-      (url) =>
-        existing._tag === "descriptor"
-          ? Effect.succeed(true)
-          : URL.canParse(url)
-            ? probeEnvironmentDescriptor(new URL(url).origin).pipe(
-                Effect.map(
-                  (probed) =>
-                    probed._tag === "descriptor" &&
-                    probed.descriptor.environmentId === input.target.descriptor.environmentId,
-                ),
-              )
-            : Effect.succeed(false),
+      // A `localhost` or `[::]` root goes to an app on the other loopback address before this
+      // server, unless the server holds both or the tailnet URL above already answered as it.
+      existing._tag === "descriptor" ||
+        (input.target.state.devUrl === undefined &&
+          (input.target.state.host === undefined ||
+            normalizeHostname(input.target.state.host) === "::"))
+        ? "ours"
+        : "probe",
     ).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
-    if (holder === "other" || holder === "unknown") {
+    // A root by any other name is this server's only when the tailnet URL answered as it.
+    if (holder === "other" || (holder === "unknown" && existing._tag !== "descriptor")) {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
     yield* ensureTailscaleServe({

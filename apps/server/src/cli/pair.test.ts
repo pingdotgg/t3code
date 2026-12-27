@@ -92,6 +92,7 @@ const withDescriptorServer = <A, E, R>(
   run: (origin: string) => Effect.Effect<A, E, R>,
   host = "127.0.0.1",
   descriptor: object = testDescriptor,
+  port = 0,
 ) =>
   Effect.acquireUseRelease(
     Effect.callback<NodeHttp.Server>((resume) => {
@@ -104,7 +105,7 @@ const withDescriptorServer = <A, E, R>(
         response.writeHead(404);
         response.end();
       });
-      server.listen(0, host, () => resume(Effect.succeed(server)));
+      server.listen(port, host, () => resume(Effect.succeed(server)));
     }),
     (server) => {
       const address = server.address();
@@ -191,109 +192,115 @@ describe("t3 pair", () => {
 
   // The MagicDNS probe fails whenever the host cannot reach its own *.ts.net name,
   // so it cannot be what decides that the port is free.
-  // A name on this server's port may be another machine, and is this server only when what it
-  // dials answers as this environment.
+  // A name on this server's port may be another machine, and `localhost` or `[::]` goes to an
+  // app on the other loopback address before this server.
   it.effect.each([
-    { route: "another app's loopback", host: "127.0.0.1", bind: "127.0.0.1", published: 0 },
-    { route: "another machine's named", host: "127.0.0.1", bind: "127.0.0.1", published: 0 },
-    { route: "its own localhost", host: "0:0:0:0:0:0:0:1", bind: "::1", published: 1 },
-  ] as const)(
+    { route: "another app's port", proxy: "", host: "127.0.0.1" },
+    { route: "another machine", proxy: "nas.example", host: "127.0.0.1" },
+    { route: "localhost, taken on ::1", proxy: "localhost", host: "127.0.0.1", rival: "::1" },
+    { route: "localhost, own", proxy: "localhost", host: "0:0:0:0:0:0:0:1", published: 1 },
+    { route: "[::], own", proxy: "[::]", host: "127.0.0.1", published: 1 },
+  ])(
     "replaces only its own Serve route when the host cannot reach its MagicDNS URL: $route",
-    ({ route, host, bind, published }) =>
+    ({ proxy, host, rival, published = 0 }) =>
       withDescriptorServer(
         (origin) =>
           // Another live app on loopback; a dead port's route may be taken back.
-          withDescriptorServer((otherAppOrigin) =>
-            Effect.gen(function* () {
-              const fetch = yield* FetchHttpClient.Fetch;
-              const tailscaleCalls: Array<ReadonlyArray<string>> = [];
-              const spawner = ChildProcessSpawner.make((command) => {
-                const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
-                tailscaleCalls.push(args);
-                const stdout =
-                  args[0] === "status"
-                    ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
-                    : args[0] === "serve" && args[1] === "status"
-                      ? JSON.stringify({
-                          TCP: { "443": { HTTPS: true } },
-                          Web: {
-                            "host-a.tail.ts.net:443": {
-                              Handlers: {
-                                "/": {
-                                  Proxy:
-                                    route === "another app's loopback"
-                                      ? otherAppOrigin
-                                      : `http://${route === "its own localhost" ? "localhost" : "nas.example"}:${new URL(origin).port}`,
+          withDescriptorServer(
+            (otherAppOrigin) =>
+              Effect.gen(function* () {
+                const fetch = yield* FetchHttpClient.Fetch;
+                const tailscaleCalls: Array<ReadonlyArray<string>> = [];
+                const spawner = ChildProcessSpawner.make((command) => {
+                  const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+                  tailscaleCalls.push(args);
+                  const stdout =
+                    args[0] === "status"
+                      ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
+                      : args[0] === "serve" && args[1] === "status"
+                        ? JSON.stringify({
+                            TCP: { "443": { HTTPS: true } },
+                            Web: {
+                              "host-a.tail.ts.net:443": {
+                                Handlers: {
+                                  "/": {
+                                    Proxy:
+                                      proxy === ""
+                                        ? otherAppOrigin
+                                        : `http://${proxy}:${new URL(origin).port}`,
+                                  },
                                 },
                               },
                             },
-                          },
-                        })
-                      : "";
-                return Effect.succeed(
-                  ChildProcessSpawner.makeHandle({
-                    pid: ChildProcessSpawner.ProcessId(1),
-                    // A recorded takeover fails fast instead of waiting out the HTTPS retries.
-                    exitCode: Effect.succeed(
-                      ChildProcessSpawner.ExitCode(
-                        args[0] === "serve" && args[1] !== "status" ? 1 : 0,
+                          })
+                        : "";
+                  return Effect.succeed(
+                    ChildProcessSpawner.makeHandle({
+                      pid: ChildProcessSpawner.ProcessId(1),
+                      // A recorded takeover fails fast instead of waiting out the HTTPS retries.
+                      exitCode: Effect.succeed(
+                        ChildProcessSpawner.ExitCode(
+                          args[0] === "serve" && args[1] !== "status" ? 1 : 0,
+                        ),
                       ),
-                    ),
-                    exitStatus: Effect.succeed({
-                      _tag: "Exited",
-                      code: ChildProcessSpawner.ExitCode(
-                        args[0] === "serve" && args[1] !== "status" ? 1 : 0,
-                      ),
+                      exitStatus: Effect.succeed({
+                        _tag: "Exited",
+                        code: ChildProcessSpawner.ExitCode(
+                          args[0] === "serve" && args[1] !== "status" ? 1 : 0,
+                        ),
+                      }),
+                      isRunning: Effect.succeed(false),
+                      kill: () => Effect.void,
+                      unref: Effect.succeed(Effect.void),
+                      stdin: Sink.drain,
+                      stdout: Stream.make(new TextEncoder().encode(stdout)),
+                      stderr: Stream.empty,
+                      all: Stream.empty,
+                      getInputFd: () => Sink.drain,
+                      getOutputFd: () => Stream.empty,
                     }),
-                    isRunning: Effect.succeed(false),
-                    kill: () => Effect.void,
-                    unref: Effect.succeed(Effect.void),
-                    stdin: Sink.drain,
-                    stdout: Stream.make(new TextEncoder().encode(stdout)),
-                    stderr: Stream.empty,
-                    all: Stream.empty,
-                    getInputFd: () => Sink.drain,
-                    getOutputFd: () => Stream.empty,
-                  }),
+                  );
+                });
+
+                const baseDir = NodeFS.mkdtempSync(
+                  NodePath.join(NodeOS.tmpdir(), "t3-pair-ts-held-"),
                 );
-              });
+                yield* persistServerRuntimeState({
+                  path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+                  state: yield* makePersistedServerRuntimeState({
+                    config: { host, devUrl: undefined },
+                    port: Number(new URL(origin).port),
+                  }),
+                });
 
-              const baseDir = NodeFS.mkdtempSync(
-                NodePath.join(NodeOS.tmpdir(), "t3-pair-ts-held-"),
-              );
-              yield* persistServerRuntimeState({
-                path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-                state: yield* makePersistedServerRuntimeState({
-                  config: { host, devUrl: undefined },
-                  port: Number(new URL(origin).port),
-                }),
-              });
+                const exit = yield* runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  Effect.provideService(HostProcess.Platform, "linux"),
+                  Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+                    const url = new URL(String(input));
+                    // The runtime state may spell this server's address another way.
+                    if (url.port === new URL(origin).port) {
+                      return fetch(new URL(url.pathname, origin), init);
+                    }
+                    throw new TypeError(`getaddrinfo ENOTFOUND ${url.hostname}`);
+                  }),
+                  Effect.exit,
+                );
 
-              const exit = yield* runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.provideService(HostProcess.Platform, "linux"),
-                Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
-                  const url = new URL(String(input));
-                  // Every spelling of this server's address, `localhost` included, reaches it.
-                  if (url.port === new URL(origin).port && url.hostname !== "nas.example") {
-                    return fetch(new URL(url.pathname, origin), init);
-                  }
-                  throw new TypeError(`getaddrinfo ENOTFOUND ${url.hostname}`);
-                }),
-                Effect.exit,
-              );
-
-              assert.lengthOf(
-                tailscaleCalls.filter((args) => args[0] === "serve" && args[1] !== "status"),
-                published,
-              );
-              assert.isTrue(Exit.isFailure(exit));
-              if (Exit.isFailure(exit)) {
-                assert.equal(isServePortOccupiedError(Cause.squash(exit.cause)), published === 0);
-              }
-            }),
+                assert.lengthOf(
+                  tailscaleCalls.filter((args) => args[0] === "serve" && args[1] !== "status"),
+                  published,
+                );
+                assert.isTrue(Exit.isFailure(exit));
+                if (Exit.isFailure(exit)) {
+                  assert.equal(isServePortOccupiedError(Cause.squash(exit.cause)), published === 0);
+                }
+              }),
+            rival ?? "127.0.0.1",
+            { ...testDescriptor, environmentId: "another-app" },
+            rival === undefined ? 0 : Number(new URL(origin).port),
           ),
-        bind,
+        host === "127.0.0.1" ? host : "::1",
       ).pipe(Effect.provide(layerCliRuntime)),
   );
 

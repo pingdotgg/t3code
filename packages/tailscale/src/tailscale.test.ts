@@ -277,11 +277,21 @@ describe("tailscale", () => {
     assert.deepEqual(parseTailscaleServeRootHolders(status, 8443, target), [{ ours: false }]);
     // regression: #66883 - a name on this server's port may be another machine or another app.
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10003, target), [
-      { ours: false, ambiguous: "http://nas.example:3773" },
+      { ours: false, unknown: true },
     ]);
+    // `localhost` goes to an app on the other loopback address first, whichever way ours is spelled.
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10004, target), [
-      { ours: false, ambiguous: "http://LOCALHOST:3773" },
+      { ours: false, rival: { host: "::1", port: 3773 } },
     ]);
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 10004, { host: "0:0:0:0:0:0:0:1", port: 3773 }),
+      [{ ours: false, rival: { host: "127.0.0.1", port: 3773 } }],
+    );
+    // It cannot reach a server bound off loopback, so it is a loopback port like any other.
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 10004, { host: "192.168.1.5", port: 3773 }),
+      [{ ours: false, loopback: { host: "localhost", port: 3773 } }],
+    );
     // The name or address the server is bound to, however it is spelled, is the route it sets.
     assert.deepEqual(
       parseTailscaleServeRootHolders(status, 10004, { host: "localhost", port: 3773 }),
@@ -457,9 +467,44 @@ describe("tailscale", () => {
         yield* TestClock.adjust(Duration.seconds(30));
         yield* Scope.close(scope, Exit.void);
 
-        assert.isTrue(published);
+        assert.isFalse(published);
         assert.deepEqual(changes, []);
       }),
+  );
+
+  it.effect("manageTailscaleServe claims a dead localhost route when bound off loopback", () =>
+    Effect.gen(function* () {
+      const published: Array<ReadonlyArray<string>> = [];
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          if (args[0] === "status") return { stdout: tailscaleStatusJson };
+          if (args[1] === "status") {
+            return {
+              stdout: JSON.stringify({
+                TCP: { "8443": { HTTPS: true } },
+                Web: {
+                  "desktop.tail.ts.net:8443": {
+                    Handlers: { "/": { Proxy: "http://localhost:3773" } },
+                  },
+                },
+              }),
+            };
+          }
+          if (args.includes("--bg")) published.push(args);
+          return { stdout: "" };
+        }),
+        Layer.mock(NetService.NetService, { hasListenerOnHost: () => Effect.succeed(false) }),
+      );
+      const scope = yield* Scope.make("sequential");
+      assert.isTrue(
+        yield* manageTailscaleServe({
+          localPort: 3773,
+          servePort: 8443,
+          localHost: "192.168.1.5",
+        }).pipe(Scope.provide(scope), Effect.provide(layer)),
+      );
+      assert.deepEqual(published, [["serve", "--bg", "--https=8443", "http://192.168.1.5:3773"]]);
+    }),
   );
 
   // regression: #51110 - a clean restart leaves the Serve port empty, so a failed

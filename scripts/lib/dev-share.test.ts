@@ -89,25 +89,27 @@ describe("shareDevServer", () => {
     }),
   );
 
-  it.effect("leaves a mapping that another running server holds alone", () =>
-    Effect.gen(function* () {
-      const calls: Array<ReadonlyArray<string>> = [];
-      const error: DevShareError = yield* shareDevServer({ webPort: 5788 }).pipe(
-        Effect.provide(
-          spawnerLayer({
-            serveStatus: {
-              exitCode: 0,
-              stdout: serveStatusWithRoot(5788, "http://127.0.0.1:9555"),
-            },
-            liveLoopbackPorts: [9555],
-            calls,
-          }),
-        ),
-        Effect.flip,
-      );
+  it.effect.each(["http://127.0.0.1:9555", "http://nas.example:5788", "http://localhost:5788"])(
+    "leaves a mapping that another running server may hold alone: %s",
+    (root) =>
+      Effect.gen(function* () {
+        const calls: Array<ReadonlyArray<string>> = [];
+        const error: DevShareError = yield* shareDevServer({ webPort: 5788 }).pipe(
+          Effect.provide(
+            spawnerLayer({
+              serveStatus: {
+                exitCode: 0,
+                stdout: serveStatusWithRoot(5788, root),
+              },
+              liveLoopbackPorts: [9555],
+              calls,
+            }),
+          ),
+          Effect.flip,
+        );
 
-      assert.instanceOf(error, DevServePortTakenError);
-      assert.isUndefined(calls.find((args) => args.includes("off") || args.includes("--bg")));
-    }),
+        assert.instanceOf(error, DevServePortTakenError);
+        assert.isUndefined(calls.find((args) => args.includes("off") || args.includes("--bg")));
+      }),
   );
 });

@@ -702,15 +702,17 @@ export const readTailscaleServeRoutesTo = (target: {
   );
 
 /**
- * A handler at the root of a Serve port: this server's, or another with the loopback port it dials
- * or the `ambiguous` URL, such as one by name, that may dial this server or another app on its port.
+ * A handler at the root of a Serve port: this server's, or another with the loopback port it dials.
+ * A `localhost` or `[::]` route on this server's port goes to whatever listens on the `rival`
+ * loopback address before it reaches this server, and where any other name goes is `unknown`.
  */
 export type TailscaleServeRootHolder =
   | { readonly ours: true }
   | {
       readonly ours: false;
       readonly loopback?: { readonly host: string; readonly port: number };
-      readonly ambiguous?: string;
+      readonly rival?: { readonly host: string; readonly port: number };
+      readonly unknown?: true;
     };
 
 /**
@@ -737,10 +739,33 @@ export const parseTailscaleServeRootHolders = (
       const found = reachesTarget(url, target);
       if (found !== undefined) {
         // Publishing over the name this server is bound to sets the same route again.
-        return found.reach === "exact" ||
+        if (
+          found.reach === "exact" ||
           normalizeHostname(found.hostname) === normalizeHostname(target.host)
-          ? [{ ours: true }]
-          : [{ ours: false, ambiguous: url }];
+        ) {
+          return [{ ours: true }];
+        }
+        const bound = literalAddress(target.host);
+        if (
+          bound === undefined ||
+          !(isLocalLoopbackHost(found.hostname) || literalAddress(found.hostname) === "::")
+        ) {
+          return [{ ours: false, unknown: true }];
+        }
+        // `localhost` dials a loopback address, so it cannot reach a server bound anywhere else.
+        return bound === "127.0.0.1" || bound === "::1"
+          ? [
+              {
+                ours: false,
+                rival: { host: bound === "::1" ? "127.0.0.1" : "::1", port: target.port },
+              },
+            ]
+          : [
+              {
+                ours: false,
+                loopback: { host: normalizeHostname(found.hostname), port: target.port },
+              },
+            ];
       }
       const dialed = dialedHostPort(url);
       return [
@@ -771,27 +796,31 @@ const readTailscaleServeRootHolders = (
 
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
- * unclean exit leaves one), another live server or app, whose route must be left alone, or a
- * target that is `unknown` because it may dial either. Only an answer as this server tells those
- * apart: `answersAsTarget` asks the URL such a route dials, and without it the root stays unknown.
+ * unclean exit leaves one), another live server or app, or an `unknown` one, both left alone.
+ * `otherLoopback` settles a `localhost` or `[::]` route: the server holds that address too
+ * (`ours`), or `probe` it for another app, a connection startup does not wait for.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
-  function* <R = never>(
+  function* (
     servePort: number,
     target: { readonly host: string; readonly port: number },
-    answersAsTarget?: (url: string) => Effect.Effect<boolean, never, R>,
+    otherLoopback?: "ours" | "probe",
   ) {
     const net = yield* NetService.NetService;
     const holders = yield* readTailscaleServeRootHolders(servePort, target);
     if (holders.length === 0) return "none" as const;
     if (holders.some((holder) => holder.ours)) return "ours" as const;
-    const ambiguous = holders.flatMap((holder) =>
-      holder.ours || holder.ambiguous === undefined ? [] : [holder.ambiguous],
+    if (holders.some((holder) => !holder.ours && holder.unknown)) return "unknown" as const;
+    const rivals = holders.flatMap((holder) =>
+      holder.ours || holder.rival === undefined ? [] : [holder.rival],
     );
-    if (ambiguous.length > 0) {
-      if (answersAsTarget === undefined) return "unknown" as const;
-      const answers = yield* Effect.forEach(ambiguous, answersAsTarget);
-      return answers.includes(false) ? ("other" as const) : ("ours" as const);
+    if (rivals.length > 0) {
+      if (otherLoopback === undefined) return "unknown" as const;
+      if (otherLoopback === "ours") return "ours" as const;
+      const taken = yield* Effect.forEach(rivals, (rival) =>
+        net.hasListenerOnHost(rival.port, rival.host),
+      );
+      return taken.includes(true) ? ("other" as const) : ("ours" as const);
     }
     const live = yield* Effect.forEach(holders, (holder) =>
       holder.ours || holder.loopback === undefined
@@ -830,7 +859,7 @@ const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
  * scope, leaving another live server's route alone, claiming the port once it is empty or left on
  * a dead port, and turning off only the root route we still own on release. Returns whether
- * startup left a route that can reach this server; one by name is kept as it is and may not.
+ * startup published the route; one that may go to another server or app is kept as it is.
  */
 export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
   readonly localPort: number;
@@ -878,7 +907,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
           "Tailscale Serve left as it is; its root route may go to another server or app",
           { localPort: route.localPort, servePort: route.servePort },
         );
-        return { route, published: true };
+        return { route, published: false };
       }
       return yield* ensureTailscaleServe({
         localPort: route.localPort,
