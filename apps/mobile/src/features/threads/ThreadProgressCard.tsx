@@ -98,11 +98,13 @@ function ProgressRow({
 }
 
 export function ProgressTaskRows({
+  flat = false,
   task,
   action,
   onOpen,
 }: {
   task: ProgressTaskSnapshot;
+  flat?: boolean;
   action?: ReactNode;
   onOpen?: (() => void) | undefined;
 }) {
@@ -154,7 +156,13 @@ export function ProgressTaskRows({
     </View>
   );
   return (
-    <View className="gap-1.5 rounded-[20px] bg-subtle px-3 py-2.5">
+    <View
+      className={
+        flat
+          ? "gap-1.5 border-t border-separator py-2"
+          : "gap-1.5 rounded-[20px] bg-subtle px-3 py-2.5"
+      }
+    >
       <ProgressRow row={task} action={headerAction} />
       {lanesExpanded &&
         task.lanes.map((lane, index) => (
@@ -284,7 +292,7 @@ export function ThreadProgressCard({
   const allowed = useAtomValue(serverEnvironment.dismissProgressTask.permissionAtom(environmentId));
   const dismiss = useAtomCommand(serverEnvironment.dismissProgressTask, { reportFailure: false });
   const view = progressOverview(query.data?.tasks ?? [], useMessages(), threadId);
-  const [expanded, setExpanded] = useState(!threadId);
+  const [expanded, setExpanded] = useState(false);
   if (!view.tasks.length) return null;
 
   function dismissAction(task: ProgressTaskSnapshot) {
@@ -304,6 +312,7 @@ export function ThreadProgressCard({
       const target = task.threadId;
       return (
         <ProgressTaskRows
+          flat={!threadId}
           key={task.id}
           task={task}
           action={!single && dismissAction(task)}
@@ -314,9 +323,6 @@ export function ThreadProgressCard({
 
   return (
     <View className={threadId ? "mx-3 mb-2 gap-1.5" : "gap-1.5"}>
-      {!threadId && (
-        <Text className="font-t3-medium text-foreground">{gt`Active Builds & Lanes`}</Text>
-      )}
       {threadId ? (
         <ProgressStrip
           view={view}
@@ -331,6 +337,7 @@ export function ThreadProgressCard({
           onPress={() => setExpanded(!expanded)}
           className="min-h-[34px] flex-row items-center gap-2"
         >
+          <Text className="font-t3-medium text-foreground">{gt`Active Builds & Lanes`}</Text>
           <Text className="flex-1 text-xs text-foreground-muted tabular-nums">{view.title}</Text>
           <SymbolView
             name={expanded ? "chevron.up" : "chevron.down"}

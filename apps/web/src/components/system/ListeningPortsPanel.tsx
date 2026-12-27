@@ -156,13 +156,10 @@ export function ListeningPortsView(props: {
         </div>
       </div>
       {props.entries.length === 0 && (
-        <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">{gt`No dev servers are listening on this environment.`}</p>
+        <p className="p-6 text-center text-sm text-muted-foreground">{gt`No dev servers are listening on this environment.`}</p>
       )}
       {groupListeningPorts(props.entries, props.context).map((group) => (
-        <div
-          key={m(group.title)}
-          className="overflow-hidden rounded-xl border border-border/70 bg-card"
-        >
+        <div key={m(group.title)} className="overflow-hidden border-y border-border/70">
           <h3 className="flex items-center gap-2 border-b border-border/60 bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">
             {m(group.title)} <Badge variant="secondary">{group.entries.length}</Badge>
           </h3>
@@ -173,7 +170,7 @@ export function ListeningPortsView(props: {
                 className="flex flex-wrap items-center gap-3 px-4 py-3"
               >
                 <span
-                  className="w-16 shrink-0 rounded-md border border-border bg-background px-2 py-1 text-center font-mono text-sm font-medium tabular-nums"
+                  className="w-16 shrink-0 px-2 py-1 text-center font-mono text-sm font-medium tabular-nums"
                   dir="ltr"
                 >
                   :{entry.port}
