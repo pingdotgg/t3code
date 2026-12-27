@@ -223,8 +223,7 @@ export function isHostPath(value: string): boolean {
 const QUOTED_PATH_AT_END =
   /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
-// A backslash can also separate Windows folders or belong to a name, so text pasted after a folder
-// is only unescaped when a shell could have written all of it. Not every shell escapes `!#~^=,`.
+// Text a shell could have written. Not every shell escapes `!#~^=,`, so those may stand bare.
 const SHELL_ESCAPED_TEXT = /^(?:[^\s'"\\()[\]{}<>|&;$`*?]|\\[\s'"\\()[\]{}<>|&;$`!*?#~^=,])+\s*$/;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
@@ -259,12 +258,14 @@ export function resolvePastedPath(previous: string, next: string): string {
   const afterFolder = /[/\\]$/.test(previous) && next.startsWith(previous);
   const path = afterFolder ? next.slice(previous.length) : next;
   if (!isPastedFolderPath(path)) {
-    // `/a/` replaced by `/a/b\ c` looks the same as `b\ c` pasted after it. `~/` may be a Windows
-    // home, where only an escaped space cannot be a separator.
+    // `/a/` replaced by `/a/b\ c` looks the same as `b\ c` pasted after it. A backslash can belong to
+    // a name (`b\#1`), so only an escaped space marks shell text. `~/` may be a Windows home, where
+    // `\` separates folders.
     const isEscaped =
       afterFolder &&
-      SHELL_ESCAPED_TEXT.test(path) &&
-      (isPosixAbsolutePath(previous) || (previous.startsWith("~/") && /\\\s/.test(path)));
+      isPosixAbsolutePath(previous) &&
+      /\\\s/.test(path) &&
+      SHELL_ESCAPED_TEXT.test(path);
     return isEscaped ? previous + path.replace(SHELL_ESCAPE, "$1") : next;
   }
   // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
