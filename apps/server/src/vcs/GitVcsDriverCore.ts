@@ -10846,6 +10846,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.orElseSucceed(() => null),
       ))?.gitDir;
       const marker = admin && path.join(admin, "t3-submodule-reference");
+      // Reported only after the ordinary update, so one bad clone cannot leave the others missing.
+      let deferredFailure: GitCommandError | undefined;
       const finishReference = Effect.gen(function* () {
         if (!admin || !marker || !(yield* fileSystem.exists(marker))) return;
         const pending = yield* readBoundedMetadataFile(marker, 65536);
@@ -10882,6 +10884,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 cause: error,
               }),
         ),
+        Effect.catch((cause) => {
+          deferredFailure ??= cause;
+          return Effect.logWarning("could not copy the submodule's borrowed objects", {
+            worktreePath,
+            cause,
+          });
+        }),
       );
       const onSubmoduleLine = progress?.onSubmoduleLine;
       const updateSubmodules = (paths: readonly string[], cwd = worktreePath, reference?: string) =>
@@ -11041,17 +11050,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? updateSubmodules(uncheckedPaths, repositoryPath)
             : Effect.void,
         );
-        if (repositoryPath === worktreePath) {
-          const copied = yield* Effect.result(finishReference);
-          if (Result.isFailure(copied)) {
-            if (Result.isSuccess(checkout)) return yield* copied.failure;
-            // Keep the checkout error in the progress report when both operations fail.
-            yield* Effect.logWarning("could not copy the submodule's borrowed objects", {
-              worktreePath,
-              cause: copied.failure,
-            });
-          }
-        }
+        if (repositoryPath === worktreePath) yield* finishReference;
         if (Result.isFailure(checkout)) return yield* checkout.failure;
         // Reference just this top-level clone. The normal update below handles
         // nested modules and any paths for which a local copy is unavailable.
@@ -11077,18 +11076,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             const clone = yield* updateSubmodules([submodulePath], repositoryPath, reference).pipe(
               Effect.result,
             );
+            const incomplete =
+              Result.isFailure(clone) &&
+              (yield* fileSystem
+                .exists(path.join(submoduleDir, ".git"))
+                .pipe(Effect.orElseSucceed(() => true)));
+            if (incomplete) deferredFailure ??= clone.failure;
             yield* finishReference;
-            // A reference can disappear between discovery and clone. Let the ordinary
-            // update retry a missing clone, never credentials or an incomplete checkout.
             if (Result.isSuccess(clone)) continue;
             if (
               clone.failure.reason === "authentication_failed" ||
-              clone.failure.reason === "host_key_unverified" ||
-              (yield* fileSystem
-                .exists(path.join(submoduleDir, ".git"))
-                .pipe(Effect.orElseSucceed(() => true)))
+              clone.failure.reason === "host_key_unverified"
             )
               return yield* clone.failure;
+            if (incomplete) continue;
+            // A reference can disappear between discovery and clone. Let the ordinary
+            // update retry a missing clone.
             break;
           }
         }
@@ -11109,6 +11112,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ).pipe(
         Effect.andThen(checkOutUncheckedSubmodules(worktreePath, source)),
         Effect.andThen(updateSubmodules([])),
+        Effect.andThen(
+          Effect.suspend(() => (deferredFailure ? Effect.fail(deferredFailure) : Effect.void)),
+        ),
         Effect.matchEffect({
           onFailure: (cause) =>
             Effect.logWarning("worktree submodule checkout failed; submodules may be incomplete", {
