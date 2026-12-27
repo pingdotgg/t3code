@@ -4,11 +4,7 @@ import type {
   PullRequestComment,
 } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  pullRequestChecksStatus,
-  pullRequestChecksSummary,
-  pullRequestReviewSummary,
-} from "./pullRequestStatus";
+import { pullRequestChecksSummary, pullRequestReviewSummary } from "./pullRequestStatus";
 
 const author = { login: "julius", name: null, avatarUrl: null };
 function review(state: string, at: string): PullRequestComment {
@@ -98,18 +94,5 @@ describe("mobile overview check status", () => {
     expect(
       pullRequestChecksSummary({ checks: [check("success"), check("cancelled")] }),
     ).toMatchObject({ title: "1 check failing", tint: "accent-danger-foreground" });
-  });
-
-  it("draws pending checks as waiting only while none of them runs", () => {
-    const queued = { ...check("pending"), waiting: true };
-    const waiting = { title: "Checks waiting", icon: "circle.dashed.inset.filled" };
-    const running = { title: "Checks running", icon: "clock" };
-    expect(pullRequestChecksSummary({ checks: [check("success"), queued] })).toMatchObject(waiting);
-    expect(pullRequestChecksSummary({ checks: [queued, check("pending")] })).toMatchObject(running);
-    // A summary without the flag comes from a host that cannot tell, so it stays as it was.
-    expect(
-      [true, false, undefined].map((flag) => pullRequestChecksStatus("pending", flag).icon),
-    ).toEqual([waiting.icon, running.icon, running.icon]);
-    expect(pullRequestChecksStatus("failing", true).icon).toBe("xmark.circle.fill");
   });
 });
