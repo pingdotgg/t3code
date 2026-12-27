@@ -2,7 +2,6 @@ import {
   act,
   useImperativeHandle,
   useLayoutEffect,
-  useState,
   type CSSProperties,
   type ReactNode,
   type Ref,
@@ -13,29 +12,20 @@ import {
   deriveContextWindowDisplay,
   deriveLatestContextWindowSnapshot,
 } from "@t3tools/client-runtime/state/context-window";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
-
-type PanEvent = { readonly translationX: number; readonly translationY: number };
-type PanHandlers = {
-  onStart?: () => void;
-  onUpdate?: (event: PanEvent) => void;
-  onFinalize?: (event: PanEvent, success: boolean) => void;
-};
-type StoredPosition = {
-  readonly horizontal: "left" | "right";
-  readonly x: number;
-  readonly vertical: "top" | "bottom";
-  readonly y: number;
-} | null;
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ProviderTurnTokenUsage,
+  type ServerConfig,
+} from "@t3tools/contracts";
 
 const state = vi.hoisted(() => ({
   keyboard: { isVisible: true, height: 300 },
   focused: true,
   back: null as (() => boolean) | null,
-  radius: 27,
-  pans: [] as PanHandlers[],
-  position: null as StoredPosition,
-  positionListeners: new Set<() => void>(),
+  freshContext: false,
+  alert: vi.fn(),
 }));
 type NativeNode = {
   measureInWindow: (visit: (x: number, y: number, width: number, height: number) => void) => void;
@@ -50,9 +40,9 @@ type NativeProps = {
   accessible?: boolean;
   importantForAccessibility?: string;
   accessibilityElementsHidden?: boolean;
-  style?: { paddingHorizontal?: number };
+  className?: string;
+  style?: CSSProperties;
 };
-const layoutHandlers = new WeakMap<Element, () => void>();
 const node = {
   measureInWindow: (visit: (x: number, y: number, width: number, height: number) => void) =>
     visit(0, 0, 400, 800),
@@ -66,9 +56,6 @@ vi.mock("react-native", () => ({
     }, []);
     return (
       <div
-        ref={(element) => {
-          if (element && props.onLayout) layoutHandlers.set(element, props.onLayout);
-        }}
         data-accessibility={props.importantForAccessibility}
         data-hidden={props.accessibilityElementsHidden || undefined}
       >
@@ -84,7 +71,6 @@ vi.mock("react-native", () => ({
         aria-label={props.accessibilityLabel}
         aria-expanded={props.accessibilityState?.expanded}
         data-backdrop={props.accessible === false || undefined}
-        style={{ paddingInline: props.style?.paddingHorizontal }}
         onClick={props.onPress}
       >
         {props.children}
@@ -96,117 +82,88 @@ vi.mock("react-native", () => ({
   findNodeHandle: () => 1,
   useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => state.focused }));
-vi.mock("react-native-gesture-handler", () => ({
-  GestureDetector: ({ children }: { children?: ReactNode }) => children,
-  Gesture: {
-    Pan: () => {
-      const handlers: PanHandlers = {};
-      state.pans.push(handlers);
-      const pan = {
-        minDistance: () => pan,
-        shouldCancelWhenOutside: () => pan,
-        runOnJS: () => pan,
-        onStart: (callback: PanHandlers["onStart"]) => ((handlers.onStart = callback), pan),
-        onUpdate: (callback: PanHandlers["onUpdate"]) => ((handlers.onUpdate = callback), pan),
-        onFinalize: (callback: PanHandlers["onFinalize"]) => (
-          (handlers.onFinalize = callback),
-          pan
-        ),
-      };
-      return pan;
-    },
-  },
+vi.mock("react-native-svg", () => ({
+  default: ({
+    children,
+    width,
+    height,
+  }: {
+    children?: ReactNode;
+    width?: number;
+    height?: number;
+  }) => (
+    <svg data-width={width} data-height={height}>
+      {children}
+    </svg>
+  ),
+  Circle: ({
+    color,
+    colorClassName,
+    strokeDashoffset,
+  }: {
+    color?: string;
+    colorClassName?: string;
+    strokeDashoffset?: number;
+  }) => <circle data-stroke={colorClassName ?? color} data-dashoffset={strokeDashoffset} />,
 }));
+vi.mock("uniwind", () => ({
+  withUniwind: <T,>(Component: T) => Component,
+}));
+vi.mock("@react-navigation/native", () => ({ useIsFocused: () => state.focused }));
 vi.mock("react-native-reanimated", () => ({
   default: {
     View: (props: NativeProps) => {
       useLayoutEffect(() => {
         props.onLayout?.();
       }, []);
-      return (
-        <div
-          ref={(element) => {
-            if (element && props.onLayout) layoutHandlers.set(element, props.onLayout);
-          }}
-          style={props.style as CSSProperties}
-        >
-          {props.children}
-        </div>
-      );
+      return <div style={props.style}>{props.children}</div>;
     },
   },
-  useSharedValue: <T,>(initial: T) =>
-    useState(() => {
-      let current = initial;
-      return {
-        get: () => current,
-        set: (next: T) => {
-          current = next;
-        },
-        get value() {
-          return current;
-        },
-        set value(next: T) {
-          current = next;
-        },
-      };
-    })[0],
-  useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
 }));
 vi.mock("react-native-keyboard-controller", () => ({
   useKeyboardState: <T,>(select: (value: typeof state.keyboard) => T) => select(state.keyboard),
-  useReanimatedKeyboardAnimation: () => ({
-    height: {
-      get: () => (state.keyboard.isVisible ? -state.keyboard.height : 0),
-      set: () => {},
-      get value() {
-        return state.keyboard.isVisible ? -state.keyboard.height : 0;
-      },
-    },
-  }),
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 44, bottom: 34, left: 0, right: 0 }),
 }));
 vi.mock("../../components/ComposerSurface", () => ({
-  useComposerChrome: () => ({ borderRadius: state.radius }),
-  useComposerBottomInset: () => 34,
+  useComposerChrome: () => ({ borderRadius: 27, controlSize: "regular" }),
 }));
-vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 44 }));
-vi.mock("../layout/workspace-content-width", () => ({ useWorkspaceContentWidth: () => null }));
+vi.mock("../../components/ui/useAndroidControlSizing", () => ({
+  useAndroidControlSizing: () => ({ scale: 1, smallIconSize: 16 }),
+}));
+vi.mock("../../lib/modelOptions", () => ({
+  isModelSelectionUnavailable: () => false,
+}));
+vi.mock("../../state/session", () => ({
+  useEnvironmentScopeDenied: () => false,
+}));
+vi.mock("../../state/use-composer-drafts", () => ({
+  useComposerDraftSettings: () => ({ freshContext: state.freshContext }),
+}));
 vi.mock("../../components/ui/AppText", () => ({
-  AppText: (props: NativeProps) => <span>{props.children}</span>,
+  AppText: (props: NativeProps) => (
+    <span className={props.className} style={props.style}>
+      {props.children}
+    </span>
+  ),
 }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: state.alert }));
 vi.mock("../../components/ui/Button", () => ({
-  Button: ({ label }: { label: string }) => <button type="button">{label}</button>,
+  Button: ({
+    label,
+    disabled,
+    onPress,
+  }: {
+    label: string;
+    disabled?: boolean;
+    onPress?: () => void;
+  }) => (
+    <button type="button" disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
 }));
-vi.mock("../../state/quickReplies", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const readOnly = Atom.make(false);
-  return {
-    quickReplies: {
-      permissionAtom: () => readOnly,
-      list: async () => ({
-        replies: [{ id: "one", revision: "1", text: "Saved reply" }],
-        devices: [],
-      }),
-      position: () => state.position,
-      subscribePosition: (listener: () => void) => {
-        state.positionListeners.add(listener);
-        return () => {
-          state.positionListeners.delete(listener);
-        };
-      },
-      setPosition: (next: StoredPosition) => {
-        state.position = next;
-        for (const listener of state.positionListeners) listener();
-      },
-    },
-  };
-});
 vi.mock("../../components/ui/IconButton", () => ({
   IconButton: (props: NativeProps) => (
     <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress}>
@@ -234,70 +191,82 @@ vi.mock("../../lib/backHandler", () => ({
 vi.mock(import("@t3tools/client-runtime/state/context-window"), { spy: true });
 
 import { OverlayPortalHost } from "../../components/ui/OverlayPortal";
-import { QuickRepliesButton } from "./QuickReplies";
-import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
-import { ComposerContextUsage } from "./ComposerContextUsage";
+import { ComposerContextUsage, contextUsageProps, type UsageProps } from "./ComposerContextUsage";
 
-function readyUsage() {
+const selection = { instanceId: ProviderInstanceId.make("codex"), model: "test" };
+const defaultThread = {
+  environmentId: EnvironmentId.make("local"),
+  id: ThreadId.make("thread-1"),
+  projectId: "project-1",
+  modelSelection: selection,
+} as NonNullable<UsageProps["thread"]>;
+
+function readyUsage(
+  usedTokens = 42_000,
+  maxTokens: number | null = 100_000,
+  extra: Partial<OrchestrationV2ProviderTurnTokenUsage> = {},
+) {
   const usage = deriveLatestContextWindowSnapshot([], {
-    usedTokens: 42_000,
-    maxTokens: 100_000,
-    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+    usedTokens,
+    maxTokens,
+    modelSelection: selection,
     updatedAt: "2026-12-01T00:00:00.000Z",
+    ...extra,
   })!;
   vi.mocked(deriveContextWindowDisplay).mockReturnValue({ status: "ready", usage });
 }
 
-const initialProps = {
-  thread: null,
-  draftKey: "one",
-  draftText: "#",
-  hidden: false,
-  commandMenu: {
-    trigger: { kind: "pull-request" as const, query: "", rangeStart: 0, rangeEnd: 1 },
-    items: [],
-    isLoading: false,
-    error: null,
-    onSelect: () => {},
-  },
+const commandMenu = {
+  trigger: { kind: "pull-request" as const, query: "", rangeStart: 0, rangeEnd: 1 },
+  items: [],
+  isLoading: false,
+  error: null,
+  onSelect: () => {},
 };
 
-function setup(content?: ReactNode) {
+const initialProps: UsageProps = {
+  thread: defaultThread,
+  draftKey: "local:thread-1",
+  draftText: "#",
+  hidden: false,
+};
+
+function setup() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   state.focused = true;
   state.keyboard = { isVisible: true, height: 300 };
   state.back = null;
-  state.radius = 27;
-  state.pans.length = 0;
-  state.position = null;
-  state.positionListeners.clear();
+  state.freshContext = false;
+  state.alert.mockReset();
   readyUsage();
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  let props = initialProps;
-  const render = (next = content) =>
+  let props: UsageProps = initialProps;
+  const render = () =>
     act(() =>
       root.render(
-        <OverlayPortalHost>{next ?? <ComposerContextUsage {...props} />}</OverlayPortalHost>,
+        <OverlayPortalHost>
+          <ComposerContextUsage.Suggestions menu={commandMenu} hidden={props.hidden} />
+          <ComposerContextUsage {...props} />
+        </OverlayPortalHost>,
       ),
     );
   render();
   return {
     container,
     get trigger() {
-      return container.querySelector<HTMLButtonElement>('button[aria-label="Context 42%"]')!;
+      return container.querySelector<HTMLButtonElement>('button[aria-label^="Context"]')!;
     },
     open: () =>
       act(() =>
-        container.querySelector<HTMLButtonElement>('button[aria-label="Context 42%"]')!.click(),
+        container.querySelector<HTMLButtonElement>('button[aria-label^="Context"]')!.click(),
       ),
-    update(next: Partial<Pick<typeof props, "draftKey" | "draftText" | "hidden">>) {
+    update(next: Partial<UsageProps>) {
       props = { ...props, ...next };
       render();
     },
-    remount: (next: ReactNode) => render(next),
-    rerender: () => render(),
+    rerender: render,
     [Symbol.dispose]() {
       act(() => root.unmount());
       container.remove();
@@ -305,73 +274,16 @@ function setup(content?: ReactNode) {
   };
 }
 
-it("opens quick replies without a backdrop and closes them from the same button", async () => {
-  const screen = {
-    environmentId: EnvironmentId.make("local"),
-    canOperateThread: true,
-    connectionStateLabel: "connected",
-  } as ThreadDetailScreenProps;
-  using fixture = setup(<QuickRepliesButton screen={screen} hidden={false} />);
-  const trigger = fixture.container.querySelector<HTMLButtonElement>(
-    'button[aria-label="Quick replies"]',
-  )!;
-  await act(async () => trigger.click());
-  expect(fixture.container.textContent).toContain("Saved reply");
-  expect(fixture.container.querySelector("[data-backdrop]")).toBeNull();
-  expect(fixture.container.querySelector('[data-accessibility="auto"]')).not.toBeNull();
-  expect(fixture.container.querySelector('[data-hidden="true"]')).toBeNull();
-  using measure = vi.spyOn(node, "measureInWindow");
-  act(() => layoutHandlers.get(trigger.parentElement!)!());
-  expect(fixture.container.textContent).toContain("Saved reply");
-  expect(measure).toHaveBeenCalled();
-  act(() => trigger.click());
-  expect(fixture.container.textContent).not.toContain("Saved reply");
-});
-
-it("drags quick replies within bounds, closes an open popover, and persists position across remounts", async () => {
-  const screen = {
-    environmentId: EnvironmentId.make("local"),
-    canOperateThread: true,
-    connectionStateLabel: "connected",
-  } as ThreadDetailScreenProps;
-  using fixture = setup(<QuickRepliesButton screen={screen} hidden={false} />);
-  const trigger = fixture.container.querySelector<HTMLButtonElement>(
-    'button[aria-label="Quick replies"]',
-  )!;
-  await act(async () => trigger.click());
-  expect(fixture.container.textContent).toContain("Saved reply");
-
-  const pan = state.pans.at(-1)!;
-  act(() => {
-    pan.onStart?.();
-  });
-  expect(fixture.container.textContent).not.toContain("Saved reply");
-
-  act(() => {
-    pan.onUpdate?.({ translationX: -800, translationY: -800 });
-    pan.onFinalize?.({ translationX: -800, translationY: -800 }, true);
-  });
-
-  expect(state.position).toEqual({ horizontal: "left", x: 8, vertical: "top", y: 52 });
-  expect(trigger.parentElement!.style.left).toBe("8px");
-  expect(trigger.parentElement!.style.top).toBe("52px");
-
-  fixture.remount(<QuickRepliesButton key="thread-b" screen={screen} hidden={false} />);
-  const remountedTrigger = fixture.container.querySelector<HTMLButtonElement>(
-    'button[aria-label="Quick replies"]',
-  )!;
-  expect(remountedTrigger.parentElement!.style.left).toBe("8px");
-  expect(remountedTrigger.parentElement!.style.top).toBe("52px");
-});
-
-it("opens an in-window detail panel and restores suggestions after dismissing it", () => {
+it("opens an in-window detail panel while keeping decoupled suggestions mounted beneath", () => {
   using fixture = setup();
   const trigger = fixture.trigger;
   expect(fixture.container.textContent).toContain("Command suggestions");
+  expect(fixture.container.textContent).toContain("42%");
   fixture.open();
   expect(fixture.trigger.getAttribute("aria-expanded")).toBe("true");
   expect(fixture.container.textContent).toContain("42,000 / 100,000 tokens");
-  expect(fixture.container.textContent).not.toContain("Command suggestions");
+  expect(fixture.container.textContent).toContain("42% used");
+  expect(fixture.container.textContent).toContain("58,000 tokens remaining");
   expect(
     fixture.container.querySelector('[data-accessibility="no-hide-descendants"]'),
   ).not.toBeNull();
@@ -427,11 +339,121 @@ it("closes after a keyboard shown while details were open is hidden", () => {
   expect(fixture.trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
-it.each([27, 31])("insets the visible track by the current %spt composer radius", (radius) => {
+it("hides when unavailable, shows -- when updating or unbounded, and synchronizes threshold colors", () => {
   using fixture = setup();
-  state.radius = radius;
+  const threadForStep = (step: number) => ({
+    ...defaultThread,
+    modelSelection: { ...selection, model: `test-${step}` },
+  });
+  vi.mocked(deriveContextWindowDisplay).mockClear();
+  fixture.update({ draftText: "#typed" });
+  expect(deriveContextWindowDisplay).not.toHaveBeenCalled();
+
+  vi.mocked(deriveContextWindowDisplay).mockReturnValue({ status: "unavailable", usage: null });
+  fixture.update({ thread: threadForStep(1) });
+  expect(fixture.container.querySelector('button[aria-label^="Context"]')).toBeNull();
+  expect(fixture.container.textContent).toContain("Command suggestions");
+
+  vi.mocked(deriveContextWindowDisplay).mockReturnValue({ status: "updating", usage: null });
+  fixture.update({ thread: threadForStep(2) });
+  expect(fixture.trigger.getAttribute("aria-label")).toBe("Context updating");
+  expect(fixture.trigger.textContent).toBe("--");
+  expect(fixture.trigger.querySelectorAll("circle")).toHaveLength(1);
+
+  readyUsage(85_000);
+  fixture.update({ thread: threadForStep(3) });
+  expect(fixture.trigger.textContent).toBe("85%");
+  expect(fixture.trigger.querySelectorAll("circle")[1]?.getAttribute("data-stroke")).toBe(
+    "accent-warning-foreground",
+  );
+  expect(fixture.trigger.querySelector("span")?.className).toContain("text-warning-foreground");
+
+  readyUsage(100_000);
+  fixture.update({ thread: threadForStep(4) });
+  expect(fixture.trigger.textContent).toBe("100%");
+  expect(fixture.trigger.querySelectorAll("circle")[1]?.getAttribute("data-stroke")).toBe(
+    "accent-danger-foreground",
+  );
+  expect(fixture.trigger.querySelector("span")?.className).toContain("text-danger-foreground");
+  expect((fixture.trigger.querySelector("span") as HTMLElement).style.fontSize).toBe("6px");
+});
+
+it("gates Compact context on provider health, queue, and fresh session and alerts on failure", async () => {
+  using fixture = setup();
+  const onSendCommand = vi.fn<() => Promise<unknown>>(async () => "msg-1");
+  readyUsage(60_000, 100_000, {
+    inputTokens: 45_000,
+    cachedInputTokens: 15_000,
+    outputTokens: 15_000,
+    autoCompactThreshold: 80_000,
+  });
+  const makeServerConfig = (status: "ready" | "error") =>
+    ({
+      providers: [
+        {
+          instanceId: selection.instanceId,
+          installed: true,
+          status,
+          auth: { status: "authenticated" },
+          slashCommands: [{ name: "compact", description: "Compact" }],
+        },
+      ],
+    }) as unknown as ServerConfig;
+
+  fixture.update(
+    contextUsageProps(
+      {
+        environmentId: EnvironmentId.make("local"),
+        selectedThread: { ...defaultThread, modelSelection: { ...selection, model: "compact" } },
+        hidden: false,
+        serverConfig: makeServerConfig("error"),
+        projectCwd: "/repo",
+        hasCompactableConversation: true,
+        canOperateThread: true,
+        connectionState: "connected",
+        queueCount: 0,
+        onResumeQueue: null,
+        activeThreadBusy: false,
+        redirectsApproval: false,
+        onSendCommand,
+      },
+      "unsent draft text",
+      false,
+    ),
+  );
+  fixture.open();
+  expect(
+    Array.from(fixture.container.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "Compact context",
+    ),
+  ).toBeUndefined();
+
+  state.freshContext = true;
+  fixture.update({
+    compaction: {
+      serverConfig: makeServerConfig("ready"),
+      projectCwd: "/repo",
+      hasCompactableConversation: true,
+      disabled: false,
+      onSendCommand,
+    },
+  });
+  const freshSessionDisabled = Array.from(fixture.container.querySelectorAll("button")).find(
+    (btn) => btn.textContent === "Compact context",
+  )!;
+  expect(freshSessionDisabled.disabled).toBe(true);
+
+  state.freshContext = false;
+  onSendCommand.mockRejectedValueOnce(new Error("SQLite busy"));
   fixture.rerender();
-  expect(fixture.trigger.style.paddingInline).toBe(`${radius}px`);
+  const enabledButton = Array.from(fixture.container.querySelectorAll("button")).find(
+    (btn) => btn.textContent === "Compact context",
+  )!;
+  expect(enabledButton.disabled).toBe(false);
+  await act(async () => enabledButton.click());
+  expect(onSendCommand).toHaveBeenCalledWith("/compact");
+  expect(fixture.trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(state.alert).toHaveBeenCalledWith("Context compaction failed", "SQLite busy");
 });
 
 it("toggles details closed on a second activation", () => {

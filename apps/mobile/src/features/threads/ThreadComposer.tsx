@@ -87,7 +87,7 @@ import {
   ComposerToolbarRow,
 } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/tokenFormat";
-import { ComposerContextUsage } from "./ComposerContextUsage";
+import { ComposerContextUsage, contextUsageProps } from "./ComposerContextUsage";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
 import {
   composerStripAttachments,
@@ -159,6 +159,8 @@ export interface ThreadComposerProps {
   readonly selectedThread: EnvironmentThreadShell;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly hasCompactableConversation: boolean;
+  readonly isCompacting?: boolean;
+  readonly onSendCommand?: (text: string) => Promise<MessageId | null>;
   readonly compactBeforeSend?: {
     readonly tokens: number;
     readonly keepFullHistory: boolean;
@@ -361,14 +363,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       currentModelSelection,
       props.selectedThread.projectId,
     );
-  const selectedProviderStatus = (() => {
-    if (!props.serverConfig) return null;
-    return (
-      props.serverConfig.providers.find(
-        (p) => p.instanceId === props.selectedThread.modelSelection.instanceId,
-      ) ?? null
-    );
-  })();
+  const selectedProviderStatus =
+    props.serverConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
+    null;
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -434,7 +431,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     threadPullRequests: props.selectedThread.pullRequests,
     selectedProviderStatus,
     hasThread: !props.isDraft,
-    hasCompactableConversation: props.hasCompactableConversation,
+    hasCompactableConversation: props.hasCompactableConversation && !props.isCompacting,
     onChangeDraftMessage: props.onChangeDraftMessage,
     onOpenModelPicker: settingsSheetPresentation.open,
     modelOptions: mentionModelOptions,
@@ -821,13 +818,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
-        <ComposerContextUsage
-          thread={props.isDraft ? null : props.selectedThread}
-          draftKey={composerDraftKey}
-          draftText={draftMessage}
+        <ComposerContextUsage.Suggestions
+          menu={isSubmissionLocked ? null : composerMenu}
           hidden={props.hidden}
-          commandMenu={isSubmissionLocked ? null : composerMenu}
-          commandMenuStyle={props.commandMenuStyle}
+          style={props.commandMenuStyle}
         />
         <ComposerSurface
           animateLayout={false}
@@ -1077,6 +1071,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  <ComposerContextUsage
+                    {...contextUsageProps(props, draftMessage, isSubmissionLocked)}
+                  />
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction

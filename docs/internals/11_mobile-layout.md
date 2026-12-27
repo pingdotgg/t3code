@@ -52,7 +52,10 @@ Platform splits live in layers 1, 2 and 4, as `.ios` and `.android` files.
   iOS the scroll view needs `automaticallyAdjustKeyboardInsets`.
 - Composer popovers use the in-window `OverlayPortal` to preserve keyboard focus. Modal entries
   hide the background from screen readers through `OverlayPortalHost`; keep its background
-  mounted when entries open or close so navigation and draft state survive.
+  mounted when entries open or close so navigation and draft state survive. Slash/`@`
+  `ComposerContextUsage.Suggestions` mounts independently above `ComposerSurface`, while the
+  circular `ComposerContextUsage` ring sits inline to the left of `ComposerModelControl` and opens
+  its details via `AnchoredPopover`.
 - iPadOS 18–25 runs the JS columns, and the iOS deployment target is 18. Code that looks
   Android-only in the JS column path is still live on those iPads.
 - Android renders `Home` twice: in the sidebar column and as the root of the content stack. The

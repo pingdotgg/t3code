@@ -5,6 +5,8 @@ import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { hasAvailableCompactionProvider } from "./compaction.logic";
+import { ComposerContextUsage } from "./ComposerContextUsage";
 import { ComposerControl } from "./ComposerControl";
 import {
   ComposerFooterModeControls,
@@ -88,6 +90,9 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  activeRuntimeInstanceId?: ProviderInstanceId | null | undefined;
+  compactDisabled?: boolean | undefined;
+  onCompactContext?: (() => void) | undefined;
 }) {
   const {
     environmentId,
@@ -251,6 +256,18 @@ export function ComposerControlsBar(props: {
       {...(onAddProvider ? { onAddProvider } : {})}
     />
   );
+  const manualCompactionAvailable =
+    routeKind === "server" &&
+    !draftId &&
+    props.onCompactContext !== undefined &&
+    hasAvailableCompactionProvider({
+      providers: providerInstanceEntries,
+      driverKind: selectedProvider,
+      instanceId: selectedInstanceId,
+      lockedInstanceId: lockedProvider
+        ? (props.activeRuntimeInstanceId ?? activeThreadModelSelection?.instanceId ?? null)
+        : null,
+    });
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"
@@ -268,6 +285,14 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      <ComposerContextUsage
+        threadRef={draftId ? null : routeThreadRef}
+        selection={selectedModelSelection}
+        size={controlSize}
+        hidden={composerControlsHidden}
+        compactDisabled={props.compactDisabled}
+        onCompactContext={manualCompactionAvailable ? props.onCompactContext : undefined}
+      />
       {composerModelPicker}
 
       <>

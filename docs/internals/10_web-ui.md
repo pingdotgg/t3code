@@ -34,6 +34,15 @@ The composer banners are the reference.
   renders `Button`.
 - [`ComposerBannerStack.tsx`](../../apps/web/src/components/chat/ComposerBannerStack.tsx) composes
   the slots and owns only stack behavior: priority, expand and collapse, dismiss transitions.
+- [`ComposerSurface.tsx`](../../apps/web/src/components/chat/ComposerSurface.tsx) owns the
+  composer card's glass backdrop and outline, shifting glass painting onto `Main` only when an
+  attached `ComposerBanner` (`[data-composer-banner-surface=attached]`) sits above the input.
+  Context window usage renders inline inside
+  [`ComposerControlsBar.tsx`](../../apps/web/src/components/chat/ComposerControlsBar.tsx) via
+  [`ComposerContextUsage.tsx`](../../apps/web/src/components/chat/ComposerContextUsage.tsx)
+  immediately left of the model picker (hidden when `unavailable`), and
+  [`restingComposerControlsMeasurement.ts`](../../apps/web/src/components/chat/restingComposerControlsMeasurement.ts)
+  includes its fixed outer width so trailing mode controls collapse or overflow cleanly.
 
 Build new UI the same way. Compose or extend a component instead of copying its markup and classes.
 When a call site repeats a treatment another one already uses, make it a variant or a slot on the

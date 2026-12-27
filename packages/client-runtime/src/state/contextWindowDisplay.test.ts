@@ -15,7 +15,11 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveContextWindowDisplay, deriveLatestContextWindowSnapshot } from "./contextWindow.ts";
-import { contextWindowCopy } from "./contextWindowCopy.ts";
+import {
+  contextWindowCopy,
+  contextWindowGauge,
+  contextWindowPopoverCopy,
+} from "./contextWindowCopy.ts";
 import { v2MessageRow, v2Now, v2Projection } from "./orchestrationV2TestFixtures.ts";
 
 const providerThreadId = ProviderThreadId.make("context-provider");
@@ -308,5 +312,123 @@ describe("context report freshness", () => {
         usage,
       ),
     ).toMatchObject({ usedTokens: 500, maxTokens: null, remainingTokens: null });
+  });
+});
+
+describe("context gauge and popover details", () => {
+  it("derives ring text, half-step rounding, 100% sizing flag, and NaN/out-of-range safety", () => {
+    expect(contextWindowGauge({ status: "unavailable", usage: null })).toEqual({
+      percentage: 0,
+      roundedPercentage: null,
+      text: "--",
+      isFull: false,
+      tone: "neutral",
+    });
+    expect(contextWindowGauge({ status: "updating", usage: null })).toEqual({
+      percentage: 0,
+      roundedPercentage: null,
+      text: "--",
+      isFull: false,
+      tone: "neutral",
+    });
+    expect(
+      contextWindowGauge(
+        deriveContextWindowDisplay(projectionWithUsage({ ...usage, maxTokens: null })),
+      ),
+    ).toEqual({
+      percentage: 0,
+      roundedPercentage: null,
+      text: "--",
+      isFull: false,
+      tone: "neutral",
+    });
+    for (const [usedTokens, expected] of [
+      [0, { percentage: 0, roundedPercentage: 0, text: "0%", isFull: false, tone: "neutral" }],
+      [79_400, { roundedPercentage: 79, text: "79%", isFull: false, tone: "neutral" }],
+      [79_500, { roundedPercentage: 80, text: "80%", isFull: false, tone: "warning" }],
+      [89_400, { roundedPercentage: 89, text: "89%", isFull: false, tone: "warning" }],
+      [89_500, { roundedPercentage: 90, text: "90%", isFull: false, tone: "error" }],
+      [99_400, { roundedPercentage: 99, text: "99%", isFull: false, tone: "error" }],
+      [99_500, { roundedPercentage: 100, text: "100%", isFull: true, tone: "error" }],
+      [
+        120_000,
+        { percentage: 100, roundedPercentage: 100, text: "100%", isFull: true, tone: "error" },
+      ],
+    ] as const) {
+      const display = deriveContextWindowDisplay(projectionWithUsage({ ...usage, usedTokens }));
+      expect(contextWindowGauge(display)).toMatchObject(expected);
+      expect(contextWindowCopy(display, "en").label).toBe(`Context ${expected.roundedPercentage}%`);
+    }
+
+    const baseSnapshot = deriveLatestContextWindowSnapshot([], usage)!;
+    const nanDisplay = {
+      status: "ready" as const,
+      usage: { ...baseSnapshot, usedTokens: 12_000, usedPercentage: Number.NaN },
+    };
+    expect(contextWindowGauge(nanDisplay)).toEqual({
+      percentage: 0,
+      roundedPercentage: null,
+      text: "--",
+      isFull: false,
+      tone: "neutral",
+    });
+    expect(contextWindowCopy(nanDisplay, "en").label).toBe("Context: 12K tokens");
+
+    const negativeDisplay = {
+      status: "ready" as const,
+      usage: { ...baseSnapshot, usedPercentage: -5 },
+    };
+    expect(contextWindowGauge(negativeDisplay)).toMatchObject({
+      percentage: 0,
+      roundedPercentage: 0,
+      text: "0%",
+      tone: "neutral",
+    });
+    expect(contextWindowCopy(negativeDisplay, "en").label).toBe("Context 0%");
+  });
+
+  it("formats enriched popover capacity, token breakdown, and auto-compaction threshold", () => {
+    const richDisplay = deriveContextWindowDisplay(
+      projectionWithUsage({
+        ...usage,
+        usedTokens: 64_000,
+        maxTokens: 200_000,
+        inputTokens: 50_000,
+        cachedInputTokens: 30_000,
+        outputTokens: 14_000,
+        reasoningOutputTokens: 4_000,
+        autoCompactThreshold: 160_000,
+      }),
+    );
+    expect(contextWindowPopoverCopy(richDisplay, "en")).toEqual({
+      label: "Context 32%",
+      detail: "64,000 / 200,000 tokens",
+      usedSummary: "32% used",
+      remainingSummary: "136,000 tokens remaining",
+      breakdown: ["Input: 50,000, 30,000 cached", "Output: 14,000, 4,000 reasoning"],
+      autoCompactNote: "Compacts automatically at about 160,000 tokens.",
+    });
+
+    const uncached = deriveContextWindowDisplay(
+      projectionWithUsage({
+        ...usage,
+        inputTokens: 40_000,
+        cachedInputTokens: 0,
+        outputTokens: 2_000,
+        autoCompactThreshold: 0,
+      }),
+    );
+    expect(contextWindowPopoverCopy(uncached, "en")).toMatchObject({
+      breakdown: ["Input: 40,000", "Output: 2,000"],
+      autoCompactNote: null,
+    });
+    expect(contextWindowPopoverCopy({ status: "updating", usage: null }, "en")).toEqual({
+      label: "Context updating",
+      detail: "Waiting for context usage for the current model.",
+      usedSummary: null,
+      remainingSummary: null,
+      breakdown: [],
+      autoCompactNote: null,
+    });
   });
 });

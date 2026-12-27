@@ -5,6 +5,7 @@ import "vite-plus/test/config";
 
 const reactTests = [
   "src/features/threads/ComposerContextUsage.test.tsx",
+  "src/features/threads/QuickReplies.test.tsx",
   "src/features/usage/UsageScreen.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/threads/LinkedThreadSheet.test.tsx",

@@ -368,7 +368,6 @@ import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
-import { ComposerContextUsage } from "./ComposerContextUsage";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -3187,6 +3186,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
+        activeRuntimeInstanceId={activeThread?.runtime?.providerInstanceId}
+        compactDisabled={compactDisabled || noProviderAvailable}
+        onCompactContext={activeThread && activeProjectId ? compactThreadContextStable : undefined}
       />
     </RuntimeModeLimitsTargetContext>
   );
@@ -4482,10 +4484,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       ) : null}
       <div className="relative">
-        <ComposerContextUsage
-          threadRef={draftId ? null : routeThreadRef}
-          selection={selectedModelSelection}
-        />
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
           data-inline-resting-controls="true"

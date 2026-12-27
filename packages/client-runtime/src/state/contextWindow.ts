@@ -400,9 +400,7 @@ export function compactBeforeSendTokens(input: {
         (run) =>
           run.status !== "rolled_back" &&
           run.startedAt !== null &&
-          !input.visibleTurnItems.some(
-            ({ item }) => item.type === "user_message" && item.runId === run.id,
-          ),
+          !input.visibleTurnItems.some(({ item }) => item.runId === run.id),
       )) ||
     hasDismissedResumeCompaction(
       projection.runtimeRequests

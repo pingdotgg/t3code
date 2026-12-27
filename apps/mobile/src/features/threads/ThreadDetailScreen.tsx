@@ -2140,9 +2140,9 @@ function ThreadDetailBody(
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}
                         compactBeforeSend={props.compactBeforeSend ?? null}
-                        hasCompactableConversation={
-                          hasCompactableConversation && !props.isCompacting
-                        }
+                        hasCompactableConversation={hasCompactableConversation}
+                        isCompacting={props.isCompacting}
+                        onSendCommand={props.onSendCommand}
                         onForkLatest={forkTarget && !forking ? forkLatest : undefined}
                         {...(freshSessionAvailable
                           ? {
