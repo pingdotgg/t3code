@@ -249,6 +249,16 @@ describe("publishing", () => {
   });
 });
 
+it("limits how often each person publishes", async () => {
+  const [eager, other] = [await cloud.signUp("Eager"), await cloud.signUp("Patient")];
+  const publish = (who: CloudUser) => who.api("POST", sharePath(who.orgId), draft());
+  const replies = await Promise.all(Array.from({ length: 21 }, () => publish(eager)));
+  const refused = replies.filter(({ status }) => status !== 200);
+  expect(refused.map(({ status }) => status)).toEqual([429]);
+  expect(refused[0]!.json).toMatchObject({ _tag: "CabriCodeRateLimitError" });
+  expect((await publish(other)).status).toBe(200);
+});
+
 describe("request bodies", () => {
   const MIB = 1024 * 1024;
   it("have room for a long conversation, and no more", async () => {

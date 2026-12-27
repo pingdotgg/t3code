@@ -205,7 +205,12 @@ const BootstrapGroup = HttpApiGroup.make("bootstrap").add(
   HttpApiEndpoint.post("setup", "/v1/bootstrap/setup", {
     payload: CabriCodeBootstrapSetupInput,
     success: CabriCodeOrg,
-    error: [CabriCodeAuthError, CabriCodeConflictError, CabriCodeValidationError],
+    error: [
+      CabriCodeAuthError,
+      CabriCodeConflictError,
+      CabriCodeValidationError,
+      CabriCodeRateLimitError,
+    ],
   }),
 );
 
@@ -756,7 +761,7 @@ const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
       params: OrgParams,
       payload: CabriCodeSharedThreadCreateInput,
       success: CabriCodeSharedThreadCreateResult,
-      error: WriteErrors,
+      error: [...WriteErrors, CabriCodeRateLimitError],
     }),
     HttpApiEndpoint.get("list", "/v1/orgs/:orgId/shared-threads", {
       params: OrgParams,

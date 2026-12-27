@@ -31,6 +31,7 @@ import {
   CabriCodeNotFoundError,
   CabriCodeOrgId,
   CabriCodeOrgRole,
+  CabriCodeRateLimitError,
   CabriCodeSharedThreadListPage,
   CabriCodeSharedThreadListQuery,
   CabriCodeValidationError,
@@ -591,8 +592,8 @@ const OrganizationsGroup = HttpApiGroup.make("organizations")
       params: OrgParams,
       payload: CabriCodeAdminInvitationCreateInput,
       success: CabriCodeAdminInvitationCreated,
-      // The invitee is already a member.
-      error: GuardedErrors,
+      // A conflict is an invitee who is already a member.
+      error: [...GuardedErrors, CabriCodeRateLimitError],
     }),
     HttpApiEndpoint.delete("cancelInvitation", "/v1/admin/orgs/:orgId/invitations/:invitationId", {
       params: InvitationParams,

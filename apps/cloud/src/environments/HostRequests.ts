@@ -50,6 +50,7 @@ import { clientNetwork } from "../clientNetwork.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { hostRequests } from "../persistence/schema.ts";
+import { enforceRateLimit, networkSubject } from "../rateLimits.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 
 /** Pending requests and unclaimed approvals expire after this; proofs stay at five minutes. */
@@ -60,9 +61,8 @@ const MAX_PER_NETWORK_DAY = 5;
 const PROOF_MAX_AGE_SECONDS = 5 * 60;
 /** `verifyRelayJwt` accepts proofs this long after they expire. */
 const PROOF_CLOCK_TOLERANCE_SECONDS = 60;
-/** Per client address, before any proof is verified or stored. */
+/** Per client address, each minute. */
 const CREATE_LIMIT = 20;
-export const CREATE_LIMIT_WINDOW_SECONDS = 60;
 const ACTIVE = ["pending", "approved"] as const satisfies ReadonlyArray<RelayHostRequestStatus>;
 const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
@@ -102,7 +102,7 @@ export class HostRequestConflict extends Schema.TaggedError<HostRequestConflict>
 
 export class HostRequestRateLimited extends Schema.TaggedError<HostRequestRateLimited>()(
   "HostRequestRateLimited",
-  {},
+  { retryAfterSeconds: Schema.Int },
 ) {
   override get message(): string {
     return "Too many host requests. Try again later.";
@@ -431,24 +431,24 @@ export const layer = Layer.effect(
       return row;
     });
 
-    // shortcut: counted per process, like the tunnels; move to Postgres before running a second one.
-    const creates = new Map<string, number>();
-    let windowStart = 0;
-    const takeCreate = Effect.fn("HostRequests.takeCreate")(function* (clientIp: string) {
-      const now = (yield* DateTime.now).epochMilliseconds;
-      if (now - windowStart >= CREATE_LIMIT_WINDOW_SECONDS * 1_000) {
-        creates.clear();
-        windowStart = now;
-      }
-      const network = clientNetwork(clientIp);
-      const count = (creates.get(network) ?? 0) + 1;
-      creates.set(network, count);
-      if (count > CREATE_LIMIT) return yield* new HostRequestRateLimited({});
-    });
-
     return HostRequests.of({
       create: Effect.fn("HostRequests.create")(function* (input) {
-        yield* takeCreate(input.clientIp);
+        // Before any proof is verified or stored.
+        yield* enforceRateLimit(
+          db,
+          {
+            bucket: "host-request",
+            subject: networkSubject(config, input.clientIp),
+            max: CREATE_LIMIT,
+            windowSeconds: 60,
+          },
+          "Too many host requests. Try again later.",
+        ).pipe(
+          Effect.catchTags({
+            CabriCodeRateLimitError: ({ retryAfterSeconds }) =>
+              Effect.fail(new HostRequestRateLimited({ retryAfterSeconds })),
+          }),
+        );
         const unverified = yield* decodeRelayJwt(input.proof).pipe(
           Effect.flatMap(decodeCreatePayload),
           Effect.mapError(invalidProof),
@@ -495,7 +495,7 @@ export const layer = Layer.effect(
         const stored = yield* db.transaction("create-host-request", (tx) =>
           storeRequest(tx, row, dayAgo),
         );
-        if (stored === null) return yield* new HostRequestRateLimited({});
+        if (stored === null) return yield* new HostRequestRateLimited({ retryAfterSeconds: 60 });
         return hostView(stored, now);
       }),
 

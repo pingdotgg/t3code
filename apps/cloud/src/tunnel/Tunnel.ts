@@ -31,7 +31,7 @@ const MAX_EARLY_FRAMES = 256;
 const MAX_VISITOR_BUFFERED_BYTES = 16 * 1024 * 1024;
 const MAX_VISITOR_UNSENT_FRAMES = 16_384;
 
-/** In `pendingRevocations`: everyone the machine gave a session to, except its owner. */
+/** Named as the actor of a revocation: everyone the machine gave a session to, except its owner. */
 export const ALL_GRANTEES = "all-grantees";
 /** The same because a machine connected, not because access ended: devices awaiting approval stay. */
 export const RECONNECTED = "reconnected";
@@ -248,11 +248,8 @@ export type WebSocketOutcome =
 
 export class Tunnel {
   readonly generation: number;
-  /**
-   * Whose sessions the machine has yet to confirm as ended: user ids, or one of the above. It may
-   * have missed some while it was offline, so every connection starts by ending them all.
-   */
-  readonly pendingRevocations = new Set<string>([RECONNECTED]);
+  /** Every connection starts by ending all grantees' sessions, until the machine confirms it. */
+  needsSweep = true;
   readonly #visitors = Promise.withResolvers<void>();
   /** Settles once visitors may use the tunnel, or it closed. Before, a revoked session may work. */
   readonly visitorsAdmitted = this.#visitors.promise;

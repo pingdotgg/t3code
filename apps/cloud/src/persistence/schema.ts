@@ -259,7 +259,7 @@ export const ssoProviders = pgTable(
   ],
 );
 
-/** For limits of our own endpoints; Better Auth counts its own in `rate_limit`. */
+/** For every limit, those of Better Auth too. It leaves its own `rate_limit` table unused. */
 export const rateLimits = pgTable(
   "cabricode_rate_limits",
   {
@@ -273,7 +273,7 @@ export const rateLimits = pgTable(
 // Issues
 
 /** `kind` decides `category` and `closeReason`, which issues and their clients keep. */
-type WorkflowState = IssueState & { readonly kind: CabriCodeWorkflowStateKind };
+export type WorkflowState = IssueState & { readonly kind: CabriCodeWorkflowStateKind };
 
 export const DEFAULT_WORKFLOW_STATES: ReadonlyArray<WorkflowState> = [
   { kind: "backlog", category: "open", name: "Backlog" },

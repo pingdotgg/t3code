@@ -4,6 +4,8 @@ import * as Layer from "effect/Layer";
 
 import type { Tunnel } from "./Tunnel.ts";
 
+export type CloseReason = "revoked" | "superseded" | "suspended";
+
 /**
  * The live tunnels, by endpoint key.
  * shortcut: held in memory, so one cloud process serves every tunnel; route by endpoint key before
@@ -16,7 +18,7 @@ export class TunnelRegistry extends Context.Service<
     /** Replaces the connector before it. False when a newer generation is already connected. */
     readonly attach: (endpointKey: string, tunnel: Tunnel) => boolean;
     readonly detach: (endpointKey: string, tunnel: Tunnel) => void;
-    readonly close: (endpointKey: string, reason: "revoked" | "superseded") => Effect.Effect<void>;
+    readonly close: (endpointKey: string, reason: CloseReason) => Effect.Effect<void>;
   }
 >()("@cabricode/cloud/tunnel/TunnelRegistry") {}
 

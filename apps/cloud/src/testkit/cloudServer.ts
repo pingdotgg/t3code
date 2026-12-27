@@ -323,10 +323,16 @@ export class HostConnection {
   }
 }
 
-export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Service"]> = {}) => {
+/** With `database`, that of another cloud, it is the same cloud after a restart. */
+export const startCloud = async (
+  overrides: Partial<CloudConfig.CloudConfig["Service"]> = {},
+  database?: CloudDb.CloudDatabase,
+) => {
   const runtime = ManagedRuntime.make(
     Server.layerServices.pipe(
-      Layer.provideMerge(layerDb),
+      Layer.provideMerge(
+        database ? Layer.succeed(CloudDb.CloudDb, CloudDb.make(database)) : layerDb,
+      ),
       Layer.provideMerge(
         // Every client below comes from its own address, so sign-up limits do not meet.
         Layer.succeed(CloudConfig.CloudConfig, { ...TEST_CONFIG, trustProxy: true, ...overrides }),
@@ -455,7 +461,12 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
 
   /** Adds `user` to the org of `owner`. */
   const join = async (owner: User, user: User, role: string) => {
-    const invited = await owner.auth("POST", "/api/auth/organization/invite-member", {
+    // From an address of its own, so an owner of many never meets the limit on invitations.
+    const invite = client({
+      authorization: `Bearer ${owner.sessionToken}`,
+      origin: "http://app.test",
+    });
+    const invited = await invite("POST", "/api/auth/organization/invite-member", {
       email: user.email,
       role,
       organizationId: owner.orgId,

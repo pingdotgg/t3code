@@ -5,6 +5,7 @@ import {
   CabriCodeForbiddenError,
   CabriCodeNotFoundError,
   type CabriCodeOrgId,
+  type CabriCodeRateLimitError,
   type CabriCodeSharedThreadContent,
   type CabriCodeSharedThreadCreateInput,
   type CabriCodeSharedThreadCreateResult,
@@ -31,7 +32,6 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -47,10 +47,10 @@ import * as IssueAccess from "../issues/IssueAccess.ts";
 import { member, user } from "../persistence/auth-schema.ts";
 import { decodeCursor, encodeCursor, InstantCursor, Uuid } from "../persistence/paging.ts";
 import { sharedThreadSnapshots } from "../persistence/schema.ts";
+import { enforceRateLimit } from "../rateLimits.ts";
 
 const LINK_TOKEN_PREFIX = "cabshare_";
 const MAX_ACTIVE_PER_CREATOR = 200;
-const MAX_CREATES_PER_MINUTE = 20;
 const DEFAULT_PAGE_SIZE = 50;
 
 type OrgError = CabriCodeNotFoundError | CloudDb.CloudDbError;
@@ -66,7 +66,7 @@ export class SharedThreads extends Context.Service<
       headers: AuditHeaders,
     ) => Effect.Effect<
       CabriCodeSharedThreadCreateResult,
-      OrgError | CabriCodeForbiddenError | CabriCodeValidationError
+      OrgError | CabriCodeForbiddenError | CabriCodeValidationError | CabriCodeRateLimitError
     >;
     readonly list: (
       caller: IssueAccess.Principal,
@@ -197,6 +197,20 @@ export const revokeLocked = async (
   });
 };
 
+/** Someone's public links, which end with their account. What they shared with an org stays. */
+export const revokeLinksOf = async (tx: CloudDb.CloudDatabase, userId: string) => {
+  await tx
+    .update(sharedThreadSnapshots)
+    .set({ revokedAt: sql`now()`, snapshot: null })
+    .where(
+      and(
+        eq(sharedThreadSnapshots.createdByUserId, userId),
+        eq(sharedThreadSnapshots.visibility, "link"),
+        isNull(sharedThreadSnapshots.revokedAt),
+      ),
+    );
+};
+
 /** Cut last, so that no secret is cut into something the patterns miss. */
 const cleanLine = (text: string | null) =>
   sanitizeSharedText(text ?? "")
@@ -226,23 +240,6 @@ export const layer = Layer.effect(
     const { webOrigins, publicOrigin } = yield* CloudConfig.CloudConfig;
     const readerBase = `${webOrigins[0] ?? publicOrigin}/shared`;
 
-    // shortcut: held in memory, so the limit is for each cloud process; move it to the database
-    // before running a second one.
-    const creates = new Map<string, number>();
-    let minute = 0;
-    /** Cleaning takes the whole process, so one person may not ask for it without end. */
-    const countCreate = Effect.fnUntraced(function* (userId: string) {
-      const now = Math.floor((yield* Clock.currentTimeMillis) / 60_000);
-      if (now !== minute) creates.clear();
-      minute = now;
-      const total = (creates.get(userId) ?? 0) + 1;
-      creates.set(userId, total);
-      if (total > MAX_CREATES_PER_MINUTE) {
-        return yield* new CabriCodeValidationError({
-          detail: "You are sharing conversations too quickly. Try again in a minute.",
-        });
-      }
-    });
     const noRoom = () =>
       new CabriCodeValidationError({
         detail: `You can share ${MAX_ACTIVE_PER_CREATOR} conversations at a time. Revoke one first.`,
@@ -287,7 +284,12 @@ export const layer = Layer.effect(
         if (visibility === "link" && expiresInDays === null) {
           return yield* new CabriCodeValidationError({ detail: "A shared link must expire." });
         }
-        yield* countCreate(caller.userId);
+        // Cleaning takes the whole process, so one person may not ask for it without end.
+        yield* enforceRateLimit(
+          db,
+          { bucket: "share-thread", subject: caller.userId, max: 20, windowSeconds: 60 },
+          "You are sharing conversations too quickly. Try again in a minute.",
+        );
         // Before cleaning, which is the expensive part. The transaction below decides.
         if (!(yield* db.run("count-shared-threads", (tx) => hasRoom(tx, caller.userId)))) {
           return yield* noRoom();

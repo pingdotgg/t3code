@@ -11,12 +11,12 @@ import * as Stream from "effect/Stream";
 import type * as CloudDb from "../db.ts";
 import * as IssueAccess from "./IssueAccess.ts";
 
-type IssueEvent = Exclude<CabriCodeIssueStreamEvent, { readonly type: "reset" }>;
-
 interface Change {
   readonly orgId: string;
-  readonly event: IssueEvent;
+  readonly event: CabriCodeIssueStreamEvent;
 }
+
+type Ended = { readonly endedUserId: string } | { readonly endedOrgId: string };
 
 const ACCESS_RECHECK = "25 seconds";
 
@@ -24,10 +24,17 @@ const ACCESS_RECHECK = "25 seconds";
 export class IssueStream extends Context.Service<
   IssueStream,
   {
-    /** Call after the change committed, or a reader could still see the old issue. */
-    readonly publish: (orgId: string, events: ReadonlyArray<IssueEvent>) => Effect.Effect<void>;
+    /**
+     * Call after the change committed, or a reader could still see the old issue. `reset` is for a
+     * change to a scope's configuration, which no single issue stands for.
+     */
+    readonly publish: (
+      orgId: string,
+      events: ReadonlyArray<CabriCodeIssueStreamEvent>,
+    ) => Effect.Effect<void>;
     /** Ends every stream of a user whose access just ended, instead of at its next check. */
     readonly closeStreamsOf: (userId: string) => Effect.Effect<void>;
+    readonly closeStreamsOfOrg: (orgId: string) => Effect.Effect<void>;
     /**
      * Ends when the caller leaves the org, is banned, or the org is suspended, and when
      * `credentialHolds` says that what they signed in with no longer does.
@@ -49,7 +56,7 @@ export const layer = Layer.effect(
     const access = yield* IssueAccess.IssueAccess;
     // shortcut: in-process, and a reader 1,000 events behind misses some until it reconnects;
     // use LISTEN/NOTIFY before running a second cloud process.
-    const hub = yield* PubSub.sliding<Change | { readonly endedUserId: string }>(1_000);
+    const hub = yield* PubSub.sliding<Change | Ended>(1_000);
 
     return IssueStream.of({
       publish: Effect.fn("IssueStream.publish")((orgId, events) =>
@@ -60,6 +67,9 @@ export const layer = Layer.effect(
       ),
       closeStreamsOf: Effect.fn("IssueStream.closeStreamsOf")((endedUserId) =>
         PubSub.publish(hub, { endedUserId }).pipe(Effect.asVoid),
+      ),
+      closeStreamsOfOrg: Effect.fn("IssueStream.closeStreamsOfOrg")((endedOrgId) =>
+        PubSub.publish(hub, { endedOrgId }).pipe(Effect.asVoid),
       ),
       open: Effect.fn("IssueStream.open")(function* (principal, orgId, credentialHolds) {
         const check = access.requireOrg(principal, orgId, "read").pipe(IssueAccess.neverForbidden);
@@ -81,9 +91,10 @@ export const layer = Layer.effect(
               Stream.make({ type: "reset" } as const).pipe(
                 Stream.concat(
                   Stream.fromSubscription(subscription).pipe(
-                    Stream.takeWhile(
-                      (entry) =>
-                        !("endedUserId" in entry) || entry.endedUserId !== principal.userId,
+                    Stream.takeWhile((entry) =>
+                      "endedUserId" in entry
+                        ? entry.endedUserId !== principal.userId
+                        : !("endedOrgId" in entry) || entry.endedOrgId !== orgId,
                     ),
                     Stream.filter(
                       (entry): entry is Change => "event" in entry && entry.orgId === orgId,

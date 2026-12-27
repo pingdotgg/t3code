@@ -379,6 +379,24 @@ describe("host requests", () => {
     ]);
   });
 
+  it("are limited for each network", async () => {
+    const client = cloud.client();
+    const machine = makeMachine();
+    const request = () =>
+      client("POST", "/v1/host-requests", {
+        proof: machine.sign(RELAY_HOST_REQUEST_TYP, {
+          action: "create",
+          environmentPublicKey: machine.publicKeyPem,
+          address: "flood@example.com",
+          managedTunnelsEnabled: true,
+          reported: { hostName: "box-1", platform: "linux", arch: "x64", version: "1.0.0" },
+        }),
+      });
+    const replies = await Promise.all(Array.from({ length: 21 }, request));
+    expect(replies.filter(({ status }) => status === 429)).toHaveLength(1);
+    expect((await ask(makeMachine(), "calm@example.com")).status).toBe(200);
+  });
+
   it("answer the same for an address nobody has", async () => {
     const created = await ask(makeMachine(), "nobody@example.com");
     expect(created.json).toMatchObject({ status: "pending", challenge: null });
