@@ -18,9 +18,9 @@ export interface AgentWork {
   readonly working: number;
   /** Threads waiting on a person, which alone does not keep the app open. */
   readonly needsInput: number;
-  /** A backend is not up yet. Threads it resumes may still start to work. */
+  /** A backend was never up yet. Threads it resumes may still start to work. */
   readonly starting: boolean;
-  /** A running backend did not answer or restarts, so its agents may be working. */
+  /** A backend did not answer or restarts, so its agents may be working. */
   readonly unknown: boolean;
 }
 

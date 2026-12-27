@@ -18,13 +18,12 @@ export const readAgentWork = Effect.fn("desktop.readAgentWork")(function* (
 ) {
   const httpClient = yield* HttpClient.HttpClient;
   const ask = Effect.fnUntraced(function* (backend: DesktopBackendInstance) {
-    const { desiredRunning, ready, hasBeenReady, activePid } = yield* backend.snapshot;
+    const { desiredRunning, ready, hasBeenReady } = yield* backend.snapshot;
     if (!desiredRunning) return NO_AGENT_WORK;
     const config = yield* backend.currentConfig;
     if (!ready || Option.isNone(config)) {
-      // A server that restarts resumes its threads before the app knows that it is up.
-      const resumes = hasBeenReady && Option.isSome(activePid);
-      return { ...NO_AGENT_WORK, starting: !resumes, unknown: resumes };
+      // A server that restarts resumes its threads, and does so before the app knows that it is up.
+      return { ...NO_AGENT_WORK, starting: !hasBeenReady, unknown: hasBeenReady };
     }
     const url = new URL(DESKTOP_AGENT_WORK_PATH, config.value.httpBaseUrl);
     const request = HttpClientRequest.get(url).pipe(
