@@ -24,8 +24,9 @@ import { mayHoldQuotedKeys, unwrapQuotedArgumentKeys } from "./antigravityToolCa
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
-import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
+import { gatewayConfiguration } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
+import type { StdioServer } from "./StdioMcp.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
@@ -100,12 +101,14 @@ const makeHandler = Effect.gen(function* () {
    * recorded when a session is prepared; settings or the thread's switches may have changed since.
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
-    function* (threadId: ThreadId, upstream: Parameters<typeof gatewayStillAllows>[2]) {
-      return gatewayStillAllows(
+    function* (threadId: ThreadId, route: McpGateway.McpGatewayRoute | StdioServer) {
+      const configured = gatewayConfiguration(
         yield* settings.getSettings,
         yield* projections.getThreadShell(threadId),
-        upstream,
+        "upstream" in route ? route.upstream : route,
       );
+      if (configured === undefined) return false;
+      return !("upstream" in route) || route.keepsConfiguration(configured);
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
@@ -149,8 +152,7 @@ const makeHandler = Effect.gen(function* () {
     const route = name.startsWith("~")
       ? (yield* gateway.stdio(threadId, providerSessionId))?.get(name)
       : yield* gateway.upstream(scope, name);
-    const allowed =
-      route && (yield* stillAllowed(threadId, "upstream" in route ? route.upstream : route));
+    const allowed = route && (yield* stillAllowed(threadId, route));
     if (route === undefined || !allowed) {
       yield* Effect.logWarning("mcp-gateway.refused", {
         threadId: scope.thread.threadId,
@@ -241,7 +243,7 @@ const makeHandler = Effect.gen(function* () {
         current?.thread.providerSessionId === scope.thread.providerSessionId &&
         current.thread.threadId === scope.thread.threadId &&
         (yield* route.active) &&
-        (yield* stillAllowed(scope.thread.threadId, upstream))
+        (yield* stillAllowed(scope.thread.threadId, route))
       );
     });
     const revokedResponse = HttpServerResponse.empty({ status: 404 });

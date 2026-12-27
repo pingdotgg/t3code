@@ -9,8 +9,10 @@ import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpS
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
@@ -18,13 +20,25 @@ import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { StdioRoutes, type StdioServer } from "./StdioMcp.ts";
-import { agentTools } from "./resolveAgentTools.ts";
+import { agentTools, resolveAgentTools } from "./resolveAgentTools.ts";
 
 export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
 
 export interface McpGatewayUpstream {
   readonly name: ResolvedMcpServer["name"];
   readonly transport: McpHttpTransport;
+}
+
+/** An HTTP request the gateway is serving, until its response has ended. */
+interface OpenRelay {
+  readonly name: string;
+  /**
+   * The configuration that allowed it, `${NAME}` references unexpanded: a renamed variable can
+   * still match the expanded value. Undefined until the request is first checked.
+   */
+  configured: ResolvedMcpServer["transport"] | undefined;
+  /** Done once a settings change drops or reconfigures its server. */
+  readonly refused: Deferred.Deferred<void>;
 }
 
 interface ThreadBinding {
@@ -40,8 +54,7 @@ interface ThreadBinding {
   readonly sessions: Map<string, Set<string>>;
   /** Routed servers T3 holds no usable grant for, as the relay last found. */
   readonly signInRequired: Set<string>;
-  /** Per routed server a relay has used, done once settings stop allowing it. */
-  readonly refused: Map<string, Deferred.Deferred<void>>;
+  readonly relays: Set<OpenRelay>;
   /** Done once the binding is replaced or revoked; open relays end with it. */
   readonly revoked: Deferred.Deferred<void>;
 }
@@ -63,6 +76,8 @@ export interface McpGatewayRoute {
   readonly ended: Effect.Effect<void>;
   /** False once `ended` has completed. */
   readonly active: Effect.Effect<boolean>;
+  /** Holds the request to the configuration first passed here; false once settings hold another. */
+  readonly keepsConfiguration: (configured: ResolvedMcpServer["transport"]) => boolean;
   readonly ownsSession: (sessionId: string) => boolean;
   readonly claimSession: (sessionId: string) => void;
   /** Records whether the upstream needs T3 to sign it in again. */
@@ -89,11 +104,11 @@ export class McpGateway extends Context.Service<
       providerInstanceId: ProviderInstanceId,
       name: string,
     ) => Effect.Effect<McpGatewayUpstream | undefined>;
-    /** The route a session credential holds to a server; undefined refuses the request. */
+    /** The route a session credential holds to a server, for one request; undefined refuses it. */
     readonly upstream: (
       scope: McpThreadInvocationScope,
       name: string,
-    ) => Effect.Effect<McpGatewayRoute | undefined>;
+    ) => Effect.Effect<McpGatewayRoute | undefined, never, Scope.Scope>;
     /** Whether the thread's routed server waits on a T3 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /** Whether the thread's current route sends this server through the gateway. */
@@ -211,7 +226,7 @@ const make = Effect.gen(function* () {
         stdio: sameSession ? previous.stdio : new StdioRoutes(),
         sessions: new Map(),
         signInRequired: new Set(),
-        refused: new Map(),
+        relays: new Set(),
         revoked: freshRevoked,
       };
       return [{ previous, sameSession }, new Map(map).set(input.threadId, binding)] as const;
@@ -248,9 +263,12 @@ const make = Effect.gen(function* () {
     const target = binding.candidates.get(name);
     if (target === undefined) return undefined;
     const serverEnded = yield* serverEpoch(name);
-    const fresh = yield* Deferred.make<void>();
-    const refused = binding.refused.get(name) ?? fresh;
-    binding.refused.set(name, refused);
+    const refused = yield* Deferred.make<void>();
+    const relay: OpenRelay = { name, configured: undefined, refused };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => binding.relays.add(relay)),
+      () => Effect.sync(() => binding.relays.delete(relay)),
+    );
     const sessions = binding.sessions.get(name) ?? new Set<string>();
     binding.sessions.set(name, sessions);
     return {
@@ -265,6 +283,8 @@ const make = Effect.gen(function* () {
         Deferred.isDone(refused),
         Deferred.isDone(serverEnded),
       ]).pipe(Effect.map((done) => !done.some(Boolean))),
+      keepsConfiguration: (configured) =>
+        Equal.equals((relay.configured ??= configured), configured),
       ownsSession: (sessionId: string) => sessions.has(sessionId),
       claimSession: (sessionId: string) => void sessions.add(sessionId),
       setSignInRequired: (required: boolean) =>
@@ -275,16 +295,20 @@ const make = Effect.gen(function* () {
 
   const policyChanged = Effect.fn("McpGateway.policyChanged")(function* (settings: ServerSettings) {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    for (const [threadId, { stdio, candidates, refused: relays }] of yield* Ref.get(bindings)) {
+    for (const [threadId, { stdio, relays }] of yield* Ref.get(bindings)) {
       if (!stdio.size && !relays.size) continue;
       const thread = yield* projections
         .getThreadShell(threadId)
         .pipe(Effect.orElseSucceed(() => undefined));
-      for (const [name, ended] of relays) {
-        const server = candidates.get(name);
-        if (thread && server && gatewayStillAllows(settings, thread, server)) continue;
-        relays.delete(name);
-        yield* Deferred.succeed(ended, undefined);
+      if (relays.size) {
+        const servers =
+          thread && resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers;
+        for (const { name, configured, refused } of relays) {
+          const current = servers?.find((server) => server.name === name);
+          // One not checked yet meets the new settings before anything is sent.
+          const kept = configured === undefined || Equal.equals(configured, current?.transport);
+          if (!thread || !kept) yield* Deferred.succeed(refused, undefined);
+        }
       }
       if (thread === undefined) {
         // Stop current work. Each new request checks the projection again.

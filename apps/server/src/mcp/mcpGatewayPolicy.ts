@@ -1,4 +1,4 @@
-import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
+import type { ResolvedMcpServer, ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 
@@ -103,26 +103,30 @@ const expandsTo = (configured: unknown, routed: unknown): boolean => {
 };
 
 /**
- * Whether current settings still give a thread this server, configured exactly as it was routed with. Routes and sign-ins are recorded when a session is
- * prepared; settings and the thread's switches may have changed since.
+ * The configuration, `${NAME}` references unexpanded, under which current settings still give a
+ * thread this server exactly as it was routed; undefined when they don't. Routes and sign-ins are
+ * recorded when a session is prepared; settings and the thread's switches may have changed since.
  */
-export const gatewayStillAllows = (
+export const gatewayConfiguration = (
   settings: ServerSettings,
   thread: {
     readonly projectId: ProjectId | null;
     readonly toolOverrides?: ThreadToolOverrides | undefined;
   } | null,
   upstream: McpGatewayUpstream | StdioServer,
-): boolean => {
-  if (thread === null) return false;
+): ResolvedMcpServer["transport"] | undefined => {
+  if (thread === null) return undefined;
   const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
   const server = tools.servers.find((candidate) => candidate.name === upstream.name);
-  if (!server) return false;
+  if (!server) return undefined;
   // The whole effective configuration, secrets included: a rotated or removed header or client
   // secret ends the route just as a new address does, so a route never outlives its credentials.
   // Routes hold the expanded config sessions use; settings keep the `${NAME}` references.
-  return expandsTo(server.transport, upstream.transport);
+  return expandsTo(server.transport, upstream.transport) ? server.transport : undefined;
 };
+
+export const gatewayStillAllows = (...args: Parameters<typeof gatewayConfiguration>): boolean =>
+  gatewayConfiguration(...args) !== undefined;
 
 /**
  * The server the gateway would route this thread to under current settings, for one its session
