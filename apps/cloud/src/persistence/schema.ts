@@ -1,0 +1,392 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  CabriCodeIssueDetail,
+  CabriCodeIssueScopeKey,
+} from "@t3tools/contracts/cabricodeCloud";
+import type {
+  IssueEventKind,
+  IssueReactionContent,
+  IssueState,
+  IssueStateCategory,
+  ThreadIssueLinkSource,
+} from "@t3tools/contracts/issue";
+import type {
+  RelayHostRequestReported,
+  RelayHostRequestStatus,
+  RelayManagedEndpointOrigin,
+  RelayManagedEndpointProviderKind,
+} from "@t3tools/contracts/relay";
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+import { organization, user } from "./auth-schema.ts";
+
+// Milliseconds, so a cursor built from a JavaScript date names exactly one stored instant.
+const instant = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
+const createdAt = () => instant("created_at").notNull().defaultNow();
+const updatedAt = () => instant("updated_at").notNull().defaultNow();
+const id = () => uuid("id").primaryKey().defaultRandom();
+const orgId = () =>
+  text("org_id")
+    .notNull()
+    .references(() => organization.id);
+
+// Relay and tunnels
+
+/** One row per linking; unlinking revokes the row and keeps it for the audit trail. */
+export const environmentLinks = pgTable(
+  "cabricode_environment_links",
+  {
+    id: id(),
+    orgId: orgId(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id").notNull(),
+    environmentLabel: text("environment_label").notNull(),
+    environmentPublicKey: text("environment_public_key").notNull(),
+    endpointKey: text("endpoint_key").notNull(),
+    providerKind: text("provider_kind").notNull().$type<RelayManagedEndpointProviderKind>(),
+    httpBaseUrl: text("http_base_url").notNull(),
+    wsBaseUrl: text("ws_base_url").notNull(),
+    managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull(),
+    revokedAt: instant("revoked_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_environment_links_active")
+      .on(table.ownerUserId, table.environmentId)
+      .where(sql`${table.revokedAt} is null`),
+    index("cabricode_environment_links_endpoint").on(table.endpointKey),
+    index("cabricode_environment_links_environment").on(table.environmentId),
+    index("cabricode_environment_links_org").on(table.orgId),
+  ],
+);
+
+/** The row outlives a release, so `generation` never repeats for a hostname. */
+export const tunnelAllocations = pgTable("cabricode_tunnel_allocations", {
+  endpointKey: text("endpoint_key").primaryKey(),
+  orgId: orgId(),
+  environmentId: text("environment_id").notNull(),
+  hostname: text("hostname").notNull().unique(),
+  tunnelId: uuid("tunnel_id").notNull().defaultRandom(),
+  generation: integer("generation").notNull(),
+  connectorTokenHash: text("connector_token_hash").notNull(),
+  origin: jsonb("origin_json").notNull().$type<RelayManagedEndpointOrigin>(),
+  lastConnectedAt: instant("last_connected_at"),
+  releasedAt: instant("released_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const environmentCredentials = pgTable(
+  "cabricode_environment_credentials",
+  {
+    id: id(),
+    linkId: uuid("link_id")
+      .notNull()
+      .references(() => environmentLinks.id, { onDelete: "cascade" }),
+    credentialHash: text("credential_hash").notNull().unique(),
+    revokedAt: instant("revoked_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [index("cabricode_environment_credentials_link").on(table.linkId)],
+);
+
+export const dpopProofs = pgTable(
+  "cabricode_dpop_proofs",
+  {
+    thumbprint: text("thumbprint").notNull(),
+    jti: text("jti").notNull(),
+    iat: integer("iat").notNull(),
+    expiresAt: instant("expires_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.thumbprint, table.jti] }),
+    index("cabricode_dpop_proofs_expires").on(table.expiresAt),
+  ],
+);
+
+export const hostRequests = pgTable(
+  "cabricode_host_requests",
+  {
+    requestId: text("request_id").primaryKey(),
+    environmentId: text("environment_id").notNull(),
+    environmentPublicKey: text("environment_public_key").notNull(),
+    hostKeyThumbprint: text("host_key_thumbprint").notNull(),
+    addressDigest: text("address_digest").notNull(),
+    networkDigest: text("network_digest").notNull(),
+    managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull(),
+    reported: jsonb("reported_json").notNull().$type<RelayHostRequestReported>(),
+    status: text("status").notNull().$type<RelayHostRequestStatus>(),
+    approverUserId: text("approver_user_id").references(() => user.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+    lastSeenAt: instant("last_seen_at").notNull(),
+    expiresAt: instant("expires_at").notNull(),
+    decidedAt: instant("decided_at"),
+  },
+  (table) => [
+    index("cabricode_host_requests_address").on(table.addressDigest, table.createdAt),
+    uniqueIndex("cabricode_host_requests_active_key")
+      .on(table.environmentId, table.hostKeyThumbprint)
+      .where(sql`${table.status} in ('pending', 'approved')`),
+    index("cabricode_host_requests_expires").on(table.expiresAt),
+  ],
+);
+
+export const mintKeys = pgTable("cabricode_mint_keys", {
+  keyId: text("key_id").primaryKey(),
+  publicKey: text("public_key").notNull(),
+  /** Encrypted with `BETTER_AUTH_SECRET`. */
+  privateKeyEncrypted: text("private_key_encrypted").notNull(),
+  createdAt: createdAt(),
+  retiredAt: instant("retired_at"),
+});
+
+/** Sharing an environment with other org members. Nothing reads it before Phase 2. */
+export const environmentGrants = pgTable(
+  "cabricode_environment_grants",
+  {
+    id: id(),
+    orgId: orgId(),
+    environmentId: text("environment_id").notNull(),
+    subjectType: text("subject_type").notNull().$type<"user" | "team" | "role">(),
+    subjectId: text("subject_id").notNull(),
+    accessLevel: text("access_level").notNull(),
+    grantedByUserId: text("granted_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    revokedAt: instant("revoked_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("cabricode_environment_grants_environment").on(table.orgId, table.environmentId),
+  ],
+);
+
+// Issues
+
+export const DEFAULT_WORKFLOW_STATES: ReadonlyArray<IssueState> = [
+  { category: "open", name: "Backlog" },
+  { category: "open", name: "Todo" },
+  { category: "open", name: "In Progress" },
+  { category: "open", name: "In Review" },
+  { category: "closed", name: "Done", closeReason: "completed" },
+  { category: "closed", name: "Canceled", closeReason: "canceled" },
+];
+
+export const issueScopes = pgTable(
+  "cabricode_issue_scopes",
+  {
+    id: id(),
+    orgId: orgId(),
+    key: text("key").notNull().unique().$type<CabriCodeIssueScopeKey>(),
+    name: text("name").notNull(),
+    workflowStates: jsonb("workflow_states_json")
+      .notNull()
+      .$type<ReadonlyArray<IssueState>>()
+      .default([...DEFAULT_WORKFLOW_STATES]),
+    nextIssueNumber: integer("next_issue_number").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index("cabricode_issue_scopes_org").on(table.orgId),
+    // Lets a repo binding prove with a foreign key that its scope is in its own org.
+    unique("cabricode_issue_scopes_org_id").on(table.orgId, table.id),
+  ],
+);
+
+export const issueRepoBindings = pgTable(
+  "cabricode_issue_repo_bindings",
+  {
+    orgId: text("org_id").notNull(),
+    canonicalRepoKey: text("canonical_repo_key").notNull(),
+    scopeId: uuid("scope_id").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.orgId, table.canonicalRepoKey] }),
+    foreignKey({
+      name: "cabricode_issue_repo_bindings_scope",
+      columns: [table.orgId, table.scopeId],
+      foreignColumns: [issueScopes.orgId, issueScopes.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const issues = pgTable(
+  "cabricode_issues",
+  {
+    id: id(),
+    orgId: orgId(),
+    scopeId: uuid("scope_id")
+      .notNull()
+      .references(() => issueScopes.id),
+    number: integer("number").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    stateName: text("state_name").notNull(),
+    stateCategory: text("state_category").notNull().$type<IssueStateCategory>(),
+    closeReason: text("close_reason"),
+    authorUserId: text("author_user_id").references(() => user.id, { onDelete: "set null" }),
+    externalLinks: jsonb("external_links_json")
+      .notNull()
+      .$type<CabriCodeIssueDetail["externalLinks"]>()
+      .default([]),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    closedAt: instant("closed_at"),
+    archivedAt: instant("archived_at"),
+  },
+  (table) => [
+    unique("cabricode_issues_number").on(table.scopeId, table.number),
+    index("cabricode_issues_updated").on(table.scopeId, table.updatedAt, table.number),
+    index("cabricode_issues_created").on(table.scopeId, table.createdAt, table.number),
+  ],
+);
+
+const issueId = () =>
+  uuid("issue_id")
+    .notNull()
+    .references(() => issues.id, { onDelete: "cascade" });
+
+export const issueLabels = pgTable(
+  "cabricode_issue_labels",
+  {
+    id: id(),
+    scopeId: uuid("scope_id")
+      .notNull()
+      .references(() => issueScopes.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    color: text("color"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_issue_labels_name").on(table.scopeId, sql`lower(${table.name})`),
+  ],
+);
+
+export const issueLabelAssignments = pgTable(
+  "cabricode_issue_label_assignments",
+  {
+    issueId: issueId(),
+    labelId: uuid("label_id")
+      .notNull()
+      .references(() => issueLabels.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issueId, table.labelId] }),
+    index("cabricode_issue_label_assignments_label").on(table.labelId),
+  ],
+);
+
+export const issueAssignees = pgTable(
+  "cabricode_issue_assignees",
+  {
+    issueId: issueId(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issueId, table.userId] }),
+    index("cabricode_issue_assignees_user").on(table.userId),
+  ],
+);
+
+export const issueComments = pgTable(
+  "cabricode_issue_comments",
+  {
+    id: id(),
+    issueId: issueId(),
+    authorUserId: text("author_user_id").references(() => user.id, { onDelete: "set null" }),
+    body: text("body").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [index("cabricode_issue_comments_page").on(table.issueId, table.createdAt, table.id)],
+);
+
+export const issueEvents = pgTable(
+  "cabricode_issue_events",
+  {
+    id: id(),
+    issueId: issueId(),
+    actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+    kind: text("kind").notNull().$type<IssueEventKind>(),
+    detail: text("detail"),
+    createdAt: createdAt(),
+  },
+  (table) => [index("cabricode_issue_events_issue").on(table.issueId, table.createdAt)],
+);
+
+export const issueReactions = pgTable(
+  "cabricode_issue_reactions",
+  {
+    id: id(),
+    issueId: issueId(),
+    /** Null for a reaction to the issue itself. */
+    commentId: uuid("comment_id").references(() => issueComments.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    content: text("content").notNull().$type<IssueReactionContent>(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique("cabricode_issue_reactions_once")
+      .on(table.issueId, table.commentId, table.userId, table.content)
+      .nullsNotDistinct(),
+  ],
+);
+
+export const issueThreadLinks = pgTable(
+  "cabricode_issue_thread_links",
+  {
+    issueId: issueId(),
+    orgId: orgId(),
+    environmentId: text("environment_id").notNull().$type<EnvironmentId>(),
+    threadId: text("thread_id").notNull().$type<ThreadId>(),
+    canonicalRepoKey: text("canonical_repo_key"),
+    source: text("source").notNull().$type<ThreadIssueLinkSource>(),
+    linkedByUserId: text("linked_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issueId, table.environmentId, table.threadId] }),
+    index("cabricode_issue_thread_links_environment").on(table.orgId, table.environmentId),
+  ],
+);
+
+/** Append-only. Ids are not foreign keys, so an entry outlives what it describes. */
+export const auditLogs = pgTable(
+  "cabricode_audit_logs",
+  {
+    id: id(),
+    orgId: text("org_id"),
+    actorUserId: text("actor_user_id"),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    metadata: jsonb("metadata_json").notNull().$type<Readonly<Record<string, unknown>>>(),
+    createdAt: createdAt(),
+  },
+  (table) => [index("cabricode_audit_logs_org").on(table.orgId, table.createdAt)],
+);

@@ -5,7 +5,12 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  NonNegativeInt,
+  PositiveInt,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 export const CABRICODE_TUNNEL_CONNECT_PATH = "/v1/tunnel/connect";
 /** Carries the signed `CabriCodeTunnelConnectProofPayload` beside the environment credential. */
@@ -16,6 +21,23 @@ export const CABRICODE_TUNNEL_PROOF_TYP = "cabricode-tunnel-connect+jwt";
 export const CABRICODE_TUNNEL_CHUNK_BYTES = 64 * 1024;
 /** Larger frames are a protocol error. Leaves room for large request headers. */
 export const CABRICODE_TUNNEL_MAX_FRAME_BYTES = 256 * 1024;
+/**
+ * Body bytes each side may send on a new stream before the receiver grants more with `window`.
+ * Only `http.chunk` and `ws.frame` data counts, so control frames never wait for credit.
+ */
+export const CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES = 256 * 1024;
+
+/** WebSocket close codes of the tunnel connection itself, and what the host does about each. */
+export const CABRICODE_TUNNEL_CLOSE = {
+  /** The peer broke the frame protocol: reconnect with backoff. */
+  protocolError: 4400,
+  /** The environment was unlinked, or its owner or org suspended: stop. */
+  revoked: 4403,
+  /** A connector with an equal or newer generation took over: back off for minutes. */
+  superseded: 4409,
+  /** The cloud is shutting down: reconnect with jitter. */
+  restarting: 4503,
+} as const;
 
 /** Signed by the environment's pinned Ed25519 key to claim one tunnel allocation. */
 export const CabriCodeTunnelConnectProofPayload = Schema.Struct({
@@ -29,9 +51,21 @@ export const CabriCodeTunnelConnectProofPayload = Schema.Struct({
   tunnelId: TrimmedNonEmptyString,
   /** Allocation generation; the cloud refuses any other than its current one. */
   generation: NonNegativeInt,
+  /** Unpadded base64url SHA-256 of the whole connector token. */
   connectorTokenHash: TrimmedNonEmptyString,
 });
 export type CabriCodeTunnelConnectProofPayload = typeof CabriCodeTunnelConnectProofPayload.Type;
+
+const CONNECTOR_TOKEN = /^cctun_([1-9][0-9]*)_[A-Za-z0-9_-]+$/;
+
+/**
+ * The allocation generation a `connectorToken` was minted for. The token carries it because the
+ * relay's runtime config has no field for it; null means the token is not one of ours.
+ */
+export function cabriCodeConnectorTokenGeneration(connectorToken: string): number | null {
+  const generation = CONNECTOR_TOKEN.exec(connectorToken)?.[1];
+  return generation === undefined ? null : Number(generation);
+}
 
 /**
  * An absolute path with its query. The host resolves it against its loopback origin, and URL
@@ -73,6 +107,15 @@ const WsClose = Schema.Struct({
   reason: Schema.String,
 });
 
+const Welcome = Schema.Struct({
+  /** The public hostname this connector now serves. */
+  hostname: TrimmedNonEmptyString,
+  /** The cloud pings this often; a host that hears nothing for two intervals reconnects. */
+  heartbeatMs: PositiveInt,
+  maxFrameBytes: PositiveInt,
+  initialWindowBytes: PositiveInt,
+});
+
 const jsonCodec = <S extends Schema.ConstraintCodec<object, unknown>>(schema: S) => {
   const json = Schema.fromJsonString(schema);
   // Frames pick a codec by their type, so the payload types cannot be correlated here.
@@ -92,6 +135,7 @@ const JSON_PAYLOADS = {
   "ws.open": jsonCodec(WsOpen),
   "ws.opened": jsonCodec(WsOpened),
   "ws.close": jsonCodec(WsClose),
+  welcome: jsonCodec(Welcome),
 };
 
 interface Stream<Type extends string> {
@@ -118,6 +162,10 @@ export type CabriCodeTunnelFrame =
       readonly data: Uint8Array;
     })
   | (Stream<"ws.close"> & typeof WsClose.Type)
+  /** Grants the receiver of this frame `credit` more body bytes on the stream. */
+  | (Stream<"window"> & { readonly credit: number })
+  /** The cloud's first frame on every accepted connection. */
+  | ({ readonly type: "welcome" } & typeof Welcome.Type)
   | { readonly type: "ping" | "pong" };
 
 export class CabriCodeTunnelFrameError extends Schema.TaggedError<CabriCodeTunnelFrameError>()(
@@ -151,13 +199,15 @@ const TYPE_CODES = {
   "ws.close": 9,
   ping: 10,
   pong: 11,
+  welcome: 12,
+  window: 13,
 } as const satisfies Record<CabriCodeTunnelFrame["type"], number>;
 const TYPES = new Map<number, CabriCodeTunnelFrame["type"]>(
   Object.entries(TYPE_CODES).map(([type, code]) => [code, type as CabriCodeTunnelFrame["type"]]),
 );
 
 const HEADER_BYTES = 5;
-const MAX_STREAM_ID = 0xffff_ffff;
+const MAX_UINT32 = 0xffff_ffff;
 const WS_BINARY = 1;
 const WS_FINAL = 2;
 const EMPTY = new Uint8Array();
@@ -170,9 +220,12 @@ const invalidPayload = (cause: unknown) =>
   new CabriCodeTunnelFrameError({ reason: "invalid_payload", cause });
 
 const isValidStreamId = (type: CabriCodeTunnelFrame["type"], streamId: number) =>
-  type === "ping" || type === "pong"
+  type === "ping" || type === "pong" || type === "welcome"
     ? streamId === 0
-    : Number.isInteger(streamId) && streamId > 0 && streamId <= MAX_STREAM_ID;
+    : Number.isInteger(streamId) && streamId > 0 && streamId <= MAX_UINT32;
+
+const isValidCredit = (credit: number) =>
+  Number.isInteger(credit) && credit > 0 && credit <= MAX_UINT32;
 
 const encodePayload = (
   frame: CabriCodeTunnelFrame,
@@ -184,6 +237,12 @@ const encodePayload = (
       return Result.succeed(EMPTY);
     case "http.chunk":
       return Result.succeed(frame.data);
+    case "window": {
+      if (!isValidCredit(frame.credit)) return fail("invalid_payload");
+      const payload = new Uint8Array(4);
+      new DataView(payload.buffer).setUint32(0, frame.credit);
+      return Result.succeed(payload);
+    }
     case "ws.frame": {
       const payload = new Uint8Array(1 + frame.data.byteLength);
       payload[0] = (frame.binary ? WS_BINARY : 0) | (frame.final ? WS_FINAL : 0);
@@ -235,6 +294,13 @@ export function decodeCabriCodeTunnelFrame(
         : fail("invalid_payload");
     case "http.chunk":
       return Result.succeed({ type, streamId, data: payload });
+    case "window": {
+      if (payload.byteLength !== 4) return fail("invalid_payload");
+      const credit = new DataView(payload.buffer, payload.byteOffset).getUint32(0);
+      return isValidCredit(credit)
+        ? Result.succeed({ type, streamId, credit })
+        : fail("invalid_payload");
+    }
     case "ws.frame": {
       const flags = payload[0];
       if (flags === undefined) return fail("truncated");
@@ -253,7 +319,10 @@ export function decodeCabriCodeTunnelFrame(
           Result.mapError(
             Result.map(
               JSON_PAYLOADS[type].decode(json),
-              (value) => ({ type, streamId, ...value }) as CabriCodeTunnelFrame,
+              (value) =>
+                (type === "welcome"
+                  ? { type, ...value }
+                  : { type, streamId, ...value }) as CabriCodeTunnelFrame,
             ),
             invalidPayload,
           ),

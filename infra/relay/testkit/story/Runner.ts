@@ -6,6 +6,7 @@ import {
   RelayEnvironmentLinkResponse,
   RelayEnvironmentStatusScope,
   RelayJwtSubjectTokenType,
+  type RelayManagedEndpointProviderKind,
   RelayMobileClientId,
   RelayMobileRegistrationScope,
   type RelayPublicClientId,
@@ -96,7 +97,7 @@ export interface LinkedHostState {
   readonly endpoint: {
     readonly httpBaseUrl: string;
     readonly wsBaseUrl: string;
-    readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
+    readonly providerKind: RelayManagedEndpointProviderKind;
   };
   readonly hostname: string;
   readonly tunnelId: string | null;

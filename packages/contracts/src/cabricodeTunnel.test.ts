@@ -4,6 +4,7 @@ import * as Result from "effect/Result";
 import {
   CABRICODE_TUNNEL_CHUNK_BYTES,
   CABRICODE_TUNNEL_MAX_FRAME_BYTES,
+  cabriCodeConnectorTokenGeneration,
   type CabriCodeTunnelFrame,
   decodeCabriCodeTunnelFrame,
   encodeCabriCodeTunnelFrame,
@@ -59,6 +60,14 @@ describe("cabricode tunnel frames", () => {
     { type: "ws.close", streamId: 3, code: 1000, reason: "done" },
     { type: "ping" },
     { type: "pong" },
+    {
+      type: "welcome",
+      hostname: "abc.tunnels.example.com",
+      heartbeatMs: 20_000,
+      maxFrameBytes: 262_144,
+      initialWindowBytes: 262_144,
+    },
+    { type: "window", streamId: 3, credit: 0xffff_ffff },
   ])("round-trips $type", (frame) => {
     expect(Result.getOrThrow(decodeCabriCodeTunnelFrame(encode(frame)))).toEqual(frame);
   });
@@ -72,6 +81,9 @@ describe("cabricode tunnel frames", () => {
       [8, 0, 0, 0, 5, 3, 7, 8],
     );
     expect([...encode({ type: "ping" })]).toEqual([10, 0, 0, 0, 0]);
+    expect([...encode({ type: "window", streamId: 6, credit: 258 })]).toEqual([
+      13, 0, 0, 0, 6, 0, 0, 1, 2,
+    ]);
   });
 
   it("decodes a frame inside a pooled buffer without copying its body", () => {
@@ -126,9 +138,13 @@ describe("cabricode tunnel frames", () => {
     expect(decodeReason([3, 0, 0, 0])).toBe("truncated");
     expect(decodeReason([8, 0, 0, 0, 1])).toBe("truncated");
     expect(decodeReason([0, 0, 0, 0, 1])).toBe("unknown_type");
-    expect(decodeReason([12, 0, 0, 0, 1])).toBe("unknown_type");
+    expect(decodeReason([14, 0, 0, 0, 1])).toBe("unknown_type");
     expect(decodeReason([3, 0, 0, 0, 0])).toBe("invalid_stream_id");
     expect(decodeReason([10, 0, 0, 0, 1])).toBe("invalid_stream_id");
+    expect(decodeReason([12, 0, 0, 0, 1])).toBe("invalid_stream_id");
+    expect(decodeReason([13, 0, 0, 0, 0, 0, 0, 0, 1])).toBe("invalid_stream_id");
+    expect(decodeReason([13, 0, 0, 0, 1, 0, 0, 1])).toBe("invalid_payload");
+    expect(decodeReason([13, 0, 0, 0, 1, 0, 0, 0, 0])).toBe("invalid_payload");
     expect(decodeReason([4, 0, 0, 0, 1, 9])).toBe("invalid_payload");
     expect(decodeReason([8, 0, 0, 0, 1, 4])).toBe("invalid_payload");
     expect(decodeReason([1, 0, 0, 0, 1, 0x7b])).toBe("invalid_payload");
@@ -151,4 +167,11 @@ describe("cabricode tunnel frames", () => {
       Result.isFailure(encodeCabriCodeTunnelFrame(chunk(CABRICODE_TUNNEL_MAX_FRAME_BYTES))),
     ).toBe(true);
   });
+});
+
+it("reads the generation from a connector token, and from nothing else", () => {
+  expect(cabriCodeConnectorTokenGeneration("cctun_12_a-B_9")).toBe(12);
+  for (const token of ["cctun_0_a", "cctun_01_a", "cctun_1_", "eyJhIjoiYiJ9", " cctun_1_a"]) {
+    expect(cabriCodeConnectorTokenGeneration(token)).toBeNull();
+  }
 });

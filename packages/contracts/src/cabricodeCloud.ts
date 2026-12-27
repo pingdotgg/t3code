@@ -306,6 +306,25 @@ export const CabriCodeIssueThreadLinkInput = CabriCodeIssueThreadLink.mapFields(
 );
 export type CabriCodeIssueThreadLinkInput = typeof CabriCodeIssueThreadLinkInput.Type;
 
+/** Every thread link the environment holds on one of the org's issues; absent ones are removed. */
+export const CabriCodeEnvironmentThreadLinksInput = Schema.Struct({
+  links: Schema.Array(
+    Schema.Struct({
+      scopeKey: CabriCodeIssueScopeKey,
+      issueKey: CabriCodeIssueKey,
+      ...Struct.pick(CabriCodeIssueThreadLink.fields, ["threadId", "canonicalRepoKey", "source"]),
+    }),
+  ).check(Schema.isMaxLength(2_000)),
+});
+export type CabriCodeEnvironmentThreadLinksInput = typeof CabriCodeEnvironmentThreadLinksInput.Type;
+
+export const CabriCodeEnvironmentThreadLinksResult = Schema.Struct({
+  /** Links to issues that are missing or not the caller's; the others were still stored. */
+  skipped: Schema.Array(Schema.Struct({ issueKey: CabriCodeIssueKey, threadId: ThreadId })),
+});
+export type CabriCodeEnvironmentThreadLinksResult =
+  typeof CabriCodeEnvironmentThreadLinksResult.Type;
+
 /**
  * What to read again; never the content itself. `reset` opens every connection, since missed
  * events are not replayed.
@@ -441,6 +460,16 @@ const IssuesGroup = HttpApiGroup.make("issues")
         params: IssueParams,
         query: { environmentId: EnvironmentId, threadId: ThreadId },
         success: HttpApiSchema.NoContent,
+        error: WriteErrors,
+      },
+    ),
+    HttpApiEndpoint.put(
+      "syncThreadLinks",
+      "/v1/orgs/:orgId/environments/:environmentId/thread-links",
+      {
+        params: { ...OrgParams, environmentId: EnvironmentId },
+        payload: CabriCodeEnvironmentThreadLinksInput,
+        success: CabriCodeEnvironmentThreadLinksResult,
         error: WriteErrors,
       },
     ),

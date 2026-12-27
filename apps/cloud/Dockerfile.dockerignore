@@ -1,0 +1,13 @@
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.pnpmfile.cjs
+!patches
+!apps/cloud
+!packages/contracts
+!packages/shared
+**/node_modules
+**/*.test.ts
+**/testkit
+**/.env*

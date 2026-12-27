@@ -1,0 +1,302 @@
+import { EnvironmentConnectHttpClientApi } from "@t3tools/contracts/environmentConnectHttp";
+import {
+  type RelayCloudEnvironmentHealthProofPayload,
+  type RelayCloudMintCredentialProofPayload,
+  RelayEnvironmentConnectNotAuthorizedReason,
+  type RelayEnvironmentConnectResponse,
+  RelayEnvironmentEndpointFailure,
+  RelayEnvironmentHealthResponseProofPayload,
+  RelayEnvironmentMintResponseProofPayload,
+  type RelayEnvironmentStatusResponse,
+} from "@t3tools/contracts/relay";
+import {
+  RELAY_HEALTH_REQUEST_TYP,
+  RELAY_HEALTH_RESPONSE_TYP,
+  RELAY_MINT_REQUEST_TYP,
+  RELAY_MINT_RESPONSE_TYP,
+  verifyRelayJwt,
+} from "@t3tools/shared/relayJwt";
+import { stableStringify } from "@t3tools/shared/relaySigning";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
+import * as CloudConfig from "../config.ts";
+import type * as CloudDb from "../db.ts";
+import { diagnoseEndpointFailure } from "./endpointFailure.ts";
+import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import { managedEndpoint } from "./TunnelAllocations.ts";
+
+export class EnvironmentConnectNotAuthorized extends Schema.TaggedError<EnvironmentConnectNotAuthorized>()(
+  "EnvironmentConnectNotAuthorized",
+  { reason: RelayEnvironmentConnectNotAuthorizedReason },
+) {
+  override get message(): string {
+    return `Environment access is not authorized: ${this.reason}`;
+  }
+}
+
+export class EnvironmentRequestFailed extends Schema.TaggedError<EnvironmentRequestFailed>()(
+  "EnvironmentRequestFailed",
+  {
+    cause: Schema.Defect(),
+    endpointFailure: Schema.optionalKey(RelayEnvironmentEndpointFailure),
+    endpointStatus: Schema.optionalKey(Schema.Number),
+  },
+) {
+  override get message(): string {
+    return "The request to the environment failed";
+  }
+}
+
+export class EnvironmentRequestTimedOut extends Schema.TaggedError<EnvironmentRequestTimedOut>()(
+  "EnvironmentRequestTimedOut",
+  {},
+) {
+  override get message(): string {
+    return "The environment did not answer in time";
+  }
+}
+
+export class EnvironmentResponseInvalid extends Schema.TaggedError<EnvironmentResponseInvalid>()(
+  "EnvironmentResponseInvalid",
+  {},
+) {
+  override get message(): string {
+    return "The environment's answer was not signed for this request";
+  }
+}
+
+export type EnvironmentConnectorError =
+  | EnvironmentConnectNotAuthorized
+  | EnvironmentRequestFailed
+  | EnvironmentRequestTimedOut
+  | EnvironmentResponseInvalid
+  | CloudDb.CloudDbError;
+
+const REQUEST_TIMEOUT = "10 seconds";
+const CLOCK_SKEW_MS = 60_000;
+
+/** Asks linked machines, through their tunnel, for their health and for client credentials. */
+export class EnvironmentConnector extends Context.Service<
+  EnvironmentConnector,
+  {
+    readonly connect: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly clientProofKeyThumbprint: string;
+      readonly deviceId?: string;
+    }) => Effect.Effect<RelayEnvironmentConnectResponse, EnvironmentConnectorError>;
+    readonly status: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+    }) => Effect.Effect<RelayEnvironmentStatusResponse, EnvironmentConnectorError>;
+  }
+>()("@cabricode/cloud/environments/EnvironmentConnector") {}
+
+const currentTraceId = Effect.currentSpan.pipe(
+  Effect.map((span) => span.traceId),
+  Effect.orElseSucceed(() => "unavailable"),
+);
+
+export const layer = Layer.effect(
+  EnvironmentConnector,
+  Effect.gen(function* () {
+    const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const config = yield* CloudConfig.CloudConfig;
+    const httpClient = yield* HttpClient.HttpClient;
+    const random = yield* SecureRandom.SecureRandom;
+    const signature = yield* Signature.Signature;
+    const mint = yield* CloudMintSigner.CloudMintSigner;
+
+    /** The link, its endpoint, a client for it, and the claims every request to it carries. */
+    const prepare = Effect.fn("EnvironmentConnector.prepare")(function* (
+      key: EnvironmentLinks.EnvironmentKey,
+    ) {
+      const refuse = (reason: RelayEnvironmentConnectNotAuthorizedReason) =>
+        new EnvironmentConnectNotAuthorized({ reason });
+      const link = yield* links.getForUser(key);
+      if (link === null) return yield* refuse("environment_link_not_found");
+      if (link.endpoint.providerKind !== "cabricode_tunnel") {
+        return yield* refuse("endpoint_provider_not_managed");
+      }
+      if (link.allocation === null) return yield* refuse("managed_endpoint_allocation_not_found");
+      const endpoint = managedEndpoint(config, link.endpointKey);
+      // The operator changed the public origin or tunnel domain after this machine linked.
+      if (endpoint.httpBaseUrl !== link.endpoint.httpBaseUrl) {
+        return yield* refuse("managed_endpoint_mismatch");
+      }
+      const now = yield* DateTime.now;
+      const iat = Math.floor(now.epochMilliseconds / 1_000);
+      const nonce = yield* random.uuidV4().pipe(Effect.orDie);
+      const client = yield* HttpApiClient.make(EnvironmentConnectHttpClientApi, {
+        baseUrl: endpoint.httpBaseUrl,
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+      return {
+        link,
+        // Decoded when it was linked.
+        environmentId: link.environmentId as RelayEnvironmentConnectResponse["environmentId"],
+        released: link.allocation.releasedAt !== null,
+        endpoint,
+        client,
+        now,
+        nonce,
+        claims: {
+          iss: config.publicOrigin,
+          aud: `t3-env:${link.environmentId}`,
+          sub: key.userId,
+          jti: yield* random.uuidV4().pipe(Effect.orDie),
+          iat,
+          exp: iat + 2 * 60,
+          environmentId: link.environmentId as RelayEnvironmentConnectResponse["environmentId"],
+          nonce,
+        },
+      };
+    });
+
+    const sign = (input: Parameters<typeof mint.sign>[0]) => mint.sign(input).pipe(Effect.orDie);
+
+    /** The payload of a proof the environment signed, or null when it did not. */
+    const verifyAnswer = <A>(
+      schema: Schema.ConstraintDecoder<A>,
+      link: EnvironmentLinks.ActiveLink,
+      answer: { readonly token: string; readonly typ: string },
+    ) =>
+      verifyRelayJwt(schema, {
+        ...answer,
+        publicKey: link.publicKey,
+        issuer: `t3-env:${link.environmentId}`,
+        audience: config.publicOrigin,
+      }).pipe(
+        Effect.provideService(Signature.Signature, signature),
+        Effect.option,
+        Effect.map(Option.getOrNull),
+      );
+
+    return EnvironmentConnector.of({
+      status: Effect.fn("EnvironmentConnector.status")(function* (input) {
+        const { link, environmentId, released, endpoint, client, now, nonce, claims } =
+          yield* prepare(input);
+        const offline = Effect.fnUntraced(function* (
+          failure: ReturnType<typeof diagnoseEndpointFailure>,
+          error: string,
+        ) {
+          return {
+            environmentId,
+            endpoint,
+            status: "offline" as const,
+            checkedAt: DateTime.formatIso(now),
+            error,
+            ...failure,
+            ...(released ? { offlineReason: "tunnel_released" as const } : {}),
+            traceId: yield* currentTraceId,
+          };
+        });
+        const proof = yield* sign({
+          typ: RELAY_HEALTH_REQUEST_TYP,
+          payload: {
+            ...claims,
+            scope: ["environment:status"],
+          } satisfies RelayCloudEnvironmentHealthProofPayload,
+        });
+        const answered = yield* client.connect
+          .health({ payload: { proof } })
+          .pipe(Effect.result, Effect.timeoutOption(REQUEST_TIMEOUT));
+        if (Option.isNone(answered)) {
+          return yield* offline(
+            { endpointFailure: "timeout" },
+            "The machine did not answer in time.",
+          );
+        }
+        if (answered.value._tag === "Failure") {
+          return yield* offline(
+            diagnoseEndpointFailure(answered.value.failure),
+            "The machine could not be reached.",
+          );
+        }
+        const response = answered.value.success;
+        const signed = yield* verifyAnswer(RelayEnvironmentHealthResponseProofPayload, link, {
+          token: response.proof,
+          typ: RELAY_HEALTH_RESPONSE_TYP,
+        });
+        const checkedAt = Option.getOrUndefined(DateTime.make(response.checkedAt));
+        const receivedAt = yield* DateTime.now;
+        if (
+          signed === null ||
+          checkedAt === undefined ||
+          response.environmentId !== environmentId ||
+          signed.environmentId !== environmentId ||
+          signed.requestNonce !== nonce ||
+          signed.status !== response.status ||
+          signed.checkedAt !== response.checkedAt ||
+          stableStringify(signed.descriptor) !== stableStringify(response.descriptor) ||
+          checkedAt.epochMilliseconds < now.epochMilliseconds - CLOCK_SKEW_MS ||
+          checkedAt.epochMilliseconds > receivedAt.epochMilliseconds + CLOCK_SKEW_MS
+        ) {
+          return yield* new EnvironmentResponseInvalid({});
+        }
+        return {
+          environmentId,
+          endpoint,
+          status: "online",
+          checkedAt: response.checkedAt,
+          descriptor: response.descriptor,
+        };
+      }),
+
+      connect: Effect.fn("EnvironmentConnector.connect")(function* (input) {
+        const jkt = input.clientProofKeyThumbprint;
+        const { link, environmentId, endpoint, client, nonce, claims } = yield* prepare(input);
+        const proof = yield* sign({
+          typ: RELAY_MINT_REQUEST_TYP,
+          payload: {
+            ...claims,
+            clientProofKeyThumbprint: jkt,
+            cnf: { jkt },
+            ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+            scope: ["environment:connect"],
+          } satisfies RelayCloudMintCredentialProofPayload,
+        });
+        const response = yield* client.connect.t3MintCredential({ payload: { proof } }).pipe(
+          Effect.mapError(
+            (cause) => new EnvironmentRequestFailed({ cause, ...diagnoseEndpointFailure(cause) }),
+          ),
+          Effect.timeoutOrElse({
+            duration: REQUEST_TIMEOUT,
+            orElse: () => Effect.fail(new EnvironmentRequestTimedOut({})),
+          }),
+        );
+        const signed = yield* verifyAnswer(RelayEnvironmentMintResponseProofPayload, link, {
+          token: response.proof,
+          typ: RELAY_MINT_RESPONSE_TYP,
+        });
+        const expiresAt = Option.getOrUndefined(DateTime.make(response.expiresAt));
+        if (
+          signed === null ||
+          expiresAt === undefined ||
+          signed.environmentId !== environmentId ||
+          signed.requestNonce !== nonce ||
+          signed.clientProofKeyThumbprint !== jkt ||
+          signed.credential !== response.credential ||
+          signed.exp !== Math.floor(expiresAt.epochMilliseconds / 1_000)
+        ) {
+          return yield* new EnvironmentResponseInvalid({});
+        }
+        return {
+          environmentId,
+          endpoint,
+          credential: response.credential,
+          expiresAt: response.expiresAt,
+        };
+      }),
+    });
+  }),
+);

@@ -44,7 +44,7 @@ Touch these files only as thin adapters delegating to Green Zone or dedicated `c
 Keep pure upstream to prevent painful semantic conflicts:
 
 - `apps/server/src/orchestration-v2/` and `apps/server/src/persistence/Migrations/` — Never insert CabriCode-only SQLite migrations into upstream's numbered sequence; persist CabriCode cloud/org/issue state in `apps/cloud` PostgreSQL.
-- `infra/relay/` — Never modify or deploy; CabriCode replaces it with `apps/cloud/`.
+- `infra/relay/` — Never modify or deploy; CabriCode replaces it with `apps/cloud/`. One exception: `infra/relay/testkit/story/Runner.ts` types `providerKind` as `RelayManagedEndpointProviderKind`, so the added provider kind typechecks.
 - `packages/provider-*` and `packages/source-control-*` — Keep pure upstream. This includes user-visible and model-facing provider strings; no branding edits.
 
 ---
