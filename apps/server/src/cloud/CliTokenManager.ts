@@ -47,8 +47,8 @@ const DEVICE_AUTHORIZATION_DEFAULT_INTERVAL = Duration.seconds(5);
 const DEVICE_AUTHORIZATION_SLOW_DOWN_INCREMENT = Duration.seconds(5);
 // A stalled OAuth request holds the semaphore and blocks all credential calls.
 const OAUTH_REQUEST_TIMEOUT = Duration.seconds(10);
-// A 200 means the endpoint already spent our refresh token, so giving up on the body
-// loses the credential. Wait longer than for a response, but still release the semaphore.
+// A 2xx means the endpoint already spent our refresh token or code, so giving up on the
+// body loses the credential. Wait longer than for a response, but still release the semaphore.
 const OAUTH_TOKEN_BODY_TIMEOUT = Duration.seconds(60);
 const boldTerminalText = (value: string): string => `\u001b[1m${value}\u001b[22m`;
 
