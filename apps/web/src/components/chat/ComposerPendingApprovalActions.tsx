@@ -8,7 +8,7 @@ import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-req
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
-import { Button } from "../ui/button";
+import { ConfirmationAction } from "../ui/confirmation";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SECURITY_SURFACE_PROPS } from "../ui/SecuritySurface";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -36,7 +36,7 @@ const DEFAULT_APPROVAL_OPTIONS = [
   },
   {
     decision: "decline",
-    label: msg({ context: "verb, response to an approval request" })`Decline`,
+    label: msg({ context: "verb, response to an approval request" })`Deny`,
   },
   { decision: "acceptForSession", label: msg("Always allow this session") },
   {
@@ -86,18 +86,18 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         const content = (
           <>
             {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
-            <span>{option.label}</span>
+            <bdi className="min-w-0 wrap-anywhere">{option.label}</bdi>
           </>
         );
         const button = (
-          <Button
+          <ConfirmationAction
             key={option.decision}
             {...buttonProps}
-            size="sm-multiline"
+            size="sm"
             variant={option.decision === "accept" ? "default" : "outline"}
           >
             {content}
-          </Button>
+          </ConfirmationAction>
         );
         return option.warning ? (
           <SharedTooltipTrigger key={option.decision} render={button} label={option.warning} />
@@ -110,7 +110,11 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuTrigger
             disabled={disabled || isResponding || !canRespond}
             render={
-              <Button size="icon-sm" variant="outline" aria-label={gt`More approval options`} />
+              <ConfirmationAction
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`More approval options`}
+              />
             }
           >
             <EllipsisIcon />
@@ -118,6 +122,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuPopup
             {...composerFloatingLayerProps}
             {...SECURITY_SURFACE_PROPS}
+            data-confirmation=""
             side="top"
             align="end"
             width="content"
@@ -134,9 +139,9 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                   }}
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
-                  <span className="min-w-0 whitespace-normal wrap-break-word">
+                  <bdi className="min-w-0 whitespace-normal wrap-anywhere">
                     {option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-                  </span>
+                  </bdi>
                 </MenuItem>
               );
               return option.warning ? (

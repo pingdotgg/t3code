@@ -35,3 +35,17 @@
 .dark [data-security-surface] {
   color-scheme: dark !important;
 }
+
+/* Base UI's neutral confirmation palette stays fixed on the prompt and its portals. */
+[data-security-surface][data-confirmation] {
+  --background: light-dark(#fff, #09090b) !important;
+  --card: var(--background) !important;
+  --foreground: light-dark(#09090b, #fafafa) !important;
+  --contrast-muted-foreground: light-dark(#52525b, #b4b4bc) !important;
+  --contrast-border: light-dark(#909098, #63636c) !important;
+  --contrast-ring: var(--foreground) !important;
+  --primary: light-dark(#18181b, #fafafa) !important;
+  --primary-foreground: var(--background) !important;
+  --contrast-accent: light-dark(#f4f4f5, #27272a) !important;
+  --muted: var(--contrast-accent) !important;
+}

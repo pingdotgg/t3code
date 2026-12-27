@@ -328,13 +328,13 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, HourglassIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
-import { Spinner } from "../ui/spinner";
+import { InputGroup, InputGroupAddon } from "../ui/input-group";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
@@ -5229,20 +5229,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <div className="relative">
         <div
           data-chat-composer-main-surface="true"
-          className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}
+          className={composerMainSurfaceClassName(
+            cn(
+              composerProviderState.composerFrameClassName,
+              projectSelectionRequired && "opacity-75",
+              composerProviderState.composerSurfaceClassName,
+            ),
+          )}
           ref={composerMainSurfaceRef}
           data-inline-resting-controls="true"
         >
-          <div
+          <InputGroup
             ref={composerSurfaceRef}
+            variant="prompt"
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
-            className={cn(
-              "rounded-2xl transition-[background-color] duration-200",
-              "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
-              projectSelectionRequired ? "opacity-75" : null,
-              composerProviderState.composerSurfaceClassName,
-            )}
           >
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
@@ -5303,7 +5304,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }}
                   >
                     {composerSendHeld || isSendBusy ? (
-                      <Spinner size="sm" aria-hidden="true" />
+                      <HourglassIcon className="size-3.5" aria-hidden />
                     ) : showResumeAction ? (
                       <PlayIcon className="size-4 fill-current" aria-hidden="true" />
                     ) : (
@@ -5339,8 +5340,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               }}
               data-chat-composer-body="true"
               className={cn(
-                "relative px-4 pb-2",
-                "pt-3.5 sm:pt-4",
+                "relative px-4 pt-3.5 pb-2 sm:pb-3",
                 isComposerCollapsedMobile && "hidden",
               )}
             >
@@ -5564,11 +5564,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             // A model download reports in this footer, and its failure opens the setup dialog from it.
             speechDownload === null &&
             !speechInput.setup.open ? null : (
-              <div
+              <InputGroupAddon
+                align="block-end"
+                inset="prompt"
                 data-chat-composer-footer="true"
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
-                  pendingUserInputs.length > 0 && "pt-2",
+                  pendingUserInputs.length > 0 && "mt-2",
                   showMobilePendingAnswerActions &&
                     keys.length === 0 &&
                     speechInput.state.phase === "idle" &&
@@ -5655,7 +5656,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   </ComposerFooterPrimaryActions>
                 </div>
-              </div>
+              </InputGroupAddon>
             )}
             {showInlineRestingControls ? (
               <div className="h-8">
@@ -5678,7 +5679,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </div>
               </div>
             ) : null}
-          </div>
+          </InputGroup>
         </div>
       </div>
     </form>

@@ -1,9 +1,10 @@
+import { ToolStackTrace } from "./ToolStackTrace";
+import { TodoQueue } from "./TaskSteps";
 import { T, Var, useGT, useMessages } from "gt-react";
 import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
 import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
@@ -20,13 +21,9 @@ import {
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { ExternalLinkIcon } from "lucide-react";
+import { Sources } from "./Sources";
 import { memo, type ReactNode, Suspense, use } from "react";
 
-import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
-import { useOpenLink } from "../../browser/useOpenLink";
-import { isElectron } from "../../env";
-import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
@@ -43,7 +40,6 @@ import {
   CommandOutputPanel,
   useCommandOutputStreaming,
 } from "./CommandOutputPanel";
-import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import type { TurnItemSource } from "./timelineRowContext";
@@ -63,6 +59,7 @@ interface V2ItemInspectorProps {
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
   readonly rowLabel?: string | undefined;
+  readonly commandInTitle?: boolean;
 }
 
 function jsonWithWrapPoints(text: string): ReactNode {
@@ -164,6 +161,10 @@ function useFetchedTurnItem(
     item,
     output: {
       output: turnItemOutputText(item),
+      failed:
+        item.status === "failed" ||
+        (item.type === "command_execution" &&
+          (item.outputIndicatesFailure || (item.exitCode ?? 0) !== 0)),
       images: turnItemOutputImages(item),
       environmentId,
       pending: item === wireItem && detail.isPending,
@@ -175,6 +176,7 @@ function useFetchedTurnItem(
 }
 
 interface ToolOutputState {
+  readonly failed: boolean;
   readonly output: string | null;
   readonly images: ReturnType<typeof turnItemOutputImages>;
   readonly environmentId: EnvironmentId;
@@ -233,9 +235,11 @@ export function TurnItemDetailStatus(props: {
 
 function ToolOutput(props: ToolOutputState) {
   const gt = useGT();
-  return props.output ? (
-    <StructuredValue value={props.output} highlightJson />
-  ) : props.pending ? (
+  if (props.output) {
+    const output = <StructuredValue value={props.output} highlightJson />;
+    return props.failed ? <ToolStackTrace text={props.output}>{output}</ToolStackTrace> : output;
+  }
+  return props.pending ? (
     <div className="text-muted-foreground italic">
       <T>Loading output…</T>
     </div>
@@ -294,43 +298,6 @@ export function FetchedToolOutput(props: {
         />
       </div>
     </>
-  );
-}
-
-function WebSearchResultLink(props: {
-  readonly href: string;
-  readonly threadRef: ScopedThreadRef;
-  readonly children: ReactNode;
-}) {
-  const openLink = useOpenLink(props.threadRef);
-  // Subscribe so the synchronous _blank decision sees hydrated settings, as ChatMarkdown does.
-  const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
-  return (
-    <a
-      href={props.href}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
-      onClick={(event) => {
-        if (
-          resolveLinkTarget({
-            url: props.href,
-            event,
-            preference: linkTargetPreference,
-            canOpenInApp: canOpenLinksInApp(props.threadRef),
-          }) !== "app" &&
-          // Chromium downloads Alt-clicked links, so desktop sends them to the system browser itself.
-          !(isElectron && event.altKey)
-        ) {
-          return;
-        }
-        event.preventDefault();
-        void openLink(props.href, { event }).catch(console.error);
-      }}
-    >
-      {props.children}
-      <ExternalLinkIcon className="size-3" />
-    </a>
   );
 }
 
@@ -404,7 +371,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       {item.type === "reasoning" && (item.text || showsOutputStatus) ? (
         <div className="space-y-1.5">
           {item.text ? (
-            <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
+            <div className="border-s border-border ps-3 text-muted-foreground">
               <ChatMarkdown
                 text={item.text}
                 cwd={props.cwd}
@@ -421,23 +388,13 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "command_execution" ? (
-        <ShellCommandBlock
-          command={item.input}
-          status={
-            item.exitCode !== undefined && item.exitCode !== 0 ? (
-              <span className="shrink-0 font-mono text-destructive">
-                <T>
-                  exit <Var>{item.exitCode}</Var>
-                </T>
-              </span>
-            ) : null
-          }
-        >
+        <ShellCommandBlock command={props.commandInTitle ? undefined : item.input}>
           {streamsOutput ? (
             <CommandOutputPanel
               environmentId={props.environmentId}
               threadId={props.projectedItem.sourceThreadId}
               itemId={props.projectedItem.sourceItemId}
+              failed={outputState.failed}
               source={props.source?.commandOutput}
               resizable="full"
             />
@@ -527,31 +484,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "web_search" && item.results?.length ? (
-        <ul className="space-y-1.5">
-          {item.results.map((result) => {
-            const safeHref = resolveExternalWebLinkHref(result.url);
-            return (
-              <li key={JSON.stringify(result)}>
-                {safeHref ? (
-                  <WebSearchResultLink
-                    href={safeHref}
-                    threadRef={{
-                      environmentId: props.environmentId,
-                      threadId: props.projectedItem.sourceThreadId,
-                    }}
-                  >
-                    {result.title ?? result.url}
-                  </WebSearchResultLink>
-                ) : (
-                  <p className="font-medium text-foreground">
-                    {result.title ?? result.url ?? gt`Search result`}
-                  </p>
-                )}
-                {result.snippet ? <p className="text-muted-foreground">{result.snippet}</p> : null}
-              </li>
-            );
-          })}
-        </ul>
+        <Sources
+          results={item.results}
+          threadRef={{
+            environmentId: props.environmentId,
+            threadId: props.projectedItem.sourceThreadId,
+          }}
+          defaultOpen
+        />
       ) : null}
 
       {item.type === "dynamic_tool" ? (
@@ -582,16 +522,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       {item.type === "error" ? (
         <StructuredValue value={providerErrorPresentation(item, m, locale).detail} />
       ) : null}
-      {item.type === "todo_list" ? (
-        <StructuredValue
-          value={item.steps
-            .map(
-              (step) =>
-                `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
-            )
-            .join("\n")}
-        />
-      ) : null}
+      {item.type === "todo_list" ? <TodoQueue steps={item.steps} /> : null}
     </div>
   );
 });

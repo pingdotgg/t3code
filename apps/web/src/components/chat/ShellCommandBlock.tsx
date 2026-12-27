@@ -9,6 +9,7 @@ import { useRenderedAppearance } from "../../hooks/useTheme";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { CodeBlock, CodeBlockHeader, CodeBlockContent } from "../ui/code-block";
 import { InlineButton } from "../ui/button";
 import { HighlightedTokens } from "./HighlightedTokens";
 
@@ -51,9 +52,19 @@ function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "d
   );
 }
 
-function CollapsibleCommand({ code }: { code: string }) {
+export function ShellCommandText({ code }: { code: string }) {
   const resolvedTheme = useRenderedAppearance();
   const plain = <PlainWords code={code} />;
+  return (
+    <RenderErrorBoundary fallback={plain} resetKeys={[code]}>
+      <Suspense fallback={plain}>
+        <HighlightedCommand code={code} theme={resolvedTheme} />
+      </Suspense>
+    </RenderErrorBoundary>
+  );
+}
+
+function CollapsibleCommand({ code }: { code: string }) {
   const gt = useGT();
   const id = useId();
   const [expanded, setExpanded] = useState(false);
@@ -74,11 +85,7 @@ function CollapsibleCommand({ code }: { code: string }) {
           !expanded && "line-clamp-4",
         )}
       >
-        <RenderErrorBoundary fallback={plain} resetKeys={[code]}>
-          <Suspense fallback={plain}>
-            <HighlightedCommand code={code} theme={resolvedTheme} />
-          </Suspense>
-        </RenderErrorBoundary>
+        <ShellCommandText code={code} />
       </div>
       {clipped || expanded ? (
         <InlineButton
@@ -107,9 +114,9 @@ export function ShellCommandBlock({
   const m = useMessages();
   const code = withVisibleControlCharacters(command?.trim() ?? "");
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-code text-(length:--font-size-code,var(--text-xs)) select-text">
+    <CodeBlock variant="flat" size="sm" dir="ltr">
       {code || status ? (
-        <div className="flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5">
+        <CodeBlockHeader>
           {code ? (
             <>
               <span aria-hidden className="font-mono text-muted-foreground select-none">
@@ -119,15 +126,11 @@ export function ShellCommandBlock({
             </>
           ) : null}
           {status}
-        </div>
+        </CodeBlockHeader>
       ) : null}
-      <div
-        role="region"
-        aria-label={m(msg("Output"))}
-        className="border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden"
-      >
+      <CodeBlockContent wrap role="region" aria-label={m(msg("Output"))}>
         {children}
-      </div>
-    </div>
+      </CodeBlockContent>
+    </CodeBlock>
   );
 }

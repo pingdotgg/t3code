@@ -1,3 +1,4 @@
+import { ToolStackTrace } from "./ToolStackTrace";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
@@ -47,6 +48,7 @@ export function CommandOutputPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
+  readonly failed?: boolean;
   readonly resizable?: "compact" | "full";
   readonly source?: TurnItemSource["commandOutput"] | undefined;
 }) {
@@ -93,9 +95,10 @@ export function CommandOutputPanel(props: {
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
   const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
-  return (
+  const output = (
     <>
       <div
+        dir="ltr"
         ref={scrollRef}
         onScroll={(event) => {
           const element = event.currentTarget;
@@ -131,6 +134,11 @@ export function CommandOutputPanel(props: {
       ) : null}
       {props.resizable ? <OutputResizeHandle output={scrollRef} onResize={setHeight} /> : null}
     </>
+  );
+  return props.failed && !data?.running ? (
+    <ToolStackTrace text={spans.map((span) => span.text).join("")}>{output}</ToolStackTrace>
+  ) : (
+    output
   );
 }
 

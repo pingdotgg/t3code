@@ -2786,7 +2786,10 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect.element(page.getByRole("menuitem", { name: "Cancel", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Always allow this session" }).click();
   expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "acceptForSession");
-  await click(screen.button("Decline"));
+  await screen
+    .getByRole("group", { name: "Command approval" })
+    .getByRole("button", { name: "Deny", exact: true })
+    .click();
   expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "decline");
   await click(screen.button("Allow once"));
   expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "accept");
@@ -2809,7 +2812,10 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
   await click(screen.button("Approve"));
   expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "accept");
-  await click(screen.button("Deny"));
+  await screen
+    .getByRole("group", { name: "App permission approval" })
+    .getByRole("button", { name: "Deny", exact: true })
+    .click();
   expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "decline");
   await screen.rerender(
     ui({
