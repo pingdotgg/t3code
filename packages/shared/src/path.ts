@@ -224,8 +224,7 @@ const QUOTED_PATH_AT_END =
   /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // A backslash can also separate Windows folders or belong to a name, so text pasted after a folder
-// is only unescaped when a shell could have written it: each backslash escapes a special character,
-// and only those that shells don't all escape (`!#~^=,`) stand bare.
+// is only unescaped when a shell could have written all of it. Not every shell escapes `!#~^=,`.
 const SHELL_ESCAPED_TEXT = /^(?:[^\s'"\\()[\]{}<>|&;$`*?]|\\[\s'"\\()[\]{}<>|&;$`!*?#~^=,])+\s*$/;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
