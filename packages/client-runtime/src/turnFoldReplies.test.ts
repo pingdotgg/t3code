@@ -138,6 +138,16 @@ describe("turnFoldReplies", () => {
       expect(retained(longAnswer, edit, edit)).toEqual([]);
       expect(retained(answer, edit)).toEqual([]);
     });
+    it("keeps a detailed answer when a read, an edit and a command precede a status paragraph", () => {
+      const entries: TurnFoldReplyEntry[] = [
+        { kind: "assistant", id: "answer", text: "Detailed findings. ".padEnd(2731, "x") },
+        { kind: "work", toolName: "Read" },
+        { kind: "work" },
+        { kind: "work" },
+        { kind: "assistant", id: "status", text: "Build succeeded. ".padEnd(443, "x") },
+      ];
+      expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["answer"]);
+    });
     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
       const asyncNote: TurnFoldReplyEntry = {
         kind: "assistant",
