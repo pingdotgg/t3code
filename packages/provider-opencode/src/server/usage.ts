@@ -120,14 +120,18 @@ function parseOpenCodeMessage(
 /**
  * Adds this reply to `seen` and returns whether it was new. An OpenCode 1 fork copies replies
  * under new ids and records no lineage, but a copy keeps its creation time in milliseconds,
- * model, tokens and cost.
+ * model, tokens and cost. OpenCode 2 records lineage, so there equal values are separate replies.
  */
-function firstCopy(seen: Set<string>, record: UsageRecord): boolean {
+function firstCopy(seen: Set<string>, record: UsageRecord, fromOpenCode1: boolean): boolean {
   const { totals } = record;
-  const reply = `${record.timestampMs}:${record.model}:${totals.uncachedInputTokens}:${totals.cachedInputTokens}:${totals.cacheCreationTokens}:${totals.outputTokens}:${record.reportedCostUsd}`;
-  const first = !seen.has(reply) && (record.dedupeKey === null || !seen.has(record.dedupeKey));
-  seen.add(reply);
-  if (record.dedupeKey !== null) seen.add(record.dedupeKey);
+  const keys = record.dedupeKey === null ? [] : [record.dedupeKey];
+  if (fromOpenCode1) {
+    keys.push(
+      `${record.timestampMs}:${record.model}:${totals.uncachedInputTokens}:${totals.cachedInputTokens}:${totals.cacheCreationTokens}:${totals.outputTokens}:${record.reportedCostUsd}`,
+    );
+  }
+  const first = !keys.some((key) => seen.has(key));
+  for (const key of keys) seen.add(key);
   return first;
 }
 
@@ -149,6 +153,8 @@ interface CachedDatabaseSnapshot {
   readonly fullStamp: string;
   readonly coveredSinceMs: number;
   readonly missingTables: boolean;
+  /** Rows of OpenCode 1's `message` table come first; this is how many there are. */
+  readonly openCode1Count: number;
   readonly records: readonly UsageRecord[];
 }
 
@@ -161,7 +167,7 @@ interface CachedRootScan {
 }
 
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
-const OPENCODE_CACHE_VERSION = 4 as const;
+const OPENCODE_CACHE_VERSION = 5 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 
@@ -207,6 +213,7 @@ interface SerializedOpenCodeSnapshot {
   readonly s: string;
   readonly c: number;
   readonly mt?: true;
+  readonly v1: number;
   readonly r: readonly SerializedOpenCodeRecord[];
 }
 
@@ -228,6 +235,7 @@ function encodeOpenCodeCache(snapshots: ReadonlyMap<string, CachedDatabaseSnapsh
       s: snapshot.fullStamp,
       c: snapshot.coveredSinceMs,
       ...(snapshot.missingTables ? { mt: true as const } : {}),
+      v1: snapshot.openCode1Count,
       r: snapshot.records.map((record) => [
         record.timestampMs,
         intern(record.model),
@@ -272,7 +280,12 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
   for (const [dbPath, raw] of Object.entries(root.databases as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedOpenCodeSnapshot>;
-    if (typeof entry.s !== "string" || !isFiniteNumber(entry.c) || !Array.isArray(entry.r)) {
+    if (
+      typeof entry.s !== "string" ||
+      !isFiniteNumber(entry.c) ||
+      !isFiniteNumber(entry.v1) ||
+      !Array.isArray(entry.r)
+    ) {
       continue;
     }
     const records: UsageRecord[] = [];
@@ -337,6 +350,7 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
       fullStamp: entry.s,
       coveredSinceMs: entry.c,
       missingTables: entry.mt === true,
+      openCode1Count: entry.v1,
       records,
     });
   }
@@ -462,9 +476,9 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   let databaseRows = 0;
   let databasePages = 0;
   let snapshotChanged = false;
-  const append = (records: UsageRecord[], record: UsageRecord | null) => {
+  const append = (records: UsageRecord[], record: UsageRecord | null, fromOpenCode1: boolean) => {
     if (record === null || record.timestampMs < sinceMs) return;
-    if (firstCopy(seen, record)) records.push(record);
+    if (firstCopy(seen, record, fromOpenCode1)) records.push(record);
   };
 
   const databases = yield* fileSystem.readDirectory(root).pipe(
@@ -518,11 +532,13 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       cachedSnapshot.coveredSinceMs <= sinceMs
     ) {
       if (cachedSnapshot.missingTables) error = true;
-      for (const record of cachedSnapshot.records) append(file.records, record);
+      for (const [index, record] of cachedSnapshot.records.entries())
+        append(file.records, record, index < cachedSnapshot.openCode1Count);
       continue;
     }
     const dbRecords: UsageRecord[] = [];
     let missingTables = false;
+    let openCode1Count = 0;
     let sqlFailed = false;
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -543,8 +559,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           .pipe(Effect.map((rows) => new Set(rows.map((row) => row.name))));
       // A fork copies its parent's messages through the boundary under new ids, keeping
       // seq, creation time and data. Resolve each fork to its last copied seq so a copy
-      // names its original as (session, seq). Copies in a fork whose boundary is gone are left to
-      // firstCopy.
+      // names its original as (session, seq). A fork whose boundary is gone keeps its usage.
       const forks = new Map<
         string,
         { readonly parent: string; readonly lastCopiedSeq: number; readonly created: number }
@@ -699,8 +714,9 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
             originals.add(copyOf);
           }
           if (record !== null && record.timestampMs >= sinceMs) dbRecords.push(record);
-          append(file.records, record);
+          append(file.records, record, table === "message");
         }
+        if (table === "message") openCode1Count = dbRecords.length;
         // Rows before this window were not listed; keep them for a wider window until retention.
         for (const [rowId, entry] of reusable ?? []) {
           const created = entry.created;
@@ -731,6 +747,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         fullStamp,
         coveredSinceMs: sinceMs,
         missingTables,
+        openCode1Count,
         records: dbRecords,
       });
       snapshotChanged = true;
@@ -782,7 +799,9 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
             const file = { path: entry, records: [] as UsageRecord[] };
             files.push(file);
             yield* fileSystem.readFileString(entry).pipe(
-              Effect.map((source) => append(file.records, parseOpenCodeMessage(source, { id }))),
+              Effect.map((source) =>
+                append(file.records, parseOpenCodeMessage(source, { id }), true),
+              ),
               Effect.catchTags({
                 PlatformError: (cause) => {
                   if (!isNotFound(cause)) error = true;
@@ -940,8 +959,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
             const diskFiles: Array<{
               path: string;
               name: string;
-              missingTables: boolean;
-              records: readonly UsageRecord[];
+              snapshot: CachedDatabaseSnapshot;
             }> = [];
             let allCoverWindow = true;
             for (const [dbPath, snapshot] of dbSnapshotCache) {
@@ -952,12 +970,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
                 allCoverWindow = false;
                 break;
               }
-              diskFiles.push({
-                path: dbPath,
-                name,
-                missingTables: snapshot.missingTables,
-                records: snapshot.records.filter((record) => record.timestampMs >= windowStartMs),
-              });
+              diskFiles.push({ path: dbPath, name, snapshot });
             }
             if (allCoverWindow && diskFiles.length > 0) {
               diskFiles.sort((a, b) =>
@@ -968,11 +981,15 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
                     : a.name.localeCompare(b.name),
               );
               const seen = new Set<string>();
-              const dedupedFiles = diskFiles.map(({ path: filePath, records }) => ({
+              const dedupedFiles = diskFiles.map(({ path: filePath, snapshot }) => ({
                 path: filePath,
-                records: records.filter((record) => firstCopy(seen, record)),
+                records: snapshot.records.filter(
+                  (record, index) =>
+                    record.timestampMs >= windowStartMs &&
+                    firstCopy(seen, record, index < snapshot.openCode1Count),
+                ),
               }));
-              const hasMissingTables = diskFiles.some((file) => file.missingTables);
+              const hasMissingTables = diskFiles.some((file) => file.snapshot.missingTables);
               if (dedupedFiles.some((file) => file.records.length > 0)) {
                 return {
                   dir,

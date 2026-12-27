@@ -283,27 +283,33 @@ describe("readOpenCodeUsage", () => {
   it.effect("counts an OpenCode reply once across the sessions forked from it", () =>
     Effect.gen(function* () {
       const { dir, db } = yield* recordedForkDatabase(openCodeForkSessions);
-      // A reply sent after the second fork is a new provider request.
-      yield* db.unsafe(
-        "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [
-          "msg_continuationassistant00001",
-          openCodeForkContinuationSessionId,
-          "assistant",
-          8,
-          1792620090000,
-          1792620090500,
-          JSON.stringify({
-            time: { created: 1792620090000, completed: 1792620090500 },
-            agent: "build",
-            model: { id: "claude-sonnet-4-5", providerID: "anthropic" },
-            content: [{ type: "text", text: "continued" }],
-            finish: "stop",
-            cost: 0.02,
-            tokens: { input: 50, output: 10, reasoning: 0, cache: { read: 1500, write: 0 } },
-          }),
-        ],
-      );
+      // Replies sent after a fork are new provider requests, even when two forks match exactly.
+      const replies = [
+        ["msg_siblingassistant0000000001", "ses_e9f854c73ffezSCt9xY4yA99bP"],
+        ["msg_continuationassistant00001", openCodeForkContinuationSessionId],
+      ] as const;
+      for (const [id, sessionId] of replies) {
+        yield* db.unsafe(
+          "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [
+            id,
+            sessionId,
+            "assistant",
+            8,
+            1792620090000,
+            1792620090500,
+            JSON.stringify({
+              time: { created: 1792620090000, completed: 1792620090500 },
+              agent: "build",
+              model: { id: "claude-sonnet-4-5", providerID: "anthropic" },
+              content: [{ type: "text", text: "continued" }],
+              finish: "stop",
+              cost: 0.02,
+              tokens: { input: 50, output: 10, reasoning: 0, cache: { read: 1500, write: 0 } },
+            }),
+          ],
+        );
+      }
 
       const result = yield* readOpenCodeUsage(dir, 0);
       assert.isFalse(result.error);
@@ -312,9 +318,11 @@ describe("readOpenCodeUsage", () => {
         records.map((record) => [record.dedupeKey, record.sessionId]),
         [
           [`opencode:${openCodeForkSourceAssistantId}`, openCodeForkSourceSessionId],
-          ["opencode:msg_continuationassistant00001", openCodeForkContinuationSessionId],
+          ...replies.map(([id, sessionId]) => [`opencode:${id}`, sessionId]),
         ],
       );
+      // An unchanged database answers from its snapshot.
+      assert.deepStrictEqual((yield* readOpenCodeUsage(dir, 0)).files, result.files);
       assert.deepStrictEqual(records[0]?.totals, {
         uncachedInputTokens: 1000,
         cachedInputTokens: 300,
