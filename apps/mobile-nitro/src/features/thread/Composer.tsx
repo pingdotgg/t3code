@@ -1258,7 +1258,8 @@ export const Composer = memo(function Composer(props: {
       setUsageOpenedAt(Date.now());
       return;
     }
-    const settlesThread = threadCommand && isSettleComposerCommand(text);
+    const settlesThread =
+      threadCommand && sendingReviewCommentIds.size === 0 && isSettleComposerCommand(text);
     if (
       (settlesThread || (local.handlesFork && isForkComposerCommand(text))) &&
       sending.length === 0 &&
