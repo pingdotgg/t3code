@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -149,12 +150,22 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
-      const { fileSystem, at, runtime } = yield* setup({
+      let unreadable = "";
+      const { fileSystem, at, directory, runtime } = yield* setup({
         // The disk takes `Other.ts` for `other.ts`, as macOS and Windows do.
         wrap: (fileSystem) => ({
           ...fileSystem,
           watch: () => Stream.fromQueue(changed),
-          exists: (path) => fileSystem.exists(path.replace(/Other\.ts$/, "other.ts")),
+          exists: (path) =>
+            path === unreadable
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Busy",
+                    module: "FileSystem",
+                    method: "access",
+                  }),
+                )
+              : fileSystem.exists(path.replace(/Other\.ts$/, "other.ts")),
           writeFileString: (path, data) =>
             fileSystem.writeFileString(path.replace(/Other\.ts$/, "other.ts"), data),
         }),
@@ -244,6 +255,13 @@ it.effect(
         });
         const twin = yield* definitions.save("Other.ts", greet("hi"));
         assert.include(twin.problems[0]?.message ?? "", "other.ts already exists");
+        // Nor is it written while the folder or that name cannot be looked up.
+        for (unreadable of [directory, at("Other.ts")]) {
+          const unchecked = yield* definitions.save("Other.ts", greet("hi"));
+          assert.isFalse(unchecked.changed);
+          assert.include(unchecked.problems[0]?.message ?? "", "could not be read just now: ");
+        }
+        unreadable = "";
         assert.equal(yield* fileSystem.readFileString(at("other.ts")), other);
         yield* workflows.start("other", {}, { idempotencyKey: "o" });
         assert.deepStrictEqual(

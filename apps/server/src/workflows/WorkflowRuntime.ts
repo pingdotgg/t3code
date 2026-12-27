@@ -807,18 +807,19 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     const no = refused(name);
     if (no !== undefined) return refusal([no]);
     const file = path.join(directory, name);
-    const listed = yield* Effect.orElseSucceed(entries, (): ReadonlyArray<string> => []);
-    const twin = listed.find((other) => other.toLowerCase() === name.toLowerCase());
     // On macOS and Windows both spellings open the one file, so writing would replace the other's.
-    if (
-      twin !== undefined &&
-      !listed.includes(name) &&
-      (yield* Effect.orElseSucceed(fileSystem.exists(file), () => false))
-    ) {
-      return refusal([
-        { message: `${twin} already exists, and this disk does not tell capitals apart.` },
-      ]);
-    }
+    const clash = yield* Effect.gen(function* () {
+      const listed = yield* entries;
+      const twin = listed.find((other) => other.toLowerCase() === name.toLowerCase());
+      return twin !== undefined && !listed.includes(name) && (yield* fileSystem.exists(file))
+        ? `${twin} already exists, and this disk does not tell capitals apart.`
+        : undefined;
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.succeed(`${directory} could not be read just now: ${text(error)}`),
+      ),
+    );
+    if (clash !== undefined) return refusal([{ message: clash }]);
     // Beside the real file, so what it imports resolves the same way. The dot keeps it out.
     const draft = path.join(directory, `.${name}.check-${loads + 1}${path.extname(name)}`);
     const checked = yield* fileSystem.writeFileString(draft, source).pipe(
