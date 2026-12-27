@@ -83,7 +83,7 @@ export function IssueCommentComposer({
       finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
     );
     if (document.activeElement === form) textareaRef.current?.focus({ preventScroll: true });
-    if (result._tag === "Success") refreshIssueLists(environmentId);
+    if (result._tag === "Success") refreshIssueLists({ environmentId, input: reference });
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",

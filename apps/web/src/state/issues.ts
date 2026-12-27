@@ -4,6 +4,7 @@ import {
   createMergedIssueListAtoms,
   type IssueCandidatesTarget,
   type IssueListTarget,
+  type IssueTarget,
   type MergedIssueList,
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
@@ -82,8 +83,8 @@ export function useIssueList(targets: ReadonlyArray<IssueListTarget>): Omit<
 }
 
 /** After a write made beside the list, such as a state change in the detail panel. */
-export function refreshIssueLists(environmentId: EnvironmentId) {
-  mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);
+export function refreshIssueLists(written: IssueTarget) {
+  mergedIssueLists.refreshAfterWrite(appAtomRegistry, written);
 }
 
 const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issueEnvironment.candidates);

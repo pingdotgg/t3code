@@ -12,6 +12,7 @@ import {
   type IssueListEntry,
   type IssueListInput,
   type IssueRef,
+  type IssueScopeRef,
   type IssueState,
   type IssueSummary,
   type IssueCandidatesInput,
@@ -46,7 +47,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { currentSession, request, requestInSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 
-type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: IssueRef };
+export type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: IssueRef };
 
 class IssueSummaryRequest extends Request.Class<
   {
@@ -632,6 +633,17 @@ const NO_ISSUE_LISTS: MergedIssueList = {
   awaitingFirstAnswer: false,
 };
 
+function coversIssueScope(answer: IssueListResult | null, issue: IssueRef) {
+  const scopes: ReadonlyArray<Omit<IssueScopeRef, "projectId">> =
+    answer?.scopes ?? answer?.entries ?? [];
+  return scopes.some(
+    ({ tracker, host, scope }) =>
+      tracker === issue.tracker &&
+      scope.toLowerCase() === issue.scope.toLowerCase() &&
+      (issue.host === undefined || host?.toLowerCase() === issue.host.toLowerCase()),
+  );
+}
+
 function refreshFailed<Target, A, E>(
   registry: AtomRegistry.AtomRegistry,
   targets: ReadonlyArray<Target>,
@@ -701,14 +713,24 @@ export function createMergedIssueListAtoms<E>({
     refresh,
     retry: (registry: AtomRegistry.AtomRegistry, targets: ReadonlyArray<IssueListTarget>) =>
       refreshFailed(registry, targets, list),
-    /** Refreshes each listing of `environmentId` that something still reads. */
-    refreshEnvironment: (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) => {
+    /**
+     * Refreshes each listing something still reads of the environment written through, and of any
+     * other that covers the issue's scope: its older copy of the row would show in place of ours.
+     */
+    refreshAfterWrite: (registry: AtomRegistry.AtomRegistry, written: IssueTarget) => {
       for (const node of registry.getNodes().values()) {
         const targets = targetsOf.get(node.atom);
         if (targets === undefined) continue;
         refresh(
           registry,
-          targets.filter((target) => target.environmentId === environmentId),
+          targets.filter(
+            (target) =>
+              target.environmentId === written.environmentId ||
+              coversIssueScope(
+                Option.getOrNull(AsyncResult.value(registry.get(list(target)))),
+                written.input,
+              ),
+          ),
           "write",
         );
       }

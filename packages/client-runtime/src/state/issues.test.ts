@@ -134,7 +134,7 @@ describe("createMergedIssueListAtoms", () => {
     nextCursors: {},
   };
 
-  it("refreshes the open listings of the environment written to", () => {
+  it("refreshes the listings of the environment written to and of others with the same repository", () => {
     const reads = new Map<string, number>();
     const lists = new Map<string, Atom.Atom<AsyncResult.AsyncResult<IssueListResult>>>();
     const list = (target: IssueListTarget) => {
@@ -143,7 +143,8 @@ describe("createMergedIssueListAtoms", () => {
       if (existing !== undefined) return existing;
       const atom = Atom.make(() => {
         reads.set(key, (reads.get(key) ?? 0) + 1);
-        return AsyncResult.success(answer);
+        const scope = target.environmentId === "unrelated" ? "acme/other" : "acme/app";
+        return AsyncResult.success({ ...answer, entries: [entry({ key: "1", scope })] });
       });
       lists.set(key, atom);
       return atom;
@@ -154,17 +155,22 @@ describe("createMergedIssueListAtoms", () => {
     });
     const registry = AtomRegistry.make();
     const written = EnvironmentId.make("written");
-    const other = EnvironmentId.make("other");
     try {
-      const listing = listings.atom([
-        { environmentId: written, input: { state: "open", query: "bug" } },
-        { environmentId: other, input: { state: "open", query: "bug" } },
-      ]);
+      const listing = listings.atom(
+        ["written", "shared", "unrelated"].map((id) => ({
+          environmentId: EnvironmentId.make(id),
+          input: { state: "open", query: "bug" },
+        })),
+      );
       registry.mount(listing);
 
-      listings.refreshEnvironment(registry, written);
+      listings.refreshAfterWrite(registry, { environmentId: written, input: entry({ key: "1" }) });
       registry.get(listing);
-      expect(Object.fromEntries(reads)).toEqual({ "written:bug": 2, "other:bug": 1 });
+      expect(Object.fromEntries(reads)).toEqual({
+        "written:bug": 2,
+        "shared:bug": 2,
+        "unrelated:bug": 1,
+      });
     } finally {
       registry.dispose();
     }

@@ -63,7 +63,7 @@ export function useIssuePicker<T>(input: {
       { reportFailure: false },
     ).then((result) => {
       const failure = commandError(result);
-      if (failure === null) return refreshIssueLists(target.environmentId);
+      if (failure === null) return refreshIssueLists(target);
       // Picks made after this write was sent are kept.
       appAtomRegistry.set(
         input.picksAtom,

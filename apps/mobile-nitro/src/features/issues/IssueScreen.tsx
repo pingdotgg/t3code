@@ -765,7 +765,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       const failure = commandError(result);
       setBusy(null);
       setMutationError(failure);
-      if (failure === null) refreshIssueLists(target.environmentId);
+      if (failure === null) refreshIssueLists(target);
     });
   };
   const loadOlder = () => {
@@ -902,7 +902,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       ),
     );
     setBusy(null);
-    if (failure === null) refreshIssueLists(target.environmentId);
+    if (failure === null) refreshIssueLists(target);
     return failure;
   };
 

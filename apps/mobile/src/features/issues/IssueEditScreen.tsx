@@ -51,7 +51,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
       setError(failure);
       return;
     }
-    refreshIssueLists(target.environmentId);
+    refreshIssueLists(target);
     navigation.goBack();
   };
   return (

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { noIssuePicks } from "@t3tools/client-runtime/issue-selection";
+import type { IssueTarget } from "@t3tools/client-runtime/state/issues";
 import {
   type IssueAssigneeCandidate,
   type IssueDetail,
@@ -72,8 +73,8 @@ export function useIssueAccess(params: IssueParams, detail: IssueDetail | null |
 }
 
 /** The list beside an issue shows its state, labels and comment count, and reads only when asked. */
-export function refreshIssueLists(environmentId: IssueParams["environmentId"]) {
-  mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);
+export function refreshIssueLists(written: IssueTarget) {
+  mergedIssueLists.refreshAfterWrite(appAtomRegistry, written);
 }
 
 // Outside the pickers: a picker is gone before its write lands, and one reopened in between must

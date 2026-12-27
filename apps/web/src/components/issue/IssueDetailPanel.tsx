@@ -169,7 +169,7 @@ function IssueLabelPicker({
     setPicks(sent);
     void update({ environmentId, input: { ...reference, labels } }).then((result) => {
       if (result._tag !== "Failure") {
-        refreshIssueLists(environmentId);
+        refreshIssueLists({ environmentId, input: reference });
         return;
       }
       setPicks((latest) => issuePicksAfterFailedWrite(latest, sent));
@@ -298,7 +298,7 @@ function IssueAssigneePicker({
     setPicks(sent);
     void update({ environmentId, input: { ...reference, assignees } }).then((result) => {
       if (result._tag !== "Failure") {
-        refreshIssueLists(environmentId);
+        refreshIssueLists({ environmentId, input: reference });
         return;
       }
       setPicks((latest) => issuePicksAfterFailedWrite(latest, sent));
@@ -632,7 +632,7 @@ export function IssueDetailPanel({
       });
       return;
     }
-    refreshIssueLists(environmentId);
+    refreshIssueLists({ environmentId, input: reference });
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
     const focusHeld = active === document.body || titleFormRef.current?.contains(active) === true;
@@ -659,7 +659,7 @@ export function IssueDetailPanel({
       });
       return;
     }
-    refreshIssueLists(environmentId);
+    refreshIssueLists({ environmentId, input: reference });
   };
 
   const currentStateIcon = (

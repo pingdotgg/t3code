@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { PreviewEvent } from "@t3tools/contracts/preview";
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -282,7 +283,15 @@ it.effect("an issue list the user refreshed counts as new though it reads the sa
     const first = yield* read();
     listings.refresh(registry, targets, "background");
     expect(yield* read()).toBe(first);
-    listings.refreshEnvironment(registry, QUERY_ENVIRONMENT.environmentId);
+    listings.refreshAfterWrite(registry, {
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: {
+        projectId: ProjectId.make("project"),
+        tracker: IssueTrackerKind.make("github"),
+        scope: "acme/app",
+        key: "1",
+      },
+    });
     const written = yield* read();
     expect(written).not.toBe(first);
     listings.refresh(registry, targets, "background");

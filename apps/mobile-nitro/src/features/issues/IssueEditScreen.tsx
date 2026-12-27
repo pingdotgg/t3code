@@ -68,7 +68,7 @@ export function IssueEditScreen() {
       setError(failure);
       return;
     }
-    refreshIssueLists(target.environmentId);
+    refreshIssueLists(target);
     navigation.goBack();
   };
 

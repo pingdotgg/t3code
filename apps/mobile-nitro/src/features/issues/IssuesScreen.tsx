@@ -373,7 +373,8 @@ export function IssuesScreen() {
     );
   });
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
-  const loading = pagesState.loadingMore || [...held.values()].some((page) => page.rereading);
+  const rereading = [...held.values()].some((page) => page.rereading !== null);
+  const loading = pagesState.loadingMore || rereading;
 
   const loadMore = (retry: boolean) => {
     if (loading || continuable.length === 0) return;
@@ -646,8 +647,9 @@ export function IssuesScreen() {
         ? [
             {
               type: "more" as const,
-              // A footer asks for the next page once, when it mounts idle: a new one after each read.
-              key: `more:${loading ? "loading" : model.moreFailure === null ? "" : "error"}`,
+              // A footer asks for the next page once, when it mounts idle. New rows or a reread's
+              // end mount another; a page that adds no row does not, so it asks for no more.
+              key: `more:${model.entries.length}:${rereading ? "rereading" : model.moreFailure === null ? "" : "error"}`,
               data: { loading, failure: model.moreFailure },
             },
           ]
