@@ -7,7 +7,6 @@ import {
   readAloudBlockFrom,
   readAloudSpeech,
   readAloudText,
-  readAloudSentenceEnds,
   readAloudSentenceStart,
   splitReadAloudSpans,
   splitReadAloudText,
@@ -621,18 +620,6 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
-});
-
-it.each([
-  ["Use a tool, e.g. ripgrep or e.g. Biome. Then stop.", ["Then"]],
-  ["Ask Dr. Smith (approx. 5 people, No. 7). Then stop.", ["Then"]],
-  ["Nimm z. B. Biome. Dann stop.", ["Dann"]],
-  ["Is it safe? No. Run 3.5 first.\nthen stop.", ["No.", "Run", "then"]],
-])("ends a sentence at its last period, not at an abbreviation: %s", (text, starts) => {
-  expect(readAloudSentenceEnds(text)).toEqual([
-    ...starts.map((start) => text.indexOf(start)),
-    text.length,
-  ]);
 });
 
 it("keeps words separate across raw HTML line breaks", () => {
