@@ -564,10 +564,21 @@ describe("iOS key protocol", () => {
       expect(key("down", "KeyE", "e")).toEqual(["+8"]);
       key("up", "KeyE", "e");
 
-      for (const typeAccent of [
-        () => key("press", "KeyE", "\u00ea"),
-        () => client.typeText("\u00ea"),
-      ]) {
+      const accentOrders = [
+        () => [...key("down", "KeyE", "e"), ...key("press", "KeyE", "\u00ea")],
+        () => {
+          key("down", "KeyE", "e");
+          client.typeText("\u00ea");
+          return readPackets();
+        },
+        // WebKit
+        () => {
+          const before = readPackets().length;
+          client.typeText("\u00ea");
+          return [...readPackets().slice(before), ...key("down", "KeyE", "e")];
+        },
+      ];
+      for (const typeAccentedE of accentOrders) {
         setKeys(US_KEYS);
         openApp((lastPid += 1));
         tap("KeyQ", "a");
@@ -576,8 +587,7 @@ describe("iOS key protocol", () => {
         setKeys(null);
         openApp((lastPid += 1));
         expect(tap("BracketLeft", "Dead")).toEqual([]);
-        expect(key("down", "KeyE", "e")).toEqual([]);
-        typeAccent();
+        expect(typeAccentedE()).toEqual([]);
         key("up", "KeyE", "e");
         await expectPackets(["+2f", "-2f", "+8", "-8"]);
 
@@ -592,16 +602,14 @@ describe("iOS key protocol", () => {
         openApp((lastPid += 1));
         expect(tap("KeyQ", "a")).toEqual([]);
         expect(tap("BracketLeft", "Dead")).toEqual([]);
-        await expectPackets(["+14", "-14"]);
-        expect(key("down", "KeyE", "e")).toEqual([]);
-        typeAccent();
-        expect([...readPackets(), ...key("up", "KeyE", "e")]).toEqual(["+2f", "-2f", "+8", "-8"]);
+        await expectPackets(["+14", "-14", "+2f", "-2f"]);
+        expect(typeAccentedE()).toEqual(["+8", "-8"]);
+        expect(key("up", "KeyE", "e")).toEqual([]);
 
         setKeys(US_KEYS);
         openApp((lastPid += 1));
         expect(tap("BracketLeft", "Dead")).toEqual([]);
-        expect(key("down", "KeyE", "e")).toEqual([]);
-        typeAccent();
+        expect(typeAccentedE()).toEqual([]);
         key("up", "KeyE", "e");
         await expectPackets(["+e2", "+c", "-c", "-e2", "+8", "-8"]);
       }

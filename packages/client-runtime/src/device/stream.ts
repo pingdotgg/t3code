@@ -477,7 +477,6 @@ export function createDeviceStreamClient(
   let deadKey: KeyboardEvent | null = null;
   let accentedKey: KeyboardEvent | null = null;
   let deadKeyBefore: KeyboardEvent | null = null;
-  let tappedByPosition: KeyboardEvent | null = null;
   let timestamp = 0;
   let awaitingKeyframe = true;
   let screen: DeviceScreenSize | null = null;
@@ -1636,9 +1635,6 @@ export function createDeviceStreamClient(
   };
 
   const tapByPosition = (event: KeyboardEvent) => {
-    // A second dead key ends the first one's accent and starts the next, so it can come twice.
-    if (event === tappedByPosition) return;
-    tappedByPosition = event;
     const usage = hidUsageForCode(event.code);
     iosKeyboard.keyDown(event, usage, event.key, null);
     iosKeyboard.keyUp(event, usage);
@@ -1647,10 +1643,7 @@ export function createDeviceStreamClient(
   // A Mac browser can leave the accent out of the typed text. A dead key the simulator has in the
   // same place then adds it there.
   const tapSimulatorDeadKey = (event: KeyboardEvent | null, character: string) => {
-    if (!event || platform !== "ios") return;
-    // The dead key went down before its app turned out to have no known layout.
-    if (iosKeyboardLayout === null) return tapByPosition(event);
-    if (!isMacPlatform(navigator.platform)) return;
+    if (!event || platform !== "ios" || !isMacPlatform(navigator.platform)) return;
     const usage = hidUsageForCode(event.code);
     const key = usage !== null && { usage, shift: event.shiftKey, option: event.altKey };
     if (!key || !/^[a-z ]$/i.test(character) || !iosKeyboardLayout?.isDeadKey(key)) return;
@@ -1768,6 +1761,7 @@ export function createDeviceStreamClient(
         const deadKeyEvent = deadKeyBefore;
         deadKeyBefore = null;
         runInOrder(() => {
+          if (iosKeyboardLayout === null) return;
           tapSimulatorDeadKey(deadKeyEvent, event.key);
           sendKeyDown(event, event.key);
         }, "typing");
@@ -1776,23 +1770,22 @@ export function createDeviceStreamClient(
       const isLookupDue = iosAppMayHaveChanged || waitingInput.length > 0;
       const sendsCharacters =
         platform === "ios" ? iosKeyboardLayout !== null || isLookupDue || deadKey !== null : !avcc;
-      if (!sendsCharacters) {
-        // The text field can still report this accent, which must not replay an earlier one's keys.
-        accentedKey = null;
-        deadKeyBefore = null;
-      } else if (waitsForAccent(event, usage)) return false;
+      if (sendsCharacters && waitsForAccent(event, usage)) {
+        // With an unknown layout, iOS makes the accent from the keys. The text cannot stand in for
+        // them, because WebKit reports it before the letter's keydown and Chromium after it.
+        runInOrder(() => {
+          if (iosKeyboardLayout === null) tapByPosition(event);
+        }, "typing");
+        return false;
+      }
       runInOrder(() => sendKeyDown(event, event.key), "typing");
       return true;
     },
     typeText: (text) => {
       if (!avcc) sendText(text);
       else {
-        const keys = [deadKeyBefore, accentedKey];
         runInOrder(() => {
-          if (!iosKeyboardLayout) {
-            for (const key of keys) if (key) tapByPosition(key);
-            return;
-          }
+          if (!iosKeyboardLayout) return;
           iosKeyboard.typeText(text, iosKeyboardLayout);
           void confirmIosKeyboardLayout();
         }, "typing");
