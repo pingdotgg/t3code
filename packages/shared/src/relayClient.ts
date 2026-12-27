@@ -330,8 +330,8 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
   const releaseAsset = options.releaseAsset ?? resolveReleaseAsset(platform, arch);
   const loadCloudflaredConfig = Effect.suspend(() => CloudflaredConfig).pipe(Effect.orDie);
   const managedRoot = path.join(options.baseDir, "tools", "cloudflared");
-  const managedPathFor = (version: string) =>
-    path.join(managedRoot, version, `${platform}-${arch}`, executableFileName(platform));
+  const managedPathFor = (version: string, architecture = arch) =>
+    path.join(managedRoot, version, `${platform}-${architecture}`, executableFileName(platform));
   const managedPath = managedPathFor(CLOUDFLARED_VERSION);
 
   const isExecutableFile = Effect.fn("cloudflared.isExecutableFile")(function* (
@@ -490,11 +490,15 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     // Retain the newest older release for rollback or older servers that cannot redownload it.
     for (const version of (yield* olderManagedVersions).slice(1)) {
       // A second link to a release is another server's launch path. Windows would delete the release
-      // even while that server runs it.
+      // even while that server runs it. That server may be of the other architecture.
       if (platform === "win32") {
-        const release = yield* fileSystem.stat(managedPathFor(version)).pipe(Effect.option);
-        const links = Option.flatMap(release, ({ nlink }) => nlink);
-        if (Option.isSome(links) && links.value > 1n) continue;
+        const linked = yield* Effect.filter(["x64", "arm64"] as const, (architecture) =>
+          fileSystem.stat(managedPathFor(version, architecture)).pipe(
+            Effect.map(({ nlink }) => Option.getOrElse(nlink, () => 1n) > 1n),
+            Effect.orElseSucceed(() => false),
+          ),
+        );
+        if (linked.length > 0) continue;
       }
       // Windows cannot delete a connector running from its versioned path; retry next prune.
       yield* fileSystem.remove(path.join(managedRoot, version), { recursive: true }).pipe(

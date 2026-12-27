@@ -358,28 +358,36 @@ describe("RelayClient", () => {
       const path = yield* Path.Path;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-prune-" });
       const managedRoot = path.join(baseDir, "tools", "cloudflared");
-      const add = Effect.fnUntraced(function* (version: string) {
-        const folder = path.join(managedRoot, version, "win32-x64");
+      const add = Effect.fnUntraced(function* (version: string, arch = "x64") {
+        const folder = path.join(managedRoot, version, `win32-${arch}`);
         const executablePath = path.join(folder, "cloudflared.exe");
         yield* fileSystem.makeDirectory(folder, { recursive: true });
         yield* fileSystem.writeFileString(executablePath, version);
         return { status: "available", source: "managed", executablePath, version } as const;
       });
+      const otherStateDir = path.join(baseDir, "dev");
+      yield* fileSystem.makeDirectory(otherStateDir);
+      const otherArchitecture = yield* add("2025.8.0", "arm64");
       const inUse = yield* add("2025.9.0");
       yield* add("2025.10.0");
       const newest = yield* add("2026.1.0");
       const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
 
+      yield* RelayClient.relayClientLaunchPath(otherArchitecture, otherStateDir);
       yield* RelayClient.relayClientLaunchPath(inUse, baseDir);
       yield* manager.pruneManagedVersions;
       expect((yield* fileSystem.readDirectory(managedRoot)).sort()).toEqual([
+        "2025.8.0",
         "2025.9.0",
         "2026.1.0",
       ]);
 
       yield* RelayClient.relayClientLaunchPath(newest, baseDir);
       yield* manager.pruneManagedVersions;
-      expect(yield* fileSystem.readDirectory(managedRoot)).toEqual(["2026.1.0"]);
+      expect((yield* fileSystem.readDirectory(managedRoot)).sort()).toEqual([
+        "2025.8.0",
+        "2026.1.0",
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(
