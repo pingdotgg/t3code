@@ -114,12 +114,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
     // Database recovery can leave blank payloads, and one malformed read fails the whole statement.
     // Only CASE guarantees that json_valid is checked first.
-    const anchorSequence = sql`CASE
-      WHEN text_prefix_sequence IS NOT NULL THEN text_prefix_sequence
+    const promptSequence = sql`CASE
       WHEN event_type IN ('subagent.updated', 'turn-item.updated') AND json_valid(payload_json) THEN
         CASE WHEN json_type(payload_json, '$.promptSequence') = 'integer'
           THEN json_extract(payload_json, '$.promptSequence') END
     END`;
+    const anchorSequence = sql`coalesce(text_prefix_sequence, ${promptSequence})`;
     const isRunning = sql`(
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END
     ) IS 'running'`;
@@ -297,8 +297,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     });
 
     // Offline repair holds exclusive access, so set-based deletes in one transaction skip per-page commits and correlated head lookups.
-    const pruneEventsOffline = Effect.fnUntraced(function* (throughSequence: number, head: number) {
+    const pruneEventsOffline = Effect.fnUntraced(function* (
+      throughSequence: number,
+      head: number,
+      hasReplyPrefixes: boolean,
+    ) {
       if (throughSequence <= 0) return 0;
+      const borrowedSequence = hasReplyPrefixes ? anchorSequence : promptSequence;
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -317,19 +322,19 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
-              SELECT ${anchorSequence}
+              SELECT ${borrowedSequence}
               FROM _prune_stream_heads AS heads
               JOIN orchestration_events AS event ON event.sequence = heads.sequence
               WHERE heads.sequence <= ${throughSequence}
-                AND ${anchorSequence} IS NOT NULL
+                AND ${borrowedSequence} IS NOT NULL
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
-              SELECT ${anchorSequence}
+              SELECT ${borrowedSequence}
               FROM orchestration_events
               WHERE sequence > ${throughSequence}
                 AND sequence <= ${head}
-                AND ${anchorSequence} IS NOT NULL
+                AND ${borrowedSequence} IS NOT NULL
             `;
             yield* sql`
               DELETE FROM orchestration_events
@@ -724,7 +729,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return purged;
     });
 
-    const purgeThreadsOffline = Effect.fnUntraced(function* () {
+    const purgeThreadsOffline = Effect.fnUntraced(function* (hasReplyPrefixes: boolean) {
       const threads = yield* purgeableThreads(undefined);
       if (threads.length === 0) return 0;
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -750,8 +755,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               UPDATE orchestration_events
-              SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}',
-                text_prefix_sequence = NULL, restored_payload_bytes = NULL
+              SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}'
+                ${hasReplyPrefixes ? sql`, text_prefix_sequence = NULL, restored_payload_bytes = NULL` : sql``}
               WHERE sequence = (
                   SELECT MAX(sequence) FROM orchestration_events
                   WHERE application_event_version = 2
@@ -839,6 +844,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         options?: { readonly offline?: boolean },
       ) {
         const offline = options?.offline === true;
+        // Offline repair does not migrate, so the database may predate the reply prefix columns.
+        const hasReplyPrefixes =
+          offline &&
+          (yield* sql`
+            SELECT 1 FROM pragma_table_info('orchestration_events')
+            WHERE name = 'text_prefix_sequence'
+          `).length > 0;
         const now = yield* DateTime.now;
         const metadata = yield* sql<MetadataRow>`
           SELECT projection_name, last_sequence, updated_at
@@ -872,7 +884,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
           deletedEventCount += offline
-            ? yield* pruneEventsOffline(throughSequence, head)
+            ? yield* pruneEventsOffline(throughSequence, head, hasReplyPrefixes)
             : yield* pruneEvents(throughSequence, head, betweenPages);
         }
         if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
@@ -880,7 +892,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
         const purgedRowCount = offline
-          ? yield* purgeThreadsOffline()
+          ? yield* purgeThreadsOffline(hasReplyPrefixes)
           : yield* purgeThreads(undefined, betweenPages);
 
         const receiptRowId = bounds[0]?.receipt_row_id ?? 0;

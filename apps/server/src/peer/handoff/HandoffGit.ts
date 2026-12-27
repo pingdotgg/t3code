@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
+import { EXCLUDE_NUL_FILES, isNulFileFailure } from "../../vcs/gitNulFiles.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 
 /** A bundle larger than one upload can carry is refused; push the branch first. */
@@ -397,6 +398,7 @@ const make = Effect.gen(function* () {
       readonly onStdoutChunk?: (chunk: Uint8Array) => void;
       readonly timeoutMs?: number;
       readonly outputMode?: "error" | "truncate";
+      readonly classifyFailure?: VcsProcess.VcsProcessInput["classifyFailure"];
     } = {},
   ) =>
     processes
@@ -410,6 +412,9 @@ const make = Effect.gen(function* () {
         ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
         ...(options.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
         ...(options.outputMode === undefined ? {} : { outputMode: options.outputMode }),
+        ...(options.classifyFailure === undefined
+          ? {}
+          : { classifyFailure: options.classifyFailure }),
         ...(options.allowNonZeroExit === undefined
           ? {}
           : { allowNonZeroExit: options.allowNonZeroExit }),
@@ -1191,13 +1196,13 @@ const make = Effect.gen(function* () {
       } else {
         yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
       }
-      // With core.filemode=false, add takes executable bits from the index, not the disk.
-      if (
-        indexTree !== tipTree &&
-        (yield* out(topLevel, ["config", "--bool", "--default", "true", "core.filemode"])) ===
-          "false"
-      ) {
+      if (indexTree !== tipTree) {
+        // With core.filemode=false, add takes executable bits from the index, not the disk.
+        const preserveModes =
+          (yield* out(topLevel, ["config", "--bool", "--default", "true", "core.filemode"])) ===
+          "false";
         const entries: string[] = [];
+        const removed = new Map<string, string>();
         // Git's quoting keeps path bytes that are not valid UTF-8, which decoding -z output loses.
         yield* streamNullRecords(
           topLevel,
@@ -1209,19 +1214,45 @@ const make = Effect.gen(function* () {
             "--raw",
             "--no-renames",
             "--no-abbrev",
+            ...(preserveModes ? [] : ["--diff-filter=D"]),
             tipTree,
             indexTree,
           ],
           (record) => {
             const tab = record.indexOf("\t");
             const [before, mode, , oid] = record.slice(0, tab).split(" ");
-            const changed = (before === ":100755") !== (mode === "100755");
-            if (changed && (mode === "100644" || mode === "100755")) {
-              entries.push(`${mode} ${oid}${record.slice(tab)}\n`);
+            const entry = `${mode} ${oid}${record.slice(tab)}\n`;
+            const executableChanged = (before === ":100755") !== (mode === "100755");
+            // Gitlinks stay for the three-way submodule check below.
+            if (mode === "000000") {
+              if (before !== ":160000") removed.set(record.slice(tab + 1), entry);
+            } else if (executableChanged && (mode === "100644" || mode === "100755")) {
+              entries.push(entry);
             }
           },
           { separator: "\n" },
         );
+        if (removed.size > 0) {
+          // add --all honors ignore rules only for untracked paths, so reapply these deletions.
+          // Files that are not ignored keep their entry, and with it their executable bit.
+          yield* streamNullRecords(
+            topLevel,
+            [
+              "-c",
+              "core.quotePath=true",
+              "ls-files",
+              "--cached",
+              "--ignored",
+              "--exclude-standard",
+              "--full-name",
+            ],
+            (ignored) => {
+              const entry = removed.get(ignored);
+              if (entry !== undefined) entries.push(entry);
+            },
+            { env, separator: "\n" },
+          );
+        }
         if (entries.length > 0) {
           yield* git(topLevel, [...NO_HOOKS_ARGS, "update-index", "--replace", "--index-info"], {
             env,
@@ -1230,7 +1261,20 @@ const make = Effect.gen(function* () {
         }
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      const addAll = [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"];
+      let nulFile = false;
+      yield* git(topLevel, addAll, {
+        env,
+        classifyFailure: (stderr) => {
+          nulFile = isNulFileFailure(stderr, hostPlatform);
+          return null;
+        },
+      }).pipe(
+        Effect.catchIf(
+          () => nulFile,
+          () => git(topLevel, [...addAll, EXCLUDE_NUL_FILES], { env }),
+        ),
+      );
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>
