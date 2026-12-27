@@ -334,7 +334,7 @@ export function useThreadListActions(): {
   const regenerateTitle = useAtomCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
-  const snoozeInFlightThreadKeys = useRef(new Set<string>());
+  const snoozeInFlightThreadKeys = useRef(new Map<string, symbol>());
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
@@ -504,33 +504,33 @@ export function useThreadListActions(): {
     if (snoozeInFlightThreadKeys.current.has(key) && ThreadUndo.isCurrent("snooze", key)) {
       return false;
     }
-    snoozeInFlightThreadKeys.current.add(key);
-    return (async () => {
-      if (!environmentConfigLoaded(thread.environmentId)) {
-        Dialog.alert(
-          m(msg("Could not snooze thread")),
-          m(
-            msg(
-              "This environment's server does not support snoozing yet. Update the server to use Snooze.",
-            ),
+    if (!environmentConfigLoaded(thread.environmentId)) {
+      Dialog.alert(
+        m(msg("Could not snooze thread")),
+        m(
+          msg(
+            "This environment's server does not support snoozing yet. Update the server to use Snooze.",
           ),
-        );
-        return false;
-      }
-      if (!canSnooze(thread, { now: new Date().toISOString() })) {
-        Dialog.alert(
-          m(msg("Could not snooze thread")),
-          thread.hasPendingApprovals || thread.pendingSubagentRequest != null
-            ? m(
-                msg(
-                  "This thread is waiting on you. Respond to the pending request before snoozing it.",
-                ),
-              )
-            : m(msg("This thread is still starting a turn. Try again once it's running.")),
-        );
-        return false;
-      }
-
+        ),
+      );
+      return false;
+    }
+    if (!canSnooze(thread, { now: new Date().toISOString() })) {
+      Dialog.alert(
+        m(msg("Could not snooze thread")),
+        thread.hasPendingApprovals || thread.pendingSubagentRequest != null
+          ? m(
+              msg(
+                "This thread is waiting on you. Respond to the pending request before snoozing it.",
+              ),
+            )
+          : m(msg("This thread is still starting a turn. Try again once it's running.")),
+      );
+      return false;
+    }
+    const token = Symbol();
+    snoozeInFlightThreadKeys.current.set(key, token);
+    return (async () => {
       selectionHaptic();
       const sequence = ThreadUndo.nextSequence();
       const plan = ThreadUndo.planThreadUndo("snooze", thread);
@@ -564,7 +564,9 @@ export function useThreadListActions(): {
       offerUndo(thread, "Snoozed", claim, plan, sequence);
       return true;
     })().finally(() => {
-      snoozeInFlightThreadKeys.current.delete(key);
+      if (snoozeInFlightThreadKeys.current.get(key) === token) {
+        snoozeInFlightThreadKeys.current.delete(key);
+      }
     });
   };
   const unsnoozeThread = async (thread: EnvironmentThreadShell) => {
@@ -575,20 +577,20 @@ export function useThreadListActions(): {
     if (snoozeInFlightThreadKeys.current.has(key) && !ThreadUndo.isCurrent("snooze", key)) {
       return false;
     }
-    snoozeInFlightThreadKeys.current.add(key);
-    return (async () => {
-      if (!environmentConfigLoaded(thread.environmentId)) {
-        Dialog.alert(
-          m(msg("Could not wake thread")),
-          m(
-            msg(
-              "This environment's server does not support snoozing yet. Update the server to wake this thread.",
-            ),
+    if (!environmentConfigLoaded(thread.environmentId)) {
+      Dialog.alert(
+        m(msg("Could not wake thread")),
+        m(
+          msg(
+            "This environment's server does not support snoozing yet. Update the server to wake this thread.",
           ),
-        );
-        return false;
-      }
-
+        ),
+      );
+      return false;
+    }
+    const token = Symbol();
+    snoozeInFlightThreadKeys.current.set(key, token);
+    return (async () => {
       selectionHaptic();
       ThreadUndo.invalidate("snooze", key);
       const result = await withThreadDismissal(
@@ -612,7 +614,9 @@ export function useThreadListActions(): {
       }
       return true;
     })().finally(() => {
-      snoozeInFlightThreadKeys.current.delete(key);
+      if (snoozeInFlightThreadKeys.current.get(key) === token) {
+        snoozeInFlightThreadKeys.current.delete(key);
+      }
     });
   };
   const unsettleThread = async (
@@ -1126,7 +1130,7 @@ export function useThreadListActions(): {
     if (threads.length === 0) return 0;
     const nowIso = new Date().toISOString();
     const failures: string[] = [];
-    const eligible: EnvironmentThreadShell[] = [];
+    const eligible: { readonly thread: EnvironmentThreadShell; readonly token: symbol }[] = [];
     for (const thread of threads) {
       const key = scopedThreadKey(thread.environmentId, thread.id);
       if (snoozeInFlightThreadKeys.current.has(key) && ThreadUndo.isCurrent("snooze", key))
@@ -1157,8 +1161,9 @@ export function useThreadListActions(): {
         );
         continue;
       }
-      snoozeInFlightThreadKeys.current.add(key);
-      eligible.push(thread);
+      const token = Symbol();
+      snoozeInFlightThreadKeys.current.set(key, token);
+      eligible.push({ thread, token });
     }
     if (eligible.length > 0) selectionHaptic();
     const sequence = ThreadUndo.nextSequence();
@@ -1168,17 +1173,22 @@ export function useThreadListActions(): {
       readonly plan: ThreadUndo.ThreadUndoPlan;
     }[] = [];
     await Promise.all(
-      eligible.map((thread) => {
+      eligible.map(({ thread, token }) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         const plan = ThreadUndo.planThreadUndo("snooze", thread);
         ThreadUndo.invalidate("pin", key);
         ThreadUndo.invalidate("settle", key);
         const claim = ThreadUndo.begin("snooze", key);
         return (async () => {
-          const result = await snoozeMutation({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, snoozedUntil },
-          });
+          const result = await withThreadDismissal(
+            key,
+            () =>
+              snoozeMutation({
+                environmentId: thread.environmentId,
+                input: { threadId: thread.id, snoozedUntil },
+              }),
+            (result) => result._tag === "Success",
+          );
           if (result._tag === "Failure") {
             claim.finish();
             failures.push(
@@ -1188,7 +1198,9 @@ export function useThreadListActions(): {
           }
           succeeded.push({ thread, claim, plan });
         })().finally(() => {
-          snoozeInFlightThreadKeys.current.delete(key);
+          if (snoozeInFlightThreadKeys.current.get(key) === token) {
+            snoozeInFlightThreadKeys.current.delete(key);
+          }
         });
       }),
     );
@@ -1217,7 +1229,7 @@ export function useThreadListActions(): {
     const threads = deduplicateLiveThreads(inputThreads);
     if (threads.length === 0) return 0;
     const failures: string[] = [];
-    const eligible: EnvironmentThreadShell[] = [];
+    const eligible: { readonly thread: EnvironmentThreadShell; readonly token: symbol }[] = [];
     for (const thread of threads) {
       const key = scopedThreadKey(thread.environmentId, thread.id);
       if (snoozeInFlightThreadKeys.current.has(key) && !ThreadUndo.isCurrent("snooze", key))
@@ -1236,20 +1248,26 @@ export function useThreadListActions(): {
         );
         continue;
       }
-      snoozeInFlightThreadKeys.current.add(key);
-      eligible.push(thread);
+      const token = Symbol();
+      snoozeInFlightThreadKeys.current.set(key, token);
+      eligible.push({ thread, token });
     }
     if (eligible.length > 0) selectionHaptic();
     let succeededCount = 0;
     await Promise.all(
-      eligible.map((thread) => {
+      eligible.map(({ thread, token }) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         ThreadUndo.invalidate("snooze", key);
         return (async () => {
-          const result = await unsnoozeMutation({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, reason: "user" },
-          });
+          const result = await withThreadDismissal(
+            key,
+            () =>
+              unsnoozeMutation({
+                environmentId: thread.environmentId,
+                input: { threadId: thread.id, reason: "user" },
+              }),
+            (result) => result._tag === "Success",
+          );
           if (result._tag === "Failure") {
             failures.push(
               causeErrorText(result.cause, m(msg("The thread could not be woken.")), m),
@@ -1258,7 +1276,9 @@ export function useThreadListActions(): {
           }
           succeededCount += 1;
         })().finally(() => {
-          snoozeInFlightThreadKeys.current.delete(key);
+          if (snoozeInFlightThreadKeys.current.get(key) === token) {
+            snoozeInFlightThreadKeys.current.delete(key);
+          }
         });
       }),
     );

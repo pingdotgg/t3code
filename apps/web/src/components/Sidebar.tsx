@@ -1167,7 +1167,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null;
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
-  const settlingThreadKeysRef = useRef(new Set<string>());
+  const settlingThreadKeysRef = useRef(new Map<string, symbol>());
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
@@ -1200,7 +1200,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     action: SidebarSweepAction;
     keys: ReadonlySet<string>;
   } | null>(null);
-  const snoozingThreadKeysRef = useRef(new Set<string>());
+  const snoozingThreadKeysRef = useRef(new Map<string, symbol>());
   const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
   const openAddProjectCommandPalette = useStableCallback(() => {
     if (isMobile) setOpenMobile(false);
@@ -1976,11 +1976,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
       if (isSettling(threadKey)) return;
-      settlingThreadKeysRef.current.add(threadKey);
+      const token = Symbol();
+      settlingThreadKeysRef.current.set(threadKey, token);
       const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
       if (navigateAfterSettle) departRouteThread(threadKey);
       const result = await settleThread(threadRef);
-      settlingThreadKeysRef.current.delete(threadKey);
+      if (settlingThreadKeysRef.current.get(threadKey) === token) {
+        settlingThreadKeysRef.current.delete(threadKey);
+      }
       if (result._tag === "Failure") {
         stayOnRouteThread(threadKey);
         if (!isAtomCommandInterrupted(result)) {
@@ -2860,11 +2863,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       };
       switch (plan.kind) {
         case "settle": {
-          settlingThreadKeysRef.current.add(activeKey);
+          const token = Symbol();
+          settlingThreadKeysRef.current.set(activeKey, token);
           const navigateAfterSettle = planForwardNavigation(activeKey);
           if (navigateAfterSettle) departRouteThread(activeKey);
           const settled = await run(settleThread(threadRef), gt`Failed to settle thread`).finally(
-            () => settlingThreadKeysRef.current.delete(activeKey),
+            () => {
+              if (settlingThreadKeysRef.current.get(activeKey) === token) {
+                settlingThreadKeysRef.current.delete(activeKey);
+              }
+            },
           );
           if (
             settled &&
@@ -2949,11 +2957,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (snoozingThreadKeysRef.current.has(threadKey) && ThreadUndo.isCurrent("snooze", threadKey)) {
       return { status: "skipped" } as const;
     }
-    snoozingThreadKeysRef.current.add(threadKey);
+    const token = Symbol();
+    snoozingThreadKeysRef.current.set(threadKey, token);
     const navigateAfterSnooze = planForwardNavigation(threadKey, opts.coSnoozingKeys);
     if (navigateAfterSnooze) departRouteThread(threadKey);
     const result = await snoozeThread(threadRef, preset.snoozedUntil);
-    snoozingThreadKeysRef.current.delete(threadKey);
+    if (snoozingThreadKeysRef.current.get(threadKey) === token) {
+      snoozingThreadKeysRef.current.delete(threadKey);
+    }
     if (result._tag === "Failure") {
       stayOnRouteThread(threadKey);
       return isAtomCommandInterrupted(result)

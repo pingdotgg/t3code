@@ -23,7 +23,7 @@ export async function withThreadDismissal<T>(
   const dismissals = Array.from(rows.get(key) ?? [], (dismiss) => dismiss());
   let committed = false;
   try {
-    await Promise.all(dismissals.map(({ finished }) => finished));
+    if (dismissals.length > 0) await Promise.all(dismissals.map(({ finished }) => finished));
     const result = await action();
     committed = succeeded(result);
     return result;

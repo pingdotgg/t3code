@@ -204,6 +204,7 @@ vi.mock("../../state/threads", () => ({
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
+import { registerThreadDismissal } from "./thread-dismissal";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
 import { useThreadListActions } from "./useThreadListActions";
 
@@ -850,5 +851,78 @@ describe("bulk thread actions", () => {
 
     actions.confirmDeleteThreads([first]);
     expect(state.dialogs).toHaveLength(2);
+  });
+
+  it("orders bulk snooze and wake behind an in-flight row dismissal and keeps latest snooze ownership", async () => {
+    const actions = useThreadListActions();
+    const thread = makeThread({ id: ThreadId.make("order-1") });
+    const key = `primary:${thread.id}`;
+
+    const registerHeldDismissal = () => {
+      let release: (() => void) | undefined;
+      const dismissal = {
+        finished: new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+        restore: vi.fn(),
+      };
+      const unregister = registerThreadDismissal(key, () => dismissal);
+      return { release: () => release!(), unregister };
+    };
+
+    const wakeDismissal = registerHeldDismissal();
+    try {
+      const wake = actions.unsnoozeThread(thread);
+      const bulkSnooze = actions.snoozeThreads([thread], "2099-01-01T09:00:00.000Z");
+      expect(state.requests).toEqual([]);
+      wakeDismissal.release();
+      expect(await Promise.all([wake, bulkSnooze])).toEqual([true, 1]);
+      expect(state.requests.map(({ action }) => action)).toEqual(["unsnooze", "snooze"]);
+    } finally {
+      wakeDismissal.unregister();
+    }
+
+    state.requests = [];
+    const snoozeDismissal = registerHeldDismissal();
+    try {
+      const snooze = actions.snoozeThread(thread, "2099-01-01T09:00:00.000Z");
+      const bulkWake = actions.unsnoozeThreads([thread]);
+      expect(state.requests).toEqual([]);
+      snoozeDismissal.release();
+      expect(await Promise.all([snooze, bulkWake])).toEqual([true, 1]);
+      expect(state.requests.map(({ action }) => action)).toEqual(["snooze", "unsnooze"]);
+    } finally {
+      snoozeDismissal.unregister();
+    }
+
+    state.requests = [];
+    let releaseA: (() => void) | undefined;
+    let releaseB: (() => void) | undefined;
+    state.heldActions.set(
+      `snooze:${thread.id}`,
+      new Promise<void>((resolve) => {
+        releaseA = resolve;
+      }),
+    );
+    const snoozeA = actions.snoozeThread(thread, "2099-01-01T09:00:00.000Z");
+    await vi.waitFor(() => expect(state.requests).toHaveLength(1));
+    const wake = actions.unsnoozeThread(thread);
+    await vi.waitFor(() => expect(state.requests).toHaveLength(2));
+    state.heldActions.set(
+      `snooze:${thread.id}`,
+      new Promise<void>((resolve) => {
+        releaseB = resolve;
+      }),
+    );
+    const snoozeB = actions.snoozeThread(thread, "2099-01-02T09:00:00.000Z");
+    await vi.waitFor(() => expect(state.requests).toHaveLength(3));
+    releaseA!();
+    expect(await snoozeA).toBe(true);
+    expect(await actions.snoozeThread(thread, "2099-01-03T09:00:00.000Z")).toBe(false);
+    expect(await wake).toBe(true);
+    expect(state.requests.map(({ action }) => action)).toEqual(["snooze", "unsnooze", "snooze"]);
+    releaseB!();
+    expect(await snoozeB).toBe(true);
+    state.heldActions.clear();
   });
 });
