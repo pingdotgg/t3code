@@ -2,7 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 
 // The dashboard calls its own origin: the reverse proxy sends these to the cloud, as Vite does here.
-const cloud = process.env.CABRICODE_CLOUD_DEV_URL ?? "http://127.0.0.1:8080";
+const cloud = process.env.CABRICODE_CLOUD_URL ?? "http://127.0.0.1:8080";
 
 export default defineConfig({
   plugins: [tailwindcss()],

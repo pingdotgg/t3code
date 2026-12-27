@@ -1,0 +1,103 @@
+import type { CabriCodeAuditLogQuery } from "@t3tools/contracts/cabricodeAdmin";
+import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Link,
+  Outlet,
+  retainSearchParams,
+  type RouterHistory,
+} from "@tanstack/react-router";
+
+import { AppShell } from "./components/AppShell";
+import { SessionGate } from "./components/SessionGate";
+import { AuditLogsPage } from "./pages/AuditLogs";
+import { EnvironmentsPage } from "./pages/Environments";
+import { OrganizationsPage } from "./pages/Organizations";
+import { OverviewPage } from "./pages/Overview";
+import { UsersPage } from "./pages/Users";
+
+/** Anyone can edit a URL: what is not a filled-in string is no filter. */
+const text = (value: unknown) =>
+  (typeof value === "string" || typeof value === "number") && String(value).trim() !== ""
+    ? String(value).trim()
+    : undefined;
+
+interface OrgSearch {
+  readonly org?: CabriCodeOrgId | undefined;
+}
+
+const rootRoute = createRootRoute({
+  validateSearch: (search): OrgSearch => {
+    const org = text(search.org);
+    // An `org` that is present but undefined would count as cleared, and not be retained.
+    return org === undefined ? {} : { org: CabriCodeOrgId.make(org) };
+  },
+  search: { middlewares: [retainSearchParams<OrgSearch>(["org"])] },
+  component: () => (
+    <SessionGate>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </SessionGate>
+  ),
+  notFoundComponent: () => (
+    <p className="py-8 text-center text-muted-foreground">
+      There is no page here. <Link to="/">Go to the overview.</Link>
+    </p>
+  ),
+});
+
+const overviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  component: OverviewPage,
+});
+const organizationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/organizations",
+  component: OrganizationsPage,
+});
+const environmentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/environments",
+  validateSearch: (search): { revoked?: true | undefined } => ({
+    revoked: search.revoked === true || undefined,
+  }),
+  component: EnvironmentsPage,
+});
+const usersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/users",
+  validateSearch: (search): { query?: string | undefined } => ({ query: text(search.query) }),
+  component: UsersPage,
+});
+const auditLogsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/audit-logs",
+  validateSearch: (
+    search,
+  ): Pick<CabriCodeAuditLogQuery, "action" | "targetType" | "actorUserId"> => ({
+    action: text(search.action),
+    targetType: text(search.targetType),
+    actorUserId: text(search.actorUserId),
+  }),
+  component: AuditLogsPage,
+});
+const routeTree = rootRoute.addChildren([
+  overviewRoute,
+  organizationsRoute,
+  environmentsRoute,
+  usersRoute,
+  auditLogsRoute,
+]);
+
+export const makeRouter = (options: { readonly history?: RouterHistory } = {}) =>
+  createRouter({ routeTree, ...options });
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof makeRouter>;
+  }
+}
