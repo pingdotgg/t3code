@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -55,6 +56,76 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       );
       assert.deepEqual(found, [true, true, true, true, false, false]);
     }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
+  );
+
+  it.effect("lets a turn start while an automatic pull waits for the remote", () =>
+    Effect.gen(function* () {
+      const remoteWaiting = yield* Deferred.make<void>();
+      const remoteAnswers = yield* Deferred.make<void>();
+      let remoteStalls = false;
+      const stallRemote = Layer.effect(
+        ChildProcessSpawner.ChildProcessSpawner,
+        Effect.map(ChildProcessSpawner.ChildProcessSpawner, (delegate) =>
+          ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (
+                remoteStalls &&
+                ChildProcess.isStandardCommand(command) &&
+                command.args.some((arg) => arg === "pull" || arg === "fetch")
+              ) {
+                yield* Deferred.succeed(remoteWaiting, undefined);
+                yield* Deferred.await(remoteAnswers);
+              }
+              return yield* delegate.spawn(command);
+            }),
+          ),
+        ),
+      ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+      yield* Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const remote = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-stalled-remote-" });
+        const cwd = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-stalled-pull-" }),
+        );
+        const workflow = yield* GitWorkflowService.GitWorkflowService;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        for (const args of [
+          ["init", "--bare", "-b", "main", remote],
+          ["init", "-b", "main"],
+          ["remote", "add", "origin", remote],
+          ["commit", "--allow-empty", "-m", "base"],
+          ["commit", "--allow-empty", "-m", "upstream"],
+          ["push", "-u", "origin", "main"],
+          ["reset", "--keep", "HEAD~1"],
+        ]) {
+          yield* driver.execute({
+            operation: "test.setupRepo",
+            cwd,
+            args: ["-c", "user.email=t@t", "-c", "user.name=t", ...args],
+          });
+        }
+
+        remoteStalls = true;
+        const pull = yield* workflow.autoPullDefaultBranch(cwd, "main").pipe(Effect.forkChild);
+        // A pull that needs no second fetch finishes without waiting for the remote.
+        yield* Effect.raceFirst(Deferred.await(remoteWaiting), Fiber.await(pull));
+
+        const turnStart = yield* withTurnStartLease(cwd, Effect.succeed("started")).pipe(
+          Effect.timeoutOrElse({
+            duration: "5 seconds",
+            orElse: () => Effect.succeed("blocked by the pull"),
+          }),
+          TestClock.withLive,
+        );
+        yield* Deferred.succeed(remoteAnswers, undefined);
+        yield* Fiber.join(pull);
+        assert.equal(turnStart, "started");
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(remoteAnswers, undefined)),
+        Effect.provide(layerGitWorkflow(stallRemote)),
+      );
+    }).pipe(Effect.scoped),
   );
 
   // Status polls on a WSL drive mount relax the stat check while the index refresh runs.
