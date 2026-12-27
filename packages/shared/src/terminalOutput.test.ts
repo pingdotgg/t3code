@@ -36,6 +36,10 @@ describe("appendTerminalOutput", () => {
     ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
     ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
     ["redraw padded for wide characters", "downloading\r下载完成✅ \n", "下载完成✅ \n"],
+    ["redraw of glyphs built from several characters", "⚠️👩‍💻👍🏽か\u3099\r12345678|", "12345678|"],
+    ["redraw padded for joined glyphs", "12345678\r⚠️👩‍💻か\u3099 |", "⚠️👩‍💻か\u3099 |"],
+    ["overwrite of half a wide character", "下载完成\u001b[7Da\u001b[3Cb", " a载 b成"],
+    ["erase from half a wide character", "下载\b\u001b[K|", "下 |"],
     ["CRLF", "one\r\ntwo\r\n", "one\ntwo\n"],
     [
       "title, link and mode sequences",
