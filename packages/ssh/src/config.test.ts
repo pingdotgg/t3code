@@ -1,10 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { discoverSshHosts, parseKnownHosts } from "./config.ts";
+import { discoverSshHosts, parseKnownHosts, writeSshConfigWithoutForwards } from "./config.ts";
 
 function makeTempHomeDir() {
   return Effect.gen(function* () {
@@ -116,6 +117,31 @@ describe("ssh config", () => {
           source: "ssh-config",
         },
       ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("copies the root config without forwards at its own Include depth", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const directory = yield* makeTempHomeDir();
+      yield* fs.makeDirectory(path.join(homeDir, ".ssh"));
+      yield* fs.writeFileString(
+        path.join(homeDir, ".ssh", "config"),
+        "Include hosts\nHost devbox\n  LocalForward 8080 localhost:8080\n  User developer",
+      );
+      yield* fs.writeFileString(path.join(homeDir, ".ssh", "hosts"), "DynamicForward 1080");
+
+      const config = yield* writeSshConfigWithoutForwards(directory).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, homeDir),
+      );
+
+      // ssh allows 16 nested Includes, so the root's lines may not sit inside one of ours.
+      const lines = (yield* fs.readFileString(config)).split("\n");
+      assert.match(lines[0]!, /^Include ".*0\.conf"$/u);
+      assert.deepEqual(lines.slice(1, 4), ["Host devbox", "  User developer", "Host *"]);
+      assert.strictEqual(yield* fs.readFileString(path.join(directory, "0.conf")), "");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

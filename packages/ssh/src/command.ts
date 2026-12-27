@@ -13,6 +13,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import { writeSshConfigWithoutForwards } from "./config.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
@@ -460,6 +461,33 @@ export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(functi
     ),
   );
 });
+
+/**
+ * Arguments for an ssh that binds its own `-L`, put before every other option. A `-L` adds to the
+ * alias's forwards and ClearAllForwardings would clear it too, so that ssh reads a copy of the
+ * config without them. The copy lasts as long as the scope. Null when it could not be made.
+ */
+export const prepareForwardFreeSshArgs = Effect.fn("ssh/command.prepareForwardFreeSshArgs")(
+  function* (forwards: NonNullable<ResolvedSshConfig["forwards"]>) {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-" });
+    const args = ["-F", yield* writeSshConfigWithoutForwards(directory)];
+    if (forwards.proxyJump === null) return args;
+    // ssh hands -F to the jump's ssh unquoted, which breaks on a space in the temp path. The
+    // jump needs no copy: -W already ignores its configured forwards.
+    const hops = forwards.proxyJump.split(",");
+    const lastHop = hops.pop();
+    const via = hops.length > 0 ? `-J ${hops.join(",")} ` : "";
+    return [
+      ...args,
+      "-o",
+      `ProxyCommand=${yield* resolveSshCommand} ${via}-W "[%h]:%p" ssh://${lastHop}`,
+    ];
+  },
+  Effect.catch((cause) =>
+    Effect.logWarning("ssh.forwardFreeConfig.failed", { cause }).pipe(Effect.as(null)),
+  ),
+);
 
 export const resolveSshTarget = (alias: string) =>
   resolveSshConfig(alias).pipe(Effect.map(({ target }) => target));

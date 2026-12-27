@@ -347,20 +347,20 @@ export const writeSshConfigWithoutForwards = Effect.fn("ssh/config.writeSshConfi
       return windows ? copy.replaceAll("\\", "/") : copy;
     });
 
-    // Returns the lines that stand in for an Include of `source`. The enclosing operation's
-    // span covers every copied file.
-    const copyFile: (
+    // Returns the lines of `source` without forwards, its Includes pointing at copies. The
+    // enclosing operation's span covers every file.
+    const filterFile: (
       source: string,
       baseDir: string,
       depth: number,
     ) => Effect.Effect<
-      ReadonlyArray<string>,
+      ReadonlyArray<string> | undefined,
       PlatformError.PlatformError,
       FileSystem.FileSystem | Path.Path
     > = Effect.fnUntraced(function* (source, baseDir, depth) {
       // A missing file, or a directory a glob matched, configures nothing.
       const raw = yield* fs.readFileString(source).pipe(Effect.orElseSucceed(() => undefined));
-      if (raw === undefined) return [];
+      if (raw === undefined) return undefined;
       const lines: string[] = [];
       for (const line of raw.split(/\r?\n/u)) {
         const parsed = parseSshConfigLine(line);
@@ -387,21 +387,26 @@ export const writeSshConfigWithoutForwards = Effect.fn("ssh/config.writeSshConfi
             path.resolve(baseDir, expandHomePath(pattern, homeDir)),
           );
           for (const file of included) {
-            lines.push(...(yield* copyFile(file.path, baseDir, depth + 1)));
+            const copy = yield* filterFile(file.path, baseDir, depth + 1);
+            if (copy === undefined) continue;
+            lines.push(`Include ${quoteSshConfigArg(yield* writeCopy(`${copies++}.conf`, copy))}`);
           }
         }
       }
-      return [`Include ${quoteSshConfigArg(yield* writeCopy(`${copies++}.conf`, lines))}`];
+      return lines;
     });
 
     const userDir = path.join(homeDir, ".ssh");
     const systemDir = windows
       ? path.join((yield* HostProcess.Environment).PROGRAMDATA ?? "C:\\ProgramData", "ssh")
       : "/etc/ssh";
-    // -F replaces both default files, which ssh reads in this order.
+    // -F replaces both default files, which ssh reads in this order. They share one file, since
+    // an Include of each would leave their own Includes one level short of ssh's depth limit.
     return yield* writeCopy("config", [
-      ...(yield* copyFile(path.join(userDir, "config"), userDir, 0)),
-      ...(yield* copyFile(path.join(systemDir, "ssh_config"), systemDir, 0)),
+      ...((yield* filterFile(path.join(userDir, "config"), userDir, 0)) ?? []),
+      // The system config starts outside the user config's last Host or Match block.
+      "Host *",
+      ...((yield* filterFile(path.join(systemDir, "ssh_config"), systemDir, 0)) ?? []),
     ]);
   },
 );

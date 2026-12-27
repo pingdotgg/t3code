@@ -59,6 +59,8 @@ it.effect("preserves installed status after probes and cleans failed agent activ
             }),
           );
           output = FORWARDS_HELD;
+        } else if (command.args.includes("-G")) {
+          output = "hostname test.example\nlocalforward [127.0.0.1]:8080 [127.0.0.1]:8080\n";
         } else {
           const stdin = command.options.stdin;
           if (
@@ -185,6 +187,8 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     const forwardsKept = [...multiplexingOff, "ClearAllForwardings=no"];
     expect(tunnelArgs.length).toBeGreaterThan(0);
     for (const args of tunnelArgs) {
+      // The alias's own LocalForward stays out of the tunnel, which reads a config without it.
+      expect(args[0]).toBe("-F");
       for (const option of forwardsKept) {
         const index = args.indexOf(option);
         expect(index).toBeGreaterThan(0);

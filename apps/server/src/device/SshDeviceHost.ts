@@ -5,7 +5,13 @@ import {
   DeviceToolVersions,
   deviceToolInstallMessage,
 } from "@t3tools/contracts/device";
-import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t3tools/ssh/command";
+import {
+  runSshCommand,
+  baseSshArgs,
+  prepareForwardFreeSshArgs,
+  resolveSshCommand,
+  resolveSshConfig,
+} from "@t3tools/ssh/command";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady } from "@t3tools/shared/httpReadiness";
@@ -355,7 +361,25 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     DeviceHost.DeviceHostError
   > {
     activated = true;
-    const result = yield* provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start"));
+    const scope = yield* Scope.make();
+    connectionScope = scope;
+    // The alias's own forwards would join the tunnel's, and fail it when their ports are taken.
+    // The start waits on the network, so looking them up beside it delays nothing.
+    const [result, forwardFreeArgs] = yield* Effect.all(
+      [
+        provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start")),
+        provide(
+          resolveSshConfig(config.target, targetFor(config)).pipe(
+            Effect.flatMap(({ forwards }) =>
+              forwards === null ? Effect.succeed(null) : prepareForwardFreeSshArgs(forwards),
+            ),
+            Effect.orElseSucceed(() => null),
+            Effect.provideService(Scope.Scope, scope),
+          ),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
     yield* onStatus("starting");
     const remote = yield* decodeStarted(result.stdout.trim()).pipe(
       Effect.mapError(
@@ -394,13 +418,12 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           }),
       ),
     );
-    const scope = yield* Scope.make();
-    connectionScope = scope;
     const child = yield* spawner
       .spawn(
         ChildProcess.make(
           ssh,
           [
+            ...(forwardFreeArgs ?? []),
             ...baseSshArgs(targetFor(config), { batchMode: "yes" }),
             ...identityArgs(config),
             "-o",

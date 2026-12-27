@@ -45,6 +45,7 @@ import {
   findLiveControlPath,
   getLastNonEmptyOutputLine,
   remoteStateKey,
+  prepareForwardFreeSshArgs,
   resolveSshCommand,
   resolveSshConfig,
   type ResolvedSshConfig,
@@ -53,7 +54,6 @@ import {
   sshTargetLogFields,
   targetConnectionKey,
 } from "./command.ts";
-import { writeSshConfigWithoutForwards } from "./config.ts";
 import {
   SshCommandError,
   SshHttpBridgeError,
@@ -1787,30 +1787,6 @@ const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(functi
     }),
   );
 });
-
-// A -L adds to the alias's own forwards, and ClearAllForwardings would clear it too, so the
-// direct tunnel reads a copy of the config without them. Null leaves the tunnel as it was.
-const prepareForwardFreeSshArgs = Effect.fn("ssh/tunnel.prepareForwardFreeSshArgs")(
-  function* (forwards: NonNullable<ResolvedSshConfig["forwards"]>) {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-" });
-    const args = ["-F", yield* writeSshConfigWithoutForwards(directory)];
-    if (forwards.proxyJump === null) return args;
-    // ssh hands -F to the jump's ssh unquoted, which breaks on a space in the temp path. The
-    // jump needs no copy: -W already ignores its configured forwards.
-    const hops = forwards.proxyJump.split(",");
-    const lastHop = hops.pop();
-    const via = hops.length > 0 ? `-J ${hops.join(",")} ` : "";
-    return [
-      ...args,
-      "-o",
-      `ProxyCommand=${yield* resolveSshCommand} ${via}-W "[%h]:%p" ssh://${lastHop}`,
-    ];
-  },
-  Effect.catch((cause) =>
-    Effect.logWarning("ssh.tunnel.forwardFreeConfig.failed", { cause }).pipe(Effect.as(null)),
-  ),
-);
 
 const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: {
   readonly key: string;
