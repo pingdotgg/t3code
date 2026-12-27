@@ -1010,7 +1010,8 @@ function decideByIgnoreFiles(
 }
 
 const GLOB_WORD = /[*?]|\{[^}]*,/;
-const QUESTION_MARK_GLOB = "**/*[?]*";
+// Without a "/", fff's `*` crosses folders, so this also finds files inside a folder named "a?".
+const QUESTION_MARK_GLOB = "*[?]*";
 const EXTENSION_GLOB = /^\*\.([^*?{}/]+)$/;
 
 // fff matches plain words smart-case but globs case-sensitively, so only plain words fold.
