@@ -95,7 +95,7 @@ function ProjectMachineRow() {
           }}
         >
           <SelectTrigger size="sm" aria-label={setting.title}>
-            <SelectValue>{selected?.label}</SelectValue>
+            <SelectValue dir="auto">{selected?.label}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {setting.choices.map((choice) => (
