@@ -838,7 +838,9 @@ const CODEX_PLAN_CAPACITY: Record<string, number> = {
 // Claude's published plan multipliers describe the session allowance only.
 const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };
 
-function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["kind"]) {
+function planCapacity({ account, window }: LimitPoolMember) {
+  const { kind } = window;
+  if (window.spendLimitUsd !== undefined) return window.spendLimitUsd;
   if (!account.plan) return undefined;
   if (account.driver === "codex" && (kind === "session" || kind === "weekly")) {
     return CODEX_PLAN_CAPACITY[account.plan];
@@ -860,13 +862,21 @@ export function isCreditWindow(window: Pick<ServerProviderUsageWindow, "id">) {
   );
 }
 
+export const CLAUDE_MONTHLY_SPEND = {
+  id: "monthly_spend",
+  kind: "monthly",
+  label: "Monthly spend",
+} as const;
+
+// Keep the original credit ID and balance on the member for placement and account details.
+function poolHeading(window: ServerProviderUsageWindow) {
+  return isCreditWindow(window) ? CLAUDE_MONTHLY_SPEND : window;
+}
+
 // Codex primary/secondary ids name slots; its individual credit cap is a separate allowance.
 function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWindow): string {
-  // Credits differ in size, so their percentages do not average; the label carries the amount.
-  if (isCreditWindow(window)) return `${window.id}:${window.label}`;
-  return driver === "codex" && window.id !== "individual"
-    ? window.kind
-    : `${window.kind}:${window.id}`;
+  const { id, kind } = poolHeading(window);
+  return driver === "codex" && id !== "individual" ? kind : `${kind}:${id}`;
 }
 
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
@@ -942,10 +952,10 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   }
   const pools = [...byKey].map(([key, members]): LimitPoolWindow => {
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
-    const first = members[0]!.window;
+    const first = poolHeading(members[0]!.window);
     const id = members[0]!.account.driver === "codex" ? key : first.id;
     // One unknown plan makes the pool incomparable by plan, so every member then counts once.
-    const capacities = members.map((m) => planCapacity(m.account, first.kind));
+    const capacities = members.map(planCapacity);
     const weights = capacities.every((capacity) => capacity !== undefined)
       ? capacities
       : members.map(() => 1);

@@ -1126,6 +1126,44 @@ describe("pooled account columns", () => {
     limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
   });
 
+  it("counts prepaid credit once in monthly spend while keeping the individual limits", () => {
+    const prepaid = {
+      id: "api_credit_without_claude_code",
+      kind: "monthly",
+      label: "Credit · $160.00 of $200.00 · not for Claude Code",
+      usedPercent: 20,
+      spendLimitUsd: 200,
+      resetsAt: "2026-10-01T00:00:00.000Z",
+    } as const;
+    const cap = {
+      id: "monthly_spend",
+      kind: "monthly",
+      label: "Monthly spend",
+      usedPercent: 60,
+      spendLimitUsd: 100,
+    } as const;
+    const [pool] = collectLimitPools([account("api", [prepaid]), account("plan", [cap])], now);
+    expect(pool?.windows).toMatchObject([
+      {
+        id: "monthly_spend",
+        kind: "monthly",
+        label: "Monthly spend",
+        usedPercent: 33,
+        remainingPercent: 67,
+        members: [{ window: prepaid }, { window: cap }],
+      },
+    ]);
+    // Older servers sent neither a monthly kind nor a dollar limit.
+    const legacy = {
+      ...prepaid,
+      kind: "other" as const,
+      id: "api_credit",
+      spendLimitUsd: undefined,
+    };
+    const [mixed] = collectLimitPools([account("api", [legacy]), account("plan", [cap])], now);
+    expect(mixed?.windows).toMatchObject([{ id: "monthly_spend", usedPercent: 40 }]);
+  });
+
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
   it.each([
     ["claudeAgent", "13:00", 40, "14:00", 100],
