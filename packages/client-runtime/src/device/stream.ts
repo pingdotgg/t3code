@@ -452,6 +452,8 @@ export function createDeviceStreamClient(
   let iosInputUnavailable = false;
   // Null when the simulator's layout is not known, so keys go by position.
   let iosKeyboardLayout: KeyboardLayout | null = null;
+  let iosLayoutRequest: AbortController | null = null;
+  let iosLayoutMayHaveChanged = false;
   let deadKey: KeyboardEvent | null = null;
   let accentedKey: KeyboardEvent | null = null;
   let deadKeyBefore: KeyboardEvent | null = null;
@@ -1201,25 +1203,32 @@ export function createDeviceStreamClient(
   };
 
   const readIosKeyboardLayout = async () => {
-    const session = generation;
+    iosLayoutRequest?.abort();
+    const request = new AbortController();
+    iosLayoutRequest = request;
+    iosLayoutMayHaveChanged = false;
     try {
       const response = await fetch(
         withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access),
         {
           credentials: access.credentials ? "include" : "same-origin",
           // Touches wait for this too, so a stuck host must not hold them back for long.
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
         },
       );
       const read = decodeKeyboardLayout(await response.json());
-      if (generation !== session || Option.isNone(read)) return;
+      if (iosLayoutRequest !== request || Option.isNone(read)) return;
       iosKeyboardLayout = read.value && createKeyboardLayout(read.value);
-    } catch {}
+    } catch {
+    } finally {
+      if (iosLayoutRequest === request) iosLayoutRequest = null;
+    }
   };
 
   const connectIosInput = async () => {
     if (stopped) return;
     const session = generation;
+    iosKeyboardLayout = null;
     // Keys typed before the layout is known could come out as other characters.
     await Promise.all([
       platform === "ios" ? readIosKeyboardLayout() : undefined,
@@ -1457,6 +1466,8 @@ export function createDeviceStreamClient(
     retryTimers.clear();
     primeController?.abort();
     primeController = null;
+    iosLayoutRequest?.abort();
+    iosLayoutRequest = null;
     controller?.abort();
     controller = null;
     closePeer();
@@ -1551,7 +1562,9 @@ export function createDeviceStreamClient(
     setMjpegImage,
     controlDuo: duoControl.enqueue,
     sendRawTouch: (phase, x, y) => {
-      if (platform === "ios") send(taggedJson(IOS_MSG_TOUCH, { type: phase, x, y }));
+      if (platform !== "ios") return;
+      iosLayoutMayHaveChanged = true;
+      send(taggedJson(IOS_MSG_TOUCH, { type: phase, x, y }));
     },
     setDuoPanels(panels) {
       if (platform !== "ios" || target.videoOnly || stopped || panelSinks === panels) return;
@@ -1580,6 +1593,7 @@ export function createDeviceStreamClient(
     },
     sendTouch: (phase, x, y) => {
       if (avcc) {
+        iosLayoutMayHaveChanged = true;
         send(taggedJson(IOS_MSG_TOUCH, { type: phase, ...rawPoint(x, y) }));
         return;
       }
@@ -1591,6 +1605,12 @@ export function createDeviceStreamClient(
       if (phase === "up") {
         if (avcc) iosKeyboard.keyUp(event, usage);
         return true;
+      }
+      if (phase === "down" && platform === "ios" && !isModifierUsage(usage)) {
+        // The user can pick another keyboard with a touch or Ctrl+Space, and iOS does not report it.
+        // Waiting for the answer here would delay the first key after every touch.
+        if (iosLayoutMayHaveChanged && iosLayoutRequest === null) void readIosKeyboardLayout();
+        if (event.code === "Space" && event.ctrlKey) iosLayoutMayHaveChanged = true;
       }
       const sendsCharacters = !avcc || (platform === "ios" && iosKeyboardLayout !== null);
       if (phase === "down" && sendsCharacters && waitsForAccent(event, usage)) return false;

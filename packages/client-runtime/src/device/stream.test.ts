@@ -166,7 +166,8 @@ const FRENCH_KEYS: DeviceKeyboardKeys = {
 describe("iOS key protocol", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const connectKeyboard = async (keys: DeviceKeyboardKeys | null) => {
+  const connectKeyboard = async (initialKeys: DeviceKeyboardKeys | null) => {
+    let keys = initialKeys;
     const packets: Uint8Array[] = [];
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
@@ -256,7 +257,10 @@ describe("iOS key protocol", () => {
       ...key("down", code, character, held),
       ...key("up", code, character, held),
     ];
-    return { client, key, tap, readPackets, setInputAvailable };
+    const setKeys = (changed: DeviceKeyboardKeys) => {
+      keys = changed;
+    };
+    return { client, key, tap, readPackets, setInputAvailable, setKeys };
   };
 
   it("sends the keypad and named keys by position", async () => {
@@ -351,7 +355,7 @@ describe("iOS key protocol", () => {
   });
 
   it("types on the keys of the simulator's own layout", async () => {
-    const { client, key, tap, readPackets } = await connectKeyboard(FRENCH_KEYS);
+    const { client, key, tap, readPackets, setKeys } = await connectKeyboard(FRENCH_KEYS);
     try {
       expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
       expect(tap("Digit1", "1")).toEqual(["+e1", "+1e", "-1e", "-e1"]);
@@ -384,6 +388,11 @@ describe("iOS key protocol", () => {
       expect(tap("Backspace", "Backspace")).toEqual(["+2a", "-2a"]);
       key("down", "AltLeft", "Alt", ["Alt"]);
       expect(key("down", "KeyA", "a", ["Alt"])).toEqual(["-e2", "+14"]);
+      expect(key("up", "AltLeft", "Alt")).toEqual(["-14"]);
+
+      setKeys(US_KEYS);
+      client.sendTouch("begin", 0, 0);
+      await vi.waitFor(() => expect(tap("KeyA", "a")).toEqual(["+4", "-4"]));
     } finally {
       client.stop();
     }

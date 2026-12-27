@@ -71,6 +71,17 @@ export function createIosKeyboard(
     for (const usage of down) if (isModifierUsage(usage) && !wanted.has(usage)) release(usage);
     for (const usage of wanted) if (!down.has(usage)) press(usage);
   };
+  /** Follows a modifier the user pressed or released, by updating `held` first. */
+  const changeHeld = (change: () => void) => {
+    // A key down with other modifiers than the user's would repeat as another character.
+    const isTranslated =
+      [...down].some((usage) => isModifierUsage(usage) && !held.has(usage)) ||
+      [...held].some((usage) => !down.has(usage));
+    change();
+    if (isTranslated) pressed.clear();
+    releaseUnpressed();
+    setModifiers(held);
+  };
   const releaseUnpressed = () => {
     if (!isOpen()) return;
     const wanted = new Set(pressed.values());
@@ -104,8 +115,7 @@ export function createIosKeyboard(
       layout: KeyboardLayout | null,
     ) => {
       if (isModifierUsage(usage)) {
-        held.add(usage);
-        setModifiers(held);
+        changeHeld(() => held.add(usage));
         return;
       }
       if (!isOpen()) return;
@@ -131,12 +141,16 @@ export function createIosKeyboard(
     },
     keyUp: (event: KeyboardEvent, usage: number | null) => {
       if (isModifierUsage(usage)) {
-        held.delete(usage);
         const left = usage >= CONTROL + RIGHT_SIDE ? usage - RIGHT_SIDE : usage;
         const other = usage === left ? left + RIGHT_SIDE : left;
         const flags = new Map<number, boolean>(heldModifierFlags(event));
-        if (!flags.get(left)) held.delete(other);
-      } else pressed.delete(event.code);
+        changeHeld(() => {
+          held.delete(usage);
+          if (!flags.get(left)) held.delete(other);
+        });
+        return;
+      }
+      pressed.delete(event.code);
       releaseUnpressed();
       setModifiers(held);
     },
