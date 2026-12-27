@@ -60,6 +60,7 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
+const THIRD_PARTY_QUOTA = /^(?:\u26A0\uFE0F? )?Third-party quota reached\./u;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
@@ -318,8 +319,7 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
-  const thirdParty =
-    apiError?.[1] === "429" && apiError[2]?.startsWith("Third-party quota reached.");
+  const thirdParty = apiError?.[1] === "429" && THIRD_PARTY_QUOTA.test(apiError[2] ?? "");
   if (thirdParty || stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     const failure = makeProviderFailure({
       class: "usage_limit",
