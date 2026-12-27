@@ -31,7 +31,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
@@ -1159,11 +1159,7 @@ function TaskForm({
               onChange={(checkoutPath) =>
                 setEnvironmentDraft((current) => ({
                   ...current,
-                  checkoutPath: resolvePastedPath(
-                    current.checkoutPath,
-                    checkoutPath,
-                    isPosixPlatform(config?.environment.platform.os),
-                  ),
+                  checkoutPath: resolvePastedPath(current.checkoutPath, checkoutPath),
                 }))
               }
             />

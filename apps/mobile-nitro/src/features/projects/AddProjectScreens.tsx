@@ -43,14 +43,14 @@ import {
 } from "@t3tools/contracts/auth";
 import { CommandId, ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type Ref, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { Text, TextInput, type TextInputChange, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -107,6 +107,7 @@ function Field(props: {
   readonly placeholder: string;
   readonly defaultValue: string;
   readonly onChange: (text: string) => void;
+  readonly onSelectionChanged?: (change: TextInputChange) => void;
   readonly inputRef?: Ref<TextInputRef>;
 }) {
   return (
@@ -117,6 +118,9 @@ function Field(props: {
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
           onTextChanged={(change) => props.onChange(change.text)}
+          {...(props.onSelectionChanged === undefined
+            ? {}
+            : { onSelectionChanged: props.onSelectionChanged })}
           layout={{ height: 44 }}
         />
       </View>
@@ -410,11 +414,19 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
     commit(next);
     inputRef.current?.setText(next);
   };
+  const selectedAll = useRef(false);
+  const onSelectionChanged = (change: TextInputChange) => {
+    const range = change.selectedTextRange;
+    selectedAll.current =
+      range !== undefined && range.start === 0 && range.end === change.text.length;
+  };
   const onTextChanged = (text: string) => {
     // The field echoes browseTo's own setText.
-    if (text !== path) {
-      commit(resolvePastedPath(path, text, isPosixPlatform(environment?.platform)));
-    }
+    if (text === path) return;
+    const resolved = resolvePastedPath(path, text, selectedAll.current);
+    commit(resolved);
+    // The field is uncontrolled: show the path that will be used, not the text as pasted.
+    if (resolved !== text) inputRef.current?.setText(resolved);
   };
   // Registered roots are absolute and `~` expands on the host, so ask the host for its home.
   const resolveHomePath = async (value: string): Promise<string> => {
@@ -431,7 +443,7 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
       ? `${home.value.parentPath.replace(/[\\/]+$/, "")}${value.slice(1)}`
       : value;
   };
-  return { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath };
+  return { path, seed, browseTo, onTextChanged, onSelectionChanged, inputRef, resolveHomePath };
 }
 
 function FolderBrowser(props: {
@@ -547,7 +559,7 @@ function LocalFolderScreen(props: {
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  const { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath } =
+  const { path, seed, browseTo, onTextChanged, onSelectionChanged, inputRef, resolveHomePath } =
     usePathInput(environment);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -664,6 +676,7 @@ function LocalFolderScreen(props: {
             placeholder="~/projects/my-app"
             defaultValue={seed}
             onChange={onTextChanged}
+            onSelectionChanged={onSelectionChanged}
           />
           <Button
             label={
@@ -728,10 +741,8 @@ export function AddProjectDestinationScreen() {
     ? getCloneDirectoryPath(remoteUrl, true, repositoryName)
     : null;
   const cloneDirectoryName = ghqDirectoryPath?.split("/").at(-1) ?? repositoryName;
-  const { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath } = usePathInput(
-    environment,
-    ghqDirectoryPath ?? repositoryName,
-  );
+  const { path, seed, browseTo, onTextChanged, onSelectionChanged, inputRef, resolveHomePath } =
+    usePathInput(environment, ghqDirectoryPath ?? repositoryName);
   const [submitting, setSubmitting] = useState(false);
   const [clonedProject, setClonedProject] = useState<ProjectId | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -885,6 +896,7 @@ export function AddProjectDestinationScreen() {
             placeholder="~/projects/my-app"
             defaultValue={seed}
             onChange={onTextChanged}
+            onSelectionChanged={onSelectionChanged}
           />
           <Button
             label={submitting ? m(msg("Starting clone…")) : m(msg("Clone project"))}

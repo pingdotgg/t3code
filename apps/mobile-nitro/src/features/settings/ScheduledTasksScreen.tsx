@@ -49,7 +49,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts/settings";
-import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -1101,11 +1101,7 @@ function ScheduledTaskEditor(props: {
             onChange={(checkoutPath) =>
               updateDraft((current) => ({
                 ...current,
-                checkoutPath: resolvePastedPath(
-                  current.checkoutPath,
-                  checkoutPath,
-                  isPosixPlatform(config?.environment.platform.os),
-                ),
+                checkoutPath: resolvePastedPath(current.checkoutPath, checkoutPath),
               }))
             }
           />

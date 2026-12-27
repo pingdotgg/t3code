@@ -5,7 +5,7 @@ import type {
   WorktreeCleanupRules,
 } from "@t3tools/contracts/settings";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -80,11 +80,6 @@ export function WorktreesDirectoryRow() {
   )
     return null;
   const scopeKey = targets.map((target) => target.environmentId).join(",");
-  const posixDestinations =
-    connectedEnvironments.length > 0 &&
-    connectedEnvironments.every((environment) =>
-      isPosixPlatform(environment.serverConfig?.environment.platform.os),
-    );
 
   return (
     <SettingsRow
@@ -114,7 +109,7 @@ export function WorktreesDirectoryRow() {
           }}
           onChange={(event) => {
             edited.current = true;
-            draft.current = resolvePastedPath(draft.current, event.target.value, posixDestinations);
+            draft.current = resolvePastedPath(draft.current, event.target.value);
             event.target.value = draft.current;
           }}
           onBlur={(event) => {

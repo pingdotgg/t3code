@@ -53,7 +53,7 @@ import {
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
-import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -340,19 +340,24 @@ function PrimaryActionButton(props: {
 
 function ProjectPathInput(props: {
   readonly value: string;
-  readonly platform: string;
   readonly onChangeText: (value: string) => void;
   readonly onSubmit: () => void;
 }) {
   const gt = useGT();
+  const selection = useRef({ start: 0, end: 0 });
   return (
     <TextInput
       accessibilityLabel={gt`Folder path`}
       className="rounded-[24px] px-4 py-0 text-base leading-snug"
       value={props.value}
-      onChangeText={(text) =>
-        props.onChangeText(resolvePastedPath(props.value, text, isPosixPlatform(props.platform)))
-      }
+      onSelectionChange={(event) => {
+        selection.current = event.nativeEvent.selection;
+      }}
+      onChangeText={(text) => {
+        const { start, end } = selection.current;
+        const selectedAll = start === 0 && end === props.value.length;
+        props.onChangeText(resolvePastedPath(props.value, text, selectedAll));
+      }}
       autoCapitalize="none"
       autoCorrect={false}
       placeholder="~/projects/my-app"
@@ -1622,12 +1627,7 @@ export function AddProjectLocalFolderScreen(props: {
           {workspace ? (
             <Text className="text-sm text-foreground-secondary">{environment.label}</Text>
           ) : null}
-          <ProjectPathInput
-            value={pathInput}
-            platform={environment.platform}
-            onChangeText={setPathInput}
-            onSubmit={submitPath}
-          />
+          <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
             label={workspace ? gt`Use folder` : gt`Add project`}
             disabled={
@@ -1844,12 +1844,7 @@ export function AddProjectDestinationScreen(props: {
       ) : null}
       {environment ? (
         <>
-          <ProjectPathInput
-            value={pathInput}
-            platform={environment.platform}
-            onChangeText={setPathInput}
-            onSubmit={submitPath}
-          />
+          <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
             label={
               clonedProject

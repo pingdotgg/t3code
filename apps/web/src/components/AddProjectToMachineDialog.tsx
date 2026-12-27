@@ -8,7 +8,7 @@ import {
   getCloneDirectoryPath,
   projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
-import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ProjectIgnoredFile } from "@t3tools/contracts/project";
@@ -20,7 +20,7 @@ import {
   withoutRemoteUrlCredentials,
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
@@ -37,6 +37,7 @@ import {
 import { formatBytes } from "../lib/formatBytes";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newProjectId } from "../lib/utils";
+import { notePasteOverAll, takePasteOverAll } from "../lib/pasteOverAll";
 import { readProject, subscribeProject, useProject } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/projectClones";
@@ -154,6 +155,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       : null,
   );
   const [fileQuery, setFileQuery] = useState("");
+  const pasteOverAll = useRef(false);
   const sentFileQuery = useDebouncedValue(fileQuery.trim(), 120);
   const searching = canSearchFiles && sentFileQuery.length > 0;
   const searchedFiles = useEnvironmentQuery(
@@ -421,11 +423,12 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     resolvePastedPath(
                       destinationPath,
                       event.target.value,
-                      isPosixPlatform(targetEnvironment?.serverConfig?.environment.platform.os),
+                      takePasteOverAll(pasteOverAll, event.nativeEvent),
                     ),
                   );
                   setError(null);
                 }}
+                onPaste={(event) => notePasteOverAll(pasteOverAll, event.currentTarget)}
                 spellCheck={false}
                 autoComplete="off"
               />

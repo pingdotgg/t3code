@@ -171,6 +171,7 @@ import {
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { notePasteOverAll, takePasteOverAll } from "../lib/pasteOverAll";
 import {
   appendBrowsePathSegment,
   findProjectByPath,
@@ -184,7 +185,7 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
-import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   getCommandPaletteReturnFocus,
   useCommandPalettePopupMount,
@@ -484,6 +485,7 @@ function OpenCommandPaletteDialog(props: {
   const highlightClearedRef = useRef(viewStack.length > 0);
   // Entering or leaving browse mode remounts the input; carry the caret across it.
   const remountSelectionRef = useRef<PendingInputSelection | null>(null);
+  const pasteOverAll = useRef(false);
   function clearTypedHighlight(): void {
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
@@ -871,8 +873,9 @@ function OpenCommandPaletteDialog(props: {
           input: {},
         }),
   );
-  const browseEnvironmentOs = browseEnvironment?.serverConfig?.environment.platform.os;
-  const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(browseEnvironmentOs);
+  const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(
+    browseEnvironment?.serverConfig?.environment.platform.os,
+  );
   const isRemoteProjectCloneFlow = addProjectCloneFlow !== null;
   const isRemoteProjectRepositoryStep = addProjectCloneFlow?.step === "repository";
   const pinnedCloneDirectoryName =
@@ -1165,7 +1168,8 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   });
 
-  function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
+  function handleQueryChange(nextQuery: string, event: Event): void {
+    const source = event.target;
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     clearTypedHighlight();
@@ -1174,7 +1178,7 @@ function OpenCommandPaletteDialog(props: {
       setIsRemoteProjectLookingUp(false);
     }
     const resolvedQuery = canBrowsePaths
-      ? resolvePastedPath(query, nextQuery, isPosixPlatform(browseEnvironmentOs))
+      ? resolvePastedPath(query, nextQuery, takePasteOverAll(pasteOverAll, event))
       : nextQuery;
     // A rewritten paste has no matching offsets, so its caret lands at the end.
     if (
@@ -3641,6 +3645,7 @@ function OpenCommandPaletteDialog(props: {
                   })
                 : undefined,
         placeholder: inputPlaceholder,
+        onPaste: (event) => notePasteOverAll(pasteOverAll, event.currentTarget),
         "aria-describedby": inputAccessory ? submitButtonId : undefined,
         ...(isBrowsing ? { dir: "ltr" } : {}),
         ...(isSubmenu
@@ -3680,7 +3685,7 @@ function OpenCommandPaletteDialog(props: {
           );
         }
       }}
-      onValueChange={(nextQuery, { event }) => handleQueryChange(nextQuery, event.target)}
+      onValueChange={(nextQuery, { event }) => handleQueryChange(nextQuery, event)}
       pendingSelectionRef={remountSelectionRef}
       escapeLabel={isSubmenu ? gt`Back` : undefined}
       showBackHint={isSubmenu}
