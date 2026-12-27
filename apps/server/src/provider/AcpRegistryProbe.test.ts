@@ -547,6 +547,8 @@ describe("ACP Registry probe", () => {
           FAKE_AGENT_NODE: process.execPath,
           FAKE_AGENT_SCRIPT: mockAgentPath,
           FAKE_AGENT_ERROR: error ?? "",
+          // This profile publishes commands at once; the probe otherwise waits 5 seconds for them.
+          T3_ACP_ANTIGRAVITY: "1",
         };
         if (inUse === "terminal") {
           yield* Effect.scoped(catalog.resolve(settings, directory, environment));
