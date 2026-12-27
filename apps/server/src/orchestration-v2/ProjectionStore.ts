@@ -3203,10 +3203,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     );
     // SQLite can overwrite only changed overflow pages while a record stays the same size.
     // Reserve up to 8 KiB outside the JSON, so reads and byte budgets see the exact payload.
-    const replyPadding = (streaming: boolean, json: string) =>
-      padReplies && streaming && json.length >= 16 * 1024
-        ? sql`zeroblob(${(8192 - (Buffer.byteLength(json) % 8192)) % 8192})`
-        : sql`NULL`;
+    const replyPadding = (streaming: boolean, json: string) => {
+      if (!padReplies || !streaming) return sql`NULL`;
+      const bytes = Buffer.byteLength(json);
+      if (bytes < 16 * 1024) return sql`NULL`;
+      return sql`zeroblob(${(8192 - (bytes % 8192)) % 8192})`;
+    };
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(

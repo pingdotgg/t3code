@@ -107,7 +107,7 @@ it.effect(
       const messageId = MessageId.make("message:reply");
       const itemId = TurnItemId.make("item:reply");
       yield* sink.write({ events: [threadCreatedEvent("created", makeThread(threadId, now))] });
-      const prefix = "First paragraph.\n\n".repeat(1024);
+      const prefix = "界".repeat(6000);
       const rewritten = "B" + prefix.slice(1);
       for (const [index, text] of [
         prefix,
