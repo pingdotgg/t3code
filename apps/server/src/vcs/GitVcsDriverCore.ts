@@ -6964,6 +6964,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const { remoteName, branchName, upstreamRef } = upstream;
     // Git appends fetch refspecs. A command-local remote pins the tracking ref even if
     // the fork's mapping changes, and keeps mirror mode out of this single-branch push.
+    // On every Git version pre-push receives this temporary name and the verified URL.
     const keys = ["receivepack", "proxy", "proxyauthmethod"];
     const operation = "GitVcsDriver.pushCurrentBranch.forkTransport";
     const query = ["config", "--null", "--get-regexp", `^remote\\..+\\.(${keys.join("|")})$`];
