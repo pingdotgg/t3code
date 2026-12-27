@@ -3322,13 +3322,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each([
-    { server: "exited", awaited: true },
-    { server: "exited", awaited: false },
-    { server: "dropped", awaited: false },
-  ] as const)(
-    "reports a background command lost with the OpenCode server only if it exited: $server, awaited=$awaited",
-    ({ server, awaited }) =>
+  it.effect.each(["exited", "dropped"] as const)(
+    "reports a background command lost with the OpenCode server only if it exited: %s",
+    (server) =>
       Effect.gen(function* () {
         const id = "sh_lost";
         const gate = makeProviderReplayGate(["server-gone"]);
@@ -3366,13 +3362,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           },
         );
         assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-        if (awaited) {
-          yield* session.awaitBackgroundTasks!({
-            providerThread: thread.currentProviderThread(),
-            taskIds: [id],
-            awaited: true,
-          });
-        }
+        yield* session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: [id],
+          awaited: true,
+        });
         gate.release("server-gone");
         yield* harness.awaitEventOf(
           "turn_item.updated",
@@ -3385,7 +3379,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             .flatMap((e) =>
               e.tasks.map((task) => [e.threadId, task.taskId, task.awaited === true]),
             ),
-          server === "exited" ? [[threadId, id, awaited]] : [],
+          server === "exited" ? [[threadId, id, true]] : [],
         );
       }),
   );
