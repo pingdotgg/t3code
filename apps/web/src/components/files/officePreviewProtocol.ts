@@ -102,6 +102,8 @@ export type OfficeWorkerResult =
         /** Zero-based sheet positions of the rows and columns shown, when some are hidden. */
         rowIndexes: number[] | undefined;
         columnIndexes: number[] | undefined;
+        /** Visible row and column offsets of signed numeric values. */
+        signedNumberColumns: Partial<Record<number, number[]>>;
       }[];
     }
   | {

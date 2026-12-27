@@ -348,15 +348,18 @@ it.effect("coalesces savepoints with queries and preserves nested rollback", () 
 );
 
 it.effect(
-  "reports a commit answered just before the writer stopped, then fails the next write",
+  "reports a commit answered just before the writer stopped, then starts a replacement",
   () =>
     Effect.gen(function* () {
       const { filename } = yield* makeTempDatabase;
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const { worker, sent } = lastWriter();
+        let stoppedOnCommit = false;
         yield* mockWaits((array, index, value) => {
-          if (sent.at(-1)!.sql !== "COMMIT") return realWait(array, index, value);
+          if (stoppedOnCommit || sent.at(-1)!.sql !== "COMMIT")
+            return realWait(array, index, value);
+          stoppedOnCommit = true;
           // The COMMIT's caller yields. Before its reply arrives as an event, this thread is busy
           // until the worker has answered everything, and then handles the worker's exit first.
           queueMicrotask(() => {
@@ -371,10 +374,10 @@ it.effect(
           return "timed-out";
         });
         yield* sql.withTransaction(sql`UPDATE counters SET value = 5 WHERE id = 1`);
-        const error = yield* Effect.flip(sql`SELECT value FROM counters WHERE id = 1`);
-        assert.include(String(error.reason.cause), "Database writer exited");
-        // Nothing is sent to the stopped worker.
+        assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 5 }]);
+        // Nothing is sent to the stopped worker; the next query uses a replacement.
         assert.equal(sent.at(-1)!.sql, "COMMIT");
+        assert.notEqual(lastWriter().worker, worker);
         yield* Effect.promise(() => worker.terminate());
       }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -751,6 +754,46 @@ it.effect("keeps read-only work inside a write transaction on the writer", () =>
       }),
     ),
   ),
+);
+
+it.effect("writes again after the writer stops, with the caller's pragmas intact", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
+      // Node turns foreign keys on by default, so only OFF shows that the setting was restored.
+      yield* sql`PRAGMA foreign_keys(OFF)`;
+      yield* sql.withTransaction(sql`PRAGMA foreign_keys = ON`);
+      yield* sql
+        .batch([sql`PRAGMA cache_size = -1234`, sql`SELECT * FROM missing`])
+        .pipe(Effect.flip);
+      yield* sql`CREATE TABLE after_stop(name TEXT NOT NULL)`;
+      yield* Effect.promise(() => worker.terminate());
+
+      yield* sql`INSERT INTO after_stop VALUES ('saved')`;
+      assert.deepEqual(yield* sql`SELECT name FROM after_stop`, [{ name: "saved" }]);
+      assert.deepEqual(yield* sql`PRAGMA foreign_keys`, [{ foreign_keys: 0 }]);
+      assert.deepEqual(yield* sql`PRAGMA cache_size`, [{ cache_size: -1234 }]);
+
+      // A transaction must not carry on outside itself on the replacement.
+      const error = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO after_stop VALUES ('before the stop')`;
+            yield* Effect.promise(() => startedWorkers.at(-1)!.terminate());
+            yield* sql`INSERT INTO after_stop VALUES ('after the stop')`;
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.include(String(error.reason.cause), "Database writer exited");
+      yield* sql.withTransaction(sql`INSERT INTO after_stop VALUES ('next')`);
+      assert.deepEqual(yield* sql`SELECT name FROM after_stop`, [
+        { name: "saved" },
+        { name: "next" },
+      ]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("fails a read-only transaction whose reader stops, then starts a new reader", () =>
