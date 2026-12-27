@@ -5431,8 +5431,36 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         const woken = yield* delegateAndEndTurn("woken");
         const before = yield* orchestrator.getThreadProjection(threadId);
         const wake = before.messages.find((message) => message.runId === woken)!;
-        yield* eventSink.write({
+        const stepTask = before.subagents.find((task) => task.runId === step)!;
+        yield* eventSink.writeWithEffects({
+          // The woken turn is owed a restart that has not started yet.
+          effects: [
+            {
+              id: `effect:restart-continuation:${woken}`,
+              commandId: CommandId.make(`${threadId}:continue`),
+              threadId,
+              request: { type: "provider-runtime.continue", sourceRunId: woken },
+            },
+          ],
           events: [
+            // A second task of the step is done, but its result has not woken the thread yet.
+            {
+              id: EventId.make(`${threadId}:finished`),
+              type: "subagent.updated",
+              threadId,
+              runId: step,
+              nodeId: NodeId.make(`${threadId}:finished`),
+              occurredAt: stepTask.updatedAt,
+              payload: {
+                ...stepTask,
+                id: NodeId.make(`${threadId}:finished`),
+                childThreadId: null,
+                status: "completed",
+                result: "Done",
+                completedAt: stepTask.updatedAt,
+                completionDelivery: { state: "pending", observedByRunId: null },
+              },
+            },
             {
               id: EventId.make(`${threadId}:wake`),
               type: "message.updated",
@@ -5444,7 +5472,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
                 delegatedCompletion: {
                   parentRunId: step,
                   generation: 1,
-                  taskIds: [before.subagents[0]!.id],
+                  taskIds: [stepTask.id],
                 },
               },
             },
@@ -5454,12 +5482,23 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         yield* agents.interrupt({ threadId, turnId: step }, { once: true, delegatedTasks: true });
 
         const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          after.subagents.find((task) => task.id === `${threadId}:finished`)?.completionDelivery
+            ?.state,
+          "disposed",
+        );
         const statusOf = (runId: RunId) =>
           after.subagents.find((task) => task.runId === runId)?.status;
         assert.include(["interrupted", "cancelled"], statusOf(step));
         assert.include(["interrupted", "cancelled"], statusOf(woken));
         assert.isTrue(isOrchestrationV2WorkActive(statusOf(person)!));
-        // The stopped tasks' results start no turn.
+        // A recorded stop is what refuses the restart once it is due.
+        assert.deepEqual(
+          after.turnItems.flatMap((item) =>
+            item.type === "run_interrupt_request" ? [item.runId] : [],
+          ),
+          [woken],
+        );
         assert.deepEqual(
           after.runs.map((run) => run.id),
           [step, person, woken],
