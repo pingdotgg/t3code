@@ -50,7 +50,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { lazyPanel } from "~/lib/lazyPanel";
 import { cn } from "~/lib/utils";
-import { focusVideoInFullscreen } from "~/lib/videoFullscreenFocus";
+import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
@@ -105,17 +105,16 @@ function renderedToggleLabel(
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
-function attachVideo(video: HTMLVideoElement) {
-  const stopFocusing = focusVideoInFullscreen(video);
-  return () => {
-    stopFocusing();
-    // Removing a video leaves its download open. React can reattach the ref in the same commit.
+function attachVideo(video: HTMLVideoElement | null) {
+  if (!video) return;
+  video.onfullscreenchange = () => focusFullscreenVideo(video);
+  // Removing a video leaves its download open. React can reattach the ref in the same commit.
+  return () =>
     queueMicrotask(() => {
       if (video.isConnected) return;
       video.removeAttribute("src");
       video.load();
     });
-  };
 }
 
 export function AttachmentFilePreview(props: {
