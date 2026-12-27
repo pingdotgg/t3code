@@ -826,6 +826,12 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const skillsDir = path.join(configDir, "skills");
       const cases = [
         [
+          "alias-hidden",
+          "---\nname: alias-hidden\ndescription: Internal helper\nhidden: &hidden false\nuser-invocable: *hidden\nargument-hint: [filename] [format]\n---\n",
+          "Internal helper",
+          false,
+        ],
+        [
           "beta-backtick",
           "---\r\nname: beta-backtick\r\ndescription: [Beta] Run `check` now\r\n---\r\n",
           "[Beta] Run `check` now",

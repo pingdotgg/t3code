@@ -37,27 +37,11 @@ type SkillFrontmatter = {
   readonly addsSessionHooks?: true;
 };
 
-/** Claude accepts YAML 1.1 booleans that this YAML 1.2 parser leaves as strings or numbers. */
-function parseFrontmatterBoolean(value: unknown): boolean | undefined {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "number") {
-    return value === 1 ? true : value === 0 ? false : undefined;
-  }
-  if (typeof value !== "string") return undefined;
-  switch (value.trim().toLowerCase()) {
-    case "true":
-    case "yes":
-    case "on":
-    case "y":
-      return true;
-    case "false":
-    case "no":
-    case "off":
-    case "n":
-      return false;
-    default:
-      return undefined;
-  }
+function claudeReadsAsTrue(value: unknown): boolean {
+  return (
+    typeof value !== "object" &&
+    ["1", "true", "yes", "on"].includes(String(value).trim().toLowerCase())
+  );
 }
 
 type ParseYamlDocument = typeof import("yaml").parse;
@@ -96,10 +80,8 @@ function parseSkillFrontmatter(
   return {
     ...(name ? { name } : {}),
     ...(description ? { description } : {}),
-    ...(parseFrontmatterBoolean(record["disable-model-invocation"]) === true
-      ? { userInvocationOnly: true }
-      : {}),
-    ...(parseFrontmatterBoolean(record["user-invocable"]) === false
+    ...(claudeReadsAsTrue(record["disable-model-invocation"]) ? { userInvocationOnly: true } : {}),
+    ...(record["user-invocable"] !== undefined && !claudeReadsAsTrue(record["user-invocable"])
       ? { userInvocable: false }
       : {}),
     // Claude ignores hooks written as a list. A forked skill's hooks end with its own agent.
