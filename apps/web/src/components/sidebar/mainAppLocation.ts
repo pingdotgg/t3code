@@ -176,6 +176,19 @@ export function useCloseAppModal() {
       unsubscribe();
       void navigate({ href });
     });
-    router.history.go(-(steps + 1));
+    stepBackAppPages(router, steps + 1);
   };
+}
+
+/**
+ * `history.go` also counts the pages an embedded HTML file visited, so a link followed in one would
+ * stop it short. The Navigation API lists only the app's own pages; older browsers lack it.
+ */
+function stepBackAppPages(router: AnyRouter, steps: number) {
+  const navigation = "navigation" in window ? window.navigation : null;
+  const target = navigation?.entries()[(navigation.currentEntry?.index ?? -1) - steps];
+  if (!navigation || !target) return router.history.go(-steps);
+  const { committed, finished } = navigation.traverseTo(target.key);
+  // Both reject when another navigation replaces this one, which needs no handling.
+  void Promise.allSettled([committed, finished]);
 }
