@@ -250,7 +250,12 @@ type TestDisplayMediaHandler = (
 
 interface TestHostWebContents {
   readonly id: number;
-  readonly mainFrame: { readonly frameTreeNodeId: number };
+  readonly mainFrame: {
+    readonly frameTreeNodeId: number;
+    readonly isDestroyed: () => boolean;
+    visibilityState: string;
+  };
+  readonly send: ReturnType<typeof vi.fn<(channel: string, ...args: unknown[]) => void>>;
   readonly executeJavaScript: ReturnType<typeof vi.fn>;
   readonly isDestroyed: () => boolean;
   readonly session: {
@@ -267,9 +272,10 @@ const makeTestHostWebContents = (): TestHostWebContents => {
   let handler: TestDisplayMediaHandler | undefined;
   return {
     id: 7,
-    mainFrame: { frameTreeNodeId: 7 },
+    mainFrame: { frameTreeNodeId: 7, isDestroyed: () => false, visibilityState: "visible" },
     executeJavaScript: vi.fn(async () => true),
     isDestroyed: () => false,
+    send: vi.fn(),
     session: {
       setDisplayMediaRequestHandler: vi.fn((next: TestDisplayMediaHandler) => {
         handler = next;
@@ -389,7 +395,7 @@ const setupRecordingRaceTabs = (manager: PreviewManager.PreviewManager["Service"
       host,
       grants,
       destroy: (id: number) => destroyedIds.add(id),
-      takeGrant: (frame = host.mainFrame) =>
+      takeGrant: (frame: { readonly frameTreeNodeId: number } = host.mainFrame) =>
         host.displayMediaHandler()?.({ frame }, (value) => {
           grants.push(value);
         }),
@@ -1498,7 +1504,9 @@ describe("PreviewManager", () => {
           yield* manager.setMainWindow({
             isDestroyed: () => false,
             once: vi.fn(),
-            webContents: { setBackgroundThrottling: hostThrottling },
+            webContents: Object.assign(makeTestHostWebContents(), {
+              setBackgroundThrottling: hostThrottling,
+            }),
           } as never);
           const one = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
           const two = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
@@ -1567,7 +1575,7 @@ describe("PreviewManager", () => {
         yield* manager.setMainWindow({
           isDestroyed: () => false,
           once: vi.fn(),
-          webContents: { setBackgroundThrottling },
+          webContents: Object.assign(host, { setBackgroundThrottling }),
         } as never);
 
         yield* manager.startRecording("tab_capture_throttling_1");
@@ -1632,10 +1640,12 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
         const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
-        const windowThrottling = vi.fn<(enabled: boolean) => void>();
-        const mainWebContents = Object.assign(makeTestHostWebContents(), {
-          setBackgroundThrottling: windowThrottling,
+        const mainWebContents = makeTestHostWebContents();
+        mainWebContents.mainFrame.visibilityState = "hidden";
+        const windowThrottling = vi.fn((enabled: boolean) => {
+          mainWebContents.mainFrame.visibilityState = enabled ? "hidden" : "visible";
         });
+        Object.assign(mainWebContents, { setBackgroundThrottling: windowThrottling });
         const contents = Object.assign(
           makeTestPreviewWebContents(
             async () => {
@@ -1704,11 +1714,15 @@ describe("PreviewManager", () => {
         expect(yield* Queue.take(capturing)).toBe(true);
         // A locked or covered window paints a guest it had hidden only while unthrottled.
         expect(windowThrottling.mock.calls).toEqual([[false]]);
+        // That makes its page read as visible, so the page hears first that it is still hidden.
+        expect(mainWebContents.send.mock.calls).toEqual([["desktop:window-hidden-state", true]]);
+        expect(mainWebContents.send).toHaveBeenCalledBefore(windowThrottling);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
         yield* manager.setCaptureDrawn("tab_1", true);
         screenshot.resolve({ data: "" });
         expect(yield* Queue.take(capturing)).toBe(false);
         expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(mainWebContents.send).toHaveBeenCalledTimes(1);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
         // Navigating kept the size, so the next change is the next size.
         yield* viewerSize({ width: 1000, height: 700 });
