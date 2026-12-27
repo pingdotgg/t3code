@@ -642,6 +642,7 @@ export function checkMigrationHistory(
   if (unknown) {
     return {
       reason: `This T3 Code build does not support database migration ${unknown.id}_${unknown.name}. Its latest migration is ${BUILD_MIGRATION_HEAD}. Start the build that wrote the database or update to a release that includes this migration.`,
+      newerDatabase: true,
     };
   }
 
@@ -679,7 +680,11 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   `;
   const result = checkMigrationHistory(recorded, throughId);
   if (result.reason !== undefined) {
-    return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
+    // Not in the shared reason: the update preflight reports it for the release `t3 update` installs.
+    const message = result.newerDatabase
+      ? `${result.reason} If the desktop app upgraded this database, run \`t3 update\`, or use the app's own command (\`~/.t3/bin/t3\` by default).`
+      : result.reason;
+    return yield* new Migrator.MigrationError({ kind: "BadState", message });
   }
   const divergent = result.history.flatMap(({ id, name }) => {
     const expected = manifestNames.get(id);

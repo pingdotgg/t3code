@@ -378,6 +378,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const result = preflight();
       expect(result.status).toBe("blocked");
       expect(result.status === "blocked" ? result.reason : "").toContain(`${newerId}_FromNightly`);
+      expect(result.status === "blocked" ? result.reason : "").not.toContain("t3 update");
       // The first V2 start would import the incompatible state.sqlite above.
       expect(preflight(path.join(path.dirname(databasePath), "statev2.sqlite"))).toEqual(result);
       // Servers report this head, so clients see a database a newer build migrated.
