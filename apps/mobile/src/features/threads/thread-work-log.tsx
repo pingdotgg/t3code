@@ -1018,7 +1018,7 @@ function WorkspacePreparationRetryButton(props: {
   readonly inline?: boolean;
 }) {
   const retryable = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
+    environmentThreadDetails.quietThreadAtom(scopeThreadRef(props.environmentId, props.threadId)),
     (thread) => {
       const projection = thread?.projection;
       const run = projection?.runs.find((candidate) => candidate.id === props.runId);
@@ -1646,7 +1646,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   ? "text-adaptive-emerald-600-400"
                   : mcpTurnedOff
                     ? "text-foreground-muted"
-                    : "text-primary",
+                    : "text-primary-text",
               )}
             >
               {mcpSignedIn ? <T>Signed in</T> : mcpTurnedOff ? <T>Turned off</T> : <T>Sign in</T>}
