@@ -1,7 +1,15 @@
 # Agent playbook: switch an existing T3 Code to Better T3
 
-For a coding agent installing Better T3, this fork's unofficial frontend, on a Mac that already runs
-T3 Code. One step at the end needs the person: an agent can't click the app's trust dialog.
+For a coding agent installing Better T3, this fork's unofficial frontend, on a computer that already
+runs the T3 Code desktop app. One step at the end needs the person: an agent can't click the app's
+trust dialog.
+
+- **On a Mac**, follow [Install](#install). A script does the work, and Better T3 updates itself.
+- **On Windows or Linux**, follow [Windows and Linux](#windows-and-linux). There is no installer yet,
+  so you place the files yourself, and updates are manual.
+
+Check the system you are running on first. The files must be on the computer that shows the T3 Code
+window. If you run somewhere else, such as a remote server or WSL, stop and tell the person.
 
 > **What this changes.** Only the UI that the T3 Code desktop app loads. The app, its server, the
 > threads, settings and running agents stay as they are. The switch reloads the window, so ask
@@ -9,7 +17,7 @@ T3 Code. One step at the end needs the person: an agent can't click the app's tr
 
 ## Install
 
-Don't use `sudo`, and never edit `~/.t3/userdata`, the app's live database and settings.
+This part is for macOS only. Don't use `sudo`, and never edit `~/.t3/userdata`, the app's live database and settings.
 
 1. Run this. It needs T3 Code (Nightly) and nothing else:
 
@@ -34,9 +42,45 @@ Don't use `sudo`, and never edit `~/.t3/userdata`, the app's live database and s
 
 4. Check with `~/.local/bin/t3-frontend status`, and ask the person whether they see it.
 
+## Windows and Linux
+
+These steps haven't been tested on a Windows or Linux computer yet, so tell the person that before you
+start. Don't run `get.sh` or `setup.sh`: they are for macOS only. Don't use `sudo` or an administrator
+shell, and never edit `~/.t3/userdata`. If a step fails, stop and report the exact error.
+
+1. Ask the person for the version in **About T3 Code**. It must be T3 Code (Nightly).
+
+2. Download `https://github.com/paolo-auletta/better-t3/releases/latest/download/latest.json`. Its
+   `payload` is a string of JSON. Parse it and read `appVersion` and `complete`. If `appVersion` is
+   newer than the person's version, ask them to update T3 Code first. If theirs is newer, continue,
+   but tell them this build was made for an earlier version.
+
+3. Download `https://github.com/paolo-auletta/better-t3/releases/latest/download/<complete.name>`
+   into a new temporary folder. Check that its SHA-256 equals `complete.sha256`, with `sha256sum` on
+   Linux or `Get-FileHash` in PowerShell. If it differs, delete it and stop.
+
+4. Unpack it there with `tar -xf <file>`. If `tar` on Windows can't read `.tar.xz`, ask the person
+   before installing another tool, such as 7-Zip.
+
+5. Copy what is inside the unpacked `files` folder into this folder, creating it if needed. Copy
+   `index.html` last, because T3 Code reloads when it changes. Leave out `helper`, which is for macOS.
+
+   - Windows: `%LOCALAPPDATA%\BetterT3\frontend`
+   - Linux: `~/.local/share/better-t3/frontend`
+
+6. Check that `index.html` is directly inside that folder, then delete the temporary folder. Send the
+   person this, with the full path written out:
+
+   > In T3 Code, choose **View → Use Custom Frontend…** (tap **Alt** if you don't see the menu), paste
+   > `<full path>` and choose **Trust and Use**. The window reloads into Better T3.
+
+**What is different from the Mac:** no automatic updates, no shortcut to switch frontends, and no
+GitHub calendar in the sidebar. To update, for example after T3 Code updates, repeat these steps with
+the same folder. To remove it, choose **View → Restore Bundled Frontend**, then delete the folder.
+
 ## How it stays up to date
 
-The helper notices a T3 Code update within seconds and asks GitHub for a build every 10 minutes. It
+This and everything below is for macOS. The helper notices a T3 Code update within seconds and asks GitHub for a build every 10 minutes. It
 installs only a build signed by the maintainer and made for exactly the installed version. Files that
 are the same in T3 Code are copied from the app, so downloads stay small.
 
