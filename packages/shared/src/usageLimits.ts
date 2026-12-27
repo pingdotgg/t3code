@@ -623,7 +623,6 @@ export interface LimitPoolWindow {
     readonly member: LimitPoolMember;
     readonly at: number;
     readonly restoresPercent: number;
-    /** Unrounded, so accounts that reset together add up without drift. */
     readonly restoresExact: number;
   }>;
 }
@@ -928,7 +927,6 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   return pools.sort((left, right) => compareUsageWindows(driver, left, right));
 }
 
-/** The next moment the pool refills, counting every account that resets then. */
 export function nextPoolRefill(pool: LimitPoolWindow, now: number) {
   for (const { at } of pool.resets) {
     if (at <= now) continue;
