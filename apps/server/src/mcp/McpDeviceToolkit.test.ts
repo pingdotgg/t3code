@@ -553,22 +553,20 @@ describe("device targeting across hosts", () => {
     ),
   );
 
-  it.effect("uses the known device for a host label and discovers an unspecified device", () => {
+  it.effect("opens a device on another host, listing only when it is not already known", () => {
     let lists = 0;
     return run(
       [],
       ({ opened, call }) =>
         Effect.gen(function* () {
-          const result = yield* call("device_open", { deviceId: "MAC-UDID", hostId: "MAC MINI" });
-          expect(result.isError).toBe(false);
+          const known = yield* call("device_open", { deviceId: "MAC-UDID", hostId: "MAC MINI" });
+          expect(known.isError).toBe(false);
           expect(lists).toBe(0);
 
-          const byPlatform = yield* call("device_open", { platform: "ios", hostId: "MAC MINI" });
-          expect(byPlatform.isError).toBe(false);
-          expect(lists).toBe(1);
-
-          const withoutHost = yield* call("device_open", { deviceId: "MAC-UDID" });
-          expect(withoutHost.isError).toBe(false);
+          const byId = yield* call("device_open", { deviceId: "MAC-UDID" });
+          expect(byId.isError).toBe(false);
+          const byLabel = yield* call("device_open", { platform: "ios", hostId: "MAC MINI" });
+          expect(byLabel.isError).toBe(false);
           expect(lists).toBe(2);
           expect(opened).toEqual([macOpen, macOpen, macOpen]);
         }),

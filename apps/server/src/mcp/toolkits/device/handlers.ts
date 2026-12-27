@@ -326,18 +326,13 @@ const handlers = {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
       const known = yield* devices.state;
-      const knownHostId =
-        input.deviceId === undefined || input.hostId === undefined
-          ? undefined
-          : yield* resolveHostId(known.hosts, input.hostId).pipe(
-              Effect.orElseSucceed(() => undefined),
-            );
+      const knownHostId = yield* resolveHostId(known.hosts, input.hostId).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
       // open checks the device itself; list only to find it, as listing waits on every host.
-      const listed =
-        knownHostId !== undefined &&
-        known.devices.some(
-          (device) => device.id === input.deviceId && device.hostId === knownHostId,
-        );
+      const listed = known.devices.some(
+        (device) => device.id === input.deviceId && device.hostId === knownHostId,
+      );
       const state = listed ? known : yield* devices.list;
       if (state.hostStatus === "disabled") {
         return yield* new DeviceToolUnavailableError({
@@ -345,7 +340,7 @@ const handlers = {
             "Device support is off. Ask the user to enable it in the Device panel before installing or starting device tools.",
         });
       }
-      const hostId = listed ? knownHostId : yield* resolveHostId(state.hosts, input.hostId);
+      const hostId = yield* resolveHostId(state.hosts, input.hostId);
       const target = yield* pickDevice(state, { ...input, hostId });
       // Resolve consent and agent connectivity before booting or registering a session.
       if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
