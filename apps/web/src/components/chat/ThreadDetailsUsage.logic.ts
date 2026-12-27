@@ -16,7 +16,6 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import * as Arr from "effect/Array";
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
@@ -51,46 +50,6 @@ export function resolveThreadDetailsLimits(
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
   return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
-}
-
-export function resolveThreadHttpQuotas(
-  providerInstanceId: ProviderInstanceId | null,
-  sources: UsageLimitSourceSnapshots,
-) {
-  if (providerInstanceId === null) return [];
-  const accounts = sources.flatMap((source) =>
-    source.kind === "http"
-      ? (source.quotaAccounts ?? [])
-          .filter(
-            (account) =>
-              account.providerInstanceId === providerInstanceId && account.windows.length > 0,
-          )
-          .map((account) => ({ source, account, qualifier: "" }))
-      : [],
-  );
-  // Only qualify collisions. Prefer a source name to an opaque ID in the narrow panel.
-  for (const matches of Object.values(Arr.groupBy(accounts, ({ account }) => account.label))) {
-    if (matches.length === 1) continue;
-    const names = new Set(matches.map(({ source }) => source.label));
-    const ids = new Set(matches.map(({ account }) => account.id));
-    for (const entry of matches) {
-      entry.qualifier =
-        names.size === matches.length
-          ? entry.source.label
-          : ids.size === matches.length
-            ? entry.account.id
-            : `${entry.source.id}/${entry.account.id}`;
-    }
-  }
-  return accounts.flatMap(({ source, account, qualifier }) =>
-    account.windows.map((window) => ({
-      key: JSON.stringify([source.id, account.id, window.id]),
-      accountKey: [source.id, account.id] as const,
-      accountLabel: account.label,
-      qualifier: qualifier || undefined,
-      window,
-    })),
-  );
 }
 
 export function nextPoolReset(window: LimitPoolWindow, now: number) {
