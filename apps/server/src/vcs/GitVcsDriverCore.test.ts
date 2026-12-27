@@ -948,6 +948,12 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       }
       if (name === ".early-adopted") yield* git(folder, ["switch", "-c", "mine"]);
       if (file) yield* writeTextFile(folder, file, "keep\n");
+      if (name === ".early-paused") {
+        yield* git(folder, ["rebase", "--autostash", "-i", "HEAD"], {
+          GIT_SEQUENCE_EDITOR: "echo break >",
+        });
+        assert.equal(yield* git(folder, ["status", "--porcelain"]), "");
+      }
       if (name === ".early-committed") {
         yield* git(folder, ["add", "."]);
         yield* git(folder, ["commit", "-m", "Keep"]);
@@ -958,8 +964,10 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     });
     yield* TestClock.setTime(NodeFS.statSync(cwd).mtimeMs);
     const abandoned = yield* leftover(".early-abandoned", 2);
+    const paused = yield* leftover(".early-paused", 2, "README.md");
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
     const kept = [
+      paused,
       yield* leftover(".early-unreferenced", 2),
       yield* leftover(".early-busy", 2),
       yield* leftover(".early-manual", 2),
@@ -999,6 +1007,8 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       kept.filter((folder) => !NodeFS.existsSync(folder)),
       [],
     );
+    yield* git(paused, ["rebase", "--abort"]);
+    assert.equal(NodeFS.readFileSync(NodePath.join(paused, "README.md"), "utf8"), "keep\n");
 
     const unused = yield* createAhead;
     yield* Fiber.interrupt(unused.fiber);
@@ -5051,6 +5061,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isTrue(newOid!.length >= 7 && newSubSha.startsWith(newOid!));
             assert.match(conversionHash!, /^[0-9a-f]{16}$/);
             assert.equal(status, "M");
+
+            const hidden = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+            const [uncommitted, branch] = hidden.sources;
+            assert.deepEqual(uncommitted!.files, []);
+            assert.include(branch!.diff, `-Subproject commit ${oldSubSha}\n`);
+            assert.include(branch!.diff, `+Subproject commit ${newSubSha}\n`);
           }),
         ),
     );
@@ -6980,6 +6996,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.deepStrictEqual(
           status.workingTree.files.map((file) => file.path),
           ["README.md"],
+        );
+      }),
+    );
+
+    it.effect("removes the lock a killed Git leaves beside the refreshed index copy", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let lockPath: string | undefined;
+        // A force-killed Git, as taskkill ends it on Windows, cannot remove its own lock.
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command) || !command.args.includes("--refresh")) {
+            return delegate.spawn(command);
+          }
+          lockPath = `${command.options.env?.GIT_INDEX_FILE}.lock`;
+          NodeFS.writeFileSync(lockPath, "");
+          return Effect.succeed(makeFailedHandle(""));
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsLocal(cwd);
+
+        assert.include(lockPath, "t3-refresh");
+        const names = yield* fileSystem.readDirectory(path.join(cwd, ".git"));
+        assert.deepStrictEqual(
+          names.filter((name) => name.includes("t3-refresh")),
+          [],
         );
       }),
     );
