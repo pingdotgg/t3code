@@ -162,11 +162,13 @@ function DismissProgress({ onClick }: { onClick: () => void }) {
 }
 
 function ProgressStrip({
+  flat,
   overview,
   expanded,
   onToggle,
   onDismiss,
 }: {
+  flat?: boolean;
   overview: ReturnType<typeof progressOverview>;
   expanded: boolean;
   onToggle: () => void;
@@ -209,7 +211,11 @@ function ProgressStrip({
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className="overflow-hidden rounded-xl bg-card ring-1 ring-border/70 ring-inset">
+    <div
+      className={
+        flat ? "border-b" : "overflow-hidden rounded-xl bg-card ring-1 ring-border/70 ring-inset"
+      }
+    >
       <div className="flex items-center pe-2">
         <button
           type="button"
@@ -264,12 +270,14 @@ function ProgressStrip({
 }
 
 export function ProgressOverview({
+  monitor = false,
   tasks,
   environmentId,
   threadId,
   onDismiss,
   onJump,
 }: {
+  monitor?: boolean;
   tasks: readonly ProgressTaskSnapshot[];
   environmentId: EnvironmentId;
   threadId?: string;
@@ -294,8 +302,9 @@ export function ProgressOverview({
       aria-label={gt`Active progress`}
       className="@container space-y-2 text-xs text-foreground"
     >
-      {threadId ? (
+      {threadId || monitor ? (
         <ProgressStrip
+          flat={monitor}
           overview={overview}
           expanded={expanded}
           onToggle={() => setExpanded(!expanded)}
@@ -307,15 +316,19 @@ export function ProgressOverview({
           <span className="text-muted-foreground tabular-nums">{overview.title}</span>
         </div>
       )}
-      {(!threadId || expanded) && (
-        <div className={cn("space-y-2", threadId && "max-h-[40dvh] overflow-y-auto")}>
+      {((!threadId && !monitor) || expanded) && (
+        <div className={cn("space-y-2", (threadId || monitor) && "max-h-[40dvh] overflow-y-auto")}>
           {overview.tasks.map((task) => {
             const lanes = task.lanes.length;
             const lanesExpanded = !collapsedBuilds.has(task.id);
             return (
               <div
                 key={task.id}
-                className="rounded-2xl border border-border/60 bg-card px-3.5 py-2.5"
+                className={
+                  monitor
+                    ? "border-b px-4 py-2"
+                    : "rounded-2xl border border-border/60 bg-card px-3.5 py-2.5"
+                }
               >
                 <ProgressRow
                   row={task}
@@ -423,6 +436,7 @@ export function ActiveBuilds({
   if (!first) return null;
   const content = (
     <ProgressOverview
+      monitor={!pill}
       tasks={overview.tasks}
       environmentId={environmentId}
       onJump={() => setOpen(false)}

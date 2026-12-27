@@ -1,19 +1,20 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { useAtomValue } from "@effect/atom-react";
 import {
-  formatBytesPerSecond,
   summarizeHostResources,
   type HostStorageSummary,
 } from "@t3tools/client-runtime/host-storage";
+import {
+  emptyMonitor,
+  updateMonitor,
+  monitorTabs,
+  type MonitorTab,
+} from "@t3tools/client-runtime/system-monitor";
+import { MonitorPanels } from "./MonitorPanels.tsx";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
-import {
-  DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS,
-  SYSTEM_MONITOR_REFRESH_SECONDS_OPTIONS,
-  type SystemMonitorRefreshSeconds,
-} from "@t3tools/contracts/settings";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS } from "@t3tools/contracts/settings";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -26,11 +27,12 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -52,47 +54,65 @@ export function SystemMonitorScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const hosts = [...presentations].filter(([, host]) => host.connection.phase === "connected");
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(params.environmentId);
-  const [tab, setTab] = useState<"overview" | "storage" | "ports" | "doctor" | "library">(
+  const [tab, setTab] = useState<MonitorTab | "doctor" | "library">(
     params.ports ? "ports" : "overview",
   );
+  const tools = [
+    { value: "doctor", label: m(msg("Doctor")) },
+    { value: "library", label: m(msg("AI tools")) },
+  ] as const;
   const host =
     selected === undefined && hosts.length === 1 ? hosts[0] : hosts.find(([id]) => id === selected);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("System")) }} />
       <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
-        <GroupedSection
-          key="host"
-          title={host ? m(msg("Environment")) : m(msg("Select an environment"))}
-        >
-          {hosts.length === 0 ? (
-            <TextBlock lines={[m(msg("No connected environments"))]} />
-          ) : host && hosts.length === 1 ? (
-            <GroupedRow icon="desktopcomputer" title={host[1].entry.target.label} />
-          ) : (
-            (host ? [host] : hosts).map(([id, item]) => (
-              <GroupedRow
-                key={id}
-                icon="desktopcomputer"
-                title={item.entry.target.label}
-                chevron
-                onPress={() => setSelected(host ? null : id)}
-              />
-            ))
-          )}
-        </GroupedSection>
-        {host ? (
+        {!host ? (
+          <GroupedSection title={m(msg("Select an environment"))}>
+            {hosts.length === 0 ? (
+              <TextBlock lines={[m(msg("No connected environments"))]} />
+            ) : (
+              hosts.map(([id, item]) => (
+                <GroupedRow
+                  key={id}
+                  icon="desktopcomputer"
+                  title={item.entry.target.label}
+                  chevron
+                  onPress={() => setSelected(id)}
+                />
+              ))
+            )}
+          </GroupedSection>
+        ) : (
           <>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+              <Pressable
+                disabled={hosts.length === 1}
+                layout={{ flex: 1, minHeight: 36, justifyContent: "center" }}
+                onPress={() => setSelected(null)}
+              >
+                <Text fontSize={15} fontWeight="medium" numberOfLines={1} color={theme.foreground}>
+                  {host[1].entry.target.label}
+                  {hosts.length > 1 ? " ▾" : ""}
+                </Text>
+              </Pressable>
+              {tools.map(({ value, label }) => (
+                <Pressable
+                  key={value}
+                  layout={{ minHeight: 36, justifyContent: "center" }}
+                  onPress={() => setTab(value)}
+                >
+                  <Text fontSize={14} color={value === tab ? theme.primaryText : theme.secondary}>
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
             <SegmentedControl
               key="tab"
-              options={[
-                { value: "overview", label: m(msg("Overview")) },
-                { value: "storage", label: m(msg("Storage")) },
-                { value: "ports", label: m(msg("Ports")) },
-                { value: "doctor", label: m(msg("Doctor")) },
-                { value: "library", label: m(msg("AI tools")) },
-              ]}
-              selected={tab}
+              compact
+              options={monitorTabs.map(({ value, label }) => ({ value, label: m(label) }))}
+              selected={tab === "doctor" || tab === "library" ? undefined : tab}
               onSelect={setTab}
             />
             {tab === "overview" && (
@@ -134,11 +154,13 @@ export function SystemMonitorScreen() {
                 key={host[0]}
                 environmentId={host[0]}
                 storage={tab === "storage"}
-                detailed
+                processes={tab === "processes"}
+                arch={host[1].serverConfig?.environment.platform.arch}
+                onStorage={() => setTab("storage")}
               />
             )}
           </>
-        ) : null}
+        )}
       </ScrollPage>
     </View>
   );
@@ -176,7 +198,7 @@ export function ThreadDetailsScreen() {
           <GroupedRow
             icon="chart.bar.xaxis"
             title={m(msg("System monitor"))}
-            subtitle={m(msg("Overview, storage and ports"))}
+            subtitle={m(msg("Performance, processes, storage and ports"))}
             chevron
             onPress={() => navigation.push("SystemMonitor", { environmentId })}
           />
@@ -189,14 +211,21 @@ export function ThreadDetailsScreen() {
 function HostResources({
   environmentId,
   storage = false,
-  detailed = false,
+  processes = false,
+  arch,
+  onStorage,
 }: {
   readonly environmentId: EnvironmentId;
   readonly storage?: boolean;
-  readonly detailed?: boolean;
+  readonly processes?: boolean;
+  readonly arch?: string | undefined;
+  readonly onStorage?: () => void;
 }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const detailed = !!onStorage;
+  const [paused, setPaused] = useState(false);
+  const [monitor, setMonitor] = useState(emptyMonitor);
   const foreground = useAppForeground();
   const focused = useIsFocused();
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
@@ -226,10 +255,15 @@ function HostResources({
           },
         });
   const result = useOptionalAtomValue(
-    canRead && (storage || (focused && foreground)) ? atom : null,
+    canRead && (storage || (focused && foreground && !paused)) ? atom : null,
   );
   const refresh = () => appAtomRegistry.refresh(atom);
-  const snapshot = result && AsyncResult.getOrElse(result, () => null);
+
+  const sample = result && AsyncResult.getOrElse(result, () => null);
+  const live = detailed && !storage;
+  const current = updateMonitor(monitor, live ? sample : null);
+  if (current !== monitor) setMonitor(current);
+  const snapshot = live ? current.snapshot : sample;
   if (!canRead) return <Note>{m(msg("Host resources are unavailable."))}</Note>;
   if (!snapshot)
     return result?._tag === "Failure" ? (
@@ -239,16 +273,23 @@ function HostResources({
     ) : (
       <Note>{m(msg("Loading host resources…"))}</Note>
     );
-  if (!storage) {
-    return (
-      <Overview
+  if (!storage)
+    return onStorage ? (
+      <MonitorPanels
         environmentId={environmentId}
         snapshot={snapshot}
+        history={current.history}
+        arch={arch}
+        processes={processes}
         refreshSeconds={refreshSeconds}
-        detailed={detailed}
+        paused={paused}
+        onPause={() => setPaused(!paused)}
+        refresh={refresh}
+        onStorage={onStorage}
       />
+    ) : (
+      <Overview snapshot={snapshot} />
     );
-  }
   return (
     <View layout={{ gap: 16 }}>
       <Storage
@@ -309,33 +350,10 @@ function Meter({
   );
 }
 
-function Overview({
-  environmentId,
-  snapshot,
-  refreshSeconds,
-  detailed = false,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly snapshot: HostResourcesSnapshot;
-  readonly refreshSeconds: number;
-  readonly detailed?: boolean;
-}) {
+function Overview({ snapshot }: { snapshot: HostResourcesSnapshot }) {
   const m = useMessages();
-  const [sortBy, setSortBy] = useState<"cpu" | "memory">("cpu");
-  const canUpdateSettings = useAtomValue(
-    serverEnvironment.updateSettings.permissionAtom(environmentId),
-  );
-  const handleSelectRefresh = (value: string) => {
-    const parsed = Number(value) as SystemMonitorRefreshSeconds;
-    if (SYSTEM_MONITOR_REFRESH_SECONDS_OPTIONS.includes(parsed)) {
-      void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-        environmentId,
-        input: { systemMonitorRefreshSeconds: parsed },
-      });
-    }
-  };
   const summary = summarizeHostResources(snapshot);
-  const { cpuPercent, memory, swap, gpus, storage, diskIo, network, topProcesses } = summary;
+  const { cpuPercent, memory, swap, gpus, storage } = summary;
   const cpuDetail = [
     snapshot.cpuModel,
     summary.cpuFrequencyLabel,
@@ -348,154 +366,74 @@ function Overview({
     .filter(Boolean)
     .join(" · ");
 
-  const sortedProcesses = [...topProcesses]
-    .sort((a, b) =>
-      sortBy === "cpu"
-        ? b.cpuPercent - a.cpuPercent || b.memoryBytes - a.memoryBytes
-        : b.memoryBytes - a.memoryBytes || b.cpuPercent - a.cpuPercent,
-    )
-    .slice(0, 8);
-
   return (
-    <View layout={{ gap: 16 }}>
-      {detailed && canUpdateSettings ? (
-        <GroupedSection title={m(msg("Live refresh interval"))}>
-          <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}>
-            <SegmentedControl
-              options={SYSTEM_MONITOR_REFRESH_SECONDS_OPTIONS.map((sec) => ({
-                value: String(sec),
-                label: `${sec}s`,
-              }))}
-              selected={String(refreshSeconds)}
-              onSelect={handleSelectRefresh}
-            />
-          </View>
-        </GroupedSection>
-      ) : null}
-      <GroupedSection
-        title={detailed ? m(msg`System · Live (${String(refreshSeconds)}s)`) : m(msg("System"))}
-      >
-        <Meter label="CPU" percent={cpuPercent} detail={cpuDetail} />
+    <GroupedSection title={m(msg("System"))}>
+      <Meter label="CPU" percent={cpuPercent} detail={cpuDetail} />
+      <Meter
+        label={m(msg("Memory"))}
+        percent={memory.usedPercent}
+        detail={[
+          `${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`,
+          memory.cachedBytes !== null
+            ? m(msg`Cached ${{ value: formatBytes(memory.cachedBytes) }}`)
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      />
+      {swap ? (
         <Meter
-          label={m(msg("Memory"))}
-          percent={memory.usedPercent}
-          detail={[
-            `${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`,
-            memory.cachedBytes !== null
-              ? m(msg`Cached ${{ value: formatBytes(memory.cachedBytes) }}`)
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          label={m(msg("Swap"))}
+          percent={swap.usedPercent}
+          detail={`${formatBytes(swap.usedBytes)} / ${formatBytes(swap.totalBytes)}`}
         />
-        {swap ? (
+      ) : null}
+      {gpus.length === 0 ? (
+        <Meter label="GPU" percent={null} />
+      ) : (
+        gpus.map((gpu) => (
           <Meter
-            label={m(msg("Swap"))}
-            percent={swap.usedPercent}
-            detail={`${formatBytes(swap.usedBytes)} / ${formatBytes(swap.totalBytes)}`}
+            key={gpu.key}
+            label={m(msg`GPU · ${{ name: gpu.name }}`)}
+            percent={gpu.usedPercent}
+            detail={[
+              gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
+                ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
+                : null,
+              gpu.temperatureC != null ? `${Math.round(gpu.temperatureC)}°C` : null,
+              gpu.powerWatts != null
+                ? gpu.powerLimitWatts != null
+                  ? `${Math.round(gpu.powerWatts)}W / ${Math.round(gpu.powerLimitWatts)}W`
+                  : `${Math.round(gpu.powerWatts)}W`
+                : null,
+              gpu.fanSpeedPercent != null ? m(msg`Fan ${String(gpu.fanSpeedPercent)}%`) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           />
-        ) : null}
-        {gpus.length === 0 ? (
-          <Meter label="GPU" percent={null} />
-        ) : (
-          gpus.map((gpu) => (
-            <Meter
-              key={gpu.key}
-              label={m(msg`GPU · ${{ name: gpu.name }}`)}
-              percent={gpu.usedPercent}
-              detail={[
-                gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
-                  ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
-                  : null,
-                gpu.temperatureC != null ? `${Math.round(gpu.temperatureC)}°C` : null,
-                gpu.powerWatts != null
-                  ? gpu.powerLimitWatts != null
-                    ? `${Math.round(gpu.powerWatts)}W / ${Math.round(gpu.powerLimitWatts)}W`
-                    : `${Math.round(gpu.powerWatts)}W`
-                  : null,
-                gpu.fanSpeedPercent != null ? m(msg`Fan ${String(gpu.fanSpeedPercent)}%`) : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            />
-          ))
-        )}
-        <Meter
-          label={m(msg("Disk"))}
-          percent={storage?.primary.usedPercent ?? null}
-          detail={
-            storage
-              ? m(
-                  msg`${{ free: formatBytes(storage.primary.freeBytes) }} free of ${{ total: formatBytes(storage.primary.totalBytes) }}`,
-                )
-              : undefined
-          }
+        ))
+      )}
+      <Meter
+        label={m(msg("Disk"))}
+        percent={storage?.primary.usedPercent ?? null}
+        detail={
+          storage
+            ? m(
+                msg`${{ free: formatBytes(storage.primary.freeBytes) }} free of ${{ total: formatBytes(storage.primary.totalBytes) }}`,
+              )
+            : undefined
+        }
+      />
+      {snapshot.uptimeSeconds !== undefined ? (
+        <TextBlock
+          lines={[
+            m(
+              msg`Uptime ${{ time: formatWholeSecondsDuration(snapshot.uptimeSeconds * 1000, m) }}`,
+            ),
+          ]}
         />
-        {snapshot.uptimeSeconds !== undefined ? (
-          <TextBlock
-            lines={[
-              m(
-                msg`Uptime ${{ time: formatWholeSecondsDuration(snapshot.uptimeSeconds * 1000, m) }}`,
-              ),
-            ]}
-          />
-        ) : null}
-      </GroupedSection>
-
-      {detailed && (network.length > 0 || diskIo !== null) ? (
-        <GroupedSection title={m(msg("Network & Disk I/O"))}>
-          {network.length > 0 ? (
-            <GroupedRow
-              title={m(msg("Network"))}
-              detail={`↓ ${formatBytesPerSecond(summary.networkTotals.rxBytesPerSec)} · ↑ ${formatBytesPerSecond(summary.networkTotals.txBytesPerSec)}`}
-              subtitle={network
-                .slice(0, 2)
-                .map(
-                  (iface) =>
-                    `${iface.iface}: ↓ ${formatBytes(iface.rxTotalBytes)} · ↑ ${formatBytes(iface.txTotalBytes)}`,
-                )
-                .join("\n")}
-              subtitleLines={2}
-            />
-          ) : null}
-          {diskIo ? (
-            <GroupedRow
-              title={m(msg("Disk I/O"))}
-              detail={`R ${formatBytesPerSecond(diskIo.readBytesPerSec)} · W ${formatBytesPerSecond(diskIo.writeBytesPerSec)}`}
-            />
-          ) : null}
-        </GroupedSection>
       ) : null}
-
-      {detailed && sortedProcesses.length > 0 ? (
-        <GroupedSection
-          title={
-            summary.processCount !== null
-              ? m(msg`Processes (${String(summary.processCount)})`)
-              : m(msg("Processes"))
-          }
-        >
-          <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}>
-            <SegmentedControl
-              options={[
-                { value: "cpu", label: m(msg("CPU")) },
-                { value: "memory", label: m(msg("Memory")) },
-              ]}
-              selected={sortBy}
-              onSelect={setSortBy}
-            />
-          </View>
-          {sortedProcesses.map((proc) => (
-            <GroupedRow
-              key={proc.pid}
-              title={proc.name}
-              subtitle={`PID ${proc.pid}${proc.user ? ` · ${proc.user}` : ""}`}
-              detail={`${proc.cpuPercent.toFixed(1)}% · ${formatBytes(proc.memoryBytes)}`}
-            />
-          ))}
-        </GroupedSection>
-      ) : null}
-    </View>
+    </GroupedSection>
   );
 }
 
@@ -550,7 +488,8 @@ function Storage({
       {disks.length === 0 ? <Note>{m(msg("No volumes reported by this host."))}</Note> : null}
       {!canAnalyze ? <Note>{m(msg("This connection cannot read files."))}</Note> : null}
       {disks.map((disk) => (
-        <GroupedSection key={disk.mount}>
+        <View key={disk.mount}>
+          <View layout={{ height: 0.5 }} style={{ background: theme.separator }} />
           <Meter
             label={disk.displayName}
             percent={disk.usedPercent}
@@ -567,7 +506,7 @@ function Storage({
               onPress={() => setMount(disk.mount)}
             />
           ) : null}
-        </GroupedSection>
+        </View>
       ))}
     </View>
   );

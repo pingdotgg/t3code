@@ -106,14 +106,14 @@ export interface SystemMonitorHistoryPoint {
   readonly sampledAt: number;
   readonly cpuPercent: number | null;
   readonly memoryPercent: number;
-  readonly diskReadBps: number;
-  readonly diskWriteBps: number;
-  readonly netRxBps: number;
-  readonly netTxBps: number;
-  readonly gpuPercents: ReadonlyArray<number | null>;
+  readonly corePercents: readonly number[];
+  readonly diskBps: number | null;
+  readonly networkBps: number | null;
+  readonly gpuPercents: ReadonlyMap<string, number | null>;
 }
 
-const DEFAULT_HISTORY_MAX_POINTS = 60;
+export const MONITOR_WINDOW_MS = 60_000;
+const DEFAULT_HISTORY_MAX_POINTS = 61;
 
 export function appendSystemMonitorHistory(
   history: ReadonlyArray<SystemMonitorHistoryPoint>,
@@ -124,19 +124,28 @@ export function appendSystemMonitorHistory(
     return history;
   }
   const summary = summarizeHostResources(snapshot);
-  const netRxBps = (snapshot.network ?? []).reduce((sum, iface) => sum + iface.rxBytesPerSec, 0);
-  const netTxBps = (snapshot.network ?? []).reduce((sum, iface) => sum + iface.txBytesPerSec, 0);
+
   const point: SystemMonitorHistoryPoint = {
     sampledAt: snapshot.sampledAt,
     cpuPercent: summary.cpuPercent,
     memoryPercent: summary.memory.usedPercent,
-    diskReadBps: snapshot.diskIo?.readBytesPerSec ?? 0,
-    diskWriteBps: snapshot.diskIo?.writeBytesPerSec ?? 0,
-    netRxBps,
-    netTxBps,
-    gpuPercents: summary.gpus.map((gpu) => gpu.usedPercent),
+    corePercents: summary.cpuCores.map((core) => core.percent),
+    diskBps: snapshot.diskIo
+      ? snapshot.diskIo.readBytesPerSec + snapshot.diskIo.writeBytesPerSec
+      : null,
+    networkBps: summary.network.length
+      ? summary.networkTotals.rxBytesPerSec + summary.networkTotals.txBytesPerSec
+      : null,
+    gpuPercents: new Map(summary.gpus.map((gpu) => [gpu.key, gpu.usedPercent])),
   };
-  const next = [...history, point];
+  const next = [
+    ...history.filter(
+      (previous) =>
+        previous.sampledAt >= point.sampledAt - MONITOR_WINDOW_MS &&
+        previous.sampledAt < point.sampledAt,
+    ),
+    point,
+  ];
   return next.length > maxPoints ? next.slice(next.length - maxPoints) : next;
 }
 

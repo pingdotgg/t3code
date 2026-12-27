@@ -136,6 +136,7 @@
     "./listening-ports": "./src/listeningPorts.ts",
     "./security-surface": "./src/securitySurface.ts",
     "./host-storage": "./src/hostStorage.ts",
+    "./system-monitor": "./src/systemMonitor.ts",
     "./app-store": "./src/appStore.ts",
     "./github-star-prompt": "./src/githubStarPrompt.ts",
     "./environment": "./src/environment/index.ts",

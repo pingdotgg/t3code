@@ -85,13 +85,19 @@ export function ListeningPorts({
   return (
     <View className="gap-4">
       {groupListeningPorts(query.data, context).map((group) => (
-        <ListSection key={m(group.title)} title={m(group.title)} separated>
+        <View key={m(group.title)} className="gap-2">
+          <Text textRole="footnote" className="text-foreground-muted">
+            {m(group.title)}
+          </Text>
           {group.entries.map((entry) => {
             const url = listeningPortUrl(entry.port);
             return (
-              <View key={`${entry.pid}:${entry.port}`} className="gap-2 p-4">
+              <View
+                key={`${entry.pid}:${entry.port}`}
+                className="gap-2 border-t border-separator py-3"
+              >
                 <View className="flex-row items-center gap-2">
-                  <Text className="rounded-lg bg-input px-2 py-1 font-mono">:{entry.port}</Text>
+                  <Text className="px-2 py-1 font-mono">:{entry.port}</Text>
                   <View className="flex-1">
                     <Text className="font-t3-semibold" numberOfLines={1}>
                       {entry.processName}
@@ -123,7 +129,7 @@ export function ListeningPorts({
               </View>
             );
           })}
-        </ListSection>
+        </View>
       ))}
     </View>
   );

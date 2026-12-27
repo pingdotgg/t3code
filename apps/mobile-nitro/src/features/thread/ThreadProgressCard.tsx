@@ -141,11 +141,13 @@ function ProgressRow({
 }
 
 export function ProgressTaskRows({
+  flat = false,
   task,
   action,
   onOpen,
 }: {
   task: ProgressTaskSnapshot;
+  flat?: boolean;
   action?: ReactNode;
   onOpen?: (() => void) | undefined;
 }) {
@@ -199,7 +201,7 @@ export function ProgressTaskRows({
   return (
     <View
       layout={{ paddingHorizontal: 12, paddingVertical: 10, gap: 7 }}
-      style={{ background: theme.subtle, cornerRadius: 20 }}
+      style={flat ? {} : { background: theme.subtle, cornerRadius: 20 }}
     >
       <ProgressRow row={task} action={headerAction} />
       {lanesExpanded &&
@@ -346,7 +348,7 @@ export function ThreadProgressCard({
     m,
     threadId,
   );
-  const [expanded, setExpanded] = useState(!threadId);
+  const [expanded, setExpanded] = useState(false);
   if (!view.tasks.length) return null;
 
   function dismissAction(task: ProgressTaskSnapshot) {
@@ -369,6 +371,7 @@ export function ThreadProgressCard({
       const target = task.threadId;
       return (
         <ProgressTaskRows
+          flat={!threadId}
           key={task.id}
           task={task}
           action={!single && dismissAction(task)}
@@ -379,11 +382,6 @@ export function ThreadProgressCard({
 
   return (
     <View layout={{ gap: 6 }}>
-      {!threadId && (
-        <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {m(msg("Active Builds & Lanes"))}
-        </Text>
-      )}
       {threadId ? (
         <ProgressStrip
           view={view}
@@ -396,6 +394,9 @@ export function ThreadProgressCard({
           onPress={() => setExpanded(!expanded)}
           layout={{ minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8 }}
         >
+          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+            {m(msg("Active Builds & Lanes"))}
+          </Text>
           <Text layout={{ flex: 1 }} fontSize={12} color={theme.muted}>
             {view.title}
           </Text>

@@ -98,16 +98,17 @@ export function ListeningPorts({
   return (
     <View layout={{ gap: 16 }}>
       {groupListeningPorts(entries, context).map((group) => (
-        <GroupedSection key={m(group.title)} title={m(group.title)} separated>
+        <View key={m(group.title)}>
+          <Text fontSize={14} color={theme.secondary}>
+            {m(group.title)}
+          </Text>
           {group.entries.map((entry) => {
             const url = listeningPortUrl(entry.port);
             return (
-              <View key={`${entry.pid}:${entry.port}`} layout={{ gap: 8, padding: 16 }}>
+              <View key={`${entry.pid}:${entry.port}`} layout={{ gap: 8, paddingVertical: 12 }}>
+                <View layout={{ height: 0.5 }} style={{ background: theme.separator }} />
                 <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <View
-                    layout={{ padding: 8 }}
-                    style={{ background: theme.inputBackground, cornerRadius: 8 }}
-                  >
+                  <View layout={{ padding: 8 }}>
                     <Text color={theme.foreground} fontSize={14}>{`:${entry.port}`}</Text>
                   </View>
                   <View layout={{ flex: 1, gap: 4 }}>
@@ -144,7 +145,7 @@ export function ListeningPorts({
               </View>
             );
           })}
-        </GroupedSection>
+        </View>
       ))}
     </View>
   );
