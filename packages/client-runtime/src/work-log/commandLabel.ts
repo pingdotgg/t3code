@@ -505,7 +505,6 @@ function tokenizeShellCommand(command: string, syntax?: ShellSyntax): string[] |
             WINDOWS_SHELL_PROGRAMS.has(tokens[0]?.split(/[\\/]/u).at(-1)?.toLowerCase() ?? "")));
       if (
         (quote === '"' || isWindowsPath) &&
-        nextCharacter !== undefined &&
         nextCharacter !== '"' &&
         nextCharacter !== "\\" &&
         nextCharacter !== "$" &&
