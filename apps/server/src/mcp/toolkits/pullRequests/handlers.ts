@@ -129,7 +129,10 @@ type ReadCursor = typeof ReadCursor.Type;
 
 type ReadRef = PullRequestRef & ThreadPullRequestKey;
 const ReadCursorJson = Schema.fromJsonString(
-  Schema.Struct({ target: ThreadPullRequestKey, page: ReadCursor }),
+  Schema.Struct({
+    target: Schema.Struct({ ...ThreadPullRequestKey.fields, url: TrimmedNonEmptyString }),
+    page: ReadCursor,
+  }),
 );
 const ListCursorsJson = Schema.fromJsonString(PullRequestListCursors);
 const encodeReadCursorJson = Schema.encodeSync(ReadCursorJson);
@@ -144,8 +147,8 @@ const decodeCursorText = (cursor: string) =>
   );
 
 const readCursors = {
-  encode: ({ host, repository, number }: ThreadPullRequestKey, page: ReadCursor) =>
-    Base64Url.encode(encodeReadCursorJson({ target: { host, repository, number }, page })),
+  encode: (target: ResolvedTarget, page: ReadCursor) =>
+    Base64Url.encode(encodeReadCursorJson({ target, page })),
   decode: (cursor: string) =>
     decodeCursorText(cursor).pipe(
       Effect.flatMap(decodeReadCursorJson),
@@ -171,7 +174,7 @@ const THREAD_COMMENT_PAGES = 4;
 const REVIEW_DIFF_PAGES = 10;
 
 function readComment(
-  ref: ThreadPullRequestKey,
+  target: ResolvedTarget,
   comment: PullRequestActivity["comments"][number],
   full: boolean,
 ) {
@@ -187,7 +190,7 @@ function readComment(
     body,
     ...(body === comment.body
       ? {}
-      : { fullTextCursor: readCursors.encode(ref, { fullComment: comment.id }) }),
+      : { fullTextCursor: readCursors.encode(target, { fullComment: comment.id }) }),
     createdAt: comment.createdAt,
     ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
     path: comment.path,
@@ -199,7 +202,7 @@ function readComment(
 }
 
 function conversationPage(
-  ref: ThreadPullRequestKey,
+  target: ResolvedTarget,
   activity: PullRequestActivity,
   start: { readonly threads: number | null; readonly comments: number | null },
   includeResolved: boolean,
@@ -231,7 +234,7 @@ function conversationPage(
   const threadsDone = thread === null || thread === reviewThreads.length;
   if (threadsDone) {
     while (comment !== null && comment < comments.length) {
-      const next = readComment(ref, comments[comment]!, false);
+      const next = readComment(target, comments[comment]!, false);
       if (!fits(next)) break;
       pageComments.push(next);
       comment += 1;
@@ -900,7 +903,8 @@ const make = Effect.gen(function* () {
   });
 
   const readArtifacts = Effect.fn("PullRequestsToolkit.readArtifacts")(function* (
-    ref: ReadRef,
+    ref: PullRequestRef,
+    target: ResolvedTarget,
     detail: PullRequestDetail,
     page: number,
     artifact: typeof PullRequestArtifactSelector.Type | undefined,
@@ -941,14 +945,14 @@ const make = Effect.gen(function* () {
       items,
       nextCursor:
         reports.hasNextPage && (artifact === undefined || items.length === 0)
-          ? readCursors.encode(ref, { artifacts: page + 1, artifact, headSha: detail.headSha })
+          ? readCursors.encode(target, { artifacts: page + 1, artifact, headSha: detail.headSha })
           : null,
     };
   });
 
   // Only a thread on this machine gets here (see `locate`), so its agent can open the file.
   const readDiff = Effect.fn("PullRequestsToolkit.readDiff")(function* (
-    ref: ReadRef,
+    target: ResolvedTarget,
     headSha: string | null,
     cursor: string | undefined,
     diff: PullRequestDiffResult,
@@ -956,11 +960,16 @@ const make = Effect.gen(function* () {
     const page = {
       truncated: diff.truncated,
       nextCursor:
-        diff.nextCursor === null ? null : readCursors.encode(ref, { diff: diff.nextCursor }),
+        diff.nextCursor === null ? null : readCursors.encode(target, { diff: diff.nextCursor }),
     };
     const inline = { patch: diff.patch, ...page };
     if (diff.patch.length <= INLINE_PATCH_MAX_CHARS) return inline;
-    const name = patchFileName({ repository: ref.repository, number: ref.number, headSha, cursor });
+    const name = patchFileName({
+      repository: target.repository,
+      number: target.number,
+      headSha,
+      cursor,
+    });
     return yield* savePatch(attachmentsDir, name, diff.patch).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -976,7 +985,8 @@ const make = Effect.gen(function* () {
   });
 
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
-    ref: ReadRef,
+    ref: PullRequestRef,
+    target: ResolvedTarget,
     cwd: string,
     sections: ReadonlyArray<PullRequestReadSection>,
     includeResolved: boolean,
@@ -1000,6 +1010,7 @@ const make = Effect.gen(function* () {
       wants("artifacts") || artifact !== undefined
         ? yield* readArtifacts(
             ref,
+            target,
             detail,
             continuation?.artifacts ?? 1,
             continuation?.artifact ?? artifact,
@@ -1015,13 +1026,13 @@ const make = Effect.gen(function* () {
             threads: [],
             comments: activity.comments
               .filter((comment) => comment.id === fullComment)
-              .map((comment) => readComment(ref, comment, true)),
+              .map((comment) => readComment(target, comment, true)),
             next: null,
           })
         : wantsThreads || wantsComments
           ? Option.some(
               conversationPage(
-                ref,
+                target,
                 activity,
                 cursor !== undefined && "threads" in cursor
                   ? cursor
@@ -1062,7 +1073,7 @@ const make = Effect.gen(function* () {
             ),
             ...(checkRuns.length === detail.checks.length
               ? {}
-              : { passedAndSkippedRunsCursor: readCursors.encode(ref, { checks: "all" }) }),
+              : { passedAndSkippedRunsCursor: readCursors.encode(target, { checks: "all" }) }),
           }
         : {}),
       ...(artifacts === undefined ? {} : { artifacts }),
@@ -1103,12 +1114,12 @@ const make = Effect.gen(function* () {
                 (wantsComments && activity.commentsTruncated) ||
                 (wantsThreads && activity.reviewThreadsTruncated === true),
               nextCursor:
-                page.value.next === null ? null : readCursors.encode(ref, page.value.next),
+                page.value.next === null ? null : readCursors.encode(target, page.value.next),
             },
           }
         : {}),
       ...(Option.isSome(diff)
-        ? { diff: yield* readDiff(ref, detail.headSha ?? null, diffCursor, diff.value) }
+        ? { diff: yield* readDiff(target, detail.headSha ?? null, diffCursor, diff.value) }
         : {}),
     };
     return result;
@@ -1414,7 +1425,8 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const continuation =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { thread, project, target, ref } = yield* locate(input, "read");
+        const requested = continuation && !namesPullRequest(input) ? continuation.target : input;
+        const { thread, project, target, ref } = yield* locate(requested, "read");
         if (continuation && !threadPullRequestKeysEqual(continuation.target, ref)) {
           return yield* new PullRequestCursorInvalidError({});
         }
@@ -1443,6 +1455,7 @@ const make = Effect.gen(function* () {
           ...identityOf(target),
           ...(yield* readSections(
             ref,
+            target,
             thread.worktreePath ?? project.workspaceRoot,
             sections,
             includeResolved,

@@ -1174,6 +1174,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(asked).toHaveLength(3);
         const next = yield* harness.call("pull_request_read", { url, cursor });
         expect(next.checkRuns).toHaveLength(detail.checks.length);
+        const resumed = yield* harness.call("pull_request_read", { cursor });
+        expect(resumed).toEqual(next);
+        expect(asked.at(-1)).toMatchObject({ ...input, host: "gitlab.com" });
         expect(yield* harness.call("ci_rerun", input).pipe(Effect.flip)).toMatchObject({
           _tag: "PullRequestHostRequiredError",
         });
@@ -1186,6 +1189,31 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         expect(yield* project.call("pull_request_read", { url })).toMatchObject({
           host: "gitlab.com",
+        });
+      }),
+    );
+
+    it.effect("continues an explicit PR instead of the thread's branch PR", () =>
+      Effect.gen(function* () {
+        const asked: Array<PullRequestRef> = [];
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+          },
+        });
+        const url = "http://forge.example.test:8443/acme/app/pulls/7";
+        const page = yield* harness.call("pull_request_read", { url, include: ["checks"] });
+        const next = yield* harness.call("pull_request_read", {
+          cursor: page.passedAndSkippedRunsCursor!,
+        });
+        expect(next.url).toBe(url);
+        expect(next.checkRuns).toHaveLength(detail.checks.length);
+        expect(asked.at(-1)).toMatchObject({
+          host: "forge.example.test:8443",
+          repository: "acme/app",
+          number: 7,
         });
       }),
     );
