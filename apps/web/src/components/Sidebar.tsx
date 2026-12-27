@@ -1558,21 +1558,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } | null>(null);
   const toggleGroupRows = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) => {
     toggleGroup(outline.section, outline.group.id);
-    if (!outline.collapsed) {
+    const viewport = threadListRef.current?.closest('[data-slot="scroll-area-viewport"]');
+    const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    // Enough rows to cover the viewport wherever the heading sits. Never fewer than the list
+    // animates at once, so only a group too large to animate expands in two commits.
+    const rows = Math.max(
+      MAX_FADED_ROWS_PER_UPDATE,
+      Math.ceil((viewport?.clientHeight ?? 0) / (GROUP_ROW_MIN_HEIGHT_REM * rootFontSize)),
+    );
+    // The open thread's row is already mounted.
+    if (!outline.collapsed || outline.members.length - (outline.active ? 1 : 0) <= rows) {
       setExpandingGroup(null);
       return;
     }
-    const viewport = threadListRef.current?.closest('[data-slot="scroll-area-viewport"]');
-    const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-    setExpandingGroup({
-      id: outline.id,
-      // Enough rows to cover the viewport wherever the heading sits. Never fewer than the list
-      // animates at once, so a group that expanded without animation still does.
-      rows: Math.max(
-        MAX_FADED_ROWS_PER_UPDATE,
-        Math.ceil((viewport?.clientHeight ?? 0) / (GROUP_ROW_MIN_HEIGHT_REM * rootFontSize)),
-      ),
-    });
+    setExpandingGroup({ id: outline.id, rows });
     startTransition(() => setExpandingGroup(null));
   };
   const pinnedByGroup = pinnedThreadsByGroup(threads);
