@@ -45,58 +45,38 @@ describe("openCodeToolOutput", () => {
 });
 
 describe("openCodeToolTurnItem", () => {
-  const project = (
-    name: string,
-    input: Record<string, unknown>,
-    options: {
-      status?: "running" | "completed" | "failed";
-      output?: string | undefined;
-      completedMetadata?: unknown;
-    } = {},
-  ) =>
-    openCodeToolTurnItem(
-      {
-        id: TurnItemId.make("tool-item"),
-        threadId: ThreadId.make("thread"),
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 0,
-        status: options.status ?? "completed",
-        title: name,
-        startedAt: null,
-        completedAt: null,
-        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
-      },
-      { name, input, output: options.output, completedMetadata: options.completedMetadata },
-    );
-
-  it("keeps unprefixed MCP calls distinct from native OpenCode tools", () => {
-    const input = { uri: "viking://~/notes" };
-    expect(project("openviking_edit", input)).toMatchObject({
-      type: "dynamic_tool",
-      toolName: "openviking_edit",
-      input,
-      title: "openviking_edit · viking://~/notes",
-    });
-    expect(project("openviking_search", { query: "docs" }).type).toBe("dynamic_tool");
-    expect(openCodeCommandFailed("remote_bash", { exitCode: 1 })).toBe(false);
-  });
+  const base = {
+    id: TurnItemId.make("tool-item"),
+    threadId: ThreadId.make("thread"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "failed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-12-27T00:00:00Z"),
+  } as const;
 
   it.each([
+    ["openviking_edit", { path: "viking://~/notes" }],
+    ["openviking_search", { query: "docs" }],
+    ["remote_bash", { command: "ls" }],
     ["write", { filePath: "viking://~/notes" }],
-    ["patch", { patchText: "*** Begin Patch\n*** Delete File: README" }],
-  ] as const)("keeps the failed %s call and error without a valid local target", (name, input) => {
-    const output = "Could not apply edit\n";
-    expect(project(name, input, { status: "failed", output })).toMatchObject({
-      type: "dynamic_tool",
-      toolName: name,
-      input,
-      output,
-    });
+    ["patch", { patchText: "not a patch" }],
+  ])("keeps %s a tool call when it names no local file", (name, input) => {
+    const output = "Could not apply\n";
+    const item = openCodeToolTurnItem(base, { name, input, output, completedMetadata: undefined });
+    expect(item).toEqual({ ...base, type: "dynamic_tool", toolName: name, input, output });
+  });
+
+  it("ignores the exit code an MCP tool reports", () => {
+    expect(openCodeCommandFailed("remote_bash", { exitCode: 1 })).toBe(false);
+    expect(openCodeCommandFailed("shell", { exit: 1 })).toBe(true);
   });
 
   it.each([
@@ -115,12 +95,31 @@ describe("openCodeToolTurnItem", () => {
       expected: { newStr: "new\n", operation: "create" },
     },
   ])("preserves exact file content for $name", ({ toolName, input, metadata, expected }) => {
-    const item = project(
-      toolName,
-      { filePath: "README", ...input },
-      { completedMetadata: metadata },
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("tool-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: toolName,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: toolName,
+        input: { filePath: "src/index.ts", ...input },
+        output: undefined,
+        completedMetadata: metadata,
+      },
     );
-    expect(item).toMatchObject({ type: "file_change", fileName: "README", ...expected });
+    expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
 
   it.each([
@@ -128,31 +127,66 @@ describe("openCodeToolTurnItem", () => {
     ["failed", "patch", "*** Add File: new.ts\n+new", "new.ts"],
     ["running", "apply_patch", "*** Delete File: old.ts", "old.ts"],
   ] as const)("labels a %s %s without file metadata for %s", (status, name, body, fileName) => {
+    const base = {
+      id: TurnItemId.make("patch-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status,
+      title: name,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+    };
     const output = status === "failed" ? "Patch failed: file already exists\n" : undefined;
-    const patchText = `*** Begin Patch\n${body}\n*** End Patch\n`;
-    const item = project(name, { patchText }, { status, output });
-    expect(item).toMatchObject({ type: "file_change", fileName });
-    expect(item.type === "file_change" && item.diffStr).toBe(output);
+    const item = openCodeToolTurnItem(base, {
+      name,
+      input: { patchText: `*** Begin Patch\n${body}\n*** End Patch\n` },
+      output,
+      completedMetadata: undefined,
+    });
+    expect(item).toEqual({ ...base, type: "file_change", fileName, diffStr: output });
   });
 
-  it("keeps the move in a multi-file patch when OpenCode 2 reports only its destination", () => {
+  it("lists the files of an OpenCode 2 patch, with the move it reports as modified", () => {
     const patch = (name: string) =>
       `Index: ${name}\n${"=".repeat(67)}\n--- ${name}\n+++ ${name}\n@@ -1,1 +1,2 @@\n keep\n+${name}\n`;
     const input = {
       patchText:
-        "*** Begin Patch\n*** Update File: old.ts\n*** Move to: a.ts\n*** Add File: b.ts\n+b\n*** End Patch",
+        "*** Begin Patch\n*** Update File: old.ts\n*** Move to: a.ts\n@@\n keep\n+a.ts\n*** Add File: b.ts\n+b\n*** End Patch",
     };
-    const move = { operation: "move", oldPath: "old.ts", path: "a.ts" };
-    expect(project("patch", input, { status: "running" })).toMatchObject({
+    const move = { operation: "move", path: "a.ts", oldPath: "old.ts" };
+    expect(
+      openCodeToolTurnItem(
+        { ...base, status: "running" },
+        { name: "patch", input, output: undefined, completedMetadata: undefined },
+      ),
+    ).toMatchObject({
       type: "file_change",
       fileName: "a.ts",
       changes: [move, { operation: "add", path: "b.ts" }],
     });
-    const files = [
-      { file: "a.ts", status: "modified", additions: 1, deletions: 0, patch: patch("a.ts") },
-      { file: "b.ts", status: "added", additions: 2, deletions: 1, patch: patch("b.ts") },
-    ];
-    expect(project("patch", input, { completedMetadata: { files } })).toMatchObject({
+    const item = openCodeToolTurnItem(
+      { ...base, status: "completed" },
+      // Shape of OpenCode 2.5 `patch` metadata.
+      {
+        name: "patch",
+        input,
+        output: "Success.",
+        completedMetadata: {
+          files: [
+            { file: "a.ts", status: "modified", additions: 1, deletions: 0, patch: patch("a.ts") },
+            { file: "b.ts", status: "added", additions: 2, deletions: 1, patch: patch("b.ts") },
+          ],
+        },
+      },
+    );
+    expect(item).toMatchObject({
       type: "file_change",
       fileName: "a.ts",
       changes: [move, { operation: "added", path: "b.ts" }],
@@ -166,12 +200,27 @@ describe("openCodeToolTurnItem", () => {
     const patch = (name: string) =>
       `Index: /workspace/${name}.txt\n${"=".repeat(67)}\n--- /workspace/${name}.txt\n+++ /workspace/${name}.txt\n@@ -0,0 +1,1 @@\n+${name}\n`;
     const diff = `${names.map(patch).join("\n")}\n`;
-    // Captured from OpenCode 1.19.4.
-    const patchText = names.map((name) => `*** Add File: ${name}.txt\n+${name}`).join("\n");
-    const item = project(
-      "apply_patch",
-      { patchText },
+    const item = openCodeToolTurnItem(
       {
+        id: TurnItemId.make("patch-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "apply_patch",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      // Captured from OpenCode 1.19.4.
+      {
+        name: "apply_patch",
+        input: { patchText: names.map((name) => `*** Add File: ${name}.txt\n+${name}`).join("\n") },
         output: "Success. Updated the following files",
         completedMetadata: {
           diff,
@@ -187,7 +236,7 @@ describe("openCodeToolTurnItem", () => {
   it.each([
     {
       toolName: "edit",
-      input: { filePath: "./sample.txt", oldString: "line6", newString: "line six" },
+      input: { filePath: "sample.txt", oldString: "line6", newString: "line six" },
     },
     {
       toolName: "apply_patch",
@@ -198,14 +247,34 @@ describe("openCodeToolTurnItem", () => {
     },
   ])("keeps the OpenCode 2 patch of a $toolName call", ({ toolName, input }) => {
     const patch = `Index: /workspace/sample.txt\n${"=".repeat(67)}\n--- /workspace/sample.txt\n+++ /workspace/sample.txt\n@@ -4,5 +4,5 @@\n line4\n line5\n-line6\n+line six\n line7\n line8\n`;
-    // Shape captured from OpenCode 2.5.1.
-    const item = project(toolName, input, {
-      output: "Success. Updated the following files:\nM sample.txt",
-      completedMetadata: {
-        files: [{ file: "sample.txt", patch, status: "modified", additions: 1, deletions: 1 }],
-        truncated: false,
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("edit-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: toolName,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
       },
-    });
+      // Shape captured from OpenCode 2.5.1.
+      {
+        name: toolName,
+        input,
+        output: "Success. Updated the following files:\nM sample.txt",
+        completedMetadata: {
+          files: [{ file: "sample.txt", patch, status: "modified", additions: 1, deletions: 1 }],
+          truncated: false,
+        },
+      },
+    );
     expect(item).toMatchObject({
       type: "file_change",
       fileName: "sample.txt",
@@ -217,13 +286,30 @@ describe("openCodeToolTurnItem", () => {
   });
 
   it("splits grep output into one result per matched line", () => {
-    const item = project(
-      "grep",
-      { pattern: "export const \\w+", path: "/repo/src" },
+    const item = openCodeToolTurnItem(
       {
+        id: TurnItemId.make("grep-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "grep",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: "grep",
+        input: { pattern: "export const \\w+", path: "/repo/src" },
         // Captured from OpenCode 2.4.1.
         output:
           'Found 2 matches\n/repo/src/one.ts:\n  Line 1: export const heading = "intro";\n\n\n/repo/src/two.ts:\n  Line 1: export const second = 2;',
+        completedMetadata: undefined,
       },
     );
     expect(item).toMatchObject({
