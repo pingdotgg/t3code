@@ -322,6 +322,79 @@ describe("readOpenCodeUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("counts an OpenCode 1 reply once across forks and keeps replies sent after them", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-fork1-test-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      // The columns OpenCode 1.19.6 gives a fork: no origin, only when each row was created.
+      yield* db.unsafe("CREATE TABLE session (id TEXT PRIMARY KEY, time_created INTEGER NOT NULL)");
+      yield* db.unsafe(
+        "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL)",
+      );
+      const start = 1780000000000;
+      const session = (id: string, created: number) =>
+        db.unsafe("INSERT INTO session VALUES (?, ?)", [id, created]);
+      const reply = (id: string, sessionId: string, created: number) =>
+        db.unsafe("INSERT INTO message VALUES (?, ?, ?, ?, ?)", [
+          id,
+          sessionId,
+          created,
+          created + 500,
+          JSON.stringify({
+            role: "assistant",
+            providerID: "anthropic",
+            modelID: "claude-sonnet-4-5",
+            time: { created, completed: created + 500 },
+            cost: 0.25,
+            tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      const counted = (sinceMs: number) =>
+        readOpenCodeUsage(dir, sinceMs).pipe(
+          Effect.map((result) =>
+            result.files.flatMap((file) => file.records).map((record) => record.dedupeKey),
+          ),
+        );
+      yield* session("source", start);
+      yield* reply("msg-source", "source", start + 100);
+      // Two forks of the first turn continue in parallel with replies alike in every counted field.
+      for (const fork of ["fork-a", "fork-b"]) {
+        yield* session(fork, start + 900);
+        yield* reply(`msg-${fork}-copy`, fork, start + 100);
+        yield* reply(`msg-${fork}-new`, fork, start + 1200);
+      }
+      assert.deepStrictEqual(yield* counted(start + 900), [
+        "opencode:msg-fork-a-new",
+        "opencode:msg-fork-b-new",
+      ]);
+      assert.deepStrictEqual(yield* counted(0), [
+        "opencode:msg-source",
+        "opencode:msg-fork-a-new",
+        "opencode:msg-fork-b-new",
+      ]);
+
+      // A fork of a fork arrives while the earlier rows are answered from the row cache.
+      yield* session("fork-c", start + 2000);
+      yield* reply("msg-fork-c-copy-1", "fork-c", start + 100);
+      yield* reply("msg-fork-c-copy-2", "fork-c", start + 1200);
+      assert.deepStrictEqual(yield* counted(0), [
+        "opencode:msg-source",
+        "opencode:msg-fork-a-new",
+        "opencode:msg-fork-b-new",
+      ]);
+
+      // Deleting the source session must not lose the request it paid for.
+      yield* db.unsafe("DELETE FROM message WHERE session_id = 'source'");
+      assert.deepStrictEqual(yield* counted(0), [
+        "opencode:msg-fork-a-copy",
+        "opencode:msg-fork-a-new",
+        "opencode:msg-fork-b-new",
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("counts OpenCode 2 compaction requests alongside assistant replies", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

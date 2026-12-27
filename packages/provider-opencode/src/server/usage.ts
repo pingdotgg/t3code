@@ -129,7 +129,22 @@ interface CachedRow {
   readonly size: unknown;
   readonly created: unknown;
   readonly record: UsageRecord | null;
+  // An OpenCode 1 reply older than its own session: a fork copied it from another session.
+  readonly forkCopy: boolean;
 }
+
+// What an OpenCode 1 fork keeps of a reply it copies under a new id.
+const copiedUsageKey = (record: UsageRecord) =>
+  [
+    record.timestampMs,
+    record.model,
+    record.totals.uncachedInputTokens,
+    record.totals.cachedInputTokens,
+    record.totals.cacheCreationTokens,
+    record.totals.outputTokens,
+    record.totals.reasoningTokens,
+    record.reportedCostUsd,
+  ].join("\0");
 
 interface CachedDatabaseSnapshot {
   readonly fullStamp: string;
@@ -589,6 +604,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         return `${session}:${seq}`;
       };
       const originals = new Set<string>();
+      const droppedCopies = new Set<string>();
       for (const table of ["message", "session_message"] as const) {
         if (!tables.has(table)) continue;
         const columns = yield* columnsOf(table);
@@ -624,12 +640,22 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         const reusable = previous?.version === version ? previous.rows : undefined;
         const cached = new Map<number, CachedRow>();
         const misses: typeof listed = [];
+        let forkCopies = false;
         for (const row of listed) {
           const hit = reusable?.get(row.row_id);
-          if (hit && hit.updated === row.updated && hit.size === row.size && hit.id === row.id)
+          if (hit && hit.updated === row.updated && hit.size === row.size && hit.id === row.id) {
             cached.set(row.row_id, hit);
-          else misses.push(row);
+            forkCopies ||= hit.forkCopy;
+          } else misses.push(row);
         }
+        // OpenCode 1 records no fork origin. Its fork copies each message under a new id and
+        // keeps the creation time, so a copied reply predates the session that holds it.
+        const sessionCreated =
+          table === "message" &&
+          misses.length > 0 &&
+          (yield* columnsOf("session")).has("time_created")
+            ? "(SELECT time_created FROM session WHERE session.id = message.session_id)"
+            : "NULL";
         // Filter and project in SQLite: user diffs and assistant bodies can be hundreds of MB.
         const validAssistant = `CASE WHEN typeof(data) = 'text' AND json_valid(data)
           THEN json_type(data, '$.role') IS NULL OR data ->> '$.role' = 'assistant' END`;
@@ -644,8 +670,10 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
               readonly session_id: unknown;
               readonly data: unknown;
               readonly created: unknown;
+              readonly session_created: unknown;
             }>(
-              `SELECT rowid AS row_id, id, session_id, ${timestamp} AS created, json_object(
+              `SELECT rowid AS row_id, id, session_id, ${timestamp} AS created,
+                 ${sessionCreated} AS session_created, json_object(
                  'tokens', data -> '$.tokens', 'cost', data -> '$.cost',
                  'model', data -> '$.model', 'modelID', data -> '$.modelID',
                  'providerID', data -> '$.providerID',
@@ -658,15 +686,22 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
             )
             .pipe(Effect.withTracerEnabled(false));
           const parsed = new Map<number, UsageRecord | null>();
+          const copied = new Set<number>();
           for (const row of rows) {
-            parsed.set(
-              row.row_id,
-              parseOpenCodeMessage(text(row.data), {
-                id: text(row.id),
-                sessionId: text(row.session_id),
-                ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
-              }),
-            );
+            const record = parseOpenCodeMessage(text(row.data), {
+              id: text(row.id),
+              sessionId: text(row.session_id),
+              ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
+            });
+            parsed.set(row.row_id, record);
+            if (
+              record !== null &&
+              typeof row.session_created === "number" &&
+              record.timestampMs < row.session_created
+            ) {
+              copied.add(row.row_id);
+              forkCopies = true;
+            }
           }
           // Rows the SQL filter dropped are cached as empty so they are not read again either.
           for (const row of page) {
@@ -676,12 +711,40 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
               size: row.size,
               created: row.created,
               record: parsed.get(row.row_id) ?? null,
+              forkCopy: copied.has(row.row_id),
             });
           }
           yield* Effect.yieldNow;
         }
+        // A copy is dropped only while the reply it repeats is here too, so a fork whose
+        // source session was deleted still counts once. Skipped unless a fork is listed.
+        const counted = new Set<string>();
+        if (forkCopies) {
+          const copiedKeys = new Set<string>();
+          for (const row of listed) {
+            const entry = cached.get(row.row_id)!;
+            if (entry.forkCopy && entry.record) copiedKeys.add(copiedUsageKey(entry.record));
+          }
+          for (const row of listed) {
+            const entry = cached.get(row.row_id)!;
+            if (entry.forkCopy || entry.record === null) continue;
+            const key = copiedUsageKey(entry.record);
+            if (copiedKeys.has(key)) counted.add(key);
+          }
+        }
         for (const row of listed) {
-          const record = cached.get(row.row_id)!.record;
+          const { record, forkCopy } = cached.get(row.row_id)!;
+          if (record !== null && record.dedupeKey !== null) {
+            if (droppedCopies.has(record.dedupeKey)) continue;
+            if (forkCopy) {
+              const key = copiedUsageKey(record);
+              if (counted.has(key)) {
+                droppedCopies.add(record.dedupeKey);
+                continue;
+              }
+              counted.add(key);
+            }
+          }
           if (record !== null && typeof row.seq === "number") {
             const copyOf = original(record.sessionId, row.seq, record.timestampMs);
             if (originals.has(copyOf)) continue;
