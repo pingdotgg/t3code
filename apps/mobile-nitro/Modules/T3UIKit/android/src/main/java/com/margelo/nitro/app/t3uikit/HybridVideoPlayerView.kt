@@ -6,6 +6,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.MediaController
 import android.widget.VideoView
@@ -25,7 +28,7 @@ private constructor(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var mediaPlayer: MediaPlayer? = null
   private var loadedUrl = ""
-  private var controllerAttached: Boolean? = null
+  private var controller: InlineMediaController? = null
   private var onReadyListener: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>? = null
   private var onErrorListener: Callback<(message: String) -> Unit>? = null
 
@@ -80,15 +83,20 @@ private constructor(
   }
 
   private fun updateController() {
-    if (controllerAttached == showsControls) return
-    controllerAttached = showsControls
-    if (showsControls) {
-      val controller = MediaController(videoView.context)
-      controller.setAnchorView(videoView)
-      videoView.setMediaController(controller)
-    } else {
-      videoView.setMediaController(null)
+    if ((controller != null) == showsControls) return
+    controller?.let(root::removeView)
+    controller = if (showsControls) InlineMediaController(videoView) else null
+    controller?.let {
+      root.addView(
+        it,
+        FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT,
+          FrameLayout.LayoutParams.WRAP_CONTENT,
+          Gravity.BOTTOM,
+        ),
+      )
     }
+    videoView.setMediaController(controller)
   }
 
   private fun loadVideo(urlString: String) {
@@ -133,5 +141,63 @@ private constructor(
       )
       return HybridVideoPlayerView(root, videoView, ViewState(root))
     }
+  }
+}
+
+/**
+ * Android's playback controls as a child of the video. MediaController otherwise shows them in a
+ * window of its own, which stays in place when the video scrolls.
+ */
+private class InlineMediaController(private val videoView: VideoView) :
+  MediaController(videoView.context) {
+  private val tick = Runnable { refresh() }
+  private val reveal = Runnable {
+    visibility = View.VISIBLE
+    scheduleTick()
+  }
+
+  init {
+    (parent as? ViewGroup)?.removeView(this)
+    visibility = View.INVISIBLE
+  }
+
+  // Without an anchor, MediaController builds and updates the controls but never opens its window.
+  override fun setAnchorView(view: View?) = super.setAnchorView(null)
+
+  override fun isShowing() = visibility == View.VISIBLE
+
+  override fun show(timeout: Int) {
+    super.show(timeout)
+    // MediaController posts its time update, so appearing after it never shows an old time.
+    removeCallbacks(reveal)
+    post(reveal)
+  }
+
+  override fun hide() {
+    visibility = View.INVISIBLE
+    removeCallbacks(reveal)
+    removeCallbacks(tick)
+  }
+
+  // MediaController advances the time only while its window is open.
+  private fun refresh() {
+    super.show(0)
+    scheduleTick()
+  }
+
+  private fun scheduleTick() {
+    removeCallbacks(tick)
+    if (isShowing() && videoView.isPlaying) {
+      postDelayed(tick, 1000L - videoView.currentPosition % 1000)
+    }
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      // Ends the hold menu's wait, then lets the thread scroll from here again.
+      parent.requestDisallowInterceptTouchEvent(true)
+      parent.requestDisallowInterceptTouchEvent(false)
+    }
+    return super.dispatchTouchEvent(event)
   }
 }

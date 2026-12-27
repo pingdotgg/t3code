@@ -120,7 +120,18 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
         }
       }
     }
-    return super.dispatchTouchEvent(event)
+    val handled = super.dispatchTouchEvent(event)
+    // Android sends the move, release or cancel that ends the hold only to a view that took the press.
+    return handled || event.actionMasked == MotionEvent.ACTION_DOWN
+  }
+
+  // A child that claims the touch, such as a video's controls, owns the hold too.
+  override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+    if (disallowIntercept) {
+      awaitingLongPress = false
+      handler.removeCallbacks(triggerLongPress)
+    }
+    super.requestDisallowInterceptTouchEvent(disallowIntercept)
   }
 
   override fun onDetachedFromWindow() {
