@@ -86,6 +86,45 @@ fragment LinearIssue on Issue {
   }
 }
 
+fragment LinearAttachment on Attachment {
+  id
+  url
+  title
+  sourceType
+  metadata
+}
+
+fragment LinearHistory on IssueHistory {
+  id
+  createdAt
+  actor {
+    ...LinearUser
+  }
+  botActor {
+    ...LinearBot
+  }
+  fromState {
+    ...LinearWorkflowState
+  }
+  toState {
+    ...LinearWorkflowState
+  }
+  fromAssignee {
+    ...LinearUser
+  }
+  toAssignee {
+    ...LinearUser
+  }
+  addedLabels {
+    ...LinearLabel
+  }
+  removedLabels {
+    ...LinearLabel
+  }
+  fromTitle
+  toTitle
+}
+
 fragment LinearPageInfo on PageInfo {
   hasNextPage
   endCursor
@@ -148,42 +187,45 @@ query T3Issue($id: String!, $comments: Int!) {
     }
     attachments(first: 50) {
       nodes {
-        url
-        title
-        sourceType
-        metadata
+        ...LinearAttachment
+      }
+      pageInfo {
+        ...LinearPageInfo
       }
     }
     history(first: 100, orderBy: createdAt) {
       nodes {
-        id
-        createdAt
-        actor {
-          ...LinearUser
-        }
-        botActor {
-          ...LinearBot
-        }
-        fromState {
-          ...LinearWorkflowState
-        }
-        toState {
-          ...LinearWorkflowState
-        }
-        fromAssignee {
-          ...LinearUser
-        }
-        toAssignee {
-          ...LinearUser
-        }
-        addedLabels {
-          ...LinearLabel
-        }
-        removedLabels {
-          ...LinearLabel
-        }
-        fromTitle
-        toTitle
+        ...LinearHistory
+      }
+      pageInfo {
+        ...LinearPageInfo
+      }
+    }
+  }
+}
+
+# The pages the detail leaves out, read only by a surface that shows them.
+query T3IssueHistory($id: String!, $after: String) {
+  issue(id: $id) {
+    history(first: 100, after: $after, orderBy: createdAt) {
+      nodes {
+        ...LinearHistory
+      }
+      pageInfo {
+        ...LinearPageInfo
+      }
+    }
+  }
+}
+
+query T3IssueAttachments($id: String!, $after: String) {
+  issue(id: $id) {
+    attachments(first: 50, after: $after) {
+      nodes {
+        ...LinearAttachment
+      }
+      pageInfo {
+        ...LinearPageInfo
       }
     }
   }

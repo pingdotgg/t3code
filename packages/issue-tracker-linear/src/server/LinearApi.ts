@@ -28,9 +28,9 @@ import type {
 } from "../../schema/linear.graphql.ts";
 import {
   LinearApiGraphQLGroup,
-  type Attachment,
-  type IssueHistory,
+  type LinearAttachment,
   type LinearComment,
+  type LinearHistory,
   type LinearIssue,
   type LinearReaction,
   type LinearTeamLabel,
@@ -42,14 +42,14 @@ import {
 
 export type { IssueFilter } from "../../schema/linear.graphql.ts";
 export type {
+  LinearAttachment,
   LinearComment,
   LinearIssue,
   LinearReaction,
   LinearUser,
 } from "./LinearApi.graphql.ts";
 export type { LinearWorkflowState } from "./LinearApi.graphql.ts";
-export type LinearAttachment = Attachment;
-export type LinearHistoryEntry = IssueHistory;
+export type LinearHistoryEntry = LinearHistory;
 
 export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
@@ -125,6 +125,21 @@ export class LinearApi extends Context.Service<
       readonly after: string;
     }) => Effect.Effect<
       { readonly nodes: ReadonlyArray<LinearComment>; readonly nextCursor: string | null },
+      IssueTrackerError
+    >;
+    /** One page of an issue's history, oldest first; `after` absent asks for the first. */
+    readonly getHistory: (input: {
+      readonly identifier: string;
+      readonly after: string | null;
+    }) => Effect.Effect<
+      { readonly nodes: ReadonlyArray<LinearHistory>; readonly nextCursor: string | null },
+      IssueTrackerError
+    >;
+    readonly getAttachments: (input: {
+      readonly identifier: string;
+      readonly after: string | null;
+    }) => Effect.Effect<
+      { readonly nodes: ReadonlyArray<LinearAttachment>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
     readonly getTeam: (key: string) => Effect.Effect<LinearTeamScope | null, IssueTrackerError>;
@@ -341,6 +356,34 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const getHistory: LinearApi["Service"]["getHistory"] = (input) =>
+    call("getHistory", (linear) =>
+      linear.T3IssueHistory({ id: input.identifier, after: input.after }),
+    ).pipe(
+      Effect.flatMap((data) =>
+        data.issue === null
+          ? Effect.fail(fail("getHistory", "not-found", "This issue no longer exists."))
+          : Effect.succeed({
+              nodes: data.issue.history.nodes,
+              nextCursor: nextCursor(data.issue.history.pageInfo),
+            }),
+      ),
+    );
+
+  const getAttachments: LinearApi["Service"]["getAttachments"] = (input) =>
+    call("getAttachments", (linear) =>
+      linear.T3IssueAttachments({ id: input.identifier, after: input.after }),
+    ).pipe(
+      Effect.flatMap((data) =>
+        data.issue === null
+          ? Effect.fail(fail("getAttachments", "not-found", "This issue no longer exists."))
+          : Effect.succeed({
+              nodes: data.issue.attachments.nodes,
+              nextCursor: nextCursor(data.issue.attachments.pageInfo),
+            }),
+      ),
+    );
+
   const getTeam: LinearApi["Service"]["getTeam"] = (key) =>
     call("getTeam", (linear) => linear.T3Team({ key })).pipe(
       Effect.map((data) => {
@@ -427,6 +470,8 @@ export const make = Effect.gen(function* () {
     listIssues,
     getIssue,
     getComments,
+    getHistory,
+    getAttachments,
     getTeam,
     createIssue,
     updateIssue,

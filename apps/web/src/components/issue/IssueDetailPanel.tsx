@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
-import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { createIssueCommentPager, withIssueActivity } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
   issueAssigneeHeld,
@@ -476,6 +476,17 @@ export function IssueDetailPanel({
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
+  const activityQuery = useEnvironmentQuery(
+    detail?.activityTruncated === true
+      ? issueEnvironment.activity({ environmentId, input: reference })
+      : null,
+  );
+  const refreshError =
+    detailQuery.error !== null && !detailQuery.isPending
+      ? detailQuery.error
+      : activityQuery.isPending
+        ? null
+        : activityQuery.error;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
   const projects = useProjects();
   const cwd =
@@ -551,13 +562,14 @@ export function IssueDetailPanel({
     projectId: reference.projectId,
   };
 
+  const { events, linkedPullRequests } = withIssueActivity(detail, activityQuery.data);
   const timeline: ReadonlyArray<TimelineItem> = [
     ...comments.map((c): TimelineItem => ({
       kind: "comment",
       at: Date.parse(c.createdAt),
       comment: c,
     })),
-    ...detail.events.map((e): TimelineItem => ({
+    ...events.map((e): TimelineItem => ({
       kind: "event",
       at: Date.parse(e.createdAt),
       event: e,
@@ -772,11 +784,11 @@ export function IssueDetailPanel({
             </Button>
           </PullRequestDetailTitleRow>
 
-          {detailQuery.error !== null && !detailQuery.isPending ? (
+          {refreshError !== null ? (
             <div className="mt-2">
               <Alert variant="error">
                 <AlertTitle>{gt`Could not refresh this issue`}</AlertTitle>
-                <AlertDescription>{detailQuery.error}</AlertDescription>
+                <AlertDescription>{refreshError}</AlertDescription>
               </Alert>
             </div>
           ) : null}
@@ -972,14 +984,14 @@ export function IssueDetailPanel({
           </PullRequestMetaRow>
         </div>
 
-        {detail.linkedPullRequests.length > 0 ? (
+        {linkedPullRequests.length > 0 ? (
           <PullRequestSection
             key={`linked:${detail.url}`}
             openKey={`${scrollKey}:linked`}
             title={gt`Linked pull requests`}
           >
             <div className="flex flex-col gap-1">
-              {detail.linkedPullRequests.map((link) => (
+              {linkedPullRequests.map((link) => (
                 <LinkedPullRequestRow
                   key={`${link.repository}#${link.number}`}
                   link={link}

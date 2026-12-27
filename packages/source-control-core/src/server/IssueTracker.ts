@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import {
   type IssueState,
+  type IssueActivity,
   type IssueCandidates,
   type IssueCapabilities,
   type IssueComment,
@@ -97,6 +98,8 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly commentsUnavailable?: boolean;
   readonly events: ReadonlyArray<IssueEvent>;
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
+  /** More events or linked change requests exist than this read carries; see `getIssueActivity`. */
+  readonly activityTruncated?: boolean;
 }
 
 /**
@@ -153,6 +156,15 @@ export interface IssueTrackerApi {
   readonly getIssueLink?: (
     input: IssueTarget,
   ) => Effect.Effect<TrackerIssueLink, IssueTrackerError>;
+
+  /**
+   * Every event and linked change request, for an issue whose detail said `activityTruncated`.
+   * Kept out of `getIssue` so a read that needs only the issue never waits for later pages.
+   * `linksOnly` leaves the events out for a reader that shows none.
+   */
+  readonly getIssueActivity?: (
+    input: IssueTarget & { readonly linksOnly?: boolean },
+  ) => Effect.Effect<IssueActivity, IssueTrackerError>;
 
   /** One page of older comments past a cursor `getIssue` or a previous page handed over. */
   readonly getComments: (

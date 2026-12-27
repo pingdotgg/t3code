@@ -17,6 +17,7 @@ import {
   IssueUnavailableError,
   issueTrackerBindingScopes,
   type IssueTrackerAccountId,
+  type IssueActivity,
   type IssueCandidates,
   type IssueCandidatesInput,
   type IssueCommentInput,
@@ -229,6 +230,15 @@ export class IssueService extends Context.Service<
     /** A `brief` detail may lack reactions, events and permissions, for a faster answer. */
     readonly detail: (
       input: IssueDetailInput & { readonly brief?: boolean },
+    ) => Effect.Effect<IssueDetail, IssueError>;
+    /** Every event and linked change request of an issue whose detail said `activityTruncated`. */
+    readonly activity: (input: IssueRef) => Effect.Effect<IssueActivity, IssueError>;
+    /**
+     * A brief detail with every linked change request, for a reader that shows no events. `issue`
+     * is a detail already read. A later page that fails leaves the first page of links in place.
+     */
+    readonly detailWithLinks: (
+      input: IssueRef & { readonly issue?: IssueDetail | undefined },
     ) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
@@ -748,6 +758,41 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const readActivity = (input: IssueRef, linksOnly: boolean) =>
+    requireProject(input).pipe(
+      Effect.flatMap((project) =>
+        project.api.getIssueActivity === undefined
+          ? Effect.fail(unsupported("activity", "reading an issue's activity apart from it"))
+          : project.api
+              .getIssueActivity({
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                key: input.key,
+                linksOnly,
+              })
+              .pipe(Effect.mapError(toIssueError("activity"))),
+      ),
+    );
+
+  const activity: IssueService["Service"]["activity"] = (input) => readActivity(input, false);
+
+  const detailWithLinks: IssueService["Service"]["detailWithLinks"] = Effect.fn(
+    "IssueService.detailWithLinks",
+  )(function* ({ issue, ...ref }) {
+    const read = issue ?? (yield* detail({ ...ref, brief: true }));
+    if (read.activityTruncated !== true) return read;
+    return yield* readActivity(ref, true).pipe(
+      Effect.map(({ linkedPullRequests }) => ({ ...read, linkedPullRequests })),
+      Effect.catch((error) =>
+        Effect.logWarning("Reading an issue's later linked pull requests failed").pipe(
+          Effect.annotateLogs({ tracker: ref.tracker, key: ref.key, error }),
+          Effect.as(read),
+        ),
+      ),
+    );
+  });
+
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project) => {
@@ -1136,6 +1181,8 @@ const make = Effect.gen(function* () {
     list,
     summaries,
     detail: traced("detail", detail),
+    activity: traced("activity", activity),
+    detailWithLinks,
     linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),
     templates: traced("templates", templates),

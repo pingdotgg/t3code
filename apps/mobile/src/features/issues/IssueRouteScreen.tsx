@@ -2,7 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { createIssueCommentPager, withIssueActivity } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
@@ -17,7 +17,7 @@ import type {
 } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
@@ -528,7 +528,16 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const registry = useContext(RegistryContext);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
-  const detail = detailQuery.data;
+  const firstPage = detailQuery.data;
+  const activityQuery = useEnvironmentQuery(
+    firstPage?.activityTruncated === true ? issueEnvironment.activity(target) : null,
+  );
+  const activity = activityQuery.data;
+  const detail = useMemo(
+    () => (firstPage === null ? null : withIssueActivity(firstPage, activity)),
+    [firstPage, activity],
+  );
+  const refreshError = detailQuery.error ?? (activityQuery.isPending ? null : activityQuery.error);
   const issue: IssueSummary | null = detail ?? params.initialSummary ?? null;
   const access = useIssueAccess(params, detail);
 
@@ -712,9 +721,9 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   onEditLabels={() => navigation.navigate("IssueLabels", identity)}
                   onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
                 />
-                {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
+                {mutationError || olderCommentsError || (detail && refreshError) ? (
                   <Text selectable className="text-sm text-danger-foreground">
-                    {mutationError ?? olderCommentsError ?? detailQuery.error}
+                    {mutationError ?? olderCommentsError ?? refreshError}
                   </Text>
                 ) : null}
                 {!detail ? (

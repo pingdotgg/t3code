@@ -131,6 +131,7 @@ const detail: IssueDetail = {
 
 const defaultIssueOverrides: Partial<IssueService.IssueService["Service"]> = {
   detail: () => Effect.succeed(detail),
+  detailWithLinks: () => Effect.succeed(detail),
   linkMetadata: () => Effect.succeed(detail),
   projectScope: (projectId) =>
     Effect.succeed({
@@ -410,6 +411,70 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
+  it.effect(
+    "reads the links a Linear detail left out, and keeps the first page if that fails",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const link = (number: number) => ({
+            repository: "acme/web",
+            number,
+            title: `PR ${number}`,
+            url: `https://github.com/acme/web/pull/${number}`,
+            state: "open" as const,
+            isDraft: false,
+            closesIssue: false,
+          });
+          const rateLimited = yield* Ref.make(false);
+          const activityReads = yield* Ref.make<ReadonlyArray<boolean | undefined>>([]);
+          const linear = makeLinearTracker({
+            getIssue: ({ key }) =>
+              Effect.succeed({
+                ...detail,
+                reactions: [],
+                key,
+                displayKey: key,
+                linkedPullRequests: [link(1)],
+                // ENG-8 fits in the detail, so nothing more is read for it.
+                ...(key === "ENG-7" ? { activityTruncated: true } : {}),
+              }),
+            getIssueActivity: ({ linksOnly }) =>
+              Ref.update(activityReads, (reads) => [...reads, linksOnly]).pipe(
+                Effect.andThen(Ref.get(rateLimited)),
+                Effect.flatMap((limited) =>
+                  limited
+                    ? Effect.fail(
+                        new IssueTrackerError({
+                          tracker: LINEAR,
+                          operation: "getIssueActivity",
+                          reason: "rate-limited",
+                          detail: "Linear's rate limit was reached.",
+                        }),
+                      )
+                    : Effect.succeed({ events: [], linkedPullRequests: [link(1), link(2)] }),
+                ),
+              ),
+          });
+          const harness = yield* makeHarness({
+            trackers: [linear],
+            binding: { tracker: LINEAR, scope: "ENG" },
+            issueOverrides: null,
+          });
+          const urls = (key: string) =>
+            harness
+              .call("read_issue", { projectId: PROJECT_ID, key })
+              .pipe(Effect.map((issue) => issue.linkedPullRequests.map(({ url }) => url)));
+
+          expect(yield* urls("ENG-8")).toEqual([link(1).url]);
+          expect(yield* Ref.get(activityReads)).toEqual([]);
+          expect(yield* urls("ENG-7")).toEqual([link(1).url, link(2).url]);
+          expect(yield* Ref.get(activityReads)).toEqual([true]);
+          yield* Ref.set(rateLimited, true);
+          expect(yield* urls("ENG-7")).toEqual([link(1).url]);
+        }),
+      ),
+  );
+
   it.effect("files an issue in the bound Linear team an agent names", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -522,6 +587,7 @@ describe("issue toolkit handlers", () => {
         const harness = yield* makeHarness({
           issueOverrides: {
             detail: () => Effect.succeed(lent),
+            detailWithLinks: () => Effect.succeed(lent),
             linkMetadata: () => Effect.succeed(lent),
             resolveUrl: (url) =>
               Effect.succeed({

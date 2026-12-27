@@ -16,6 +16,8 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  IssueActivity,
+  IssueDetail,
   IssueSummariesInput,
   IssueSummary,
   IssueTrackerKind,
@@ -102,6 +104,7 @@ const CLIENT_WIRE_CEILINGS = {
   "thread-visit-dispatches-per-60s-stream": 7,
   "pr-unrelated-refresh-refetches": 0,
   "gitlab-linked-issue-reads": 2,
+  "linear-badge-reads-with-more-activity": 1,
   "thread-link-lookups-per-message": 1,
 } as const;
 
@@ -130,6 +133,8 @@ const decodePullRequestSubscribeRefreshesInput = Schema.decodeUnknownSync(
 const encodePullRequestRefreshSignal = Schema.encodeSync(PullRequestRefreshSignal);
 const decodeIssueSummariesInput = Schema.decodeUnknownSync(IssueSummariesInput);
 const encodeIssueSummaries = Schema.encodeSync(Schema.Array(IssueSummary));
+const encodeIssueDetail = Schema.encodeSync(IssueDetail);
+const encodeIssueActivity = Schema.encodeSync(IssueActivity);
 const decodeThreadLinkLookup = Schema.decodeUnknownSync(OrchestrationV2GetThreadTitlesInput);
 
 const makeWireHost = (
@@ -1067,7 +1072,123 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
   },
 );
 
-// 9. Title lookups for one message's thread links and a row that names a thread. With a request per
+// 9. A Linear issue with more history than its detail carries. A badge needs the state only, so
+// the later pages are read by the issue page alone, and again when that page's detail is reread.
+const measureLinearBadgeReads = Effect.fn("WireEfficiency.measureLinearBadgeReads")(function* () {
+  const LINEAR = IssueTrackerKind.make("linear");
+  const host = makeWireHost({ issues: true });
+  const input: IssueRef = { projectId: PROJECT_ID, tracker: LINEAR, scope: "ENG", key: "ENG-7" };
+  const event = (id: string) => ({
+    id,
+    kind: "renamed" as const,
+    actor: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    detail: id,
+  });
+  const allowed = { setState: true, comment: true, edit: true, labels: true, assignees: true };
+  const detail: IssueDetail = {
+    ...input,
+    host: "linear.app",
+    displayKey: "ENG-7",
+    title: "Seven",
+    url: "https://linear.app/acme/issue/ENG-7",
+    author: null,
+    state: { category: "open", name: "Todo" },
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    closedAt: null,
+    assignees: [],
+    labels: [],
+    commentCount: 0,
+    projectTitle: "Project",
+    writable: true,
+    capabilities: {
+      create: true,
+      edit: true,
+      comment: true,
+      labels: true,
+      assignees: true,
+      reactions: true,
+      templates: true,
+      linkedPullRequests: true,
+      events: true,
+      search: true,
+    },
+    viewerPermissions: allowed,
+    states: [],
+    viewer: null,
+    body: "",
+    comments: [],
+    commentsCursor: null,
+    events: [event("first")],
+    linkedPullRequests: [],
+    activityTruncated: true,
+  };
+  let detailReads = 0;
+  let activityReads = 0;
+  let badgeReads = 0;
+
+  yield* Story.make({ name: "wire-linear-badge-reads", hosts: [host] })(
+    Story.Host.configure(host, "serve a Linear issue whose detail is its first page", (h) => {
+      h.setRpcHandler(WS_METHODS.issuesDetail, ({ socket, request }) =>
+        Effect.sync(() => {
+          detailReads += 1;
+          socket.sendExitSuccess(
+            request.id,
+            encodeIssueDetail({ ...detail, commentCount: detailReads }),
+          );
+        }),
+      );
+      h.setRpcHandler(WS_METHODS.issuesActivity, ({ socket, request }) =>
+        Effect.sync(() => {
+          activityReads += 1;
+          socket.sendExitSuccess(
+            request.id,
+            encodeIssueActivity({
+              events: [event("first"), event(`later-${activityReads}`)],
+              linkedPullRequests: [],
+            }),
+          );
+        }),
+      );
+    }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("mount a badge, then the issue page, then reread the detail", (state) =>
+      Effect.gen(function* () {
+        const issues = createIssueEnvironmentAtoms(Atom.runtime(state.runtimeLayer()));
+        const target = { environmentId: ENV_ID, input };
+        const mount = (atom: Atom.Atom<unknown>) =>
+          Effect.addFinalizer(() => Effect.sync(state.atomRegistry.mount(atom)));
+
+        const badge = issues.detail(target, "sidebar");
+        yield* mount(badge);
+        expect((yield* readAtomValue(state.atomRegistry, badge)).state.name).toBe("Todo");
+        badgeReads = detailReads + activityReads;
+
+        const page = issues.detail(target);
+        const activity = issues.activity(target);
+        yield* mount(page);
+        yield* mount(activity);
+        const shown = () =>
+          readAtomValue(state.atomRegistry, activity).pipe(
+            Effect.map(({ events }) => events.map(({ id }) => id)),
+          );
+        expect(yield* shown()).toEqual(["first", "later-1"]);
+
+        // A state change made on the page rereads the detail; the newest events come with it.
+        state.atomRegistry.refresh(page);
+        yield* readAtomValue(state.atomRegistry, page);
+        expect(yield* shown()).toEqual(["first", "later-2"]);
+        expect([detailReads, activityReads]).toEqual([2, 2]);
+      }),
+    ),
+  );
+
+  return badgeReads;
+});
+
+// 10. Title lookups for one message's thread links and a row that names a thread. With a request per
 // link, a phone parses the whole message again for every answer.
 const measureThreadLinkLookups = Effect.fn("WireEfficiency.measureThreadLinkLookups")(function* () {
   const host = makeWireHost();
@@ -1146,6 +1267,7 @@ describe("client wire efficiency benchmark", () => {
       const visitDispatches = yield* measureThreadVisitDispatchesPer60sStream();
       const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches();
       const gitLabLinkedIssueReads = yield* measureGitLabLinkedIssueReads();
+      const linearBadgeReads = yield* measureLinearBadgeReads();
       const threadLinkLookups = yield* measureThreadLinkLookups();
 
       const metrics: ReadonlyArray<ClientWireEfficiencyMetric> = [
@@ -1204,6 +1326,13 @@ describe("client wire efficiency benchmark", () => {
           unit: "count",
           observed: gitLabLinkedIssueReads,
           ceiling: CLIENT_WIRE_CEILINGS["gitlab-linked-issue-reads"],
+        },
+        {
+          id: "linear-badge-reads-with-more-activity",
+          label: "Issue reads for a badge on a Linear issue with more activity than one page",
+          unit: "count",
+          observed: linearBadgeReads,
+          ceiling: CLIENT_WIRE_CEILINGS["linear-badge-reads-with-more-activity"],
         },
         {
           id: "thread-link-lookups-per-message",

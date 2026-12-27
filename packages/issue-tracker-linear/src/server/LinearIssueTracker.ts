@@ -69,6 +69,8 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 };
 
 const COMMENTS_PAGE = 50;
+/** 2,000 history entries and 1,000 attachments: past that an issue page stops being readable. */
+const ACTIVITY_PAGES = 20;
 const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 /** The order Linear lists a workflow in; within a type, its own `position` decides. */
 const STATE_TYPE_ORDER = [
@@ -321,6 +323,30 @@ function involvementFilter(input: IssueInvolvementFilter): LinearApi.IssueFilter
   }
 }
 
+interface ActivityPage<Node> {
+  readonly nodes: ReadonlyArray<Node>;
+  readonly nextCursor: string | null;
+}
+
+/**
+ * Every node of a connection, each kept once. Stops at a page that adds nothing, because Linear's
+ * cursors have repeated a page before (an issue's labels), and at `ACTIVITY_PAGES`.
+ */
+const readAll = Effect.fnUntraced(function* <Node extends { readonly id: string }, E>(
+  page: (after: string | null) => Effect.Effect<ActivityPage<Node>, E>,
+) {
+  const nodes = new Map<string, Node>();
+  let after: string | null = null;
+  for (let read = 0; read < ACTIVITY_PAGES; read++) {
+    const next: ActivityPage<Node> = yield* page(after);
+    const before = nodes.size;
+    for (const node of next.nodes) if (!nodes.has(node.id)) nodes.set(node.id, node);
+    if (next.nextCursor === null || nodes.size === before) break;
+    after = next.nextCursor;
+  }
+  return [...nodes.values()];
+});
+
 const notFound = (operation: string) =>
   new IssueTrackerError({
     tracker: LinearApi.KIND,
@@ -517,6 +543,27 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
             : null,
           events: toEvents(issue.history.nodes),
           linkedPullRequests: toLinkedPullRequests(issue.attachments.nodes),
+          // Only said here: the detail stays one request, and `getIssueActivity` reads the rest.
+          ...(issue.history.pageInfo.hasNextPage || issue.attachments.pageInfo.hasNextPage
+            ? { activityTruncated: true }
+            : {}),
+        };
+      }),
+
+      getIssueActivity: Effect.fn("LinearIssueTracker.getIssueActivity")(function* (input) {
+        const identifier = yield* requireIdentifier("getIssueActivity", input.key);
+        const [history, attachments] = yield* Effect.all(
+          [
+            input.linksOnly === true
+              ? Effect.succeed([])
+              : readAll((after) => linear.getHistory({ identifier, after })),
+            readAll((after) => linear.getAttachments({ identifier, after })),
+          ],
+          { concurrency: 2 },
+        );
+        return {
+          events: toEvents(history),
+          linkedPullRequests: toLinkedPullRequests(attachments),
         };
       }),
 

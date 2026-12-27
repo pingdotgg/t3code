@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { createIssueCommentPager, withIssueActivity } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
@@ -13,6 +13,7 @@ import type {
   IssueState,
 } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -64,6 +65,8 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
+
+const IDLE_ACTIVITY_ATOM = Atom.make(AsyncResult.initial());
 
 type Rows = {
   identity: {
@@ -742,8 +745,22 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const connected = useIssueConnected(params.environmentId);
   const detailAtom = issues.detail(target);
   const detailResult = useAtomValue(detailAtom);
-  const detail = AsyncResult.getOrElse(detailResult, () => null);
-  const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
+  const firstPage = AsyncResult.getOrElse(detailResult, () => null);
+  const activityAtom = issues.activity(target);
+  const activityResult: Atom.Type<typeof activityAtom> = useAtomValue(
+    firstPage?.activityTruncated === true ? activityAtom : IDLE_ACTIVITY_ATOM,
+  );
+  const activity = AsyncResult.getOrElse(activityResult, () => null);
+  const detail = useMemo(
+    () => (firstPage === null ? null : withIssueActivity(firstPage, activity)),
+    [firstPage, activity],
+  );
+  const detailError =
+    detailResult._tag === "Failure"
+      ? formatQueryError(detailResult.cause)
+      : activityResult._tag === "Failure" && !activityResult.waiting
+        ? formatQueryError(activityResult.cause)
+        : null;
   const access = useIssueAccess(params, detail);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);

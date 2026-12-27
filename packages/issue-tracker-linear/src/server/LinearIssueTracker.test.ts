@@ -66,13 +66,38 @@ const issue = (
   ...overrides,
 });
 
+const LAST_PAGE = { hasNextPage: false, endCursor: null };
+
+const historyEntry = (id: string, toTitle: string) => ({
+  id,
+  createdAt: "2026-07-01T01:00:00.000Z",
+  actor: JULIUS,
+  botActor: null,
+  fromState: null,
+  toState: null,
+  fromAssignee: null,
+  toAssignee: null,
+  addedLabels: null,
+  removedLabels: null,
+  fromTitle: null,
+  toTitle,
+});
+
+const pullRequestAttachment = (number: number) => ({
+  id: `att_${number}`,
+  url: `https://github.com/acme/web/pull/${number}`,
+  title: `PR ${number}`,
+  sourceType: "github",
+  metadata: {},
+});
+
 /** An issue as the detail query answers it, with nothing hanging off it. */
 const bareDetail = (identifier: string) =>
   issue(identifier, {
     comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
     reactions: [],
-    attachments: { nodes: [] },
-    history: { nodes: [] },
+    attachments: { nodes: [], pageInfo: LAST_PAGE },
+    history: { nodes: [], pageInfo: LAST_PAGE },
   });
 
 /** Answers each GraphQL document by its operation name, the way Linear would. */
@@ -301,13 +326,21 @@ describe("LinearIssueTracker", () => {
             attachments: {
               nodes: [
                 {
+                  id: "att_1",
                   url: "https://github.com/acme/web/pull/12",
                   title: "Fix it",
                   sourceType: "github",
                   metadata: { status: "merged" },
                 },
-                { url: "https://example.test/doc", title: "Doc", sourceType: null, metadata: {} },
+                {
+                  id: "att_2",
+                  url: "https://example.test/doc",
+                  title: "Doc",
+                  sourceType: null,
+                  metadata: {},
+                },
               ],
+              pageInfo: LAST_PAGE,
             },
             history: {
               nodes: [
@@ -327,6 +360,7 @@ describe("LinearIssueTracker", () => {
                   toTitle: null,
                 },
               ],
+              pageInfo: LAST_PAGE,
             },
           }),
         }),
@@ -365,9 +399,104 @@ describe("LinearIssueTracker", () => {
       expect(detail.linkedPullRequests).toEqual([
         expect.objectContaining({ repository: "acme/web", number: 12, state: "merged" }),
       ]);
+      expect(detail.activityTruncated).toBeUndefined();
 
       const missing = yield* Effect.flip(api.getIssue({ ...target, key: "123" }));
       expect(missing.reason).toBe("not-found");
+    }),
+  );
+
+  it.effect("keeps the detail to one request and reads later history and links apart", () =>
+    Effect.gen(function* () {
+      const historyPages: Record<string, { nodes: unknown[]; pageInfo: unknown }> = {
+        first: {
+          nodes: [historyEntry("h1", "One")],
+          pageInfo: { hasNextPage: true, endCursor: "h_2" },
+        },
+        h_2: {
+          // Overlaps the page before it; the entry is kept once.
+          nodes: [historyEntry("h1", "One"), historyEntry("h2", "Two")],
+          pageInfo: { hasNextPage: true, endCursor: "h_3" },
+        },
+        // A cursor that repeats its page ends the read instead of looping.
+        h_3: {
+          nodes: [historyEntry("h2", "Two")],
+          pageInfo: { hasNextPage: true, endCursor: "h_3" },
+        },
+      };
+      const attachmentPages: Record<string, { nodes: unknown[]; pageInfo: unknown }> = {
+        first: {
+          nodes: [pullRequestAttachment(1)],
+          pageInfo: { hasNextPage: true, endCursor: "a_2" },
+        },
+        a_2: { nodes: [pullRequestAttachment(2)], pageInfo: LAST_PAGE },
+      };
+      const { tracker, requests } = fakeLinear({
+        T3Viewer: () => ({
+          viewer: JULIUS,
+          organization: { urlKey: "acme" },
+          teams: { nodes: [] },
+        }),
+        T3Issue: () => ({
+          issue: {
+            ...bareDetail("ENG-7"),
+            history: historyPages["first"],
+            attachments: attachmentPages["first"],
+          },
+        }),
+        T3IssueHistory: ({ after }) => ({
+          issue: { history: historyPages[typeof after === "string" ? after : "first"] },
+        }),
+        T3IssueAttachments: ({ after }) => ({
+          issue: { attachments: attachmentPages[typeof after === "string" ? after : "first"] },
+        }),
+      });
+      const api = yield* tracker;
+      const operations = () => requests.map((request) => request.operation).sort();
+
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      expect(detail.activityTruncated).toBe(true);
+      expect(detail.events.map((event) => event.detail)).toEqual(["One"]);
+      expect(operations()).toEqual(["T3Issue", "T3Viewer"]);
+
+      requests.length = 0;
+      const activity = yield* api.getIssueActivity({ ...target, key: "ENG-7" });
+      expect(activity.events.map((event) => event.detail)).toEqual(["One", "Two"]);
+      expect(activity.linkedPullRequests.map((link) => link.number)).toEqual([1, 2]);
+      expect(operations()).toEqual([
+        "T3IssueAttachments",
+        "T3IssueAttachments",
+        "T3IssueHistory",
+        "T3IssueHistory",
+        "T3IssueHistory",
+      ]);
+
+      requests.length = 0;
+      const links = yield* api.getIssueActivity({ ...target, key: "ENG-7", linksOnly: true });
+      expect(links.linkedPullRequests.map((link) => link.number)).toEqual([1, 2]);
+      expect(operations()).toEqual(["T3IssueAttachments", "T3IssueAttachments"]);
+    }),
+  );
+
+  it.effect("fails the activity read when a later page does, rather than calling it whole", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeLinear({
+        T3IssueHistory: ({ after }) =>
+          after === null
+            ? {
+                issue: {
+                  history: {
+                    nodes: [historyEntry("h1", "One")],
+                    pageInfo: { hasNextPage: true, endCursor: "h_2" },
+                  },
+                },
+              }
+            : new Response("", { status: 429 }),
+        T3IssueAttachments: () => ({ issue: { attachments: { nodes: [], pageInfo: LAST_PAGE } } }),
+      });
+      const api = yield* tracker;
+      const error = yield* Effect.flip(api.getIssueActivity({ ...target, key: "ENG-7" }));
+      expect(error.reason).toBe("rate-limited");
     }),
   );
 

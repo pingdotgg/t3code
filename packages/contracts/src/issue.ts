@@ -287,6 +287,11 @@ export const IssueDetail = Schema.Struct({
   commentsUnavailable: Schema.optionalKey(Schema.Boolean),
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
+  /**
+   * The tracker holds more events or linked change requests than this read carries. A surface
+   * that shows them reads `issues.activity`; one that needs only the issue's state does not.
+   */
+  activityTruncated: Schema.optionalKey(Schema.Boolean),
 });
 export type IssueDetail = typeof IssueDetail.Type;
 
@@ -296,6 +301,13 @@ export const IssueDetailInput = Schema.Struct({
   refresh: Schema.optional(Schema.Boolean),
 });
 export type IssueDetailInput = typeof IssueDetailInput.Type;
+
+/** Every event and linked change request of an issue whose detail said `activityTruncated`. */
+export const IssueActivity = Schema.Struct({
+  events: Schema.Array(IssueEvent),
+  linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
+});
+export type IssueActivity = typeof IssueActivity.Type;
 
 /** Older comments, one page past a cursor the detail or a previous page handed over. */
 export const IssueCommentsPageInput = Schema.Struct({
