@@ -382,8 +382,11 @@ export function WorkspaceBrowserPreview(props: {
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const latestRevision = fileRevision ?? assetRevision;
-  // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
+  const latestRevision =
+    !pdf && fileRevision !== undefined
+      ? withRefreshRevision(fileRevision, props.refreshRevision ?? 0)
+      : (fileRevision ?? assetRevision);
+  // Renew the grant for future loads without replacing the mounted document and losing form input.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
   const grantEnding = frame !== null && endingGrant === frame.url;
@@ -444,7 +447,7 @@ export function WorkspaceBrowserPreview(props: {
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
-      documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}:${frame?.reconnects}`}`}
+      documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.reconnects}`}`}
       documentId={documentId}
       reconnects={reconnects}
       title={props.title}

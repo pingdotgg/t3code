@@ -1493,18 +1493,20 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   expect(shownSrc(screen)).toMatch(/^data:text\/html,original/);
   expect(refresh).not.toHaveBeenCalled();
 
-  // Its grant is about to expire, so the page moves to the URL minted since.
+  // Adopt the newer grant without discarding the page's in-memory state.
   await act(() => vi.advanceTimersByTime(59 * 60_000));
-  expect(shownSrc(screen)).toMatch(/^data:text\/html,renewed/);
+  expect(screen.container.querySelector("iframe")).toBe(opened);
+  expect(shownSrc(screen)).toMatch(/^data:text\/html,original/);
   expect(refresh).not.toHaveBeenCalled();
 
-  // With no command since, the page asks for a fresh URL itself and moves to it.
+  // The next renewal still runs on the newer grant's schedule.
   refresh.mockResolvedValue(null);
   await act(() => vi.advanceTimersByTime(30 * 60_000));
   expect(refresh).toHaveBeenCalledTimes(1);
   minted("data:text/html,renewed-again", "one", expiresAt + 90 * 60_000);
   await screen.rerender(preview("third"));
-  expect(shownSrc(screen)).toMatch(/^data:text\/html,renewed-again/);
+  expect(screen.container.querySelector("iframe")).toBe(opened);
+  expect(shownSrc(screen)).toMatch(/^data:text\/html,original/);
 
   minted("data:text/html,edited", "two", expiresAt + 90 * 60_000);
   await screen.rerender(preview("fourth"));
