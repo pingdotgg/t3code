@@ -132,10 +132,13 @@ async function executeAction(
   } = {},
 ): Promise<boolean> {
   const title = m(ACTION_FAILURE_TITLES[action]);
-  if (!checkPermission(thread, title, action === "settle" || action === "unsettle")) return false;
+  const triage = action === "settle" || action === "unsettle";
+  if (!checkPermission(thread, title, triage)) return false;
   const key = threadKey(thread);
   // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
-  if (pendingActions.get(key) === action) return false;
+  // The opposite one can come from a bulk action, which the claim shows.
+  const latest = !triage || ThreadUndo.isCurrent("settle", key) === (action === "settle");
+  if (pendingActions.get(key) === action && latest) return false;
   pendingActions.set(key, action);
   impactHaptic();
   const succeeded = await (async () => {
@@ -438,7 +441,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
   const title = m(msg("Could not snooze thread"));
   if (!checkPermission(thread, title, true)) return false;
   const key = threadKey(thread);
-  if (snoozesInFlight.has(key)) return false;
+  if (snoozesInFlight.has(key) && ThreadUndo.isCurrent("snooze", key)) return false;
   snoozesInFlight.add(key);
   try {
     if (!configLoaded(thread)) {
@@ -495,7 +498,7 @@ export async function unsnoozeThread(input: Thread) {
   const title = m(msg("Could not wake thread"));
   if (!checkPermission(thread, title, true)) return false;
   const key = threadKey(thread);
-  if (snoozesInFlight.has(key)) return false;
+  if (snoozesInFlight.has(key) && !ThreadUndo.isCurrent("snooze", key)) return false;
   snoozesInFlight.add(key);
   try {
     if (!configLoaded(thread)) {
@@ -1056,7 +1059,7 @@ export async function snoozeThreads(
   const eligible: Thread[] = [];
   for (const thread of threads) {
     const key = threadKey(thread);
-    if (snoozesInFlight.has(key)) continue;
+    if (snoozesInFlight.has(key) && ThreadUndo.isCurrent("snooze", key)) continue;
     if (!hasPermission(thread, true)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
@@ -1146,7 +1149,7 @@ export async function unsnoozeThreads(inputThreads: ReadonlyArray<Thread>): Prom
   const eligible: Thread[] = [];
   for (const thread of threads) {
     const key = threadKey(thread);
-    if (snoozesInFlight.has(key)) continue;
+    if (snoozesInFlight.has(key) && !ThreadUndo.isCurrent("snooze", key)) continue;
     if (!hasPermission(thread, true)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;

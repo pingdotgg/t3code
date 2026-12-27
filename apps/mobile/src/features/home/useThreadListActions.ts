@@ -169,7 +169,9 @@ function useThreadActionExecutor(
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
     // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
-    if (latestPendingActions.current.get(key)?.action === action) {
+    // The opposite one can come from another list, menu or bulk action, which the claim shows.
+    const latest = !triage || ThreadUndo.isCurrent("settle", key) === (action === "settle");
+    if (latestPendingActions.current.get(key)?.action === action && latest) {
       return false;
     }
 
@@ -499,7 +501,7 @@ export function useThreadListActions(): {
       return false;
     }
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    if (snoozeInFlightThreadKeys.current.has(key)) {
+    if (snoozeInFlightThreadKeys.current.has(key) && ThreadUndo.isCurrent("snooze", key)) {
       return false;
     }
     snoozeInFlightThreadKeys.current.add(key);
@@ -570,7 +572,7 @@ export function useThreadListActions(): {
       return false;
     }
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    if (snoozeInFlightThreadKeys.current.has(key)) {
+    if (snoozeInFlightThreadKeys.current.has(key) && !ThreadUndo.isCurrent("snooze", key)) {
       return false;
     }
     snoozeInFlightThreadKeys.current.add(key);
@@ -1127,7 +1129,8 @@ export function useThreadListActions(): {
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {
       const key = scopedThreadKey(thread.environmentId, thread.id);
-      if (snoozeInFlightThreadKeys.current.has(key)) continue;
+      if (snoozeInFlightThreadKeys.current.has(key) && ThreadUndo.isCurrent("snooze", key))
+        continue;
       if (!hasThreadOperationPermission(thread, true)) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
@@ -1217,7 +1220,8 @@ export function useThreadListActions(): {
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {
       const key = scopedThreadKey(thread.environmentId, thread.id);
-      if (snoozeInFlightThreadKeys.current.has(key)) continue;
+      if (snoozeInFlightThreadKeys.current.has(key) && !ThreadUndo.isCurrent("snooze", key))
+        continue;
       if (!hasThreadOperationPermission(thread, true)) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;

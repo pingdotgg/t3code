@@ -19,6 +19,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import {
   useChildThreadInputs,
@@ -842,6 +843,10 @@ function ThreadDetailBody(
     const permitted =
       action === "wake" || action === "unsettle" ? canTriageThread : props.canOperateThread;
     if (statusPending || !permitted) return;
+    // Lets the lists send a next Snooze or Settle. Their own Wake and Un-settle first wait for the
+    // covered row's animation, which stops while the app is in the background.
+    if (action === "wake") ThreadUndo.invalidate("snooze", selectedThreadKey);
+    if (action === "unsettle") ThreadUndo.invalidate("settle", selectedThreadKey);
     const request: BackgroundWorkStopRequest = {
       threadKey: selectedThreadKey,
       taskIds:
