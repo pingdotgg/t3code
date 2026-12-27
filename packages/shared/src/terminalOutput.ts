@@ -6,7 +6,7 @@ export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
 export interface TerminalOutputState {
   /** Text whose only escapes are colours and styles (SGR). */
   readonly text: string;
-  /** The cursor's place in the last line, if not its end, and any unfinished escape. */
+  /** The cursor on a redrawn line and any unfinished escape. */
   readonly pending: string;
   /** Earlier output was dropped to keep the tail bounded. */
   readonly truncated: boolean;
@@ -45,8 +45,9 @@ const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
 const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "u");
 const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b\\t]|[^\\r\\b\\t${ESC}]+`, "gu");
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
-/** How far past a line's end the cursor can move. */
+/** Cursor escapes can reach this column or the existing line's end, whichever is farther. */
 const MAX_COLUMN = 256;
+const TAB_WIDTH = 8;
 
 function simplifyControl(sequence: string, unfinishedString?: string, escape = ""): string {
   if (unfinishedString !== undefined) return unfinishedString + escape;
@@ -79,10 +80,13 @@ function foldLine(line: string, linePen: Pen) {
       }
     } else if (token === "\r") column = 0;
     else if (token === "\b") column = Math.max(0, column - 1);
-    else if (token === "\t" || final !== undefined) {
-      const count = token === "\t" ? 8 - (column % 8) : Math.max(1, Number(param));
+    else if (token === "\t") {
+      const next = column + TAB_WIDTH - (column % TAB_WIDTH);
+      if (next - characters.length <= MAX_COLUMN) column = next;
+    } else if (final !== undefined) {
+      const count = Math.max(1, Number(param));
       const target =
-        final === "G" ? count - 1 : final === "D" ? Math.max(0, column - count) : column + count;
+        final === "G" ? count - 1 : final === "C" ? column + count : Math.max(0, column - count);
       column = Math.min(target, Math.max(characters.length, MAX_COLUMN));
     } else {
       for (let blank = characters.length; blank < column; blank += 1) {
@@ -103,8 +107,16 @@ function foldLine(line: string, linePen: Pen) {
   }
   if (style !== written) text += style;
   const offset = column - characters.length;
-  const cursor =
-    offset === 0 ? "" : column === 0 ? "\r" : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
+  // Erasing from the end changes no text, but keeps later tabs on the redraw path after replay.
+  let cursor = `${ESC}[K`;
+  if (offset > 0 && offset <= MAX_COLUMN && column > MAX_COLUMN) {
+    // A cursor-forward escape would clip this gap. Replay the tabs and any backspaces instead.
+    const stop = Math.ceil(column / TAB_WIDTH);
+    cursor += "\t".repeat(stop - Math.floor(characters.length / TAB_WIDTH));
+    cursor += "\b".repeat(stop * TAB_WIDTH - column);
+  } else if (offset !== 0) {
+    cursor = column === 0 ? "\r" : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
+  }
   return { text, cursor, pen };
 }
 
