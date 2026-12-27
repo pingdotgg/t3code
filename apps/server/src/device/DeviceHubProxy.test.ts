@@ -451,6 +451,29 @@ it.layer(makeAuthLayer("t3-device-hub-proxy-"))("device hub proxy", (it) => {
     }),
   );
 
+  it.effect("does not guess the keyboard layout of a cloud simulator", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, requests } = yield* makeProxyFixture({
+        upstream: () => Effect.succeed(null),
+      });
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const readLayout = (device: string) =>
+        Effect.promise(() =>
+          handler(
+            new Request(
+              `http://t3.test/api/device-hub/keyboard-layout?device=${device}&hostId=pool`,
+              { headers: { authorization: `Bearer ${session.token}` } },
+            ),
+          ),
+        );
+      const response = yield* readLayout("udid-1");
+      expect(response.status).toBe(200);
+      expect(yield* Effect.promise(() => response.json())).toBeNull();
+      expect((yield* readLayout("%20")).status).toBe(400);
+      expect(requests).toEqual([]);
+    }),
+  );
+
   it.effect("translates missing authentication credentials to HTTP 401", () =>
     Effect.gen(function* () {
       const { handler, requests } = yield* makeProxyFixture();

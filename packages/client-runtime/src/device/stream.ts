@@ -10,7 +10,9 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
-import type { DevicePlatform } from "@t3tools/contracts/device";
+import { DeviceKeyboardLayout, type DevicePlatform } from "@t3tools/contracts/device";
+import { createIosKeyboard } from "./iosKeyboard.ts";
+import { createKeyboardLayout, type KeyboardLayout } from "./keyboardLayout.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -75,6 +77,7 @@ const serveSimApiSchema = Schema.Struct({
 });
 const decodeServeSimApi = Schema.decodeUnknownOption(serveSimApiSchema);
 const decodeWebRtcSettings = Schema.decodeUnknownOption(webRtcSettingsSchema);
+const decodeKeyboardLayout = Schema.decodeUnknownOption(DeviceKeyboardLayout);
 type WebRtcSettings = typeof webRtcSettingsSchema.Type;
 const decodeLeaseEnd = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.String })),
@@ -431,6 +434,7 @@ export function createDeviceStreamClient(
     isWebCodecsSupported() && !(platform === "ios" && target.preferMjpeg && !serveSimOnly);
 
   let stopped = true;
+  let keyboardLayout: KeyboardLayout | null = null;
   let lastHomePress = -Infinity;
   let socket: WebSocket | null = null;
   let controller: AbortController | null = null;
@@ -1374,10 +1378,38 @@ export function createDeviceStreamClient(
       fail(resolve(msg("This browser cannot decode the Android stream (WebCodecs unavailable).")));
   };
 
+  // Typing never waits for this: until it answers, and when the host cannot tell, keys go by
+  // position. It is read once per connection, so a keyboard switched in the simulator is picked
+  // up when the stream reconnects.
+  const readKeyboardLayout = async () => {
+    const reading = generation;
+    const layoutController = new AbortController();
+    const timeout = setTimeout(() => layoutController.abort(), TRANSPORT_PROBE_TIMEOUT_MS);
+    try {
+      const response = await fetch(
+        withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access),
+        {
+          signal: layoutController.signal,
+          credentials: access.credentials ? "include" : "same-origin",
+        },
+      );
+      if (!response.ok) return;
+      const keys = decodeKeyboardLayout(await response.json());
+      if (reading === generation && Option.isSome(keys) && keys.value)
+        keyboardLayout = createKeyboardLayout(keys.value);
+    } catch {
+      // Keys keep going by position.
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
   const start = () => {
     if (!stopped) return;
     stopped = false;
     generation++;
+    keyboardLayout = null;
+    if (platform === "ios" && !target.videoOnly) void readKeyboardLayout();
     configuring = false;
     iosInputAdmitted = false;
     iosInputUnavailable = false;
@@ -1435,6 +1467,10 @@ export function createDeviceStreamClient(
     )
       socket.send(payload);
   };
+
+  const iosKeyboard = createIosKeyboard((type, usage) =>
+    send(taggedJson(IOS_MSG_KEY, { type, usage })),
+  );
 
   const rawPoint = (x: number, y: number) => {
     // serve-sim streams the raw framebuffer; rotated devices need input
@@ -1496,7 +1532,8 @@ export function createDeviceStreamClient(
     sendKey: (event, phase) => {
       if (avcc) {
         const usage = hidUsageForCode(event.code);
-        if (usage !== null) send(taggedJson(IOS_MSG_KEY, { type: phase, usage }));
+        if (phase === "down") iosKeyboard.keyDown(event, usage, keyboardLayout);
+        else iosKeyboard.keyUp(event, usage);
         return;
       }
       if (phase !== "down") return;
