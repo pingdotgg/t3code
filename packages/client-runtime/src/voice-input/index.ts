@@ -57,6 +57,7 @@ export {
   type VoiceTranscriber,
   type VoiceTranscriptionErrorCode,
   type VoiceTranscriptionOptions,
+  type VoiceTranscriptionPreparation,
 } from "./transcription.ts";
 
 export {

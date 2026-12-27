@@ -30,7 +30,12 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "canStart" | "configureRecording" | "deleteRecording" | "releaseRecording" | "sampleRecording"
+      | "canStart"
+      | "configureRecording"
+      | "deleteRecording"
+      | "getTranscriber"
+      | "releaseRecording"
+      | "sampleRecording"
     >
   >,
 ) {
@@ -436,6 +441,50 @@ describe("global voice input", () => {
       expect(recorder.stop).toHaveBeenCalledOnce();
       expect(send).toHaveBeenCalledTimes(outcome === "attached" ? 1 : 0);
       expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+    },
+  );
+
+  it.each(["transcribed", "untranscribable"] as const)(
+    "never sends a raw recording to a model that stopped taking audio (%s)",
+    async (outcome) => {
+      const deleteRecording = vi.fn();
+      const { session } = createSession({
+        deleteRecording,
+        ...(outcome === "untranscribable" ? { getTranscriber: () => null } : {}),
+      });
+      const send = vi.fn();
+      const attach = vi.fn(async () => {});
+      const commit = vi.fn();
+      let acceptsAudio = true;
+      await session.start({
+        ...createVoiceInputTarget("first", () => "", commit, { start: 0, end: 0 }),
+        recordingHandler: attach,
+        acceptsRecording: () => acceptsAudio,
+      });
+      acceptsAudio = false;
+      const settled = new Promise<void>((resolve) =>
+        session.subscribe(() => {
+          const { phase } = session.getSnapshot().state;
+          if (phase === "idle" || phase === "error") resolve();
+        }),
+      );
+      expect(session.queueSend("first", send)).toBe(true);
+      await settled;
+      expect(attach).not.toHaveBeenCalled();
+      expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+      if (outcome === "transcribed") {
+        expect(commit).toHaveBeenCalledExactlyOnceWith(
+          "spoken text",
+          expect.anything(),
+          expect.any(Function),
+        );
+        expect(send).toHaveBeenCalledOnce();
+        return;
+      }
+      expect(session.getSnapshot().state.errorCode).toBe("unavailable");
+      expect(send).not.toHaveBeenCalled();
+      expect(commit).not.toHaveBeenCalled();
+      expect(deleteRecording).not.toHaveBeenCalled();
     },
   );
 

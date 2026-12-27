@@ -123,6 +123,83 @@ describe("environment voice input", () => {
     });
   });
 
+  it("transcribes a raw recording when its model stopped taking audio before it ended", async () => {
+    const attach = vi.fn(async () => undefined);
+    const prepare = vi.fn(async () => preparedTranscription());
+    let acceptsAudio = true;
+    const harness = createHarness({
+      getRecordingHandler: () => attach,
+      canAttachRecording: () => acceptsAudio,
+      getTranscriber: () => ({ prepare }),
+    });
+    await harness.controller.start();
+    expect(prepare).not.toHaveBeenCalled();
+    acceptsAudio = false;
+    await harness.controller.stop();
+    expect(attach).not.toHaveBeenCalled();
+    expect(prepare).toHaveBeenCalledExactlyOnceWith({
+      signal: expect.any(AbortSignal),
+      recorded: true,
+    });
+    expect(harness.commits.map((commit) => commit.text)).toEqual(["hello new text"]);
+    expect(harness.controller.currentState.phase).toBe("idle");
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
+  it("keeps a raw recording nothing can transcribe until a model takes audio again", async () => {
+    const attach = vi.fn(async () => undefined);
+    const onDraftCommitted = vi.fn();
+    let acceptsAudio = true;
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getRecordingHandler: () => (acceptsAudio ? attach : null),
+      canAttachRecording: () => acceptsAudio,
+      getTranscriber: () => null,
+      onDraftCommitted,
+    });
+    await harness.controller.start();
+    acceptsAudio = false;
+    await harness.controller.stop();
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "unavailable",
+    });
+    expect(attach).not.toHaveBeenCalled();
+    expect(onDraftCommitted).not.toHaveBeenCalled();
+    expect(harness.deleted).toEqual([]);
+
+    await harness.controller.start();
+    expect(harness.controller.currentState.errorCode).toBe("unavailable");
+    expect(harness.deleted).toEqual([]);
+
+    acceptsAudio = true;
+    await harness.controller.start();
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(attach).toHaveBeenCalledExactlyOnceWith("file:///voice.m4a", {
+      signal: expect.any(AbortSignal),
+    });
+    expect(harness.controller.currentState.phase).toBe("idle");
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
+  it("transcribes a kept raw recording once a transcriber is available", async () => {
+    let transcribes = false;
+    const raw = createHarness({
+      retryFailedRecording: true,
+      getRecordingHandler: () => (transcribes ? null : async () => undefined),
+      canAttachRecording: () => false,
+      getTranscriber: () => (transcribes ? { prepare: async () => preparedTranscription() } : null),
+    });
+    await raw.controller.start();
+    await raw.controller.stop();
+    expect(raw.controller.currentState.errorCode).toBe("unavailable");
+    transcribes = true;
+    await raw.controller.start();
+    expect(raw.recorder.record).toHaveBeenCalledOnce();
+    expect(raw.commits.map((commit) => commit.text)).toEqual(["hello new text"]);
+    expect(raw.controller.currentState.phase).toBe("idle");
+  });
+
   it("commits raw audio in the background while the microphone is still releasing", async () => {
     const releasing = deferred<void>();
     const committed = deferred<void>();

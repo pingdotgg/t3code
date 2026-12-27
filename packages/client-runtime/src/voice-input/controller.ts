@@ -118,6 +118,11 @@ export type VoiceInputControllerDependencies = {
   readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
+  /**
+   * Read when a recording made for `getRecordingHandler` ends. False once the draft's model no
+   * longer takes the file: the recording is transcribed instead, and kept if that cannot run.
+   */
+  readonly canAttachRecording?: () => boolean;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
@@ -402,10 +407,14 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  // Captured for the recording handler, so no transcription was prepared before it ended.
+  private rawRecording = false;
   private retryRecording: {
     uri: string;
     ownerKey: string;
-    transcription: PreparedVoiceTranscription;
+    /** Null when the next start has to prepare one before it can transcribe. */
+    transcription: PreparedVoiceTranscription | null;
+    raw: boolean;
   } | null = null;
 
   constructor(dependencies: VoiceInputControllerDependencies) {
@@ -414,6 +423,11 @@ export class VoiceInputController {
 
   get currentState(): VoiceInputState {
     return this.state;
+  }
+
+  /** A recording made for the recording handler is running, finishing, or kept for the next start. */
+  get holdsRawRecording(): boolean {
+    return this.rawRecording || this.retryRecording?.raw === true;
   }
 
   async start(): Promise<void> {
@@ -450,9 +464,12 @@ export class VoiceInputController {
       this.transcriptionAbortController = abortController;
 
       this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
+      this.rawRecording = this.recordingHandler !== null;
+      // A kept raw recording is attached once the model takes audio again; a dictation is not.
       if (
         this.retryRecording &&
-        (this.recordingHandler || this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
+        ((this.recordingHandler && !this.retryRecording.raw) ||
+          this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
       ) {
         this.retryRecording = null;
         this.deleteOwnedRecordings();
@@ -461,6 +478,7 @@ export class VoiceInputController {
         this.recordingUri = this.retryRecording.uri;
         this.capturedDraft = initiatingDraft;
         this.transcription = this.retryRecording.transcription;
+        this.rawRecording = this.retryRecording.raw;
         this.retryRecording = null;
         await this.finishRecording(true, this.recordingUri);
         return;
@@ -672,8 +690,12 @@ export class VoiceInputController {
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
-      const transcription = this.transcription;
+      let transcription = this.transcription;
       const recordingUri = this.recordingUri;
+      const transcribesRawRecording =
+        this.rawRecording &&
+        (!this.recordingHandler || this.dependencies.canAttachRecording?.() === false);
+      if (transcribesRawRecording) this.recordingHandler = null;
       if (this.recordingHandler && recordingUri && this.transcriptionAbortController) {
         if (this.dependencies.readDraft()?.ownerKey !== this.capturedDraft?.ownerKey) {
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
@@ -689,6 +711,42 @@ export class VoiceInputController {
         return;
       }
       if (
+        transcribesRawRecording &&
+        !transcription &&
+        recordingUri &&
+        this.transcriptionAbortController &&
+        this.capturedDraft
+      ) {
+        // The model stopped taking audio while this was recorded, so nothing was prepared.
+        const { signal } = this.transcriptionAbortController;
+        const kept = {
+          uri: recordingUri,
+          ownerKey: this.capturedDraft.ownerKey,
+          transcription: null,
+          raw: true,
+        };
+        await pendingRelease;
+        if (!this.isCurrent(operationToken)) return;
+        const transcriber = this.dependencies.getTranscriber();
+        if (!transcriber) {
+          if (this.dependencies.retryFailedRecording) this.retryRecording = kept;
+          this.setError(msg("Voice transcription is not available."), null, "unavailable");
+          return;
+        }
+        try {
+          transcription = await runTranscriptionOperation(() =>
+            transcriber.prepare({ signal, recorded: true }),
+          );
+        } catch (error) {
+          if (this.isCurrent(operationToken)) {
+            if (this.dependencies.retryFailedRecording) this.retryRecording = kept;
+            this.setFailure(preparationFailure(error), "retry");
+          }
+          return;
+        }
+        if (!this.isCurrent(operationToken)) return;
+      }
+      if (
         !transcription ||
         (!transcription.streaming && !recordingUri) ||
         !this.transcriptionAbortController ||
@@ -700,32 +758,36 @@ export class VoiceInputController {
 
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
+      const prepared = transcription;
       let transcript: string;
       // A live start that resolved without text leaves the recorded file as the only source.
       let fromFile = false;
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
-        fromFile = live?.text == null && !transcription.streaming;
+        fromFile = live?.text == null && !prepared.streaming;
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>
-            transcription.streaming
-              ? transcription.streaming.finish({ signal })
-              : transcription.transcribe(recordingUri!, { signal }),
+            prepared.streaming
+              ? prepared.streaming.finish({ signal })
+              : prepared.transcribe(recordingUri!, { signal }),
           ));
       } catch (error) {
         if (this.isCurrent(operationToken)) {
+          const unprepared = errorCode(error) === "preparation-failed";
           if (
             this.dependencies.retryFailedRecording &&
-            errorCode(error) !== "preparation-failed" &&
+            (!unprepared || transcribesRawRecording) &&
             fromFile &&
             recordingUri
           ) {
             this.retryRecording = {
               uri: recordingUri,
               ownerKey: capturedDraft.ownerKey,
-              transcription,
+              // A raw clip is retried where the draft can transcribe by then, so it prepares again.
+              transcription: unprepared || transcribesRawRecording ? null : prepared,
+              raw: transcribesRawRecording,
             };
           }
           this.setFailure(transcriptionFailure(error), "retry");
@@ -777,7 +839,7 @@ export class VoiceInputController {
         capturedDraft,
         this.dependencies.readDraft(),
         transcript,
-        transcription.locale,
+        prepared.locale,
       );
       if (result.kind === "stale") {
         this.setError(
@@ -792,7 +854,7 @@ export class VoiceInputController {
         return;
       }
 
-      const { locale } = transcription;
+      const { locale } = prepared;
       this.dependencies.commitDraft(result.text, result.selection, (draft, edit) =>
         resolveTranscriptCommit(capturedDraft, draft, transcript, locale, edit),
       );
@@ -843,6 +905,7 @@ export class VoiceInputController {
     this.capturedDraft = null;
     this.transcription = null;
     this.recordingHandler = null;
+    this.rawRecording = false;
     this.transcriptionAbortController = null;
     this.postProcessingAbortController = null;
     this.skipPostProcessingRequested = false;

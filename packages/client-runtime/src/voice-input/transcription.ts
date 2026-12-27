@@ -7,6 +7,11 @@ export type VoiceTranscriptionOptions = {
   readonly signal: AbortSignal;
 };
 
+export type VoiceTranscriptionPreparation = VoiceTranscriptionOptions & {
+  /** The recording has already ended, so only `transcribe` can run: nothing is left to stream. */
+  readonly recorded?: boolean;
+};
+
 export type VoiceStreamingSession = {
   readonly finish: (options: VoiceTranscriptionOptions) => Promise<string>;
 };
@@ -25,7 +30,7 @@ export type PreparedVoiceTranscription = {
 };
 
 export type VoiceTranscriber = {
-  readonly prepare: (options: VoiceTranscriptionOptions) => Promise<PreparedVoiceTranscription>;
+  readonly prepare: (options: VoiceTranscriptionPreparation) => Promise<PreparedVoiceTranscription>;
 };
 
 const VoiceTranscriptionErrorCode = Schema.Literals([

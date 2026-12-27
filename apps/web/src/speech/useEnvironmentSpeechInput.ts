@@ -48,7 +48,12 @@ import {
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
-import { useEnvironmentScope, usePreparedConnection } from "../state/session";
+import {
+  readEnvironmentScope,
+  readPreparedConnection,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -113,7 +118,7 @@ export type VoiceInputPersistentDraft = {
 };
 
 type HookInput = {
-  /** Model support gates starting a recording. The same draft can still finish it after a switch. */
+  /** Model support decides between a raw recording and dictation, at the start and again at the end. */
   readonly acceptsAudio?: boolean;
   readonly attachAudio?:
     | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
@@ -315,6 +320,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     session,
     destinationSession,
     rawAudio,
+    destination,
   };
   const latestRef = useRef(latest);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
@@ -453,6 +459,28 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             return attach().finally(() => endAttachmentAddition(addition));
           }
         : null,
+      // An editor showing another draft cannot say which model this one has now.
+      acceptsRecording: () => !live() || latestRef.current.input.acceptsAudio === true,
+      transcriptionDestination: () => {
+        const chosen = latestRef.current.destination;
+        if (chosen.grantId)
+          return chosen.prepared
+            ? {
+                prepared: chosen.prepared,
+                grantId: chosen.grantId,
+                cloudProvider: chosen.cloudProvider,
+                cloudModel: chosen.cloudModel,
+              }
+            : null;
+        const environmentId = chosen.localDefaultEnvironmentId;
+        if (!environmentId) return null;
+        const prepared = readPreparedConnection(environmentId);
+        if (!prepared || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+          return null;
+        // Stopping a recording the model cannot take is the consent: the audio stays on this machine.
+        const grantId = chooseAudioDestination({ kind: "environment", environmentId });
+        return grantId ? { prepared, grantId } : null;
+      },
       label: latestRef.current.input.label ?? null,
       persistent: persistent !== null,
       open: persistent?.open ?? null,
@@ -613,7 +641,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
       return;
-    if (session !== destinationSession && session?.state.phase === "error") session.cancel();
+    if (session !== destinationSession && session?.state.phase === "error") {
+      // A raw clip kept under another destination is retried where it was recorded, not discarded.
+      if (session.holdsRawRecording && session.ownerKey === latestRef.current.input.ownerKey) {
+        await session.start(createTarget());
+        return;
+      }
+      session.cancel();
+    }
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());
       return;
