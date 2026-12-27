@@ -300,7 +300,8 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     const leaveBackground = Effect.suspend(() => {
       const { background } = quit;
       // An update or a relaunch that began meanwhile owns the exit.
-      if (background === undefined || Ref.getUnsafe(state.quitting)) return Effect.void;
+      if (Ref.getUnsafe(state.quitting)) return Effect.void;
+      if (background === undefined) return quitUi.cancelLoneDialog;
       delete quit.background;
       return returnToRunning.pipe(
         Effect.andThen(quitUi.showWindows(background.hiddenWindows)),

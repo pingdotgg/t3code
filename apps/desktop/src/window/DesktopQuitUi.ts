@@ -39,6 +39,11 @@ export class DesktopQuitUi extends Context.Service<
       onOpen: () => boolean,
     ) => Effect.Effect<QuitAnswer, ElectronWindow.ElectronWindowCreateError>;
     /**
+     * Cancels a dialog that stands alone. It would stay hidden behind the window the person opens,
+     * and the next quit would stop the agents.
+     */
+    readonly cancelLoneDialog: Effect.Effect<void>;
+    /**
      * Hides every window a person can see and the Dock icon, and returns the windows. Leaving full
      * screen takes seconds, so it hides nothing when `isWanted` turned false meanwhile.
      */
@@ -96,8 +101,10 @@ export const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const { platform } = environment;
+  let cancelLoneDialog = () => {};
 
   return DesktopQuitUi.of({
+    cancelLoneDialog: Effect.sync(() => cancelLoneDialog()),
     ask: Effect.fn("desktop.quitUi.ask")(function* (agents, onOpen) {
       const canHide = platform !== "linux" || (yield* linuxTrayHostAvailable);
       const owner = Option.filter(
@@ -157,13 +164,13 @@ export const make = Effect.gen(function* () {
         dialog.webContents.on("preferred-size-changed", (_event, size) => {
           if (!dialog.isDestroyed()) dialog.setContentSize(DIALOG_SIZE.width, size.height);
         });
-        // Without an owner the dialog would stay hidden behind a window the person goes to, and the
-        // next quit would stop the agents.
+        // A click on another window does not go through `cancelLoneDialog`.
         const onFocus = (_event: Electron.Event, window: Electron.BrowserWindow) => {
           if (window !== dialog) answer("cancel");
         };
         dialog.once("closed", () => {
           Electron.app.off("browser-window-focus", onFocus);
+          cancelLoneDialog = () => {};
           answer("cancel");
         });
         // Not `ready-to-show`: Linux may never report it for a hidden window, and every other quit
@@ -173,7 +180,10 @@ export const make = Effect.gen(function* () {
           if (!onOpen()) return answer("stop");
           // A held quit may have concealed the windows before an agent started.
           for (const window of Electron.BrowserWindow.getAllWindows()) window.setOpacity(1);
-          if (Option.isNone(owner)) Electron.app.on("browser-window-focus", onFocus);
+          if (Option.isNone(owner)) {
+            cancelLoneDialog = () => answer("cancel");
+            Electron.app.on("browser-window-focus", onFocus);
+          }
           runFork(electronWindow.reveal(dialog));
         });
         dialog.webContents.once("render-process-gone", () => answer("cancel"));

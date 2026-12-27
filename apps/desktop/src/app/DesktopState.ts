@@ -44,7 +44,8 @@ export class DesktopState extends Context.Service<
     // From the lookup before the quit dialog until the app is back to normal, so also while agents
     // finish in the background. Another quit request in that time stops them.
     readonly quitPending: Ref.Ref<boolean>;
-    // Set by DesktopLifecycle, so that every way to open the app also ends finishing in the background.
+    // Set by DesktopLifecycle, so that every way to open the app also ends finishing in the background
+    // and cancels a quit dialog that the app would cover.
     readonly leaveBackground: Ref.Ref<Effect.Effect<void>>;
     // Set by DesktopBackendPool, which is built after the window that also reads it.
     readonly agentWork: Ref.Ref<Effect.Effect<AgentWork>>;

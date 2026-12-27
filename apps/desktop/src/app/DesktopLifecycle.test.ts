@@ -393,6 +393,7 @@ describe("DesktopLifecycle", () => {
                     }),
                   ),
                 ),
+              cancelLoneDialog: Effect.void,
               showWindows: () => record("show"),
               notifyFinished: (needsInput) => record(`notify ${needsInput}`),
             },
