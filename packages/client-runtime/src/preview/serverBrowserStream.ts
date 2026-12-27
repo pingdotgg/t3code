@@ -5,7 +5,7 @@ import {
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -65,6 +65,8 @@ export type PreviewStreamInput =
   | { readonly type: "releaseControl" }
   | {
       readonly type: "dialog";
+      /** The dialog the person saw; another may have opened since. */
+      readonly dialogId?: string | undefined;
       readonly accept: boolean;
       readonly promptText?: string;
       readonly authChallengeId?: string | undefined;

@@ -3,7 +3,7 @@ import type {
   ContextMenuItem,
   ContextMenuSource,
   LocalApi,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { getMessages, msg } from "gt-react";
 
 import { isWebUrl } from "@t3tools/shared/url";
@@ -66,9 +66,6 @@ export function createLocalApi(): LocalApi {
         options?: { minWidth: number },
       ): Promise<T | null> => {
         const m = await getMessages();
-        if (window.desktopBridge && window.desktopBridge.getClientPlatform() !== "darwin") {
-          return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
-        }
         return showContextMenuFallback(items, position, source, m, options?.minWidth);
       },
       close: async () => {

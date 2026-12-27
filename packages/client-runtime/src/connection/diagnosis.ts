@@ -1,7 +1,7 @@
 import {
   t3ConnectTroubleshootingUrl,
   type T3ConnectTroubleshootingSection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 
@@ -132,6 +132,8 @@ function headline(
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
       return resolve(msg("T3 Connect returned an error"));
+    case "server_error":
+      return resolve(msg`T3 Code on ${{ host }} returned an error`);
     case "tunnel_pending":
       return resolve(msg`${{ host }}'s tunnel is still being set up`);
     case "tunnel_not_enabled":
@@ -276,6 +278,13 @@ function steps(
         resolve(msg("Wait a few minutes. T3 Code retries on its own.")),
         resolve(msg("If it keeps failing, copy the diagnostics and report it.")),
       ];
+    case "server_error":
+      return [
+        resolve(msg`Retry. If it keeps failing, restart T3 Code on ${{ host }}.`),
+        resolve(
+          msg`If that doesn't help, copy the diagnostics and check T3 Code's log on ${{ host }} for the trace ID.`,
+        ),
+      ];
     case "tunnel_not_enabled":
       return [
         resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
@@ -380,6 +389,8 @@ function helpSection(
     case "tunnel_down":
     case "tunnel_pending":
       return "the-hosts-tunnel-is-offline";
+    case "server_error":
+      return "t3-code-on-the-host-returned-an-error";
     case "origin_unreachable":
     case "invalid_response":
       return "the-tunnel-works-but-t3-code-does-not-answer";

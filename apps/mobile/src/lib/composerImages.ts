@@ -3,15 +3,15 @@ import {
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type EnvironmentId,
   type PastedTextAttachmentSource,
   type UploadChatImageAttachment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as Schema from "effect/Schema";
 import type { ImagePickerResult } from "expo-image-picker";
@@ -172,7 +172,6 @@ export function composerAttachmentInlineUri(
 }
 
 const OWNED_PASTED_IMAGE_DIRECTORY = "t3-composer-paste";
-const ATTACHMENT_COPY_CHUNK_BYTES = 64 * 1024;
 
 // Android's java.net.URI rejects characters expo-file-system leaves unencoded, such as `[` and `]`.
 function safeComposerAttachmentName(name: string): string {
@@ -185,7 +184,7 @@ export async function persistComposerAttachmentFile(
   maxBytes?: number,
 ): Promise<string> {
   const m = await getMessages();
-  const { Directory, File, FileMode, Paths } = await import("expo-file-system");
+  const { Directory, File, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });
   const prefix = `${uuidv4()}-`;
@@ -197,46 +196,6 @@ export async function persistComposerAttachmentFile(
   );
   const source = new File(uri);
   const sourceSize = source.size;
-  if (
-    maxBytes !== undefined &&
-    (sourceSize === null || (sourceSize === 0 && uri.startsWith("content:")))
-  ) {
-    destination.create();
-    try {
-      const reader = source.open(FileMode.ReadOnly);
-      try {
-        const writer = destination.open(FileMode.WriteOnly);
-        try {
-          let copiedBytes = 0;
-          while (true) {
-            const chunk = await reader.readBytes(
-              Math.min(ATTACHMENT_COPY_CHUNK_BYTES, maxBytes - copiedBytes + 1),
-            );
-            if (chunk.byteLength === 0) {
-              break;
-            }
-            copiedBytes += chunk.byteLength;
-            if (copiedBytes > maxBytes) {
-              throw new ComposerFileValidationError({
-                message: fileAttachmentTooLargeMessage(name, maxBytes, m),
-              });
-            }
-            await writer.writeBytes(chunk);
-          }
-        } finally {
-          writer.close();
-        }
-      } finally {
-        reader.close();
-      }
-    } catch (error) {
-      if (destination.exists) {
-        destination.delete();
-      }
-      throw error;
-    }
-    return destination.uri;
-  }
 
   if (maxBytes !== undefined && sourceSize !== null && sourceSize > maxBytes) {
     throw new ComposerFileValidationError({

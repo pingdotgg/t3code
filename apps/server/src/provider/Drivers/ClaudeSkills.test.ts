@@ -534,6 +534,51 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
+  it.effect("discovers plugin skills enabled only by the --settings launch arg", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "config");
+      const plugin = path.join(configDir, "plugins", "cache", "shop", "work", "1.0.0");
+      yield* writeSkill(path.join(plugin, "skills"), "deploy", "# Deploy");
+      yield* fs.writeFileString(
+        path.join(configDir, "plugins", "installed_plugins.json"),
+        JSON.stringify({ plugins: { "work@shop": [{ scope: "user", installPath: plugin }] } }),
+      );
+      const settingsPath = path.join(tempDir, "work-settings.json");
+      yield* fs.writeFileString(settingsPath, '{"enabledPlugins":{"work@shop":true}}');
+
+      const skills = yield* discoverClaudeSkills({
+        homePath: configDir,
+        launchArgs: `--settings ${settingsPath}`,
+      });
+      assert.deepEqual(
+        skills.map((skill) => skill.name),
+        ["work:deploy"],
+      );
+
+      // --settings outranks the project's local file and yields to managed policy.
+      const workspace = path.join(tempDir, "workspace");
+      yield* fs.makeDirectory(path.join(workspace, ".claude"), { recursive: true });
+      const disabled = '{"enabledPlugins":{"work@shop":false}}';
+      yield* fs.writeFileString(path.join(workspace, ".claude", "settings.local.json"), disabled);
+      const programFiles = path.join(tempDir, "ProgramFiles");
+      const config = { homePath: configDir, launchArgs: `--settings ${settingsPath}` };
+      const environment = { ProgramFiles: programFiles };
+      assert.deepEqual(
+        (yield* discoverClaudeSkills(config, workspace, environment)).map((skill) => skill.name),
+        ["work:deploy"],
+      );
+      yield* fs.makeDirectory(path.join(programFiles, "ClaudeCode"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(programFiles, "ClaudeCode", "managed-settings.json"),
+        disabled,
+      );
+      assert.deepEqual(yield* discoverClaudeSkills(config, workspace, environment), []);
+    }),
+  );
+
   it.effect("discovers inline plugins from --plugin-dir launch args", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

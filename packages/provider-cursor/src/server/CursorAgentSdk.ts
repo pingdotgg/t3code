@@ -10,12 +10,10 @@ import type {
   SteerAckOutcome,
 } from "@cursor/sdk";
 import * as NodeAsyncHooks from "node:async_hooks";
-import {
-  NonNegativeInt,
-  type OrchestrationV2ProviderSession,
-  ProviderDriverKind,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { NonNegativeInt, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -146,6 +144,8 @@ export interface CursorAgentSdkSendInput<Error> {
   readonly onBackgroundShell?: (event: CursorBackgroundShellEvent) => Effect.Effect<void>;
   /** Runs as the SDK enters each slow step of preparing the run, before the run starts. */
   readonly onStartupPhase?: (phase: string) => Effect.Effect<void>;
+  /** Runs once the run is prepared. The prompt goes out only after this succeeds. */
+  readonly onPromptReady?: ProviderAdapterTurnInput["onPromptOffer"];
 }
 
 interface CursorBackgroundShellRef {
@@ -545,6 +545,16 @@ function listeningForStartupPhases<A>(listener: (phase: string) => void, start: 
   return startupPhaseListener.run(listener, start);
 }
 
+// The @cursor/sdk patch awaits this hook between preparing a run and sending its prompt.
+const PROMPT_READY_HOOK = Symbol.for("@cursor/sdk.promptReady");
+const promptReadyListener = new NodeAsyncHooks.AsyncLocalStorage<() => Promise<void>>();
+
+function listeningForPromptReady<A>(listener: () => Promise<void>, start: () => A): A {
+  const hooks = globalThis as Record<symbol, unknown>;
+  hooks[PROMPT_READY_HOOK] ??= () => promptReadyListener.getStore()?.();
+  return promptReadyListener.run(listener, start);
+}
+
 // The SDK keeps shells alive between turns but only the patch exposes their handles to T3.
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
 const backgroundShellListeners = new Map<string, (event: CursorBackgroundShellEvent) => void>();
@@ -825,13 +835,13 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             return callbackChain;
           };
 
+          const startSignalFor = (signal: AbortSignal) =>
+            sendInput.startSignal ? AbortSignal.any([signal, sendInput.startSignal]) : signal;
           const startSdkRun = (signal: AbortSignal) => {
             if (sendInput.summarize === true) return agent.summarize();
             const options: SendOptions = {
               ...sendInput.options,
-              signal: sendInput.startSignal
-                ? AbortSignal.any([signal, sendInput.startSignal])
-                : signal,
+              signal: startSignalFor(signal),
               onDelta: async ({ update }) => {
                 if (!callbacksReady) {
                   pendingUpdates.push(update);
@@ -846,17 +856,27 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             }
             return agent.resumeTurn(options);
           };
-          const onStartupPhase = sendInput.onStartupPhase;
+          const { onStartupPhase, onPromptReady } = sendInput;
+          const startWhenReady = (signal: AbortSignal) =>
+            onPromptReady === undefined
+              ? startSdkRun(signal)
+              : listeningForPromptReady(
+                  () =>
+                    Effect.runPromiseWith(context)(onPromptReady, {
+                      signal: startSignalFor(signal),
+                    }),
+                  () => startSdkRun(signal),
+                );
           const startRun = () =>
             Effect.tryPromise({
               try: (signal) =>
                 onStartupPhase === undefined
-                  ? startSdkRun(signal)
+                  ? startWhenReady(signal)
                   : listeningForStartupPhases(
                       (phase) => {
                         void Effect.runPromiseWith(context)(onStartupPhase(phase));
                       },
-                      () => startSdkRun(signal),
+                      () => startWhenReady(signal),
                     ),
               catch: (cause) =>
                 runnerError(cause, sendInput.resume === true ? "run.resume" : "run.start"),

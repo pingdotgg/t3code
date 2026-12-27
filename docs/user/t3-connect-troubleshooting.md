@@ -30,13 +30,22 @@ The tunnel is up, but T3 Code didn't respond on `127.0.0.1` (crashed, starting u
 
 Restart T3 Code on the host (`t3 service restart` for a background service) and run `t3 connect status`.
 
+## T3 Code on the host returned an error
+
+The host answered but couldn't complete the request. A full disk on the host is one cause.
+
+1. Check that the host has free disk space.
+2. Restart T3 Code on the host (`t3 service restart` for a background service).
+3. If it keeps failing, copy the diagnostics from **Details** and look for the trace ID in T3 Code's log on the host.
+
 ## The T3 Connect address does not resolve or answer
 
 The host's T3 Connect address failed DNS, TLS, connection, or timed out.
 
 1. Confirm the host is online and run `t3 connect status`.
 2. If only the host fails, check DNS/VPN/proxy (stale DNS caches clear in ~30 minutes).
-3. If the address no longer points to this host, re-link it: toggle **T3 Connect** off and on in **Settings → Sharing & access**, or run `t3 connect link` and restart the server.
+3. If the address is missing from public DNS, wait: the host asks T3 Connect to publish it again after 5 minutes, and it can take 30 more to appear everywhere.
+4. If the address no longer points to this host, re-link it: toggle **T3 Connect** off and on in **Settings → Sharing & access**, or run `t3 connect link` and restart the server.
 
 ## This device can't reach T3 Connect
 

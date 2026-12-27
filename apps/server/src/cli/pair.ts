@@ -1,10 +1,9 @@
+import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { PortSchema } from "@t3tools/contracts/baseSchemas";
 import {
-  type AuthEnvironmentScope,
-  AuthStandardClientScopes,
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
-  PortSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
@@ -16,6 +15,7 @@ import {
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
   readTailscaleServeRootHolder,
+  readTailscaleServePortIsShareable,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
@@ -27,8 +27,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as CliError from "effect/cli/CliError";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -80,6 +85,10 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
       `Start one with \`${this.serveCommand}\`, or connect this machine with T3 Connect: \`${this.connectCommand}\`.`,
     ].join("\n");
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class IncompatibleServerProtocolError extends Schema.TaggedError<IncompatibleServerProtocolError>()(
@@ -96,6 +105,10 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
       `Pair with the matching CLI instead: \`${this.pairCommand}\`.`,
     ].join("\n");
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class TailscaleUnavailableError extends Schema.TaggedError<TailscaleUnavailableError>()(
@@ -107,12 +120,29 @@ export class TailscaleUnavailableError extends Schema.TaggedError<TailscaleUnava
   }
 }
 
+export class TailscaleStoppedError extends Schema.TaggedError<TailscaleStoppedError>()(
+  "TailscaleStoppedError",
+  {},
+) {
+  override get message(): string {
+    return "Tailscale is stopped. Run `tailscale up`, then run this command again.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export class MagicDnsNameMissingError extends Schema.TaggedError<MagicDnsNameMissingError>()(
   "MagicDnsNameMissingError",
   {},
 ) {
   override get message(): string {
     return "This machine has no MagicDNS name. Run `tailscale up` and enable MagicDNS.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -123,6 +153,10 @@ export class TailscaleServeNotEnabledError extends Schema.TaggedError<TailscaleS
   override get message(): string {
     return "Tailscale Serve is not enabled on your tailnet. Enable HTTPS certificates at https://login.tailscale.com/admin/dns, then run this command again.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ServesOtherEnvironmentError extends Schema.TaggedError<ServesOtherEnvironmentError>()(
@@ -131,6 +165,10 @@ export class ServesOtherEnvironmentError extends Schema.TaggedError<ServesOtherE
 ) {
   override get message(): string {
     return `Tailscale Serve on HTTPS port ${String(this.servePort)} already fronts a different T3 Code server. Pass --tailscale-serve-port to publish this one on another port.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -150,6 +188,10 @@ export class TailscaleOperatorRequiredError extends Schema.TaggedError<Tailscale
   override get message(): string {
     return "Tailscale refused the Serve config because this user is not its operator. Run `sudo tailscale set --operator=$USER` once, then run this command again.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class TailscaleServeTargetRefusedError extends Schema.TaggedError<TailscaleServeTargetRefusedError>()(
@@ -159,6 +201,10 @@ export class TailscaleServeTargetRefusedError extends Schema.TaggedError<Tailsca
   override get message(): string {
     return `This Tailscale install can only proxy to localhost, and the server listens on ${this.localHost}. Restart it with \`--host 127.0.0.1\` or \`--host 0.0.0.0\`, then run this command again.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupiedError>()(
@@ -167,6 +213,10 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
 ) {
   override get message(): string {
     return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not a T3 Code server. Pass --tailscale-serve-port to publish this one on another port.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -186,6 +236,10 @@ export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotP
 ) {
   override get message(): string {
     return `Tailscale Serve can only proxy plain-HTTP local targets, and this dev server runs at ${this.devUrl}. Pair without --tailscale instead.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -235,7 +289,11 @@ const formatPairOutput = (input: {
 type EnvironmentProbeResult =
   | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
   | { readonly _tag: "unreachable" }
+  | { readonly _tag: "path-not-mounted" }
   | { readonly _tag: "not-a-t3-server" };
+
+// Tailscale Serve's reply for a path without a handler. It is Go's stock one, so other servers send it too.
+const GO_NOT_FOUND_BODY = "404 page not found\n";
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
@@ -252,6 +310,15 @@ const probeEnvironmentDescriptor: (
     // Gateway errors identify stale proxy mappings that pairing may repair.
     if (response.status === 502 || response.status === 503 || response.status === 504) {
       return { _tag: "unreachable" } as const;
+    }
+    if (response.status === 404) {
+      const body = yield* response.text.pipe(
+        Effect.timeout(PAIR_PROBE_TIMEOUT),
+        Effect.orElseSucceed(() => ""),
+      );
+      return {
+        _tag: body === GO_NOT_FOUND_BODY ? "path-not-mounted" : "not-a-t3-server",
+      } as const;
     }
     const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
@@ -400,6 +467,9 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     const status = yield* readTailscaleStatus.pipe(
       Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
     );
+    if (status.stopped) {
+      return yield* new TailscaleStoppedError();
+    }
     if (status.magicDnsName === null) {
       return yield* new MagicDnsNameMissingError();
     }
@@ -413,7 +483,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       servePort: input.servePort,
     });
 
-    // Only unreachable ports or this environment's mappings are safe to reconfigure.
+    // Only unreachable ports, free Serve roots or this environment's mappings are safe to reconfigure.
     const existing = yield* probeEnvironmentDescriptor(baseUrl);
     if (existing._tag === "descriptor") {
       if (existing.descriptor.environmentId !== input.target.descriptor.environmentId) {
@@ -426,6 +496,16 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     }
     if (existing._tag === "not-a-t3-server") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
+    }
+    // A listener the Serve config does not show may have sent the 404, and publishing would hide it.
+    // Publishing would also end another app's Funnel on this port.
+    if (existing._tag === "path-not-mounted") {
+      const shareable = yield* readTailscaleServePortIsShareable(input.servePort).pipe(
+        Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
+      );
+      if (!shareable) {
+        return yield* new ServePortOccupiedError({ servePort: input.servePort });
+      }
     }
 
     const localTarget = resolveTailscaleLocalTarget(input.target.state);
