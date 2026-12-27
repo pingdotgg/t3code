@@ -140,8 +140,8 @@ const CsvHost = Html.component({
                   props: {
                     url: h.props.url,
                     name: "items.csv",
-                    preview: csv,
-                    sizeBytes: csv.length,
+                    preview: h.props.text ?? csv,
+                    sizeBytes: (h.props.text ?? csv).length,
                     theme: "dark",
                     wrap: false,
                     delimiter: ",",
@@ -229,5 +229,53 @@ it.live("Select All then Copy reads every row of a downloaded CSV through the wo
     const second = copyEvent();
     expect(table.dispatchEvent(second.event)).toBe(false);
     expect(second.clipboardData.getData("text/plain")).toBe(csv);
+  }).pipe(Effect.provide(makeBrowserApp())),
+);
+
+it.live("copies selected CSV cells as rows and columns", () =>
+  Effect.gen(function* () {
+    const lines = [
+      "name,city,note",
+      'Ann,,"tab\there"',
+      'Bob,Rome,"say ""hi""\nbye"',
+      "שלום,=1+1,-5",
+      "-1 item,-1:30,-5%",
+    ];
+    const text = lines.join("\n");
+    const url = yield* Effect.acquireRelease(
+      Effect.sync(() => URL.createObjectURL(new Blob([text]))),
+      (url) => Effect.sync(() => URL.revokeObjectURL(url)),
+    );
+    const { container, table } = yield* mountCsv({ url, text });
+    const cell = (row: number, column: number) => {
+      const line = row ? `[data-preview-row="${row}"]` : '[role="row"]:not([data-preview-row])';
+      const node = table.querySelector(`${line} [aria-colindex="${column}"]`);
+      if (!node) throw new Error(`Cell ${row}:${column} is not on the page`);
+      return node;
+    };
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() => container.querySelector('[data-preview-row="4"] [aria-colindex="3"]'), {
+          timeout: 20_000,
+        })
+        .not.toBeNull(),
+    );
+    /** What Copy writes for the selection, or null when the browser copies itself. */
+    const copy = (from: [Element, number], to: [Element, number]) => {
+      const point = ([node, offset]: [Element, number]) =>
+        [node.firstChild ?? node, offset] as const;
+      document.getSelection()!.setBaseAndExtent(...point(from), ...point(to));
+      const { clipboardData, event } = copyEvent();
+      return from[0].dispatchEvent(event) ? null : clipboardData.getData("text/plain");
+    };
+    expect(copy([cell(0, 1), 0], [cell(3, 3), 2])).toBe(
+      'name\tcity\tnote\r\nAnn\t\t"tab\there"\r\nBob\tRome\t"say ""hi""\nbye"\r\nשלום\t\'=1+1\t-5',
+    );
+    // A half-selected cell gives its selected half, and the first row keeps its columns.
+    expect(copy([cell(2, 2), 2], [cell(3, 1), 2])).toBe('\tme\t"say ""hi""\nbye"\r\nשל');
+    // Only a plain signed number goes without the apostrophe.
+    expect(copy([cell(4, 1), 0], [cell(4, 3), 3])).toBe("'-1 item\t-1:30\t-5%");
+    // One cell stays the browser's.
+    expect(copy([cell(2, 1), 0], [cell(2, 1), 2])).toBeNull();
   }).pipe(Effect.provide(makeBrowserApp())),
 );

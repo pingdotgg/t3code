@@ -273,6 +273,7 @@
     "./thread-pull-request-compatibility": "./src/threadPullRequestCompatibility.ts",
     "./file-preview": "./src/filePreview.ts",
     "./signed-number": "./src/signedNumber.ts",
+    "./table-cell-selection": "./src/tableCellSelection.ts",
     "./device/frame": "./src/device/frame.ts",
     "./device/phone-viewer": "./src/device/phoneViewer.ts",
     "./device/phone-interaction": "./src/device/phoneInteraction.ts",

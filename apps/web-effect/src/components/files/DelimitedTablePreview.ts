@@ -1,7 +1,9 @@
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { toTsv } from "@betteroffice/xlsx/headless";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { selectedTableCells } from "@t3tools/client-runtime/table-cell-selection";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
@@ -378,6 +380,21 @@ export const MountDelimitedTable = Mount.makeStream(
         const copy = wholeFileCopy(node, worker, args.text, (notice) =>
           Queue.offerUnsafe(queue, notice),
         );
+        // apps/web VirtualTablePreview: selected cells copy as rows and columns.
+        const copyCells = (event: ClipboardEvent) => {
+          if (event.defaultPrevented || !event.clipboardData || meta === null) return;
+          const selection = node.ownerDocument.getSelection();
+          if (selection?.rangeCount !== 1 || selection.isCollapsed) return;
+          const cells = selectedTableCells(node, selection.getRangeAt(0), {
+            columns: meta.columns,
+            header: rowAt(0),
+            rowAt,
+          });
+          if (cells === undefined) return;
+          event.preventDefault();
+          event.clipboardData.setData("text/plain", toTsv(cells));
+        };
+        node.addEventListener("copy", copyCells);
         worker.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
           const result = event.data;
           copy.received(result);
@@ -447,6 +464,7 @@ export const MountDelimitedTable = Mount.makeStream(
           Effect.sync(() => {
             if (frame !== 0) cancelAnimationFrame(frame);
             copy.close();
+            node.removeEventListener("copy", copyCells);
             redrawn.disconnect();
             probe.remove();
             resize.disconnect();
