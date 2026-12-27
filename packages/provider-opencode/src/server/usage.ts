@@ -162,7 +162,9 @@ interface CachedRootScan {
 }
 
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
-const OPENCODE_CACHE_VERSION = 4 as const;
+const OPENCODE_CACHE_VERSION = 5 as const;
+// Version 4 counted OpenCode 1 fork copies. Its snapshots stay usable unless one repeats a reply.
+const OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES = 4 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 
@@ -259,8 +261,9 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
     readonly databases?: unknown;
   };
   const strings = root.strings;
+  const beforeForkCopies = root.version === OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES;
   if (
-    root.version !== OPENCODE_CACHE_VERSION ||
+    (root.version !== OPENCODE_CACHE_VERSION && !beforeForkCopies) ||
     !Array.isArray(strings) ||
     !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
@@ -277,6 +280,7 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
       continue;
     }
     const records: UsageRecord[] = [];
+    const usageKeys = new Set<string>();
     let valid = true;
     for (const row of entry.r) {
       if (!Array.isArray(row) || row.length !== 11) {
@@ -332,6 +336,14 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
         speed: "standard",
         dedupeKey,
       });
+      if (beforeForkCopies) {
+        const key = copiedUsageKey(records.at(-1)!);
+        if (usageKeys.has(key)) {
+          valid = false;
+          break;
+        }
+        usageKeys.add(key);
+      }
     }
     if (!valid) continue;
     snapshots.set(dbPath, {
@@ -358,6 +370,13 @@ const loadDiskCacheForStateDir = Effect.fn("openCodeUsageReader.loadDiskCache")(
   );
   for (const [dbPath, snapshot] of decodeOpenCodeCache(document)) {
     if (!dbSnapshotCache.has(dbPath)) dbSnapshotCache.set(dbPath, snapshot);
+  }
+  // Save the checked snapshots under the current version so the check runs once.
+  if (
+    (document as { readonly version?: unknown } | null)?.version ===
+    OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES
+  ) {
+    yield* schedulePersistForStateDir(stateDir);
   }
 });
 
@@ -533,10 +552,12 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       const sql = yield* SqlClient.SqlClient;
       // Fail promptly on live-writer locks instead of stalling the server.
       yield* sql.unsafe("PRAGMA busy_timeout = 100");
-      const tables = new Set(
-        (yield* sql.unsafe<{ readonly name: unknown }>(
-          "SELECT name FROM sqlite_master WHERE type = 'table'",
-        )).map((row) => row.name),
+      const schema = yield* sql.unsafe<{ readonly name: unknown; readonly sql: unknown }>(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table'",
+      );
+      const tables = new Set(schema.map((row) => row.name));
+      const sessionsRecordCreation = schema.some(
+        (row) => row.name === "session" && text(row.sql).includes("time_created"),
       );
       if (!tables.has("message") && !tables.has("session_message")) {
         error = true;
@@ -651,9 +672,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         // OpenCode 1 records no fork origin. Its fork copies each message under a new id and
         // keeps the creation time, so a copied reply predates the session that holds it.
         const sessionCreated =
-          table === "message" &&
-          misses.length > 0 &&
-          (yield* columnsOf("session")).has("time_created")
+          table === "message" && sessionsRecordCreation
             ? "(SELECT time_created FROM session WHERE session.id = message.session_id)"
             : "NULL";
         // Filter and project in SQLite: user diffs and assistant bodies can be hundreds of MB.

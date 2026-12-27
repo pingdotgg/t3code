@@ -796,6 +796,94 @@ describe("openCodeUsageReader", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("rescans a database whose saved snapshot counted an OpenCode 1 fork copy", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-fork1-root-" });
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "opencode-fork1-state-",
+      });
+      const db = new NodeSqlite.DatabaseSync(path.join(dir, "opencode.db"));
+      try {
+        db.exec("CREATE TABLE session (id TEXT PRIMARY KEY, time_created INTEGER NOT NULL)");
+        db.exec(
+          "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+        );
+        const insertSession = db.prepare("INSERT INTO session VALUES (?, ?)");
+        const insertReply = db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)");
+        for (const [id, sessionId, sessionCreated] of [
+          ["msg-source", "source", 1780000000000],
+          ["msg-copy", "fork", 1780000000900],
+        ] as const) {
+          insertSession.run(sessionId, sessionCreated);
+          insertReply.run(
+            id,
+            sessionId,
+            1780000000100,
+            1780000000600,
+            JSON.stringify({
+              role: "assistant",
+              providerID: "anthropic",
+              modelID: "claude-sonnet-4-5",
+              time: { created: 1780000000100, completed: 1780000000600 },
+              cost: 0.25,
+              tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 0, write: 0 } },
+            }),
+          );
+        }
+      } finally {
+        db.close();
+      }
+      const scanWithFreshModule = Effect.fn(function* () {
+        vi.resetModules();
+        const usage = yield* Effect.promise(() => import("./usage.ts"));
+        if (usage.openCodeUsageReader.kind !== "scan") throw new Error("Expected a scan reader");
+        const sources = yield* usage.openCodeUsageReader
+          .scan({
+            instances: [
+              {
+                instanceId: ProviderInstanceId.make("opencode"),
+                config: undefined,
+                environment: { OPENCODE_DATA_DIR: dir },
+                configured: true,
+              },
+            ],
+            settings: DEFAULT_SERVER_SETTINGS,
+            windowStartMs: 0,
+            retentionCutoffMs: 0,
+            awaitRefresh: true,
+            stateDir,
+          })
+          .pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, dir),
+          );
+        yield* usage.awaitOpenCodeUsageCachePersisted(stateDir);
+        return (sources[0]?.files?.[0]?.records ?? []).map((record) => record.dedupeKey);
+      });
+
+      assert.deepStrictEqual(yield* scanWithFreshModule(), ["opencode:msg-source"]);
+      // Rewrite the saved snapshot the way a server before the fix stored it: version 4, both ids.
+      const cachePath = path.join(stateDir, "usage-opencode-cache-v1.json");
+      const cache = JSON.parse(yield* fileSystem.readFileString(cachePath)) as {
+        version: number;
+        databases: Record<string, { r: unknown[][] }>;
+      };
+      cache.version = 4;
+      for (const snapshot of Object.values(cache.databases)) {
+        snapshot.r.push(snapshot.r[0]!.with(10, "opencode:msg-copy"));
+      }
+      yield* fileSystem.writeFileString(cachePath, JSON.stringify(cache));
+
+      assert.deepStrictEqual(yield* scanWithFreshModule(), ["opencode:msg-source"]);
+      assert.strictEqual(
+        (JSON.parse(yield* fileSystem.readFileString(cachePath)) as { version: number }).version,
+        5,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("does not answer from a cached root after a scan of it fails", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
