@@ -58,6 +58,7 @@ import type { PdfViewState } from "./PdfViewer";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import { InlineButton } from "~/components/ui/button";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { resolveShortcutCommand, shortcutConflictKey } from "~/keybindings";
@@ -381,14 +382,12 @@ function FileDocument(props: {
           className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
         >
           {gt`May be stale`}
-          <button
-            type="button"
+          <InlineButton
             disabled={props.standaloneReload !== "ready"}
-            className="underline disabled:opacity-50"
             onClick={() => setReload((value) => value + 1)}
           >
             {gt`Reload`} · {gt`Discard changes`}
-          </button>
+          </InlineButton>
         </div>
       ) : null}
       {preview}
