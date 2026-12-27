@@ -609,7 +609,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
   );
 
   it.effect(
-    "backs off queued tunnel releases on a Cloudflare 429 instead of trying every job",
+    "stops tunnel releases on a Cloudflare 429 and holds them until hosts have had time to return",
     () =>
       story(
         Story.Cloudflare.seedManagedTunnels(
@@ -624,12 +624,17 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.Cloudflare.failTunnelOp("tunnel.delete", {
           cause: { _tag: "TooManyRequests", status: 429 },
         }),
-        Story.reap({ enqueued: 12, deleted: 0, rateLimited: true, retried: 12 }),
-        Story.expect("stopped before trying all 12, and kept every job queued", (state) => {
+        Story.reap({ enqueued: 12, deleted: 0, rateLimited: true, retried: 0 }),
+        Story.expect("stopped before trying all 12", (state) => {
           expect(state.lastSweep!.failed).toBeGreaterThanOrEqual(1);
           expect(state.lastSweep!.failed).toBeLessThan(12);
-          expect(state.ctx.queues.tunnelReleaseJobs).toHaveLength(12);
         }),
+        Story.Cloudflare.clearFailures(),
+        Story.Cloudflare.pauseFor("2 minutes"),
+        Story.advance("11 minutes"),
+        Story.reap({ enqueued: 12, deleted: 0, failed: 0, deferred: 12, retried: 0 }),
+        Story.advance("2 minutes"),
+        Story.reap({ enqueued: 12, deleted: 12, deferred: 0 }),
       ),
   );
 
