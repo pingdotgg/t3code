@@ -10,6 +10,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import {
   normalizeThreadPullRequestKey,
   threadPullRequestsOf,
+  visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
@@ -53,6 +54,15 @@ export class PullRequestHostRequiredError extends Schema.TaggedError<PullRequest
 ) {
   override get message(): string {
     return "This thread's project has no recognised remote. Pass host or url.";
+  }
+}
+
+export class PullRequestHostAmbiguousError extends Schema.TaggedError<PullRequestHostAmbiguousError>()(
+  "PullRequestHostAmbiguousError",
+  {},
+) {
+  override get message(): string {
+    return "Cannot infer the host from linked PRs. Pass the full PR URL in url.";
   }
 }
 
@@ -222,6 +232,44 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     url: canonicalizeGitCafePullRequestUrl(url),
   } satisfies ResolvedTarget;
 });
+
+export const resolveNumberedTarget = Effect.fn("PullRequestsToolkit.resolveNumberedTarget")(
+  function* (
+    thread: OrchestrationV2ThreadShell,
+    project: OrchestrationProjectShell,
+    number: number,
+    repository: string | undefined,
+    isScratchRead: Effect.Effect<boolean>,
+  ) {
+    const identity = project.repositoryIdentity;
+    const selector =
+      repository ??
+      (identity == null ? undefined : sourceControlDefinitions.repositorySelector(identity));
+    const key = selector?.toLowerCase();
+    const host = projectHostAndProvider(project).host?.toLowerCase();
+    const links = visibleThreadPullRequests(threadPullRequestsOf(thread));
+    // A link may supply a missing host, never override the project's own host.
+    const matches = links.filter(
+      (link) =>
+        link.number === number &&
+        (host === undefined || link.host.toLowerCase() === host) &&
+        (key === undefined || link.repository.toLowerCase() === key),
+    );
+    if (matches.length === 1) return yield* resolveTarget(matches[0]!, project);
+    if (identity == null && key !== undefined && (yield* isScratchRead)) {
+      if (
+        matches.length > 1 ||
+        links.some(
+          (link) =>
+            link.host.toLowerCase() !== "github.com" && link.repository.toLowerCase() === key,
+        )
+      )
+        return yield* new PullRequestHostAmbiguousError({});
+      return yield* resolveTarget({ number, repository, host: "github.com" }, project);
+    }
+    return yield* resolveTarget({ number, repository }, project);
+  },
+);
 
 /** Whether a call names a pull request, even incompletely. One that does never gets a default. */
 export const namesPullRequest = (input: PullRequestTarget) =>

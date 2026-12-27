@@ -28,7 +28,6 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1160,6 +1159,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           { ...input, host: "github.com" },
           { ...input, host: "gitlab.com" },
         ]);
+        const gitlab = "https://gitlab.com/acme/app/-/merge_requests/42";
+        const page = yield* harness.call("pull_request_read", { url: gitlab, include: ["checks"] });
+        const cursor = page.passedAndSkippedRunsCursor!;
+        for (const other of [
+          input,
+          { url: gitlab.replace("app/", "other/") },
+          { url: gitlab.replace("/42", "/43") },
+        ]) {
+          const mismatch = yield* harness
+            .call("pull_request_read", { ...other, cursor })
+            .pipe(Effect.flip);
+          expect(mismatch._tag).toBe("PullRequestCursorInvalidError");
+        }
+        expect(asked).toHaveLength(3);
+        const next = yield* harness.call("pull_request_read", { url: gitlab, cursor });
+        expect(next.checkRuns).toHaveLength(detail.checks.length);
         expect(yield* harness.call("ci_rerun", input).pipe(Effect.flip)).toMatchObject({
           _tag: "PullRequestHostRequiredError",
         });
@@ -1287,6 +1302,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         const listed: Array<PullRequestListInput> = [];
         let firstResolved = false;
+        let cleared = false;
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
@@ -1294,15 +1310,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             activity: () =>
               Effect.sync(() => ({
                 ...activity,
-                reviewThreads: [
-                  {
-                    ...long("first"),
-                    isResolved: firstResolved,
-                    nextCommentsCursor: "later",
-                  },
-                  long("second"),
-                  reviewThread("done-thread", true),
-                ],
+                reviewThreads: cleared
+                  ? []
+                  : [
+                      {
+                        ...long("first"),
+                        isResolved: firstResolved,
+                        nextCommentsCursor: "later",
+                      },
+                      long("second"),
+                      reviewThread("done-thread", true),
+                    ],
               })),
             threadComments: (input) =>
               Effect.succeed(
@@ -1336,10 +1354,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(second.conversation?.reviewThreads?.map((thread) => thread.id)).toEqual(["second"]);
         expect(second.conversation?.nextCursor).toBeNull();
         // A cursor past the current end finishes instead of repeating an empty page.
-        const stale = Base64Url.encode(
-          JSON.stringify({ threads: 99, comments: null, includeResolved: false }),
-        );
-        const past = yield* harness.call("pull_request_read", { cursor: stale });
+        cleared = true;
+        const past = yield* harness.call("pull_request_read", { cursor: cursor! });
         expect(past.conversation).toMatchObject({ reviewThreads: [], nextCursor: null });
 
         const page = yield* harness.call("pull_request_list", {});
