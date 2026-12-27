@@ -11152,9 +11152,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* initRepoWithCommit(cwd);
-          if (split) yield* git(cwd, ["config", "core.splitIndex", "true"]);
+          if (split) {
+            yield* git(cwd, ["config", "core.splitIndex", "true"]);
+            yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
+            yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "now"]);
+          }
           yield* writeTextFile(cwd, "README.md", "# test\nstaged\n");
-          yield* git(cwd, ["add", "README.md"]);
+          yield* writeTextFile(cwd, "touched.txt", "same\n");
+          yield* git(cwd, ["add", "README.md", "touched.txt"]);
+          // Porcelain diff rewrites the index it reads when only a file's stats changed.
+          NodeFS.utimesSync(`${cwd}/touched.txt`, 1, 1);
           yield* writeTextFile(cwd, "README.md", "# test\nstaged\nunstaged\n");
           yield* writeTextFile(cwd, "untracked.txt", "untracked\n");
           yield* writeTextFile(cwd, ".gitignore", "ignored.txt\n");

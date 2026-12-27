@@ -6015,7 +6015,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const unmergedPaths = (yield* runGitStdoutWithOptions(
         "GitVcsDriver.commit.unmergedPaths",
         cwd,
-        ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"],
+        [...config, "-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"],
         env ? { env } : {},
       ))
         .split("\0")
@@ -6046,6 +6046,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             operation,
             cwd,
             [
+              ...config,
               "-c",
               "diff.relative=false",
               "diff",
