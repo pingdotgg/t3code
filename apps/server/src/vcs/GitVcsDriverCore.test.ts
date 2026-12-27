@@ -7703,6 +7703,73 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("Windows ref snapshots skip private checkpoints but keep HEAD and custom refs", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const first = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let headAfterScan: string | null = null;
+        const spawner = ChildProcessSpawner.make((command) =>
+          delegate.spawn(command).pipe(
+            Effect.map((handle) =>
+              ChildProcess.isStandardCommand(command) && command.args.includes("for-each-ref")
+                ? ChildProcessSpawner.makeHandle({
+                    ...handle,
+                    exitCode: handle.exitCode.pipe(
+                      Effect.tap(() =>
+                        Effect.sync(() => {
+                          if (headAfterScan !== null)
+                            NodeFS.writeFileSync(NodePath.join(cwd, ".git", "HEAD"), headAfterScan);
+                        }),
+                      ),
+                    ),
+                  })
+                : handle,
+            ),
+          ),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const snapshot = driver.readStatusRefreshRefs(cwd);
+        const before = yield* snapshot;
+        assert.isNotNull(before);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", first]);
+        assert.equal(yield* snapshot, before);
+        const customRefs = [
+          "refs/custom/topic",
+          "refs/t3/review-guide/run/base",
+          "refs/t3/orchestration-v2/custom/topic",
+        ];
+        for (const ref of customRefs) yield* git(cwd, ["update-ref", ref, first]);
+        const loose = yield* snapshot;
+        for (const ref of customRefs) assert.include(loose ?? "", ref);
+        yield* git(cwd, ["pack-refs", "--all"]);
+        assert.equal(yield* snapshot, loose);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/next", first]);
+        assert.equal(yield* snapshot, loose);
+
+        yield* git(cwd, ["checkout", "-b", "same-commit"]);
+        const attached = yield* snapshot;
+        assert.isNotNull(attached);
+        // The scan already marked the branch when HEAD detaches at the same commit.
+        headAfterScan = `${first}\n`;
+        assert.isNull(yield* snapshot);
+        headAfterScan = null;
+        const detached = yield* snapshot;
+        assert.isNotNull(detached);
+        assert.notEqual(detached, attached);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
+        const moved = yield* snapshot;
+        assert.isNotNull(moved);
+        assert.notEqual(moved, detached);
+        headAfterScan = `${first}\n`;
+        assert.isNull(yield* snapshot);
+      }),
+    );
+
     it.effect("a ref snapshot detects branch identity, ref and ancestry changes", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
