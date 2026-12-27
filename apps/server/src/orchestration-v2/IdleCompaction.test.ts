@@ -921,7 +921,7 @@ describe("idle compaction dispatch", () => {
     { state: "warm", compact: false },
     { state: "busy", compact: false },
     { state: "compacted", compact: false },
-    { state: "background command", compact: true },
+    { state: "session cron", compact: true },
     { state: "expired", compact: true },
     { state: "fork", compact: true },
   ] as const)(
@@ -940,7 +940,9 @@ describe("idle compaction dispatch", () => {
             ...provider,
             ownerNodeId: null,
             pendingBackgroundTasks:
-              state === "background command" ? [{ kind: "command", taskId: "dev-server" }] : [],
+              state === "session cron"
+                ? [{ kind: "command", taskId: "claude-session-cron:daily" }]
+                : [],
             nativeThreadRef: { driver: provider.driver, nativeId: "session", strength: "strong" },
           },
         ];

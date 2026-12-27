@@ -9137,6 +9137,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     projection: OrchestrationV2ThreadProjection,
   ) {
+    const beforeExpiry = command.idleCompaction === "beforeCacheExpires";
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    if (beforeExpiry && idleCompactionWindow(projection, nowMs) === null) return true;
+    const conversation = conversationProviderThread(projection);
+    if (beforeExpiry && conversation?.id !== projection.thread.activeProviderThreadId) return true;
     if (
       projection.runs.some(
         (run) =>
@@ -9150,15 +9155,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
     )
       return true;
+    if (beforeExpiry) return false;
 
-    const conversation = conversationProviderThread(projection);
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    if (command.idleCompaction === "beforeCacheExpires") {
-      return (
-        conversation?.id !== projection.thread.activeProviderThreadId ||
-        idleCompactionWindow(projection, nowMs) === null
-      );
-    }
     if (
       projection.runtimeRequests.some((request) => request.status === "pending") ||
       pendingMergeBackTransfersForThread(projection).length > 0

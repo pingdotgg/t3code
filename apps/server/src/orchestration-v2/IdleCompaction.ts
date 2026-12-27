@@ -72,6 +72,10 @@ function cacheExpired(usage: OrchestrationV2ProviderTurnTokenUsage, nowMs: numbe
   );
 }
 
+/**
+ * Whether a client's compact-before-send still applies. Clients offer it by the same rules
+ * (`compactBeforeSendTokens`), so a stricter one here would silently drop what the user saw.
+ */
 export function canCompactOnReturn(
   projection: OrchestrationV2ThreadProjection,
   conversation: OrchestrationV2ProviderThread | undefined,
@@ -87,25 +91,20 @@ export function canCompactOnReturn(
   }
   const latestRun = latestStartedRun(projection.runs, conversation.id);
   if (
-    (latestRun?.status === "completed" &&
-      projection.messages.some(
-        (message) => message.id === latestRun.userMessageId && isCompactionCommandMessage(message),
-      )) ||
-    conversation.pendingBackgroundTasks?.some(blocksIdleCompaction)
+    latestRun?.status === "completed" &&
+    projection.messages.some(
+      (message) => message.id === latestRun.userMessageId && isCompactionCommandMessage(message),
+    )
   )
     return false;
 
-  // Rewinding discards context, but the discarded request can still have refreshed the cache.
-  const kept = keptProviderTurns(projection);
-  const usage = latestUsage(kept, conversation.id);
-  if (kept !== projection.providerTurns) {
-    const latest = latestUsage(projection.providerTurns, conversation.id);
-    if (latest !== undefined && !cacheExpired(latest, nowMs)) return false;
-  }
+  const usage = latestUsage(keptProviderTurns(projection), conversation.id);
   if (usage !== undefined)
     return usage.usedTokens >= MIN_CONTEXT_TOKENS && cacheExpired(usage, nowMs);
+  // Without a report, such as after a fork's failed first turn, nothing shows the client is stale.
+  if (conversation.contextUsage == null) return true;
   return (
-    (conversation.contextUsage?.usedTokens ?? 0) >= MIN_CONTEXT_TOKENS &&
+    conversation.contextUsage.usedTokens >= MIN_CONTEXT_TOKENS &&
     nowMs >= DateTime.toEpochMillis(conversation.updatedAt) + CLAUDE_RESUME_COMPACTION_FALLBACK_MS
   );
 }
