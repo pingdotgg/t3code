@@ -896,6 +896,21 @@ describe("bulk thread actions", () => {
     }
 
     state.requests = [];
+    const dormantDismissal = registerHeldDismissal();
+    try {
+      const wake = actions.unsnoozeThread(thread);
+      // Simulate the row going dormant and unregistering while its dismissal wait continues.
+      dormantDismissal.unregister();
+      const bulkSnooze = actions.snoozeThreads([thread], "2099-01-01T09:00:00.000Z");
+      expect(state.requests).toEqual([]);
+      dormantDismissal.release();
+      expect(await Promise.all([wake, bulkSnooze])).toEqual([true, 1]);
+      expect(state.requests.map(({ action }) => action)).toEqual(["unsnooze", "snooze"]);
+    } finally {
+      dormantDismissal.unregister();
+    }
+
+    state.requests = [];
     let releaseA: (() => void) | undefined;
     let releaseB: (() => void) | undefined;
     state.heldActions.set(
@@ -905,9 +920,9 @@ describe("bulk thread actions", () => {
       }),
     );
     const snoozeA = actions.snoozeThread(thread, "2099-01-01T09:00:00.000Z");
-    await vi.waitFor(() => expect(state.requests).toHaveLength(1));
+    expect(state.requests).toHaveLength(1);
     const wake = actions.unsnoozeThread(thread);
-    await vi.waitFor(() => expect(state.requests).toHaveLength(2));
+    expect(state.requests).toHaveLength(2);
     state.heldActions.set(
       `snooze:${thread.id}`,
       new Promise<void>((resolve) => {
@@ -915,7 +930,7 @@ describe("bulk thread actions", () => {
       }),
     );
     const snoozeB = actions.snoozeThread(thread, "2099-01-02T09:00:00.000Z");
-    await vi.waitFor(() => expect(state.requests).toHaveLength(3));
+    expect(state.requests).toHaveLength(3);
     releaseA!();
     expect(await snoozeA).toBe(true);
     expect(await actions.snoozeThread(thread, "2099-01-03T09:00:00.000Z")).toBe(false);
@@ -923,6 +938,33 @@ describe("bulk thread actions", () => {
     expect(state.requests.map(({ action }) => action)).toEqual(["snooze", "unsnooze", "snooze"]);
     releaseB!();
     expect(await snoozeB).toBe(true);
+    state.heldActions.clear();
+
+    // Snooze -> Settle (invalidates snooze claim while Snooze is still pending) -> Wake must send.
+    state.requests = [];
+    let releaseSnooze: (() => void) | undefined;
+    let releaseWake: (() => void) | undefined;
+    state.heldActions.set(
+      `snooze:${thread.id}`,
+      new Promise<void>((resolve) => {
+        releaseSnooze = resolve;
+      }),
+    );
+    const pendingSnooze = actions.snoozeThread(thread, "2099-01-04T09:00:00.000Z");
+    expect(state.requests.map(({ action }) => action)).toEqual(["snooze"]);
+    expect(await actions.settleThread(thread)).toBe(true);
+    state.heldActions.set(
+      `unsnooze:${thread.id}`,
+      new Promise<void>((resolve) => {
+        releaseWake = resolve;
+      }),
+    );
+    const pendingWake = actions.unsnoozeThread(thread);
+    expect(state.requests.map(({ action }) => action)).toEqual(["snooze", "settle", "unsnooze"]);
+    expect(await actions.unsnoozeThread(thread)).toBe(false);
+    releaseSnooze!();
+    releaseWake!();
+    expect(await Promise.all([pendingSnooze, pendingWake])).toEqual([true, true]);
     state.heldActions.clear();
   });
 });

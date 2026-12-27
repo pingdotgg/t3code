@@ -435,14 +435,15 @@ export async function chooseCustomSnooze(): Promise<string | undefined> {
   return snoozedUntil;
 }
 
-const snoozesInFlight = new Map<string, symbol>();
+const snoozesInFlight = new Map<string, { readonly action: "snooze" | "unsnooze" }>();
 
 export async function snoozeThread(input: Thread, snoozedUntil: string) {
   const thread = liveThread(input);
   const title = m(msg("Could not snooze thread"));
   if (!checkPermission(thread, title, true)) return false;
   const key = threadKey(thread);
-  if (snoozesInFlight.has(key) && ThreadUndo.isCurrent("snooze", key)) return false;
+  if (snoozesInFlight.get(key)?.action === "snooze" && ThreadUndo.isCurrent("snooze", key))
+    return false;
   if (!configLoaded(thread)) {
     alert(
       title,
@@ -467,8 +468,8 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
     );
     return false;
   }
-  const token = Symbol();
-  snoozesInFlight.set(key, token);
+  const pending = { action: "snooze" as const };
+  snoozesInFlight.set(key, pending);
   try {
     impactHaptic();
     const sequence = ThreadUndo.nextSequence();
@@ -491,7 +492,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
     offerUndo(thread, "Snoozed", claim, plan, sequence);
     return true;
   } finally {
-    if (snoozesInFlight.get(key) === token) snoozesInFlight.delete(key);
+    if (snoozesInFlight.get(key) === pending) snoozesInFlight.delete(key);
   }
 }
 
@@ -500,7 +501,8 @@ export async function unsnoozeThread(input: Thread) {
   const title = m(msg("Could not wake thread"));
   if (!checkPermission(thread, title, true)) return false;
   const key = threadKey(thread);
-  if (snoozesInFlight.has(key) && !ThreadUndo.isCurrent("snooze", key)) return false;
+  if (snoozesInFlight.get(key)?.action === "unsnooze" && !ThreadUndo.isCurrent("snooze", key))
+    return false;
   if (!configLoaded(thread)) {
     alert(
       title,
@@ -512,8 +514,8 @@ export async function unsnoozeThread(input: Thread) {
     );
     return false;
   }
-  const token = Symbol();
-  snoozesInFlight.set(key, token);
+  const pending = { action: "unsnooze" as const };
+  snoozesInFlight.set(key, pending);
   try {
     impactHaptic();
     ThreadUndo.invalidate("snooze", key);
@@ -529,7 +531,7 @@ export async function unsnoozeThread(input: Thread) {
     }
     return true;
   } finally {
-    if (snoozesInFlight.get(key) === token) snoozesInFlight.delete(key);
+    if (snoozesInFlight.get(key) === pending) snoozesInFlight.delete(key);
   }
 }
 
@@ -1059,10 +1061,12 @@ export async function snoozeThreads(
   if (threads.length === 0) return 0;
   const nowIso = new Date().toISOString();
   const failures: string[] = [];
-  const eligible: { readonly thread: Thread; readonly token: symbol }[] = [];
+  const eligible: { readonly thread: Thread; readonly pending: { readonly action: "snooze" } }[] =
+    [];
   for (const thread of threads) {
     const key = threadKey(thread);
-    if (snoozesInFlight.has(key) && ThreadUndo.isCurrent("snooze", key)) continue;
+    if (snoozesInFlight.get(key)?.action === "snooze" && ThreadUndo.isCurrent("snooze", key))
+      continue;
     if (!hasPermission(thread, true)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
@@ -1089,9 +1093,9 @@ export async function snoozeThreads(
       );
       continue;
     }
-    const token = Symbol();
-    snoozesInFlight.set(key, token);
-    eligible.push({ thread, token });
+    const pending = { action: "snooze" as const };
+    snoozesInFlight.set(key, pending);
+    eligible.push({ thread, pending });
   }
   if (eligible.length > 0) impactHaptic();
   const sequence = ThreadUndo.nextSequence();
@@ -1101,7 +1105,7 @@ export async function snoozeThreads(
     readonly plan: ThreadUndo.ThreadUndoPlan;
   }[] = [];
   await Promise.all(
-    eligible.map(async ({ thread, token }) => {
+    eligible.map(async ({ thread, pending }) => {
       const key = threadKey(thread);
       const plan = ThreadUndo.planThreadUndo("snooze", thread);
       ThreadUndo.invalidate("pin", key);
@@ -1121,7 +1125,7 @@ export async function snoozeThreads(
         }
         succeeded.push({ thread, claim, plan });
       } finally {
-        if (snoozesInFlight.get(key) === token) snoozesInFlight.delete(key);
+        if (snoozesInFlight.get(key) === pending) snoozesInFlight.delete(key);
       }
     }),
   );
@@ -1150,10 +1154,14 @@ export async function unsnoozeThreads(inputThreads: ReadonlyArray<Thread>): Prom
   const threads = deduplicateLiveThreads(inputThreads);
   if (threads.length === 0) return 0;
   const failures: string[] = [];
-  const eligible: { readonly thread: Thread; readonly token: symbol }[] = [];
+  const eligible: {
+    readonly thread: Thread;
+    readonly pending: { readonly action: "unsnooze" };
+  }[] = [];
   for (const thread of threads) {
     const key = threadKey(thread);
-    if (snoozesInFlight.has(key) && !ThreadUndo.isCurrent("snooze", key)) continue;
+    if (snoozesInFlight.get(key)?.action === "unsnooze" && !ThreadUndo.isCurrent("snooze", key))
+      continue;
     if (!hasPermission(thread, true)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
@@ -1168,14 +1176,14 @@ export async function unsnoozeThreads(inputThreads: ReadonlyArray<Thread>): Prom
       );
       continue;
     }
-    const token = Symbol();
-    snoozesInFlight.set(key, token);
-    eligible.push({ thread, token });
+    const pending = { action: "unsnooze" as const };
+    snoozesInFlight.set(key, pending);
+    eligible.push({ thread, pending });
   }
   if (eligible.length > 0) impactHaptic();
   let succeededCount = 0;
   await Promise.all(
-    eligible.map(async ({ thread, token }) => {
+    eligible.map(async ({ thread, pending }) => {
       const key = threadKey(thread);
       ThreadUndo.invalidate("snooze", key);
       try {
@@ -1191,7 +1199,7 @@ export async function unsnoozeThreads(inputThreads: ReadonlyArray<Thread>): Prom
         }
         succeededCount += 1;
       } finally {
-        if (snoozesInFlight.get(key) === token) snoozesInFlight.delete(key);
+        if (snoozesInFlight.get(key) === pending) snoozesInFlight.delete(key);
       }
     }),
   );
