@@ -439,7 +439,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </Text>
                           </View>
                           <Text className="text-sm text-foreground-muted">
-                            {provider.versionAdvisory?.latestVersion
+                            {provider.versionAdvisory?.latestVersion &&
+                            !providerUpdateCheckFailed(
+                              provider.versionAdvisory,
+                              provider.compatibilityAdvisory,
+                            )
                               ? gt`${{
                                   version: provider.installed
                                     ? (provider.version ?? gt`Version unknown`)

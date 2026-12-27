@@ -105,22 +105,16 @@ export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
   const candidatesByEnvironment = useProviderUpdateCandidates();
-  const uncheckedByEnvironment = useUncheckedProviders();
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
-  const reachable = environments.filter(
-    (environment) =>
-      environment.connection.phase === "connected" && manageableIds.has(environment.environmentId),
-  );
-  const uncheckedNote = uncheckedProvidersNote(
-    reachable.map(({ environmentId, label }) => ({
-      label,
-      names: uncheckedByEnvironment.get(environmentId) ?? "",
-    })),
-    m,
-  );
-  const machines = reachable.flatMap((environment) => {
+  const machines = environments.flatMap((environment) => {
+    if (
+      environment.connection.phase !== "connected" ||
+      !manageableIds.has(environment.environmentId)
+    ) {
+      return [];
+    }
     const candidates = candidatesByEnvironment.get(environment.environmentId) ?? [];
     return candidates.length > 0
       ? [{ environmentId: environment.environmentId, label: environment.label, candidates }]
@@ -150,13 +144,28 @@ export function useProviderUpdates() {
     return runs;
   };
 
-  return { machines, uncheckedNote, updateAll };
+  return { machines, updateAll };
 }
 
-/** Names the machines whose provider versions could not be checked. */
+/** Names the machines whose provider versions could not be checked, or null. */
+export function useUncheckedProvidersNote() {
+  const m = useMessages();
+  const { environments } = useEnvironments();
+  const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
+  const uncheckedByEnvironment = useUncheckedProviders();
+  return uncheckedProvidersNote(
+    environments.flatMap(({ environmentId, label, connection }) =>
+      connection.phase === "connected" && manageableIds.has(environmentId)
+        ? [{ label, names: uncheckedByEnvironment.get(environmentId) ?? "" }]
+        : [],
+    ),
+    m,
+  );
+}
+
 export function UncheckedProvidersNote() {
-  const { uncheckedNote } = useProviderUpdates();
-  return uncheckedNote === null ? null : <span className="wrap-anywhere">{uncheckedNote}</span>;
+  const note = useUncheckedProvidersNote();
+  return note === null ? null : <span className="wrap-anywhere">{note}</span>;
 }
 
 export function ProviderUpdatesAction() {
