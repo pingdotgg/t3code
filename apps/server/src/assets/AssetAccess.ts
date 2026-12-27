@@ -789,7 +789,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
-      const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
+      const workspaceRoot = yield* WorkspacePaths.projectFileProbe(
+        workspacePaths.normalizeWorkspaceRoot(input.resource.cwd),
+      ).pipe(
         Effect.mapError(
           (cause) =>
             new AssetWorkspaceRootNormalizationError({
@@ -829,10 +831,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       }
       sourcePath = sourceFaviconPath ?? undefined;
       const canonicalFaviconPath = sourceFaviconPath
-        ? yield* (
+        ? yield* WorkspacePaths.projectFileProbe(
             isExternalOverride
               ? resolveCanonicalFile(sourceFaviconPath)
-              : resolveCanonicalWorkspaceFile({ workspaceRoot, relativePath: sourceFaviconPath })
+              : resolveCanonicalWorkspaceFile({ workspaceRoot, relativePath: sourceFaviconPath }),
           ).pipe(
             Effect.mapError(
               (cause) =>
@@ -863,7 +865,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           : {
               version: 1,
               kind: "project-favicon",
-              workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
+              workspaceRoot: yield* WorkspacePaths.projectFileProbe(
+                canonicalPath(workspaceRoot),
+              ).pipe(
                 Effect.mapError(
                   (cause) =>
                     new AssetWorkspaceResolutionError({
@@ -1065,15 +1069,19 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   if (claims.kind === "project-favicon") {
     if (claims.relativePath === null) return null;
-    const faviconPath = yield* resolveCanonicalWorkspaceFileForRequest({
-      workspaceRoot: claims.workspaceRoot,
-      relativePath: claims.relativePath,
-    });
+    const faviconPath = yield* WorkspacePaths.projectFileProbe(
+      resolveCanonicalWorkspaceFileForRequest({
+        workspaceRoot: claims.workspaceRoot,
+        relativePath: claims.relativePath,
+      }),
+    ).pipe(Effect.orElseSucceed(() => null));
     return faviconPath ? yield* projectFaviconAsset(faviconPath) : null;
   }
 
   if (claims.kind === "project-favicon-external") {
-    const faviconPath = yield* resolveCanonicalFile(claims.filePath).pipe(
+    const faviconPath = yield* WorkspacePaths.projectFileProbe(
+      resolveCanonicalFile(claims.filePath),
+    ).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to resolve canonical asset path.", {
           filePath: claims.filePath,
