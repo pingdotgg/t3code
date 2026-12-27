@@ -24,6 +24,7 @@ import * as GitWorkflow from "../src/git/GitWorkflowService.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as EventStore from "../src/orchestration-v2/EventStore.ts";
+import * as LaunchCompletionNotices from "../src/orchestration-v2/LaunchCompletionNotices.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
@@ -148,6 +149,7 @@ const layerProjectOrchestration = Layer.mergeAll(
   ProjectCloneTracker.layer,
   ProjectSetupScriptRunner.layer,
   Layer.fresh(RemoteDelegation.layer),
+  Layer.fresh(LaunchCompletionNotices.layer),
   Layer.fresh(ThreadHandoff.layer),
 ).pipe(
   Layer.provideMerge(ManagedProjectFolders.layer.pipe(Layer.provideMerge(layerWorkspaceServices))),

@@ -43,6 +43,8 @@ import {
   makeClaudeQueryOptions,
 } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as PendingSettleScripts from "../orchestration-v2/PendingSettleScripts.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as LaunchCompletionNotices from "../orchestration-v2/LaunchCompletionNotices.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
@@ -302,6 +304,7 @@ const layerPeerForwarding = PeerForwarding.layer.pipe(Layer.provideMerge(layerPe
 const layerPeersAndHandoff = Layer.mergeAll(
   PeerLinkRequests.layer,
   RemoteDelegation.layer,
+  LaunchCompletionNotices.layer.pipe(Layer.provide(EffectOutbox.layer)),
   ThreadHandoff.layer,
   HandoffImport.layer,
   ThreadIssueService.layer,
