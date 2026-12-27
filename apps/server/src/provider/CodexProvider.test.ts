@@ -19,6 +19,7 @@ import {
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
   codexCustomEndpoint,
+  codexCustomEndpointPath,
   codexRoutesSpendNativeQuota,
   codexSupportedRuntimeModes,
   makeCodexSkillsProbe,
@@ -444,6 +445,12 @@ it("reports native quota only for an OpenAI login on a native route", () => {
     "http://127.0.0.1:8317",
   );
   assert.strictEqual(codexCustomEndpoint({ openai_base_url: "https://chatgpt.com/x" }), undefined);
+  // Hubs behind one origin are told apart by the path before the API version.
+  assert.strictEqual(codexCustomEndpointPath(hub), undefined);
+  assert.strictEqual(
+    codexCustomEndpointPath({ openai_base_url: "https://hub.example.com/team-b/v1/" }),
+    "/team-b",
+  );
   assert.strictEqual(codexCustomEndpoint({}), undefined);
 });
 

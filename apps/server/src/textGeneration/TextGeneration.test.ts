@@ -232,6 +232,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                 kind: "cliproxy" as const,
                 label: "Hub",
                 origin: endpoint,
+                endpoint,
                 checkedAt,
                 accounts: [
                   {

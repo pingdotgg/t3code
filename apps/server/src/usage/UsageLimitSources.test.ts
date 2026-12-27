@@ -476,13 +476,6 @@ it.each([
   ).toBe(expected);
 });
 
-const spend = (usedPercent: number): ServerProviderUsageWindow => ({
-  id: "monthly_spend",
-  kind: "monthly",
-  label: "Monthly spend",
-  usedPercent,
-});
-
 it.each([
   {
     name: "spent when every account serving the model is spent",
@@ -500,16 +493,9 @@ it.each([
     expected: false,
   },
   {
-    name: "usable while enabled extra usage has spend left",
-    driver: "claudeAgent",
-    accounts: [{ windows: [spent("five_hour", 4), spend(10)] }],
+    name: "usable while another driver's account serves the model",
+    accounts: [{ windows: [spent("primary", 1)] }, { driver: "claudeAgent", windows: [] }],
     expected: false,
-  },
-  {
-    name: "spent when extra usage is used up too",
-    driver: "claudeAgent",
-    accounts: [{ windows: [spent("five_hour", 4), spend(100)] }],
-    expected: true,
   },
   {
     name: "usable once the reading is too old to trust",
@@ -529,9 +515,38 @@ it.each([
     nativeUsage: true,
     expected: false,
   },
+  {
+    name: "left alone for a Claude instance, whose extra usage the reading may not show",
+    accounts: [{ driver: "claudeAgent", windows: [spent("five_hour", 4)] }],
+    driver: "claudeAgent",
+    expected: false,
+  },
+  {
+    name: "spent on the hub's own base path",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    hubPath: "/team-a",
+    endpointPath: "/team-a",
+    expected: true,
+  },
+  {
+    name: "usable on another base path of the hub's origin",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    hubPath: "/team-a",
+    endpointPath: "/team-b",
+    expected: false,
+  },
 ])(
   "hub pool preflight: $name",
-  ({ accounts, driver = "codex", afterMinutes = 0, unreadProviders, nativeUsage, expected }) => {
+  ({
+    accounts,
+    driver = "codex",
+    afterMinutes = 0,
+    unreadProviders,
+    nativeUsage,
+    hubPath = "",
+    endpointPath,
+    expected,
+  }) => {
     const origin = "http://hub.test";
     const provider: ServerProvider = {
       instanceId: ProviderInstanceId.make("hub_work"),
@@ -539,7 +554,11 @@ it.each([
       enabled: true,
       installed: true,
       status: "ready",
-      auth: { status: "authenticated", endpoint: origin },
+      auth: {
+        status: "authenticated",
+        endpoint: origin,
+        ...(endpointPath ? { endpointPath } : {}),
+      },
       version: null,
       checkedAt: at(0),
       models: [],
@@ -553,8 +572,11 @@ it.each([
     };
     const sources = [
       {
-        ...hub(accounts.map((account) => ({ ...account, driver, models: ["chat-model"] }))),
+        ...hub(
+          accounts.map((account) => ({ driver: "codex", ...account, models: ["chat-model"] })),
+        ),
         origin,
+        endpoint: `${origin}${hubPath}`,
         ...(unreadProviders ? { unreadProviders } : {}),
       },
     ];

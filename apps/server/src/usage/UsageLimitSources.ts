@@ -15,7 +15,7 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes, instanceHubs, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -473,22 +473,19 @@ function hubPoolSpentUntil(
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   model: string,
 ): number {
-  const hubs = instanceHubs(provider, sources);
+  // Hubs behind one origin differ by base path, and only the instance's own hub serves it.
+  const route = `${provider.auth.endpoint}${provider.auth.endpointPath ?? ""}`;
+  const hubs = sources.filter((hub) => hub.endpoint === route);
   // An account T3 Code cannot read may still serve the model.
   if (hubs.some((hub) => hub.unreadProviders?.length)) return 0;
   const routes = hubRoutes(hubs, provider.driver, model);
   let until = Number.POSITIVE_INFINITY;
-  for (const { usageLimits } of hubs.flatMap((hub) => hub.accounts).filter(routes)) {
-    if (usageLimits.unavailable) return 0;
-    const spend = usageLimits.windows.find((window) => window.id === "monthly_spend");
-    const spent = usageLimits.windows.filter(
-      (window) => window !== spend && window.usedPercent >= 100 && windowLimitsModel(window, model),
-    );
-    // Credits or enabled extra usage keep serving requests past a full allowance.
-    const paysOverage =
-      spent.some((window) => window.overageAllowed) ||
-      (spend !== undefined && spend.usedPercent < 100 && !usageLimits.zeroSpendCap);
-    if (spent.length === 0 || paysOverage) return 0;
+  for (const { driver, usageLimits } of hubs.flatMap((hub) => hub.accounts).filter(routes)) {
+    // Only a Codex reading says whether a full allowance still serves requests.
+    if (driver !== provider.driver || usageLimits.unavailable) return 0;
+    const spent = usageLimits.windows.filter((window) => window.usedPercent >= 100);
+    // Credits keep serving requests past a full allowance.
+    if (spent.length === 0 || spent.some((window) => window.overageAllowed)) return 0;
     const recoversAt = Math.max(...spent.map((window) => Date.parse(window.resetsAt ?? "")));
     const staleAt = Date.parse(usageLimits.checkedAt) + HUB_READING_MAX_AGE_MS;
     if (!Number.isFinite(recoversAt) || !Number.isFinite(staleAt)) return 0;
@@ -498,8 +495,8 @@ function hubPoolSpentUntil(
 }
 
 /**
- * Whether a recent reading shows every account the instance's hub routes the model to as spent.
- * Only asked where the provider cannot report its own usage, as Codex cannot behind a hub.
+ * Whether a recent reading shows every account a Codex instance's hub routes the model to as
+ * spent. Codex cannot report its own usage behind a hub.
  */
 export function hubPoolExhausted(
   provider: ServerProvider | undefined,
@@ -508,7 +505,8 @@ export function hubPoolExhausted(
   now: number,
 ): boolean {
   if (
-    provider?.auth.endpoint === undefined ||
+    provider?.driver !== "codex" ||
+    provider.auth.endpoint === undefined ||
     provider.usageLimits?.unavailable?.reason !== "unsupported" ||
     sources.length === 0
   ) {
@@ -516,7 +514,7 @@ export function hubPoolExhausted(
   }
   let pools = spentPools.get(sources);
   if (!pools) spentPools.set(sources, (pools = new Map()));
-  const key = `${provider.auth.endpoint}\n${provider.driver}\n${model}`;
+  const key = `${provider.auth.endpoint}${provider.auth.endpointPath ?? ""}\n${model}`;
   let until = pools.get(key);
   if (until === undefined) pools.set(key, (until = hubPoolSpentUntil(provider, sources, model)));
   return now < until;
