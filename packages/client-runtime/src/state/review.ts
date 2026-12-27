@@ -11,6 +11,7 @@ import { VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
@@ -278,7 +279,12 @@ export function createReviewEnvironmentAtoms<R, E>(
   const previewKey = (target: { readonly environmentId: string; readonly input: unknown }) =>
     JSON.stringify([target.environmentId, target.input]);
   const diffFileScheduler = createAtomCommandScheduler();
-  const diffPreview = createEnvironmentRpcQueryAtomFamily(runtime, {
+  // The Changes row and Diff share a query. Once Diff has used it, even a refresh with
+  // only the row visible needs fingerprints to check cached patches on reopen.
+  const patchPreviews = new WeakSet<Atom.Atom<unknown>>();
+  const summaryReads = new WeakMap<ReviewDiffPreviewResult, Latch.Latch>();
+  let summaryRevision = 0;
+  const diffSummary = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:review:diff-preview",
     tag: WS_METHODS.reviewGetDiffPreview,
     staleTimeMs: 5_000,
@@ -293,9 +299,10 @@ export function createReviewEnvironmentAtoms<R, E>(
     ) {
       const requestInput =
         input.file === undefined ? { ...input, includeFileFingerprints: true } : input;
-      const hasCompletePreview = Option.exists(previous, (preview) => !preview.incomplete);
+      const prior = Option.getOrUndefined(previous);
+      // Diff can open between the tracked read and its completion, so both need fingerprints.
       if (
-        !hasCompletePreview &&
+        (!prior || prior.incomplete) &&
         input.sourceKind &&
         !input.file &&
         !input.commitSha &&
@@ -316,11 +323,34 @@ export function createReviewEnvironmentAtoms<R, E>(
           });
           return mergeReviewDiffPreviewCompletion(tracked, completion);
         }
+      } else if (input.metadataOnly && input.sourceKind === "branch-range" && prior) {
+        const { environmentId } = (yield* EnvironmentSupervisor.EnvironmentSupervisor).target;
+        if (!patchPreviews.has(diffSummary({ environmentId, input }))) {
+          const done = yield* Latch.make();
+          summaryReads.set(prior, done);
+          const summary = yield* request(WS_METHODS.reviewGetDiffPreview, input).pipe(
+            Effect.ensuring(done.open),
+          );
+          // Without fingerprints equal stats can hide changed contents. Keep expanded file
+          // contents on first open separate from those of any earlier preview.
+          return {
+            ...summary,
+            sources: summary.sources.map((source) => ({
+              ...source,
+              diffHash: `summary:${++summaryRevision}:${source.diffHash}`,
+            })),
+          };
+        }
       }
       return yield* request(WS_METHODS.reviewGetDiffPreview, requestInput);
     }),
     ...(options.onDiffPreviewAnswer === undefined ? {} : { onAnswer: options.onDiffPreviewAnswer }),
   });
+  const diffPreview = (target: Parameters<typeof diffSummary>[0]) => {
+    const query = diffSummary(target);
+    patchPreviews.add(query);
+    return query;
+  };
   const requestPatch = Effect.fnUntraced(function* (
     { file, ...comparison }: ReviewDiffPreviewInput & { file: ReviewFile },
     preview: ReviewDiffPreviewInput | undefined,
@@ -331,11 +361,13 @@ export function createReviewEnvironmentAtoms<R, E>(
     const { environmentId } = supervisor.target;
     // `previewRevision` keeps this query mounted while the patch is read.
     const listed = preview && registry.get(diffPreview({ environmentId, input: preview }));
+    const latest = listed && Option.getOrUndefined(AsyncResult.value(listed));
+    // A patch read during a summary refresh would have no fingerprint to prove it fresh
+    // when the summary lands. Wait for that one request, including on failure or cancellation.
+    const summary = listed?.waiting && latest && summaryReads.get(latest);
+    if (summary) yield* summary.await;
     const stat = fileStat(
-      listed &&
-        Option.getOrUndefined(AsyncResult.value(listed))?.sources.find(
-          (source) => source.kind === file.sourceKind,
-        ),
+      latest?.sources.find((source) => source.kind === file.sourceKind),
       file,
     ) ?? { additions: 0, deletions: 0 };
     return yield* Effect.request(
@@ -409,6 +441,7 @@ export function createReviewEnvironmentAtoms<R, E>(
       tag: WS_METHODS.reviewGetBranchCommits,
       staleTimeMs: 5_000,
     }),
+    diffSummary,
     diffPreview,
     /**
      * Call before refreshing a preview for a user Refresh: once it settles, its loaded patches
