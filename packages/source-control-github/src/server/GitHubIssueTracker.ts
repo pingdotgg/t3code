@@ -31,6 +31,7 @@ import {
   toPlanningState,
   decodeCreatedIssueJson,
   decodeIssueMetadataJson,
+  decodeIssueLinkJson,
   toIssueCandidates,
   toIssueComments,
   toIssueDetail,
@@ -411,7 +412,21 @@ export const make = Effect.gen(function* () {
     }),
 
     getIssueLink: Effect.fn("GitHubIssueTracker.getIssueLink")(function* (input) {
-      const { owner, name, number } = yield* issue(input, "getIssue");
+      const { owner, name, number, path } = yield* issue(input, "getIssue");
+      const response = yield* GitHubRest.readMetadata(api, {
+        host: input.host,
+        operation: "getIssue",
+        path,
+      }).pipe(Effect.mapError(fail("getIssue")));
+      if (response !== null) {
+        const decoded = decodeIssueLinkJson(response.body);
+        if (Result.isFailure(decoded))
+          return yield* invalid("getIssue", "GitHub returned an unreadable getIssue response.");
+        const found = decoded.success;
+        // GitHub's REST issues endpoint also returns pull requests.
+        if (found.pull_request !== undefined) return yield* notFound("getIssue");
+        return { displayKey: `#${found.number}`, title: found.title, url: found.html_url };
+      }
       const result = yield* client
         .IssueLinkMetadata({ owner, name, number })
         .pipe(graphql(input.host, "getIssue"));

@@ -1,4 +1,5 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -40,6 +41,8 @@ export interface GitHubRestInput {
   readonly accept?: string;
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
   readonly ifNoneMatch?: string;
+  /** Revalidate an issue or PR lookup and allow public reads when signed out. */
+  readonly metadata?: boolean;
   readonly maxResponseBytes?: number;
   /** Use the status and headers for a success, but still read error bodies. */
   readonly discardSuccessBody?: boolean;
@@ -98,6 +101,25 @@ function restErrorMessages(body: string): ReadonlyArray<string> | undefined {
   });
 }
 
+export const primaryLimit = (error: GitHubApiError, resource: "graphql" | "core") =>
+  (error._tag === "GitHubApiRateLimitError" ||
+    error._tag === "SourceControlRateLimitPausedError") &&
+  error.resource === resource;
+
+/** Enterprise retains its existing queries. A secondary pause applies to both APIs. */
+export function readMetadata(
+  api: GitHubRest["Service"],
+  input: Pick<GitHubRestInput, "host" | "operation" | "path" | "allowReserve">,
+) {
+  if (normalizeHost(input.host) !== "github.com") return Effect.succeed(null);
+  return api.rest({ ...input, metadata: true }).pipe(
+    Effect.catchIf(
+      (error) => primaryLimit(error, "core"),
+      () => Effect.succeed(null),
+    ),
+  );
+}
+
 /** Accept 304 only for cache revalidation. */
 function classify(input: {
   readonly answer: GitHubRestResponse;
@@ -121,6 +143,12 @@ export const make = Effect.gen(function* () {
   const scopedClient = HttpClient.withScope(httpClient);
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
 
+  const metadata = yield* Cache.make({
+    capacity: 128,
+    timeToLive: "1 hour",
+    lookup: (_key: string) => Effect.succeed(Option.none<{ etag: string; body: string }>()),
+  });
+
   const send = Effect.fn("GitHubRest.send")(function* (input: {
     readonly host: string;
     readonly operation: string;
@@ -129,6 +157,7 @@ export const make = Effect.gen(function* () {
     readonly timeout?: Duration.Input | undefined;
     readonly allowReserve: boolean;
     readonly acceptNotModified: boolean;
+    readonly metadata: boolean;
     readonly discardSuccessBody: boolean;
   }) {
     const host = normalizeHost(input.host);
@@ -144,14 +173,22 @@ export const make = Effect.gen(function* () {
         operation: input.operation,
         // All current paths spend `core`; search would need a different resource.
         resource: "core",
+        allowAnonymous: input.metadata,
         allowReserve: input.allowReserve,
         timeout: input.timeout,
       },
-      (headers) =>
+      (headers, held) =>
         Effect.gen(function* () {
+          // The app can retry as a different account. Choose the validator inside each attempt.
+          const key = input.metadata ? `${held.fingerprint}\0${input.request.url}` : null;
+          const cached = key === null ? null : Option.getOrNull(yield* Cache.get(metadata, key));
+          const request =
+            cached === null
+              ? input.request
+              : HttpClientRequest.setHeader(input.request, "if-none-match", cached.etag);
           const client = input.discardSuccessBody ? scopedClient : httpClient;
           const response: HttpClientResponse.HttpClientResponse = yield* client
-            .execute(input.request.pipe(HttpClientRequest.setHeaders(headers)))
+            .execute(request.pipe(HttpClientRequest.setHeaders(headers)))
             .pipe(
               // Client spans expose SHAs and branches through url.full/url.query.
               Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
@@ -177,6 +214,21 @@ export const make = Effect.gen(function* () {
             truncated: collected.truncated,
             invalidUtf8: collected.invalidUtf8,
           };
+          if (status === 304 && cached !== null) {
+            return {
+              _tag: "Ok",
+              status,
+              headers: responseHeaders,
+              value: { ...answer, status: 200, body: cached.body },
+            } as const;
+          }
+          if (key !== null && status === 200) {
+            const etag = responseHeaders.etag?.trim();
+            // Bound retained bodies independently of the transport's 8 MiB response limit.
+            yield* etag && !answer.truncated && !answer.invalidUtf8 && answer.body.length <= 65_536
+              ? Cache.set(metadata, key, Option.some({ etag, body: answer.body }))
+              : Cache.invalidate(metadata, key);
+          }
           return classify({ answer, acceptNotModified: input.acceptNotModified });
         }).pipe(
           Effect.scoped,
@@ -215,6 +267,13 @@ export const make = Effect.gen(function* () {
           timeout: input.timeout,
           allowReserve: input.allowReserve ?? interactive,
           acceptNotModified: input.ifNoneMatch !== undefined,
+          metadata:
+            input.metadata === true &&
+            request.method === "GET" &&
+            input.accept === undefined &&
+            input.maxResponseBytes === undefined &&
+            input.ifNoneMatch === undefined &&
+            !input.discardSuccessBody,
           discardSuccessBody: input.discardSuccessBody === true,
         }),
       ),

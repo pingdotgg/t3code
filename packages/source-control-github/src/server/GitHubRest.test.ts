@@ -46,7 +46,10 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
-function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Response) {
+function harness(
+  respond: (request: HttpClientRequest.HttpClientRequest) => Response,
+  unavailable?: GitHubCredentials.GitHubCredentialUnavailableError,
+) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   let tokens = ["first", "second"];
   let invalidations = 0;
@@ -55,15 +58,17 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
     GitHubCredentials.GitHubCredentials,
     GitHubCredentials.GitHubCredentials.of({
       get: (host) =>
-        Effect.sync(() => {
-          credentialReads++;
-          return {
-            host,
-            token: Redacted.make(tokens[0]!),
-            source: "gh" as const,
-            fingerprint: `${host}:${tokens[0]}`,
-          };
-        }),
+        unavailable
+          ? Effect.fail(unavailable)
+          : Effect.sync(() => {
+              credentialReads++;
+              return {
+                host,
+                token: Redacted.make(tokens[0]!),
+                source: "gh" as const,
+                fingerprint: `${host}:${tokens[0]}`,
+              };
+            }),
       saved: () => Effect.succeedNone,
       fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
       invalidate: () =>
@@ -118,6 +123,61 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
+  it.effect(
+    "limits anonymous access to public metadata and keeps validators account-specific",
+    () => {
+      const host = "github.com";
+      const { layer, requests } = harness((request) => {
+        if (request.url.endsWith("/8")) return new Response(null, { status: 404 });
+        return request.headers["if-none-match"]
+          ? new Response(null, { status: 304 })
+          : json(
+              { title: request.headers.authorization ? "signed in" : "public" },
+              { headers: { etag: '"v1"' } },
+            );
+      }, new GitHubCredentials.GitHubNotSignedInError({ host }));
+      return Effect.gen(function* () {
+        const api = yield* GitHubRest.GitHubRest;
+        const input = {
+          host,
+          operation: "getPullRequest",
+          path: "repos/acme/web/pulls/7",
+          metadata: true,
+        };
+        const read = api.rest(input);
+        expect((yield* read).body).toContain("public");
+        expect(
+          (yield* read.pipe(
+            Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+              host,
+              credentialFingerprint: "account",
+              token: Redacted.make("test"),
+            }),
+          )).body,
+        ).toContain("signed in");
+        expect((yield* read).body).toContain("public");
+        expect(
+          (yield* Effect.flip(api.rest({ ...input, path: "repos/acme/web/pulls/8" })))._tag,
+        ).toBe("GitHubNotSignedInError");
+        for (const other of [
+          { ...input, host: "enterprise.test" },
+          { ...input, method: "PATCH" as const },
+          { ...input, metadata: false },
+        ]) {
+          expect((yield* Effect.flip(api.rest(other)))._tag).toBe("GitHubNotSignedInError");
+        }
+        expect(
+          requests.map(({ headers }) => [headers.authorization, headers["if-none-match"]]),
+        ).toEqual([
+          [undefined, undefined],
+          ["Bearer test", undefined],
+          [undefined, '"v1"'],
+          [undefined, undefined],
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect(
     "uses the REST reserve for explicit Enterprise branch updates in background context",
     () => {
@@ -226,6 +286,16 @@ describe("GitHubRest", () => {
           headers: request.headers,
           body,
         });
+        if (request.url === "/repos/acme/web/pulls/7") {
+          response.writeHead(403, {
+            "x-ratelimit-resource": "core",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-limit": "5000",
+            "x-ratelimit-reset": "4102444800",
+          });
+          response.end();
+          return;
+        }
         if (request.url?.endsWith("/renamed-user")) {
           redirectClosed = new Promise<void>((resolve) => response.once("close", resolve));
           response.writeHead(301, { location: "user?per_page=1" });
@@ -433,17 +503,18 @@ describe("GitHubRest", () => {
             ),
           ),
         );
+        expect(yield* instance.isRepositoryStarred!("github.com", "acme/web")).toBe(true);
+        expect(requests.at(-1)?.path).toBe("/user/starred/acme/web");
         const reference = yield* instance.sourceControl.getChangeRequest({
           cwd: directory,
           reference: "https://github.com/acme/web/pull/7",
         });
         expect(reference.number).toBe(7);
+        expect(requests.at(-2)?.path).toBe("/repos/acme/web/pulls/7");
         expect(requests.at(-1)?.body).toContain("query PullRequestByNumber");
-        expect(yield* instance.isRepositoryStarred!("github.com", "acme/web")).toBe(true);
-        expect(requests.at(-1)?.path).toBe("/user/starred/acme/web");
         yield* Effect.promise(() => NodeFSP.unlink(socketPath));
         const error = yield* Effect.flip(
-          rest.rest({ host: "github.com", operation: "user", path: "user" }),
+          rest.rest({ host: "git.acme.test:8443", operation: "user", path: "user" }),
         );
         expect(error._tag).toBe("GitHubApiRequestError");
         expect(directRequests).toEqual([]);
