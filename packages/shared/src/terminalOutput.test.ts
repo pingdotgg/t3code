@@ -41,7 +41,7 @@ describe("appendTerminalOutput", () => {
     ],
     ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
     ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
-    ["CRLF", "one\tfield\r\ntwo\r\n", "one\tfield\ntwo\n"],
+    ["CRLF", "one\tfield\r\ntwo\tfield\r\r\n", "one\tfield\ntwo\tfield\n"],
     [
       "title, link and mode sequences",
       "a\u001b]0;title\u0007b\u001b]8;;http://x\u001b\\c\u001b[?25l\u001b(Bd",

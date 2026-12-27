@@ -56,7 +56,11 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
 }
 
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
-function foldLine(line: string, linePen: Pen) {
+function foldLine(raw: string, linePen: Pen) {
+  // Trailing returns may be part of a split CRLF. Only a later write makes them a redraw.
+  let end = raw.length;
+  while (end > 0 && raw[end - 1] === "\r") end -= 1;
+  const line = raw.slice(0, end);
   let pen = linePen;
   if (!CURSOR_MOVE.test(line)) {
     for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
@@ -139,16 +143,14 @@ function foldTerminalOutput(
   const last = lines.pop() ?? "";
   let text = "";
   for (const line of lines) {
-    const folded = foldLine(line.replace(/\r+$/u, ""), pen);
+    const folded = foldLine(line, pen);
     text += `${folded.text}\n`;
     pen = folded.pen;
   }
-  // A split CRLF must not turn a plain tabbed line into a redraw.
-  const returned = last.endsWith("\r");
-  const folded = foldLine(returned ? last.slice(0, -1) : last, pen);
+  const folded = foldLine(last, pen);
   return {
     text: text + folded.text,
-    pending: (returned ? "\r" : folded.cursor) + pending,
+    pending: (last.endsWith("\r") ? "\r" : folded.cursor) + pending,
     linePen: pen,
   };
 }
