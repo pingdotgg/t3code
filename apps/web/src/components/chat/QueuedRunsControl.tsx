@@ -61,11 +61,7 @@ import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
-import {
-  FoldedMessageHeader,
-  useOpenWorkflowRun,
-  useScheduledTaskTitle,
-} from "./TimelineUserMessageRow";
+import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface EditQueuedRunRequest {
@@ -622,7 +618,6 @@ function QueuedMessage(props: {
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
   const workflowRun = presentation?.workflowRun;
-  const openRun = useOpenWorkflowRun(workflowRun);
   const sender =
     attribution === "agent" && props.message ? messageSenderReference(props.message) : null;
   const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
@@ -630,7 +625,7 @@ function QueuedMessage(props: {
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
   const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
   const summaryText =
-    attribution === "automation" || attribution === "workflow" || attribution === "agent"
+    attribution === "automation" || attribution === "agent"
       ? assistantCitationsToPlainText(props.previewText).trim()
       : "";
   const fold =
@@ -646,7 +641,8 @@ function QueuedMessage(props: {
             icon: WorkflowIcon,
             label: workflowRun.workflow,
             fitLabel: false,
-            summary: summaryText.split(/\r?\n/, 1)[0] ?? "",
+            // Briefs can be long; only the first line is shown.
+            summary: assistantCitationsToPlainText(/\S.*/.exec(props.previewText)?.[0] ?? ""),
           }
         : attribution === "agent"
           ? {
@@ -692,14 +688,9 @@ function QueuedMessage(props: {
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
             onOpenLabel={
-              workflowRun
-                ? openRun
-                : senderRef === null
-                  ? undefined
-                  : () => props.onOpenThread(senderRef.threadId, senderRef.environmentId)
-            }
-            openLabelTooltip={
-              workflowRun && gt`Open workflow run: ${{ title: workflowRun.workflow }}`
+              senderRef === null
+                ? undefined
+                : () => props.onOpenThread(senderRef.threadId, senderRef.environmentId)
             }
           />
         ) : null}

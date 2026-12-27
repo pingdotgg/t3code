@@ -631,7 +631,7 @@ function AutomationMessageRow({
   );
 }
 
-export function useOpenWorkflowRun(run: OrchestrationV2WorkflowOrigin | undefined) {
+function useOpenWorkflowRun(run: OrchestrationV2WorkflowOrigin | undefined) {
   const navigate = useNavigate();
   return () => {
     if (run === undefined) return;
