@@ -314,10 +314,22 @@ function choiceDecision(
   value: string,
   label?: string | null,
 ): ProviderApprovalDecision | undefined {
-  if (isRefusingChoice(value) || isRefusingChoice(label ?? "")) return "decline";
+  const once =
+    /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
+      value.trim(),
+    );
   const scope = mcpElicitationPersistenceDecision(value);
   const labelled = mcpElicitationPersistenceDecision(label ?? "");
   const persistent = scope ?? labelled;
+  // These warnings qualify a one-time grant without refusing the action itself.
+  const actionLabel =
+    once && !persistent
+      ? (label ?? "").replace(
+          /\b(?:(?:do not|don['’]?t|never) remember|(?:cannot|can not|can['’]?t) be undone)\b/gi,
+          "",
+        )
+      : (label ?? "");
+  if (isRefusingChoice(value) || isRefusingChoice(actionLabel)) return "decline";
   if (persistent) {
     const words = choiceWords(`${value} ${label ?? ""}`);
     if ((scope && labelled && scope !== labelled) || /\b(once|this time)\b/.test(words.join(" "))) {
@@ -333,11 +345,7 @@ function choiceDecision(
       return persistent;
     }
   }
-  return /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
-    value.trim(),
-  )
-    ? "accept"
-    : undefined;
+  return once ? "accept" : undefined;
 }
 
 function isApprovingSessionChoice(value: string): boolean {
@@ -393,6 +401,19 @@ export function toMcpElicitationResponse(
       // A default must never select a different grant or silently approve a multi-select.
       if (options.some((option) => option.value === field.default && option.decision)) {
         return { action: "cancel" };
+      }
+      if (typeof field.default === "string") {
+        const scope = mcpElicitationPersistenceDecision(field.default);
+        // A name like sessionNotes is only a hint. Explicit persistence fields set the scope.
+        if (
+          scope &&
+          scope !== decision &&
+          (/^(persist|persistence|remember)$/i.test(key) ||
+            (isMcpElicitationPersistenceField(key, field) &&
+              choiceDecision(field.default) === scope))
+        ) {
+          return { action: "cancel" };
+        }
       }
       if (Array.isArray(field.default)) {
         for (const value of field.default) {
