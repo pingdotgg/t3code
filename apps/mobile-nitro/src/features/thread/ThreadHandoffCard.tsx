@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -83,6 +83,18 @@ function AdoptMovedThread(props: {
   );
 }
 
+/** Reads the host's config only while a move is waiting or under way, not for every open thread. */
+function WhileThreadCanStay(props: {
+  readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "handoff">;
+  readonly children: ReactNode;
+}) {
+  const { environmentId, handoff } = props.thread;
+  const canStay = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    threadCanStayHere(handoff, configs.get(environmentId)),
+  );
+  return canStay ? props.children : null;
+}
+
 /**
  * apps/mobile's ThreadHandoffCard: shows a thread's move to a linked machine (pending, departing,
  * departed, failed) or an adoption prompt for threads moved here over a limited link.
@@ -107,9 +119,6 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
-  const canStayHere = useAtomValue(environmentServerConfigsAtom, (configs) =>
-    threadCanStayHere(handoff, configs.get(thread.environmentId)),
-  );
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
   const connectedThere =
@@ -231,13 +240,15 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
           {detail}
         </Text>
       )}
-      {canStayHere ? (
-        <Button
-          label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}
-          compact
-          disabled={cancelling || !canMove}
-          onPress={() => void keepHere()}
-        />
+      {handoff.state === "pending" || handoff.state === "departing" ? (
+        <WhileThreadCanStay thread={thread}>
+          <Button
+            label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}
+            compact
+            disabled={cancelling || !canMove}
+            onPress={() => void keepHere()}
+          />
+        </WhileThreadCanStay>
       ) : handoff.state === "departed" ? (
         <Button
           label={m(msg`Open on ${{ machine }}`)}

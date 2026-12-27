@@ -136,6 +136,8 @@ interface ImportRun {
   readonly upload: string | undefined;
   readonly outcome: Deferred.Deferred<OrchestratorMcpThreadImportResult, ThreadImportError>;
   workspaceFailed: boolean;
+  /** A request waiting for it was cut, so its source may not have heard the outcome. */
+  cut: boolean;
 }
 
 const make = Effect.gen(function* () {
@@ -300,17 +302,18 @@ const make = Effect.gen(function* () {
     // Another project or link must reach the checks that refuse it, not share this outcome.
     const key = `${threadId}\n${input.projectId}\n${input.linkOrigin?.sessionId ?? ""}`;
     const upload = input.bundle?.attachmentId ?? input.scratch;
-    const outcome = yield* Effect.suspend(() => {
+    const run = yield* Effect.suspend(() => {
       const current = runs.get(key);
       // A failed workspace spent its upload, so only another upload is worth a new run.
       if (current && (!current.workspaceFailed || current.upload === upload)) {
-        return Effect.succeed(current.outcome);
+        return Effect.succeed(current);
       }
       const run: ImportRun = {
         threadId,
         upload,
         outcome: Deferred.makeUnsafe(),
         workspaceFailed: false,
+        cut: false,
       };
       runs.set(key, run);
       const { workspace } = input;
@@ -332,16 +335,23 @@ const make = Effect.gen(function* () {
         return importing;
       }).pipe(
         Effect.onExit((exit) => {
-          if (!run.workspaceFailed) runs.delete(key);
+          const unheard = run.workspaceFailed && run.cut;
+          if (!unheard && runs.get(key) === run) runs.delete(key);
           return Deferred.done(run.outcome, exit).pipe(
-            Effect.andThen(run.workspaceFailed ? forgetRunLater(key, run) : Effect.void),
+            Effect.andThen(unheard ? forgetRunLater(key, run) : Effect.void),
           );
         }),
         Effect.forkIn(scope),
-        Effect.as(run.outcome),
+        Effect.as(run),
       );
     }).pipe(Effect.uninterruptible);
-    return yield* Deferred.await(outcome);
+    return yield* Deferred.await(run.outcome).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          run.cut = true;
+        }),
+      ),
+    );
   });
 
   const stopImport: ThreadImportService["Service"]["stopImport"] = Effect.fn(

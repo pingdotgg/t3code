@@ -202,6 +202,16 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
     cause,
   });
 
+/** Why a stop was not confirmed, by category: the peer's own words stay in the error's cause. */
+const stopFailureMessage = (label: string, cause: OrchestratorMcpFailure) =>
+  cause.message === "Tool 't3_thread_import_stop' not found"
+    ? `Update T3 Code on ${label} to stop a move under way.`
+    : cause.code === "capability_denied"
+      ? `${label} refused this link, so the move could not be stopped. Link it again, then try again.`
+      : isPeerTransportFailure(cause)
+        ? `${label} did not answer, so the move could not be stopped. Try again once it is reachable.`
+        : `${label} did not confirm the stop, so the move goes on. Try again.`;
+
 /** The error as an agent hears it: a lost transport also says whether to retry. */
 const messageForAgent = ({ message, cause }: ThreadHandoffError) =>
   isPeerTransportFailure(cause) ? cause.message : message;
@@ -1511,10 +1521,7 @@ const make = Effect.gen(function* () {
               (cause) =>
                 new ThreadHandoffError({
                   reason: "failed",
-                  message:
-                    cause.message === "Tool 't3_thread_import_stop' not found"
-                      ? `Update T3 Code on ${handoff.label} to stop a move under way.`
-                      : `${handoff.label} did not confirm the stop, so the move goes on. ${fromRemote(cause).message}`,
+                  message: stopFailureMessage(handoff.label, cause),
                   cause,
                 }),
             ),

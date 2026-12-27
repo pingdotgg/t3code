@@ -8,7 +8,7 @@ import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections"
 import { threadAwaitsAdoption, threadCanStayHere } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -71,6 +71,18 @@ function AdoptMovedThread(props: {
   );
 }
 
+/** Reads the host's config only while a move is waiting or under way, not for every open thread. */
+function WhileThreadCanStay(props: {
+  readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "handoff">;
+  readonly children: ReactNode;
+}) {
+  const { environmentId, handoff } = props.thread;
+  const canStay = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    threadCanStayHere(handoff, configs.get(environmentId)),
+  );
+  return canStay ? props.children : null;
+}
+
 /**
  * A thread's move to a linked machine: asked for by its agent, waiting for its turn to end (with a way to keep it here),
  * under way (likewise), or failed (with a way to try again). A moved thread is followed to where it
@@ -93,9 +105,6 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
-  const canStayHere = useAtomValue(environmentServerConfigsAtom, (configs) =>
-    threadCanStayHere(handoff, configs.get(thread.environmentId)),
-  );
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
   const connectedThere =
@@ -197,14 +206,16 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         {title}
       </Text>
       {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
-      {canStayHere ? (
-        <Button
-          label={gt`Keep it here`}
-          size="compact"
-          loading={cancelling}
-          disabled={!canMove}
-          onPress={() => void keepHere()}
-        />
+      {handoff.state === "pending" || handoff.state === "departing" ? (
+        <WhileThreadCanStay thread={thread}>
+          <Button
+            label={gt`Keep it here`}
+            size="compact"
+            loading={cancelling}
+            disabled={!canMove}
+            onPress={() => void keepHere()}
+          />
+        </WhileThreadCanStay>
       ) : handoff.state === "departed" ? (
         <Button
           label={gt`Open on ${{ machine }}`}
