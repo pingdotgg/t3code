@@ -500,7 +500,7 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
 
 type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1];
 type ResumedOpts = ReplayOpts & {
-  readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
+  readonly version?: "2.0.18" | "2.2.1" | "2.2.5" | "2.2.6";
   readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
   readonly lastRunOrdinal?: number;
   readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
@@ -1105,60 +1105,67 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("[#66080] settles a shell whose exit was missed when recovery could not read it", () =>
-    Effect.gen(function* () {
-      const shellID = "sh_missed_exit";
-      const gate = makeProviderReplayGate(["reconnected"]);
-      const { harness, thread, session } = yield* openResumed(
-        [
-          ...promptSeq(),
-          execStart(),
-          ...toolOk(
-            "call-shell",
-            "shell",
-            { command: "echo retained", background: true },
-            [{ type: "text", text: "Launched" }],
-            { shellID },
-          ),
-          ...shellOut("retained\n", 9),
-          execOk(),
-          { type: "runtime_exit", status: "success" },
-          out("event.subscribe"),
-          ...req("shell.list", "<any>", dirResp([shellInfo(shellID)])),
-          ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
-          ...activeSeq({}),
-          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "reconnected"),
-          ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
-          ...shellOut("tick\n", 14, 14, { id: shellID, cursor: "9" }),
-          ...req(
-            "shell.get",
-            { id: shellID },
-            dirResp(shellInfo(shellID, { status: "exited", exit: 0 })),
-          ),
-          ...shellOut("final\n", 20, 20, { id: shellID, cursor: "14" }),
-        ],
-        { version: "2.2.1", replayGate: gate },
-      );
-      const turn = yield* thread.startTurn("hi");
-      yield* turn.awaitTerminal();
-      yield* Effect.promise(() => gate.waitForReached("reconnected"));
-      assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
-      const seen = new Set(harness.events());
-      gate.release("reconnected");
-      yield* TestClock.adjust("2 seconds");
-      yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "tick\n");
-      assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
-      yield* TestClock.adjust("2 seconds");
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
-      );
-      assert.isFalse(yield* session.hasProcessBoundBackgroundWork!);
-      assert.deepInclude(
-        harness.turnItems().findLast((item) => item.type === "command_execution"),
-        { status: "completed", exitCode: 0, output: "retained\ntick\nfinal\n" },
-      );
-    }),
+  it.effect.each(["2.0.18", "2.2.1"] as const)(
+    "[#66080] settles a shell whose exit a reconnect hid from recovery (%s)",
+    (version) =>
+      Effect.gen(function* () {
+        const shellID = "sh_missed_exit";
+        const gate = makeProviderReplayGate(["reconnected"]);
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "echo retained", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID },
+            ),
+            ...shellOut("retained\n", 9),
+            execOk(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            // Recovery starts at 2.2.1; on older servers only the poll can notice the exit.
+            ...(version === "2.0.18"
+              ? []
+              : [
+                  ...req("shell.list", "<any>", dirResp([shellInfo(shellID)])),
+                  ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
+                ]),
+            ...activeSeq({}),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "reconnected"),
+            ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
+            ...shellOut("tick\n", 14, 14, { id: shellID, cursor: "9" }),
+            ...req(
+              "shell.get",
+              { id: shellID },
+              dirResp(shellInfo(shellID, { status: "exited", exit: 0 })),
+            ),
+            ...shellOut("final\n", 20, 20, { id: shellID, cursor: "14" }),
+          ],
+          { version, replayGate: gate, shellRecovery: version === "2.0.18" ? [] : emptyShells },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.awaitTerminal();
+        yield* Effect.promise(() => gate.waitForReached("reconnected"));
+        assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
+        const seen = new Set(harness.events());
+        gate.release("reconnected");
+        yield* TestClock.adjust("2 seconds");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "tick\n");
+        assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
+        yield* TestClock.adjust("2 seconds");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
+        );
+        assert.isFalse(yield* session.hasProcessBoundBackgroundWork!);
+        assert.deepInclude(
+          harness.turnItems().findLast((item) => item.type === "command_execution"),
+          { status: "completed", exitCode: 0, output: "retained\ntick\nfinal\n" },
+        );
+      }),
   );
 
   it.effect("stops running turns on an external server when the session closes", () =>

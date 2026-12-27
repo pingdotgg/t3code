@@ -1281,13 +1281,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     let replaying: Wake | undefined;
 
-    const hasRunningShell = (state: ThreadState) =>
-      [...shells.values()].some((shell) => shell.state === state && shell.running);
-
     const owesWork = (state: ThreadState) =>
       state.pendingScriptDiscovery !== undefined ||
       state.scriptJobs.size > 0 ||
-      hasRunningShell(state) ||
+      [...shells.values()].some((shell) => shell.state === state && shell.running) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
       state.wakes.length > 0 ||
       // OpenCode can park these reports on interrupt or start a wake to deliver them.
@@ -2511,11 +2508,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
       function* (state: ThreadState) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
-        // Set before the first request, so any failure below leaves the check to the output poll.
-        for (const shell of shells.values()) {
-          if (shell.running && sessionsOf(state).includes(shell.state))
-            shell.statusUnconfirmed = true;
-        }
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
           connection.shellJobs !== undefined
@@ -5146,6 +5138,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           { concurrency: 4, discard: true },
         ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
       }
+      // Recovery can fail and skips older servers; the output poll checks what it leaves unconfirmed.
+      for (const shell of shells.values()) shell.statusUnconfirmed = true;
       for (const state of threads.values()) {
         yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
       }
@@ -5300,7 +5294,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 const delta = Option.isSome(next) ? commitShellOutput(shell, next.value) : "";
                 if (Option.isSome(checked)) {
                   yield* applyShellStatus(id, shell, info, delta, fromStart);
-                  yield* syncRosterAncestors(shell.state);
+                  if (!shell.running) yield* syncRosterAncestors(shell.state);
                   return;
                 }
                 if (needsOutputRow(shell)) yield* emitShell(id, "running");
@@ -6512,7 +6506,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ),
       // Shells on a server T3 started die when T3 stops it; an external server outlives T3.
       hasProcessBoundBackgroundWork: Effect.sync(
-        () => !connection.external && [...threads.values()].some(hasRunningShell),
+        () =>
+          !connection.external &&
+          shells
+            .values()
+            .some((shell) => shell.running && threads.get(shell.state.sessionId) === shell.state),
       ),
       hasPendingBackgroundWorkForThread: (providerThread) =>
         Effect.sync(() => {
