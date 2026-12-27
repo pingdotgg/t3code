@@ -71,6 +71,7 @@ const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
 const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
 const MIN_COALESCED_PING_IDLE_NANOS = Duration.toNanosUnsafe("1 second");
+const SLOW_REPLY_WINDOW_NANOS = Duration.toNanosUnsafe("30 seconds");
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
 const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
@@ -308,6 +309,10 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
+  /** The longest a request recently waited for this socket's next frame, in nanoseconds. */
+  readonly slowestReply?: Effect.Effect<bigint>;
+  /** Drops those waits and the one under way: a suspension lengthens a wait it spans. */
+  readonly forgetSlowReplies?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -574,11 +579,29 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
+    const clock = yield* Clock.Clock;
+    // The two windows turn over only as a wait ends, so an idle socket keeps
+    // what it last showed and a busy one forgets it within a minute.
+    let awaitingSinceNanos: bigint | undefined;
+    let slowestReplyNanos = 0n;
+    let earlierSlowestReplyNanos = 0n;
+    let slowReplyWindowStartedNanos = 0n;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
+        if (awaitingSinceNanos === undefined) return;
+        const now = clock.monotonicTimeNanosUnsafe();
+        const waited = now - awaitingSinceNanos;
+        awaitingSinceNanos = undefined;
+        if (now - slowReplyWindowStartedNanos >= SLOW_REPLY_WINDOW_NANOS) {
+          earlierSlowestReplyNanos = slowestReplyNanos;
+          slowestReplyNanos = waited;
+          slowReplyWindowStartedNanos = now;
+        } else if (waited > slowestReplyNanos) {
+          slowestReplyNanos = waited;
+        }
       });
       return socket;
     };
@@ -646,6 +669,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             Effect.suspend(() => {
               if (request._tag === "Request") {
                 awaitingReply.openUnsafe();
+                awaitingSinceNanos ??= clock.monotonicTimeNanosUnsafe();
                 const id = String(request.id);
                 if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
                   byteWindowedRequests.add(id);
@@ -1121,6 +1145,14 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
+      slowestReply: Effect.sync(() =>
+        slowestReplyNanos > earlierSlowestReplyNanos ? slowestReplyNanos : earlierSlowestReplyNanos,
+      ),
+      forgetSlowReplies: Effect.sync(() => {
+        awaitingSinceNanos = undefined;
+        slowestReplyNanos = 0n;
+        earlierSlowestReplyNanos = 0n;
+      }),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

@@ -751,12 +751,22 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
         Connection.setEndpoint(mobileBox, { httpDelay: null }),
 
+        // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
+        Connection.setEndpoint(mobileBox, { suppressPong: true }),
+        Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
+        Connection.sendPendingRpc(mobileBox),
+        Story.advance("4 seconds"),
+        Story.Client.awaitConnected(mobileBox, { minGeneration: 2 }),
+        Story.Client.expectConnected(mobileBox, { generation: 2 }),
+        Connection.setEndpoint(mobileBox, { suppressPong: false }),
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
+
         // credentials-changed skips healthy direct; timed-out foreground probe is rescued by follow-up probe at 15s.
         Connection.remember(mobileBox),
         Story.Network.wakeup("credentials-changed"),
         Story.advance("100 millis"),
         Connection.expectTransport(mobileBox, { socketCountUnchanged: true }),
-        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+        Story.Client.expectConnected(mobileBox, { generation: 2 }),
 
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
         Story.Network.wakeup("application-active"),
@@ -764,14 +774,20 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("14 seconds"),
         Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
         Story.advance("2 seconds"),
-        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+        Story.Client.expectConnected(mobileBox, { generation: 2 }),
 
-        // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
-        Connection.setEndpoint(mobileBox, { suppressPong: true }),
-        Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
+        // A socket that answered 4s late is slow, not dead: an unanswered RPC keeps it and a brief resume dials nothing beside it.
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "4 seconds" }),
+        Story.Network.wakeup("application-active"),
+        Story.settle(1),
+        Story.advance("5 seconds"),
+        Connection.remember(mobileBox),
         Connection.sendPendingRpc(mobileBox),
-        Story.advance("4 seconds"),
-        Story.Client.awaitConnected(mobileBox, { minGeneration: 2 }),
+        Story.advance("5 seconds"),
+        Story.Network.wakeup("application-active-probe"),
+        Story.settle(1),
+        Story.advance("5 seconds"),
+        Connection.expectTransport(mobileBox, { socketCountUnchanged: true }),
         Story.Client.expectConnected(mobileBox, { generation: 2 }),
       );
     },
