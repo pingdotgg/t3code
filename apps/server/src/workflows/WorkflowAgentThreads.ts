@@ -229,15 +229,19 @@ const make = Effect.gen(function* () {
       }
       for (const run of newRuns) {
         interrupted.add(run.id);
-        yield* threads.interruptThread({
-          projectId,
-          threadId,
+        const stop = { projectId, threadId, runId: run.id, reason };
+        const stopped = yield* threads.interruptThread({
+          ...stop,
           commandId: CommandId.make(`${input.commandId}:${run.id}`),
-          runId: run.id,
-          reason,
-          // An ended turn can still be owed a restart.
-          ...(ThreadManagement.isTerminalRunStatus(run.status) ? { followRestart: true } : {}),
         });
+        // A turn that ended, even just now, can still be owed a restart.
+        if (stopped.type === "already_terminal") {
+          yield* threads.interruptThread({
+            ...stop,
+            commandId: CommandId.make(`${input.commandId}:${run.id}:restart`),
+            followRestart: true,
+          });
+        }
       }
       for (const task of newTasks) {
         stoppedTasks.add(task.id);
