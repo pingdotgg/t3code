@@ -1620,6 +1620,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   // Modern approval requests omit paths; keep the kinds without retaining patch bodies.
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
   readonly messagePhases: Map<string, "commentary" | "partial_answer" | "final_answer">;
+  readonly runningMessageIds: Set<string>;
   readonly asyncMessageIds: Set<string>;
   readonly finalAnswerItemIds: Set<string>;
   readonly completedFinalAnswerTexts: Set<string>;
@@ -3594,6 +3595,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             itemPositions: new Map(),
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
+            runningMessageIds: new Set(),
             asyncMessageIds: new Set(),
             finalAnswerItemIds: new Set(),
             completedFinalAnswerTexts: new Set(),
@@ -4413,6 +4415,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               itemPositions: new Map(),
               fileChangeKindsByItem: new Map(),
               messagePhases: new Map(),
+              runningMessageIds: new Set(),
               asyncMessageIds: new Set(),
               finalAnswerItemIds: new Set(),
               completedFinalAnswerTexts: new Set(),
@@ -5350,6 +5353,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (context === undefined) {
                 return;
               }
+              if (update.completed) context.runningMessageIds.delete(update.itemId);
               const finalAnswerItem = context.finalAnswerItemIds.has(update.itemId);
               if (finalAnswerItem && !update.discarded) {
                 if (update.completed) {
@@ -5376,11 +5380,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 message,
                 update.completed,
               );
-              yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
+              if (!context.runningMessageIds.has(update.itemId)) {
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: artifacts.node,
+                });
+                if (!update.completed) context.runningMessageIds.add(update.itemId);
+              }
               if (update.completed && !update.discarded) {
                 yield* emitProviderEvent({
                   type: "message.updated",
@@ -9260,6 +9267,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             itemPositions: new Map(),
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
+            runningMessageIds: new Set(),
             asyncMessageIds: new Set(),
             finalAnswerItemIds: new Set(),
             completedFinalAnswerTexts: new Set(),
