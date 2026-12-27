@@ -12,6 +12,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { httpFailureDetail, isServerFault } from "../requestFailure.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -26,41 +27,46 @@ type Outcome =
   | { readonly _tag: "text"; readonly text: string }
   | { readonly _tag: "failed"; readonly detail: string; readonly cause?: unknown };
 
-const LIMIT_TYPES = new Set([
-  "provider.rate-limit",
-  "provider.go-limit",
-  "provider.chatgpt-limit",
-  "provider.chatgpt-workspace-limit",
-  "provider.budget-limit",
-  "provider.model-budget-limit",
-]);
+const USAGE_LIMIT =
+  "Your usage limit with the model provider was reached. Switch models or try again later.";
 
 const failedExecutionDetail = (error: {
   readonly type: string;
   readonly status?: number | undefined;
+  readonly response?: { readonly body?: string | undefined } | undefined;
 }) => {
-  if (error.type === "provider.free-limit") {
-    return "OpenCode's free usage limit was reached. Connect a provider in OpenCode or switch models.";
+  switch (error.type) {
+    case "provider.free-limit":
+      return "OpenCode's free usage limit was reached. Connect a provider in OpenCode or switch models.";
+    case "provider.go-active":
+      return "OpenCode's free usage limit was reached. Switch to an OpenCode Go model.";
+    case "provider.go-limit":
+      return "Your OpenCode Go usage limit was reached. Try again later or switch to a free model.";
+    case "provider.chatgpt-workspace-limit":
+      return "Your ChatGPT workspace limit was reached. Ask your workspace admin to raise it.";
+    case "provider.budget-limit":
+      return "Your OpenCode workspace spending limit was reached. All workspace models are paused until it resets.";
+    case "provider.model-budget-limit":
+      return "This model's spending limit was reached. Switch to another model.";
+    case "provider.chatgpt-limit":
+      return USAGE_LIMIT;
+    case "provider.quota":
+      // An empty balance is a quota error too, told apart only by its HTTP 402.
+      return error.status === 402 ? httpFailureDetail(402) : USAGE_LIMIT;
+    case "provider.auth":
+    case "provider.go-access":
+      return httpFailureDetail(401);
+    case "provider.rate-limit":
+      return httpFailureDetail(429, isServerFault(error.response?.body));
+    case "provider.no-route":
+      return "The selected model is not available. Choose another model.";
+    case "aborted":
+      return "OpenCode stopped the generation.";
+    default:
+      return error.status === undefined
+        ? "OpenCode could not generate the text."
+        : httpFailureDetail(error.status, isServerFault(error.response?.body));
   }
-  if (
-    error.type === "provider.auth" ||
-    error.type === "provider.go-access" ||
-    error.status === 401 ||
-    error.status === 403
-  ) {
-    return "The model provider rejected the credentials. Check the provider's sign-in or API key in OpenCode.";
-  }
-  if (LIMIT_TYPES.has(error.type) || error.status === 429) {
-    return "The model provider's usage or rate limit was reached. Try again later.";
-  }
-  if (error.type === "provider.no-route") {
-    return "The selected model is not available. Choose another model.";
-  }
-  if (error.type === "aborted") return "OpenCode stopped the generation.";
-  if (error.status !== undefined) {
-    return `The model provider failed the request (HTTP ${error.status}).`;
-  }
-  return "OpenCode could not generate the text.";
 };
 
 const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (

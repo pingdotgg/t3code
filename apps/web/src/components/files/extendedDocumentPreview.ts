@@ -27,7 +27,7 @@ import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
-import { isSignedNumberDisplay } from "./office/sheet-cells";
+import { isSignedNumberDisplay } from "@t3tools/client-runtime/signed-number";
 import {
   archivePath,
   escape,
@@ -577,18 +577,10 @@ function odsColumnRunEnd(node: XmlNode, start: number): number {
   return end;
 }
 
-export type ParsedOdsWorkbook = {
-  readonly type: "ods";
-  readonly sheets: (Extract<OfficeWorkerResult, { type: "ods" }>["sheets"][number] & {
-    /** Visible row and column offsets of signed numeric values. */
-    readonly signedNumberColumns: Partial<Record<number, number[]>>;
-  })[];
-};
-
 export async function openDocument(
   archive: JSZip,
   kind: "odt" | "ods" | "odp",
-): Promise<Extract<OfficeWorkerResult, { type: "document" }> | ParsedOdsWorkbook> {
+): Promise<Extract<OfficeWorkerResult, { type: "document" | "ods" }>> {
   markupBytes = 0;
   odfNotes.length = 0;
   const content = await archive.file("content.xml")?.async("uint8array");
