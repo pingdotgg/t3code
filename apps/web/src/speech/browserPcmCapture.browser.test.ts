@@ -72,6 +72,7 @@ async function recordingMicrophone(
   };
   let port: Port | undefined;
   let captured: "sound" | "silence" = "silence";
+  let stalled = false;
   resources.use(
     stubGlobal(
       "AudioContext",
@@ -99,6 +100,7 @@ async function recordingMicrophone(
       class {
         port: Port = {
           postMessage: (message) => {
+            if (stalled) return;
             if (message === "stop") this.port.onmessage?.({ data: "stopped" });
             if (message === "check-sound") this.port.onmessage?.({ data: captured });
           },
@@ -140,6 +142,9 @@ async function recordingMicrophone(
     },
     deliverLate: (samples: number, amplitude: number) =>
       port!.onmessage?.({ data: new Float32Array(samples).fill(amplitude) }),
+    stall: () => {
+      stalled = true;
+    },
     [Symbol.dispose]: () => resources.dispose(),
   };
 }
@@ -154,6 +159,7 @@ it("reports a failure when the microphone track mutes mid-recording", async () =
   vi.advanceTimersByTime(400);
   expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ code: "microphone-disconnected" }),
+    true,
   );
 });
 
@@ -173,6 +179,7 @@ it.each([
   vi.advanceTimersByTime(1_000);
   expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ code: "microphone-disconnected" }),
+    false,
   );
 });
 
@@ -201,6 +208,7 @@ it("keeps speech from both sides of a brief mute, and reports a track that ends 
   ending.track.dispatchEvent(new Event("ended"));
   expect(ending.onError).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ code: "microphone-disconnected" }),
+    false,
   );
 });
 
@@ -209,6 +217,17 @@ it("reports a failure when the audio context stops running mid-recording", async
   microphone.context.state = "suspended";
   microphone.context.dispatchEvent(new Event("statechange"));
   await vi.waitFor(() => expect(microphone.onError).toHaveBeenCalled());
+});
+
+it("hands over the captured speech when the audio thread no longer answers", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.speak(1_600, 0.1);
+  microphone.stall();
+  const stopping = microphone.recorder.stop();
+  vi.advanceTimersByTime(5_000);
+  await stopping;
+  const saved = await fetch(microphone.recorder.uri!).then((response) => response.arrayBuffer());
+  expect(saved.byteLength).toBe(1_600 * Float32Array.BYTES_PER_ELEMENT);
 });
 
 it("stays quiet when its own cleanup closes the audio context", async () => {

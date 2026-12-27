@@ -40,7 +40,7 @@ import {
   useRawAudioChoice,
 } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, translatableError } from "@t3tools/client-runtime/errors";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -206,8 +206,20 @@ export class VoiceInputSession {
         for (const listener of this.levelListeners) listener();
         this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
       },
-      onError: (failure: VoiceInputFailure) => {
-        if (!this.disposed) void this.controller.interruptRecording(failure);
+      onError: (failure: VoiceInputFailure, heard = false) => {
+        if (this.disposed) return;
+        if (!heard || this.controller.currentState.phase !== "recording") {
+          void this.controller.interruptRecording(failure);
+          return;
+        }
+        // Losing the microphone must not cost what was already said.
+        void this.controller.stop();
+        void getMessages().then((m) =>
+          toastManager.add({
+            type: "warning",
+            title: errorDisplayMessage(failure, m) ?? failure.message,
+          }),
+        );
       },
     };
     const platform = key.prepared

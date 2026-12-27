@@ -1,15 +1,10 @@
-import { PcmResampler } from "./pcmResampler";
+import { isSound, PcmResampler } from "./pcmResampler";
 
 declare const sampleRate: number;
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
 }
 declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void;
-
-// One 16-bit step. The browser's noise suppression fades for seconds after a microphone goes
-// silent, so its output is not exactly zero.
-const SOUND_THRESHOLD = 1 / 32_768;
-const isSound = (sample: number) => Math.abs(sample) >= SOUND_THRESHOLD;
 
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   private readonly resampler = new PcmResampler(sampleRate);
