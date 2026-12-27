@@ -61,6 +61,9 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
+import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -965,6 +968,22 @@ const noStreamingText = Atom.make<string | null>(null);
 const noThread = Atom.make(null);
 const selectThreadTitle = (shell: { readonly title: string } | null) => shell?.title.trim();
 
+/** A template Codex saved, by name and kind: apps/mobile's card without its "Use template". */
+function ArtifactTemplateName(props: { readonly template: CodexArtifactTemplate }) {
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <View layout={{ gap: 2 }}>
+      <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
+        {props.template.displayName}
+      </Text>
+      <Text fontSize={12} color={theme.secondary}>
+        {codexArtifactTemplatePresentationLabel(props.template.artifactKind, m)}
+      </Text>
+    </View>
+  );
+}
+
 const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly showMeta: boolean;
@@ -983,23 +1002,31 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   );
   const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
-  const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
+  const segments = useMemo(
+    () => splitCodexArtifactTemplateMarkdown(blankCodexQuestionFences(text)),
+    [text],
+  );
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
-      {hasText ? (
-        <MessageMarkdown
-          threadRef={threadRef}
-          workspaceRoot={workspaceRoot}
-          text={shownText}
-          streaming={message.streaming}
-          mediaSizes={message.mediaSizes}
-          onCite={onCite}
-          reply={message.projectedItem}
-        />
-      ) : null}
+      {segments.map((segment, index) =>
+        segment.kind === "artifact-template" ? (
+          <ArtifactTemplateName key={segment.sourceOffset} template={segment.template} />
+        ) : segment.markdown.trim() === "" ? null : (
+          <MessageMarkdown
+            key={segment.sourceOffset}
+            threadRef={threadRef}
+            workspaceRoot={workspaceRoot}
+            text={segment.markdown}
+            streaming={message.streaming && index === segments.length - 1}
+            mediaSizes={message.mediaSizes}
+            onCite={onCite}
+            reply={message.projectedItem}
+          />
+        ),
+      )}
       {attachments.map((attachment) =>
         isImageAttachment(attachment) ? (
           <AttachmentImage
