@@ -352,6 +352,57 @@ it("opens Edit on the first destination prompt and only offers a conversation re
 });
 
 describe("MessagesTimeline work rows", () => {
+  it("shows the latest tool and follows the expanded live history until the reader scrolls up", async () => {
+    setup();
+    const props = baseProps();
+    const runId = RunId.make("run-1");
+    const timeline = (count: number) => (
+      <div style={{ height: 740, width: 800, display: "flex", flexDirection: "column" }}>
+        <MessagesTimeline
+          {...props}
+          isWorking
+          runningRunId={runId}
+          timelineEntries={Array.from({ length: count }, (_, index) => {
+            const id = `tool-${index}`;
+            const label = `Check package ${index}`;
+            return work(id, {
+              runId,
+              label,
+              tone: "tool",
+              itemType: "dynamic_tool",
+              toolLifecycleStatus: "completed",
+              projectedItem: v2Item("dynamic_tool", { id, toolName: label, status: "completed" }),
+            });
+          })}
+        />
+      </div>
+    );
+    await using screen = await renderElement(timeline(24));
+    await vi.waitFor(() => expect(screen.text()).toContain("Check package 23"));
+    expect(screen.text()).not.toContain("Check package 22");
+    await click(screen.button(/Tool calls/));
+    const scroller = () => screen.container.querySelector<HTMLElement>("[data-tool-group-scroll]")!;
+    const atEnd = () => {
+      const node = scroller();
+      expect(node.scrollTop).toBeGreaterThan(0);
+      expect(node.scrollHeight - node.scrollTop - node.clientHeight).toBeLessThanOrEqual(2);
+    };
+    await vi.waitFor(atEnd);
+    await screen.rerender(timeline(31));
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("Check package 30");
+      atEnd();
+    });
+    scroller().scrollTop = 0;
+    await vi.waitFor(() => expect(screen.text()).toContain("Check package 0"));
+    await screen.rerender(timeline(37));
+    await vi.waitFor(() => expect(screen.text()).toContain("37"));
+    expect(scroller().scrollTop).toBe(0);
+    await click(screen.button(/Tool calls/));
+    await vi.waitFor(() => expect(screen.text()).toContain("Check package 36"));
+    expect(scroller()).toBeNull();
+  });
+
   it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {
     setup();
     const props = baseProps();

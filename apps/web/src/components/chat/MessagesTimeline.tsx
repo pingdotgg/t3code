@@ -1600,7 +1600,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isPreparingWorktree,
     providerStartingLabel,
     providerStarting,
-    latestRunId: latestRun?.runId ?? null,
+    latestRunId: runningRunId ?? latestRun?.runId ?? null,
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   };

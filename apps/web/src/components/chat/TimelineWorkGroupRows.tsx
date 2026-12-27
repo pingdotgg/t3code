@@ -31,7 +31,6 @@ import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
   resolveWorkGroupScrollIndex,
-  shouldFollowWorkGroupAppend,
   workEntryIsVisibleInGroup,
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
@@ -209,18 +208,8 @@ function ExpandedWorkGroupEntries({
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
   const [fades, setFades] = useState({ top: false, bottom: false, viewportHeight: 0 });
-  const [appendState, setAppendState] = useState({ entries, follow: false });
-  // Capture the pre-change edge once per incoming array, before new layout
-  // metrics arrive. Edge/viewport changes never turn a status update into a follow.
-  if (appendState.entries !== entries) {
-    setAppendState({
-      entries,
-      follow:
-        fades.viewportHeight > 0 &&
-        shouldFollowWorkGroupAppend(appendState.entries, entries, fades.bottom ? Infinity : 0),
-    });
-  }
-
+  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  const liveGroup = isWorking && latestRunId !== null && entries.at(-1)?.runId === latestRunId;
   const viewedImages = useWorkGroupViewedImages(groupedEntries);
   const groupView = {
     state: viewState,
@@ -246,7 +235,14 @@ function ExpandedWorkGroupEntries({
   const handleScroll = () => {
     const state = listRef.current?.getState();
     const position = state && resolveWorkGroupScrollAnchor(state);
-    if (position) {
+    const element = listRef.current?.getScrollableNode();
+    if (
+      liveGroup &&
+      element &&
+      element.scrollHeight - element.clientHeight - element.scrollTop <= 4
+    ) {
+      viewState.scrollPositions.delete(anchorKey);
+    } else if (position) {
       viewState.scrollPositions.set(anchorKey, {
         entryId: position.rowId,
         offset: position.offsetWithinRow,
@@ -298,7 +294,6 @@ function ExpandedWorkGroupEntries({
     return observeResize(content ? [element, content] : element, updateLayout);
   }, [updateScrollFades]);
 
-  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <div className="min-h-8 pb-2">
       <SimpleWorkEntryRow
@@ -342,10 +337,9 @@ function ExpandedWorkGroupEntries({
           drawDistance={240}
           recycleItems
           {...(initialScrollIndex ? { initialScrollIndex } : {})}
-          maintainScrollAtEnd={
-            appendState.follow ? { animated: false, on: { dataChange: true } } : false
-          }
-          maintainScrollAtEndThreshold={1 / Math.max(1, fades.viewportHeight)}
+          initialScrollAtEnd={liveGroup && initialScrollIndex === undefined}
+          maintainScrollAtEnd={liveGroup && !restoringPosition}
+          maintainScrollAtEndThreshold={4 / Math.max(1, fades.viewportHeight)}
           // Measure the restored row even when an intra-row offset puts its
           // estimated bounds outside the list's small bootstrap render window.
           {...(restoringPosition && initialScrollIndex
@@ -692,34 +686,37 @@ export function LiveWorkEntryTimelineRow({
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   if (
-    !row.expanded &&
     item &&
     (row.active || failed || item.type === "reasoning" || item.type === "command_execution")
   ) {
-    if (row.groupedEntries.length > 3) {
-      return (
-        <ExpandedWorkGroupEntries
-          key={`${ctx.routeThreadKey}:${row.id}`}
-          anchorKey={row.id}
-          entries={row.groupedEntries}
-          groupedEntries={row.groupedEntries}
-          workspaceRoot={ctx.workspaceRoot}
-        />
-      );
-    }
+    const count = row.groupedEntries.length;
     return (
-      <WorkLogList>
-        {row.groupedEntries.map((entry) => (
-          <SimpleWorkEntryRow
-            key={entry.id}
-            workEntry={entry}
-            workspaceRoot={ctx.workspaceRoot}
-            groupAnchorKey={row.id}
-            running={row.active && entry.toolLifecycleStatus === "inProgress"}
-            live={row.active && showsLiveDetail(entry)}
+      <>
+        {count > 1 || row.expanded ? (
+          <WorkLogButton
+            aria-expanded={row.expanded}
+            onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+            icon={<ListChecksIcon />}
+            label={
+              <span>
+                {gt`Tool calls`} · {count}
+              </span>
+            }
           />
-        ))}
-      </WorkLogList>
+        ) : null}
+        {!row.expanded ? (
+          <WorkLogList>
+            <SimpleWorkEntryRow
+              key={row.entry.id}
+              workEntry={row.entry}
+              workspaceRoot={ctx.workspaceRoot}
+              groupAnchorKey={row.id}
+              running={row.active && row.entry.toolLifecycleStatus === "inProgress"}
+              live={row.active && showsLiveDetail(row.entry)}
+            />
+          </WorkLogList>
+        ) : null}
+      </>
     );
   }
   const thoughtLine =
