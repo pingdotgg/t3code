@@ -107,6 +107,7 @@ import {
   T3_PI_CACHE_SESSION_ID_ENV,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -414,6 +415,7 @@ interface PiPromptSend {
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
   readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
+  readonly inlineContextLength?: number;
 }
 
 interface PiThreadState {
@@ -757,6 +759,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         const id = `t3-prompt-${nextPromptId++}`;
+        if (prompt.inlineContextLength !== undefined) {
+          // Pi runs an extension command before it reads the next record, so no reply is awaited.
+          yield* connection.send({
+            type: "prompt",
+            id: `${id}-inline-context`,
+            message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${prompt.inlineContextLength} ${String(prompt.record["message"]).length}`,
+          });
+        }
         yield* connection.send({ ...prompt.record, id });
         pendingPromptResponsesDrained ??= yield* Deferred.make<
           void,
@@ -2999,6 +3009,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               responseTurn !== null
             ) {
               heldPrompts.splice(rejectedHeldCount++, 0, pendingPrompt);
+              if (pendingPrompt.steer !== undefined)
+                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "pending");
               return;
             }
             const disposition = recordString(event["data"], "disposition");
@@ -3023,13 +3035,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 (pending) => pending.providerTurnId === responseTurn.providerTurn.id,
               );
             if (event["success"] === true) {
-              if (
-                pendingPrompt?.steer !== undefined &&
-                responseTurn !== null &&
-                disposition === "queued"
-              ) {
-                responseTurn.unreadSteers.push(pendingPrompt.steer.messageId);
-                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "pending");
+              if (pendingPrompt?.steer !== undefined && responseTurn !== null) {
+                const queued = disposition === "queued";
+                if (queued) responseTurn.unreadSteers.push(pendingPrompt.steer.messageId);
+                yield* emitSteerStatus(
+                  responseTurn,
+                  pendingPrompt.steer.messageId,
+                  queued ? "pending" : "completed",
+                );
               }
               // Consumed input may emit no agent_settled; probe idle behind preceding native events.
               if (
@@ -4492,6 +4505,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",
+                    ...(runsBareCommand || turnInput.inlineContextLength === undefined
+                      ? {}
+                      : { inlineContextLength: turnInput.inlineContextLength }),
                     record: {
                       type: "prompt",
                       message: payload.message,
@@ -4587,6 +4603,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     kind: "steer",
                   });
                 } else if (payload !== null) {
+                  // Only this process holds the prompt until the compaction ends.
+                  if (nativeCompacting)
+                    yield* emitSteerStatus(turn, steerInput.message.messageId, "pending");
                   yield* sendPrompt({
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
