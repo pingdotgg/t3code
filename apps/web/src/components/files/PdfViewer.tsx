@@ -358,11 +358,9 @@ export default function PdfViewer(props: {
   }, [ready, findOpen]);
   const closeFind = () => {
     scroll.current?.focus({ preventScroll: true });
-    findText.current = null;
     setFindOpen(false);
     setQuery("");
     setMatches([]);
-    setMatch(0);
     setFindError(null);
     setFinding(false);
   };
@@ -676,11 +674,10 @@ export default function PdfViewer(props: {
   }, [firstMatch]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
-    if (!pdf || error !== null || !findOpen) {
+    if (!pdf || !findOpen) {
       findText.current = null;
       return;
     }
-    if (findText.current && findText.current.pdf !== pdf) findText.current = null;
     if (!query.trim()) return;
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -700,22 +697,17 @@ export default function PdfViewer(props: {
           sizes.push(pageSize.height / pageSize.width);
           if (cancelled) return;
           let text = pages[index];
-          let extracted: string | undefined;
-          if (!text) {
-            extracted = pdfPageText((await page.getTextContent()).items);
-            if (cancelled) return;
-          }
-          size += text ? text.extractedLength : extracted!.length;
+          const extracted = text ? "" : pdfPageText((await page.getTextContent()).items);
+          if (cancelled) return;
+          size += text?.extractedLength ?? extracted.length;
           if (size > MAX_FIND_TEXT)
             throw new Error(
               readMessages()(
                 msg("This PDF has too much text to search. Save it to search in another app."),
               ),
             );
-          if (!text) {
-            text = { extractedLength: extracted!.length, folded: foldPdfPageText(extracted!) };
-            pages[index] = text;
-          }
+          text ??= { extractedLength: extracted.length, folded: foldPdfPageText(extracted) };
+          pages[index] = text;
           if (!pdfFindIncludes(text.folded, query)) continue;
           found.push(index);
           if (found.length > 1) continue;
@@ -729,9 +721,7 @@ export default function PdfViewer(props: {
       })()
         .catch((cause: unknown) => {
           if (!cancelled) {
-            findText.current = null;
             setMatches([]);
-            setMatch(0);
             setFindError(
               thrownErrorMessage(cause, readMessages()) ??
                 readMessages()(msg("Could not search this PDF.")),
@@ -746,7 +736,7 @@ export default function PdfViewer(props: {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pdf, error, findOpen, query]);
+  }, [pdf, findOpen, query]);
   const hasQuery = query.trim().length > 0;
   const moveMatch = (direction: -1 | 1) => {
     if (finding || !matches.length) return;
@@ -847,7 +837,6 @@ export default function PdfViewer(props: {
                   const next = event.target.value;
                   setQuery(next);
                   setMatches([]);
-                  setMatch(0);
                   setFindError(null);
                   setFinding(next.trim().length > 0);
                 }}
@@ -866,7 +855,9 @@ export default function PdfViewer(props: {
               <InputGroupAddon align="inline-end" inset="pill">
                 {hasQuery && !findError ? (
                   <span role="status" className="pr-1 text-xs tabular-nums text-muted-foreground">
-                    {finding ? gt`Loading…` : `${matches.length ? match + 1 : 0}/${matches.length}`}
+                    {finding
+                      ? gt`Searching…`
+                      : `${matches.length ? match + 1 : 0}/${matches.length}`}
                   </span>
                 ) : null}
                 {hasQuery ? (
