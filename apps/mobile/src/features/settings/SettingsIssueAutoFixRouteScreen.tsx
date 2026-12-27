@@ -28,7 +28,7 @@ import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { pushSettingsPage } from "./settings-navigation";
 
-const ui: Controls = {
+export const issueAutoFixControls: Controls = {
   Page({ children }) {
     const insets = useSafeAreaInsets();
     return (
@@ -128,7 +128,7 @@ function useScreenProps() {
   const { availableTargets } = useSettingsEnvironmentFilter();
   return {
     m: useMessages(),
-    ui,
+    ui: issueAutoFixControls,
     projects: useProjects(),
     targets: availableTargets,
     registry: appAtomRegistry,

@@ -1,3 +1,5 @@
+import { AutoFixSelected } from "../issueAutoFix/AutoFixSelected.tsx";
+import { issueAutoFixControls } from "../settings/IssueAutoFixScreen.tsx";
 import { autoFixSelection } from "../issueAutoFix/selection.ts";
 import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/issue-fix";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -339,6 +341,14 @@ const label = <Value extends string>(
   value: Value,
 ) => options.find((option) => option.value === value)?.label ?? value;
 
+function useHeldIssuePages(
+  answers: MergedIssueList["answers"],
+  pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  listKey: string,
+) {
+  return useMemo(() => holdIssuePages(answers, pages, listKey), [answers, pages, listKey]);
+}
+
 export function IssuesScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -410,10 +420,7 @@ export function IssuesScreen() {
       activeListKey.current = null;
     };
   }, [activeListKey, listKey]);
-  const rawPages = useMemo(
-    () => holdIssuePages(list.answers, pagesState.map, listKey),
-    [list.answers, pagesState.map, listKey],
-  );
+  const rawPages = useHeldIssuePages(list.answers, pagesState.map, listKey);
   const held = visibleIssuePages(rawPages, excluded);
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
 
@@ -502,7 +509,7 @@ export function IssuesScreen() {
   const [selection, setSelection] = useState(emptyIssueSelection);
   const fixes = issueFixSelection(model.entries, writable, selection, setSelection);
   const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
-  const enqueue = autoFixSelection({
+  const autoFix = autoFixSelection({
     entries: model.entries,
     writable,
     selection,
@@ -825,23 +832,23 @@ export function IssuesScreen() {
                 onPress={fixes.clear}
               />
             </View>
-            {enqueue ? (
+            <AutoFixSelected
+              action={autoFix}
+              ui={issueAutoFixControls}
+              m={m}
+              registry={appAtomRegistry}
+              commands={issueAutoFix}
+              alert={alert}
+            >
               <Button
+                compact
                 fullWidth
-                label={m(msg("Auto-Fix"))}
-                onPress={() =>
-                  void enqueue().then((message) => alert(m(msg("Issue Auto-Fix")), message))
-                }
+                tone="primary"
+                label={selection.pending ? m(msg("Starting…")) : m(fixes.label)}
+                disabled={selection.pending}
+                onPress={() => void startFixes()}
               />
-            ) : null}
-            <Button
-              compact
-              fullWidth
-              tone="primary"
-              label={selection.pending ? m(msg("Starting…")) : m(fixes.label)}
-              disabled={selection.pending}
-              onPress={() => void startFixes()}
-            />
+            </AutoFixSelected>
           </View>
         ) : null}
         <SelectionContext.Provider value={{ writable, fixes, pending: selection.pending }}>

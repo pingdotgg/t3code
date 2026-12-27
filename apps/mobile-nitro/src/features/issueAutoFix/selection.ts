@@ -7,7 +7,12 @@ import {
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { IssueAutoFixRun } from "@t3tools/contracts/issueAutoFix";
+import {
+  ISSUE_AUTO_FIX_DEFAULTS,
+  type IssueAutoFixRule,
+  type IssueAutoFixWorkflow,
+  type IssueAutoFixRun,
+} from "@t3tools/contracts/issueAutoFix";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
 
@@ -23,12 +28,33 @@ export function queueSummary(runs: readonly Pick<IssueAutoFixRun, "status">[], m
   );
 }
 
+type SelectionOptions = {
+  rule: IssueAutoFixRule | null;
+  workflow: Pick<IssueAutoFixWorkflow, "autoMergeOnCiPass" | "deleteWorktreeOnMerge">;
+};
+
+export function selectionOptions(rule: IssueAutoFixRule | null): SelectionOptions {
+  const { autoMergeOnCiPass, deleteWorktreeOnMerge } =
+    rule?.workflow ?? ISSUE_AUTO_FIX_DEFAULTS.workflow;
+  return { rule, workflow: { autoMergeOnCiPass, deleteWorktreeOnMerge } };
+}
+
 export function autoFixBatches<
   T extends Pick<
     EnvironmentIssueEntry,
     "environmentId" | "projectId" | "tracker" | "host" | "scope" | "key"
   >,
->(entries: readonly T[]) {
+>(entries: readonly T[], { rule, workflow }: SelectionOptions) {
+  // The server accepts either a rule ID or inline options. Snapshot the preset for one-off overrides.
+  const options = rule
+    ? {
+        allowedEnvironmentIds: rule.allowedEnvironmentIds,
+        matcher: rule.matcher,
+        dedupe: rule.dedupe,
+        modelPolicy: rule.modelPolicy,
+        workflow: { ...rule.workflow, ...workflow },
+      }
+    : { workflow };
   const groups = new Map<string, T[]>();
   for (const entry of entries) {
     const { environmentId, projectId, tracker, host, scope } = entry;
@@ -48,7 +74,7 @@ export function autoFixBatches<
           environmentId,
           input: {
             projectId,
-            options: { scope },
+            options: { ...options, scope },
             issueKeys: issues.map((issue) => issue.key),
             skipDebounce: true,
           },
@@ -86,12 +112,22 @@ export function autoFixSelection({
   for (const id of new Set(selected.map((entry) => entry.environmentId))) {
     if (!supported(id) || !registry.get(enqueue.permissionAtom(id))) return null;
   }
-  return async () => {
+  const { environmentId, projectId, scope } = selected[0]!;
+  const project = selected.every(
+    (issue) => issue.environmentId === environmentId && issue.projectId === projectId,
+  )
+    ? {
+        environmentId,
+        projectId,
+        scope: selected.every((issue) => issue.scope === scope) ? scope : null,
+      }
+    : null;
+  const start = async (options: SelectionOptions) => {
     setSelection({ ...selection, pending: true });
     const runs: IssueAutoFixRun[] = [];
     const errors: string[] = [];
     const retry: EnvironmentIssueEntry[] = [];
-    for (const { issues, target } of autoFixBatches(selected)) {
+    for (const { issues, target } of autoFixBatches(selected, options)) {
       const result = await runAtomCommand(registry, enqueue, target, { reportFailure: false });
       if (result._tag === "Success") runs.push(...result.value.runs);
       else {
@@ -106,4 +142,5 @@ export function autoFixSelection({
     issueFixSelection(retry, writable, emptyIssueSelection(), setSelection).selectAll();
     return [queueSummary(runs, m), ...errors].join("\n");
   };
+  return { count: selected.length, project, start };
 }

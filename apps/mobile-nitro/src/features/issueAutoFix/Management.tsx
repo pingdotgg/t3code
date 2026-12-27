@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  IssueAutoFixListRulesInput,
   IssueAutoFixRule,
   IssueAutoFixRun,
   IssueAutoFixRunStatus,
@@ -106,6 +107,52 @@ export function Management(props: Props) {
   return <EnvironmentRules key={target.environmentId} {...props} target={target} select={select} />;
 }
 
+type AutomationData = {
+  rules: readonly IssueAutoFixRule[];
+  runs: readonly IssueAutoFixRun[];
+};
+
+export function watchAutomation(
+  registry: ScreenProps["registry"],
+  commands: {
+    listRules: Pick<ScreenProps["commands"]["listRules"], "label" | "run">;
+    listRuns: Pick<ScreenProps["commands"]["listRuns"], "label" | "run">;
+  },
+  request: { environmentId: EnvironmentId; input: typeof IssueAutoFixListRulesInput.Type },
+  m: M,
+  onData: (data: AutomationData) => void,
+  onError: (message: string | null) => void,
+) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const load = async () => {
+    const [rules, runs] = await Promise.all([
+      runAtomCommand(registry, commands.listRules, request, { signal }),
+      runAtomCommand(
+        registry,
+        commands.listRuns,
+        { environmentId: request.environmentId, input: { limit: 100 } },
+        { signal },
+      ),
+    ]);
+    if (signal.aborted) return;
+    if (rules._tag === "Failure") onError(atomCommandFailureMessage(rules, m));
+    else if (runs._tag === "Failure") onError(atomCommandFailureMessage(runs, m));
+    else {
+      onData({ rules: rules.value.rules, runs: runs.value.runs });
+      onError(null);
+    }
+    const busy = runs._tag === "Success" && runs.value.runs.some(active);
+    timer = setTimeout(() => void load(), busy ? 15_000 : 60_000);
+  };
+  void load();
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
+}
+
 function EnvironmentRules(
   props: Props & {
     target: ScreenProps["targets"][number];
@@ -126,46 +173,17 @@ function EnvironmentRules(
   const supported = target.serverConfig.environment.capabilities.issueAutoFix === true;
   const read = useAtomValue(commands.listRules.permissionAtom(environmentId));
   const operate = useAtomValue(commands.upsertRule.permissionAtom(environmentId));
-  const [data, setData] = useState<{
-    rules: readonly IssueAutoFixRule[];
-    runs: readonly IssueAutoFixRun[];
-  } | null>(null);
+  const [data, setData] = useState<AutomationData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [request, refresh] = useState({ environmentId, input: {} });
+  const [request, setRequest] = useState({ environmentId, input: {} });
+  const refresh = () => setRequest((current) => ({ ...current }));
   const [limit, setLimit] = useState(10);
-  // Only the visible environment needs fresh run statuses. Never overlap refreshes.
+  // Restart both reads on refresh and cancel the previous poll when the screen loses focus.
   useEffect(() => {
     if (!read || !focused || !supported) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const rulesRequest = runAtomCommand(registry, commands.listRules, request, { signal });
-    const load = async () => {
-      const [rules, runs] = await Promise.all([
-        rulesRequest,
-        runAtomCommand(
-          registry,
-          commands.listRuns,
-          { environmentId, input: { limit: 100 } },
-          { signal },
-        ),
-      ]);
-      if (signal.aborted) return;
-      if (rules._tag === "Failure") setError(atomCommandFailureMessage(rules, m));
-      else if (runs._tag === "Failure") setError(atomCommandFailureMessage(runs, m));
-      else {
-        setData({ rules: rules.value.rules, runs: runs.value.runs });
-        setError(null);
-        if (runs.value.runs.some(active)) timer = setTimeout(() => void load(), 15000);
-      }
-    };
-    void load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [read, focused, supported, registry, commands, environmentId, request, m]);
+    return watchAutomation(registry, commands, request, m, setData, setError);
+  }, [read, focused, supported, registry, commands, request, m]);
   const act = async <T,>(
     request: Promise<AtomCommandResult<T, unknown>>,
     success?: (value: T) => void,
@@ -176,7 +194,7 @@ function EnvironmentRules(
     if (result._tag === "Failure")
       props.alert(m(msg("Issue Auto-Fix")), atomCommandFailureMessage(result, m));
     else success?.(result.value);
-    refresh({ environmentId, input: {} });
+    refresh();
   };
   const projectTitle = (id: string) =>
     projects.find((p) => p.environmentId === environmentId && p.id === id)?.title ?? id;
@@ -214,11 +232,7 @@ function EnvironmentRules(
                 onPress={() => props.edit({ environmentId, rule: null })}
               />
             ) : null}
-            <Button
-              label={m(msg("Refresh"))}
-              disabled={busy}
-              onPress={() => refresh({ environmentId, input: {} })}
-            />
+            <Button label={m(msg("Refresh"))} disabled={busy} onPress={refresh} />
           </Actions>
           {error ? <Note tone="danger">{error}</Note> : null}
           {!data && !error ? <Note>{m(msg("Loading rules and runs…"))}</Note> : null}
