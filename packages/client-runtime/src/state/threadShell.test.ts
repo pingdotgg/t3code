@@ -4,13 +4,17 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
@@ -22,7 +26,7 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -551,6 +555,46 @@ describe("v2 thread shell lists", () => {
     expect(resolveThreadListStatus(done)).toBe("ready");
   });
 
+  // regression: #18386
+  it("needs the user after the provider blocked tool calls, until they open the thread", () => {
+    const shell = {
+      ...v2ThreadShell,
+      status: "completed" as const,
+      latestRunId: RunId.make("denied-run"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
+      latestRunPermissionDenied: true,
+    };
+    const row = (
+      thread: Parameters<typeof resolveThreadListRowStatus>[0],
+      visited: string | null,
+    ) => resolveThreadListRowStatus({ ...thread, lastVisitedAt: visited });
+
+    // Neither background work nor a delegate on another machine hides it in Working.
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const pendingBackgroundTasks = [{ taskId: "build", kind: "subagent" as const }];
+    for (const thread of [shell, { ...shell, pendingBackgroundTasks }]) {
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [thread] });
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [
+          {
+            ...v2ThreadShell,
+            id: ThreadId.make("remote-child"),
+            status: "running",
+            latestRunId: RunId.make("remote-run"),
+            activityRunStatus: "running",
+            delegatedFrom: { environmentId, threadId: shell.id, title: "Parent" },
+          },
+        ],
+      });
+      const denied = registry.get(threads.threadShellAtom({ environmentId, threadId: shell.id }))!;
+      expect(isThreadWorking(denied)).toBe(false);
+      expect(row(denied, null)).toBe("action");
+      expect(row(denied, "2026-12-07T11:00:00.000Z")).toBe("action");
+      expect(row(denied, "2026-12-07T12:00:00.000Z")).toBe("ready");
+    }
+  });
+
   it("asks for input while the agent waits on work only the user can finish", () => {
     const waiting = (task: { readonly needsUserAction?: true }) =>
       presentThreadShell(environmentId, {
@@ -714,6 +758,24 @@ describe("v2 thread shell lists", () => {
     const asking = registry.get(inputs);
     expect(asking.map((thread) => thread.id)).toEqual([grandchild.id]);
     expect(childThreadInputsTitle(asking)).toBe("Subagent needs approval");
+
+    // Its own background agent can ask after the helper's run ended.
+    const ended = {
+      ...grandchild,
+      status: "completed" as const,
+      activityRunStatus: null,
+      pendingRuntimeRequest: approval,
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, child, { ...ended, runningSubagentCount: 1 }],
+    });
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([grandchild.id]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, child, ended],
+    });
+    expect(registry.get(inputs)).toEqual([]);
 
     // A question stops at the running reviewer and reaches the root once the reviewer stops.
     const question = {

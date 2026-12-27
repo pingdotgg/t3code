@@ -1,5 +1,10 @@
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  downloadError,
+  downloadWithRetry,
+  filePreviewResponseSize,
+} from "@t3tools/client-runtime/file-preview";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -12,7 +17,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -53,20 +59,33 @@ class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("Att
   cause: Schema.Defect(),
 }) {}
 
-async function readAttachmentText(url: string, ranged: boolean, signal: AbortSignal) {
+async function readText(url: string, ranged: boolean, fresh: boolean, signal: AbortSignal) {
   const response = await fetch(url, {
     signal,
-    ...(ranged ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : {}),
+    headers: {
+      ...(ranged ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {}),
+      ...(fresh ? { "Cache-Control": "no-cache" } : {}),
+    },
   });
-  if (!response.ok)
-    throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
-  return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer()));
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Android keeps the start of a cut download, and can return only that part the next time.
+  const size = Math.min(filePreviewResponseSize(response) ?? 0, FILE_TEXT_PREVIEW_MAX_BYTES + 1);
+  if (!response.ok || bytes.byteLength < size)
+    throw downloadError(
+      response,
+      new Error(mNow(msg("The file could not be loaded. Reconnect and try again."))),
+    );
+  return decodeFilePreviewText(bytes);
 }
 
 const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>
   Atom.make(
     Effect.tryPromise({
-      try: (signal) => readAttachmentText(key.url, key.ranged, signal),
+      // Not with a new address: that one changes `key.url`, which starts another read.
+      try: (signal) =>
+        downloadWithRetry((_, isRetry) => readText(key.url, key.ranged, isRetry, signal), {
+          signal,
+        }),
       catch: (cause) =>
         new AttachmentTextError({
           message: cause instanceof Error ? cause.message : mNow(msg("Could not read this file.")),
@@ -175,7 +194,7 @@ function AttachmentContent(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
-  const { state: asset, refused } = useShownAssetUrl(
+  const { state: asset } = useShownAssetUrl(
     props.environmentId,
     "id" in attachment
       ? {
@@ -188,9 +207,10 @@ function AttachmentContent(props: {
       : null,
   );
   const url = asset._tag === "Success" ? asset.url : null;
-  // The host refused the file (deleted, or unreachable): say so instead of loading forever. A
-  // dropped connection is not that, and must not close a viewer that is already open.
-  const unavailable = refused && !props.localAudioUrl;
+  // The file cannot be had (refused, or never loaded and the environment is away): say so instead
+  // of loading forever. A URL that already resolved stays a Success through a dropped connection,
+  // so a viewer that is already open does not close.
+  const unavailable = asset._tag === "Failure" && !props.localAudioUrl;
   const viewer = attachmentViewer(attachment);
   const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
   const subtitle =
@@ -283,9 +303,13 @@ function AttachmentText(props: {
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
-  const result = useAtomValue(attachmentTextAtom({ url: props.url, ranged: props.ranged }));
+  const [url, setUrl] = useState(props.url);
+  const result = useAtomValue(attachmentTextAtom({ url, ranged: props.ranged }));
   const content = AsyncResult.getOrElse(result, () => null);
   const readError = Option.getOrNull(AsyncResult.error(result))?.cause;
+  // A URL minted again, as after a reconnect, loads only a text that is not shown yet.
+  if (url !== props.url && content === null && !isFilePreviewDecodeError(readError))
+    setUrl(props.url);
   const delimiter = filePreviewDelimiter({ name: props.name, mimeType: props.mimeType });
   const table =
     content && delimiter
@@ -348,7 +372,7 @@ function AttachmentText(props: {
       {content === null ? (
         result._tag === "Failure" ? (
           isFilePreviewDecodeError(readError) ? (
-            <SystemFilePreview url={props.url} name={props.name} />
+            <SystemFilePreview url={url} name={props.name} />
           ) : (
             <ExternalFilePreview
               url={props.url}

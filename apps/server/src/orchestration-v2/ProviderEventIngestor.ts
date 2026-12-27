@@ -1,25 +1,27 @@
 import {
   NodeId,
   CommandId,
-  isOrchestrationV2WorkActive,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2StoredEvent,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type ModelSelection,
-  OrchestrationV2ProviderTurn,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RawEventId,
   RunAttemptId,
   RunId,
-  type RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+  type RuntimeRequestId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  isOrchestrationV2WorkActive,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ProviderTurn,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -41,12 +43,13 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
+import { isDelegatedResultItem, isLaunchNoticeItem } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { capToolItemForStorage } from "./toolItemStorage.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -225,6 +228,8 @@ export interface ProviderEventIngestInput {
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
   readonly event: ProviderAdapter.ProviderAdapterEvent;
+  /** When the event arrived, for a write that a storage outage may hold until later. */
+  readonly observedAt?: DateTime.Utc;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
@@ -234,6 +239,8 @@ export interface ProviderEventIngestorV2Shape {
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2DomainEvent>, ProviderEventIngestorV2Error>;
   readonly ingestNormalized: (
     input: ProviderEventIngestInput & {
+      /** The event may be stale: drop it if it would reopen work that ended after its snapshot. */
+      readonly keepLaterEnd?: boolean;
       readonly writeIfRunCurrent?: {
         readonly runId: RunId;
         readonly activeAttemptId: RunAttemptId;
@@ -405,6 +412,63 @@ export const layer: Layer.Layer<
           Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
         );
 
+    /** Stop and session release end stored work directly, without passing through the event stream. */
+    const endedAfterSnapshot = Effect.fn("ProviderEventIngestor.endedAfterSnapshot")(function* (
+      input: ProviderEventIngestInput,
+    ) {
+      const { event } = input;
+      const endedTurn =
+        event.type === "turn.terminal"
+          ? { threadId: input.threadId, id: event.providerTurnId, status: event.status }
+          : event.type === "provider_turn.updated" && isEndedProviderTurn(event.providerTurn.status)
+            ? {
+                threadId: event.threadId ?? input.threadId,
+                id: event.providerTurn.id,
+                status: event.providerTurn.status,
+              }
+            : undefined;
+      if (endedTurn !== undefined) {
+        const stored = yield* storedProviderTurn(endedTurn.threadId, endedTurn.id);
+        return stored?.status === "interrupted" && endedTurn.status !== "interrupted";
+      }
+      const snapshot =
+        event.type === "subagent.updated"
+          ? event.subagent
+          : event.type === "node.updated"
+            ? event.node
+            : event.type === "turn_item.updated"
+              ? event.turnItem
+              : event.type === "provider_turn.updated"
+                ? event.providerTurn
+                : undefined;
+      if (snapshot === undefined || !isOrchestrationV2WorkActive(snapshot.status)) return false;
+      const takenAt = "updatedAt" in snapshot ? snapshot.updatedAt : snapshot.startedAt;
+      if (takenAt === null) return false;
+      const stored =
+        event.type === "subagent.updated"
+          ? (yield* projections.getThreadRecords(event.subagent.threadId, ["subagents"], {
+              subagentIds: [event.subagent.id],
+            })).subagents[0]
+          : event.type === "node.updated"
+            ? (yield* projections.getThreadRecords(event.node.threadId, ["nodes"], {
+                nodeIds: [event.node.id],
+              })).nodes[0]
+            : event.type === "turn_item.updated"
+              ? yield* projections.getTurnItem({
+                  threadId: event.turnItem.threadId,
+                  itemId: event.turnItem.id,
+                })
+              : event.type === "provider_turn.updated"
+                ? yield* storedProviderTurn(event.threadId ?? input.threadId, event.providerTurn.id)
+                : undefined;
+      return (
+        stored != null &&
+        !isOrchestrationV2WorkActive(stored.status) &&
+        stored.completedAt !== null &&
+        DateTime.isGreaterThan(stored.completedAt, takenAt)
+      );
+    });
+
     /** The root turn's `turn.terminal` ends its stored provider turn; adapters need not repeat it. */
     const endRootProviderTurn = Effect.fn("ProviderEventIngestor.endRootProviderTurn")(function* (
       input: ProviderEventIngestInput,
@@ -427,7 +491,7 @@ export const layer: Layer.Layer<
           payload: {
             ...stored,
             status: terminal.status,
-            completedAt: stored.completedAt ?? (yield* DateTime.now),
+            completedAt: stored.completedAt ?? input.observedAt ?? (yield* DateTime.now),
             ...(promptDropped ? { promptDropped: true } : {}),
           },
         }),
@@ -806,8 +870,10 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
-                  payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(input.event.turnItem),
+                  payload: capToolItemForStorage(
+                    boundFileChangeForStorage(
+                      stripUnservedToolOutputImageBytes(input.event.turnItem),
+                    ),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,
@@ -857,14 +923,19 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+              // A delegated result the provider dropped unread is still owed when the run ends.
+              const status =
+                input.event.status === "cancelled" && item !== null && isDelegatedResultItem(item)
+                  ? "pending"
+                  : input.event.status;
               // A steered delegated completion or notification is shown as a notification item.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                item.status === input.event.status ||
+                item.status === status ||
                 (item.status !== "pending" && item.status !== "completed") ||
                 // A launch notice the provider dropped unread stays pending so it is requeued.
-                (input.event.status === "cancelled" && isLaunchNoticeItem(item))
+                (status === "cancelled" && isLaunchNoticeItem(item))
               ) {
                 return [];
               }
@@ -875,8 +946,8 @@ export const layer: Layer.Layer<
                   threadId: item.threadId,
                   payload: {
                     ...item,
-                    status: input.event.status,
-                    completedAt: input.event.status === "pending" ? null : occurredAt,
+                    status,
+                    completedAt: status === "pending" ? null : occurredAt,
                     updatedAt: occurredAt,
                   },
                   runId: item.runId,
@@ -1022,6 +1093,12 @@ export const layer: Layer.Layer<
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
+                  ...(input.keepLaterEnd === true && {
+                    onlyIf: endedAfterSnapshot(input).pipe(
+                      Effect.map((ended) => !ended),
+                      Effect.orDie,
+                    ),
+                  }),
                   ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

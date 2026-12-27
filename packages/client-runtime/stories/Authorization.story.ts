@@ -569,6 +569,15 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           mode: "dpop-http",
           expectFailure: { tag: "ConnectionTransientError", reason: "session-pending" },
         }),
+        Story.advance("30 seconds"),
+        Auth.authorize(box, {
+          mode: "dpop-http",
+          expectFailure: {
+            tag: "ConnectionTransientError",
+            reason: "session-pending",
+            failureCause: "sign_in_missing",
+          },
+        }),
         Story.Relay.signIn("account-1"),
         Auth.authorize(box, { mode: "dpop-http", saveTokenAs: "acct-1" }),
         Story.Relay.signIn("account-2"),

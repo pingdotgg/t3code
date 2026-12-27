@@ -76,6 +76,44 @@ export function matchesTestPath(file: string, filters: Array<string>) {
   );
 }
 
+// Their `test` task is in their vite.config.ts, not package.json, and runs with the root config.
+const rootConfigTestPackages = new Set([
+  "evals",
+  "infra/relay",
+  "infra/task-cache",
+  "oxlint-plugin-t3code",
+  "packages/contracts",
+  "packages/effect-acp",
+  "packages/effect-codex-app-server",
+  "packages/issue-tracker-jira",
+  "packages/issue-tracker-linear",
+  "packages/provider-acp",
+  "packages/provider-acp-registry",
+  "packages/provider-core",
+  "packages/provider-cursor",
+  "packages/provider-fx",
+  "packages/provider-kiro",
+  "packages/provider-muse",
+  "packages/provider-opencode",
+  "packages/provider-pi",
+  "packages/provider-testing",
+  "packages/secret-provider-core",
+  "packages/secret-provider-onepassword",
+  "packages/shared",
+  "packages/source-control-azure-devops",
+  "packages/source-control-bitbucket",
+  "packages/source-control-bitbucket-data-center",
+  "packages/source-control-core",
+  "packages/source-control-cursor-origin",
+  "packages/source-control-forgejo",
+  "packages/source-control-gitcafe",
+  "packages/source-control-github",
+  "packages/source-control-gitlab",
+  "packages/source-control-tanstack-source",
+  "packages/ssh",
+  "packages/tailscale",
+]);
+
 // The request arrives as a file because Linux caps one environment string at 128 KiB, which the
 // checkout's full test list nearly fills.
 export function cachedTestTasks(
@@ -134,6 +172,7 @@ export function cachedTestTasks(
     packages.set(directory, entries);
   }
   for (const [directory, entries] of packages) {
+    const name = NodePath.relative(root, directory).replaceAll("\\", "/");
     const manifest: unknown = JSON.parse(
       NodeFS.readFileSync(NodePath.join(directory, "package.json"), "utf8"),
     );
@@ -147,7 +186,9 @@ export function cachedTestTasks(
       "test" in manifest.scripts &&
       typeof manifest.scripts.test === "string"
         ? manifest.scripts.test
-        : "vp test run";
+        : rootConfigTestPackages.has(name)
+          ? `vp test run --config ${NodePath.posix.relative(name, "vite.config.ts")} --dir .`
+          : "vp test run";
     if (!command.startsWith("vp test run")) {
       throw new Error(`Unsupported test command in ${directory}`);
     }

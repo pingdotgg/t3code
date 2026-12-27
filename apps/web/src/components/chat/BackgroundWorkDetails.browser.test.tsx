@@ -1,16 +1,11 @@
 import "~/index.css";
-import {
-  EnvironmentId,
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 vi.mock(import("./CommandOutputPanel"), () => ({
@@ -179,4 +174,65 @@ it("offers Details for a task the line already shows only when the line is cut o
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect.element(details.getByText("Waiting")).toBeVisible();
   await expect.element(details.getByText("Command output stream")).toBeVisible();
+});
+
+it("keeps the ticking timer out of the alert that says a task waits on you", async () => {
+  await using _screen = await render(
+    <ThreadNow
+      work={null}
+      goal={null}
+      attention={
+        backgroundWorkNowItems({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread"),
+          locale: "en",
+          tasks: [
+            {
+              taskId: "sign-in",
+              itemId: TurnItemId.make("sign-in-item"),
+              kind: "command",
+              description: "Wait for sign-in",
+              awaited: true,
+              needsUserAction: true,
+            },
+          ],
+          turnItems: [
+            {
+              id: TurnItemId.make("sign-in-item"),
+              threadId: ThreadId.make("thread"),
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                nativeId: "sign-in",
+                strength: "strong",
+              },
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: null,
+              startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+              completedAt: null,
+              updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+              type: "command_execution",
+              input: "wait-for-sign-in",
+            },
+          ],
+          stopDisabled: false,
+          stopping: false,
+          onStop: async () => undefined,
+          onOpenThread: () => undefined,
+        }).userAction
+      }
+    />,
+  );
+  await expect
+    .element(page.getByRole("alert").getByText("Waiting on you", { exact: false }))
+    .toBeVisible();
+  const timer = page.getByText(/^\d.*[dhms]$/);
+  await expect.element(timer).toBeVisible();
+  // Every tick inside an alert is announced again.
+  expect(timer.element().closest("[aria-live], [role]")?.getAttribute("role")).not.toBe("alert");
 });
