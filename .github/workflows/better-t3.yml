@@ -1,0 +1,157 @@
+name: Better T3 compatibility
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7,27,47 * * * *"
+permissions:
+  contents: read
+concurrency:
+  group: better-t3-compatibility
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    if: github.repository == 'paolo-auletta/better-t3' && github.ref == 'refs/heads/my-frontend' && (github.event_name == 'workflow_dispatch' || vars.BETTER_T3_CI == 'enabled')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      base: ${{ steps.next.outputs.base }}
+    steps:
+      - id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=$(gh api 'repos/pingdotgg/t3code/releases?per_page=50' --jq '[.[] | select(.draft == false and (.tag_name | test("^v[0-9.]+-nightly[.][0-9]+[.][0-9]+$")) and any(.assets[]; .name | startswith("T3-Code-") and endswith("-arm64.zip")))][0].tag_name' | sed 's/^v//')
+          [[ "$version" =~ ^[0-9.]+-nightly\.[0-9]+\.[0-9]+$ ]]
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$latest" == better-t3-* ]]
+          old=${latest#better-t3-}
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && $(printf '%s\n' "$old" "$version" | sort -V | head -1) == "$version" ]]; then exit 0; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release" --jq .object.sha)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: discover
+    if: needs.discover.outputs.version != ''
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      commit: ${{ steps.merge.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.discover.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: merge
+        env:
+          VERSION: ${{ needs.discover.outputs.version }}
+        run: |
+          set -eu
+          git config user.name "Better T3"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags https://github.com/pingdotgg/t3code.git "refs/tags/v$VERSION"
+          git -c merge.ours.driver=true merge --no-edit --no-ff FETCH_HEAD
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git branch candidate HEAD
+          mkdir "$RUNNER_TEMP/output"
+          git bundle create "$RUNNER_TEMP/output/source.bundle" candidate ^${{ needs.discover.outputs.base }} || {
+            test "$(git rev-parse HEAD)" = "${{ needs.discover.outputs.base }}"
+          }
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          run-install: false
+      - run: |
+          set -eu
+          vp i --frozen-lockfile
+          node_modules/.bin/effect-tsgo tsrs -p apps/web/tsconfig.json --noEmit
+          node --test apps/web/scripts/custom-frontend/frontendDownload.test.ts
+          (cd apps/web && vp build --outDir "$RUNNER_TEMP/output/dist")
+          test -s "$RUNNER_TEMP/output/dist/index.html"
+          test -z "$(git status --porcelain)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: compatibility
+          path: ${{ runner.temp }}/output
+          retention-days: 1
+          include-hidden-files: true
+
+  publish:
+    needs: [discover, build]
+    runs-on: macos-15
+    timeout-minutes: 25
+    environment: better-t3-production
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.discover.outputs.version }}
+      BASE: ${{ needs.discover.outputs.base }}
+      CANDIDATE: ${{ needs.build.outputs.commit }}
+      T3CODE_CUSTOM_FRONTEND_STATE: ${{ github.workspace }}/../state
+    steps:
+      # Only the approved release base runs with access to the signing key.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.discover.outputs.base }}
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: package.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: compatibility
+          path: ${{ runner.temp }}/output
+      - name: Verify source and extract the matching standard interface
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags https://github.com/pingdotgg/t3code.git "refs/tags/v$VERSION"
+          target=$(git rev-parse 'FETCH_HEAD^{commit}')
+          if [[ "$CANDIDATE" != "$BASE" ]]; then
+            git fetch "$RUNNER_TEMP/output/source.bundle" refs/heads/candidate
+            test "$(git show -s --format=%P "$CANDIDATE")" = "$BASE $target"
+            test "$(git rev-parse "$CANDIDATE^{tree}")" = "$(git -c merge.ours.driver=true merge-tree --write-tree "$BASE" "$target")"
+          fi
+          git merge-base --is-ancestor "$target" "$CANDIDATE"
+          gh release download "v$VERSION" -R pingdotgg/t3code -p "T3-Code-$VERSION-arm64.zip" -O "$RUNNER_TEMP/app.zip"
+          ditto -x -k "$RUNNER_TEMP/app.zip" "$RUNNER_TEMP/nightly"
+          mkdir -p "$T3CODE_CUSTOM_FRONTEND_STATE"
+          echo "APP=$RUNNER_TEMP/nightly/T3 Code (Nightly).app" > "$T3CODE_CUSTOM_FRONTEND_STATE/config"
+          node apps/web/scripts/custom-frontend/frontendSwitch.ts refresh-standard
+      - name: Sign release
+        env:
+          SIGNING_KEY: ${{ secrets.BETTER_T3_SIGNING_KEY }}
+        run: |
+          set -eu
+          umask 077
+          export T3CODE_CUSTOM_FRONTEND_SIGNING_KEY="$RUNNER_TEMP/signing-key.pem"
+          trap 'rm -f "$T3CODE_CUSTOM_FRONTEND_SIGNING_KEY"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$T3CODE_CUSTOM_FRONTEND_SIGNING_KEY"
+          unset SIGNING_KEY
+          openssl pkey -in "$T3CODE_CUSTOM_FRONTEND_SIGNING_KEY" -pubout | cmp - scripts/custom-frontend/release-key.pub
+          node apps/web/scripts/custom-frontend/frontendPublish.ts pack "$RUNNER_TEMP/output/dist" "$RUNNER_TEMP/pack" "$VERSION" "$CANDIDATE"
+          node --input-type=module -e '
+            import {readFileSync} from "node:fs";
+            import {openRelease} from "./apps/web/scripts/custom-frontend/frontendRelease.ts";
+            const release = openRelease(readFileSync(process.env.RUNNER_TEMP + "/pack/latest.json", "utf8"), readFileSync("scripts/custom-frontend/release-key.pub", "utf8"), process.env.VERSION);
+            if (release.commit !== process.env.CANDIDATE) throw new Error("Wrong commit");'
+      - name: Publish descriptor last
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(git ls-remote origin refs/heads/release | cut -f1)" = "$BASE"
+          git push origin "$CANDIDATE:refs/heads/release"
+          tag="better-t3-$VERSION"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$CANDIDATE" --latest=false --title "Better T3 for $VERSION" --notes "Unofficial Better T3 compatibility update."
+          fi
+          gh release upload "$tag" "$RUNNER_TEMP/pack/"*.tar.xz --clobber
+          gh release upload "$tag" "$RUNNER_TEMP/pack/latest.json" --clobber
+          gh release edit "$tag" --latest
+          gh release download "$tag" -p latest.json -O - | cmp - "$RUNNER_TEMP/pack/latest.json"
