@@ -22,6 +22,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
@@ -53,6 +54,8 @@ const LOCAL_CHANGE_DEBOUNCE = "1 second";
 const REFRESH_INTERVAL = "1 second";
 const REMOTE_THREADS_TIMEOUT = "2 seconds";
 const REQUEST_TIMEOUT = "30 seconds";
+/** The cloud sends a keepalive every 25 seconds, so a silent stream lost its connection. */
+const STREAM_SILENCE_TIMEOUT = "60 seconds";
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 60_000;
 const MAX_SYNCED_LINKS = 2_000;
@@ -96,6 +99,28 @@ const unlessRefused =
       ),
     );
 
+/**
+ * Ends event streams that fell silent. This reads the raw bytes, because keepalives are comments,
+ * which never arrive as events.
+ */
+export const endSilentStreams: (client: HttpClient.HttpClient) => HttpClient.HttpClient =
+  HttpClient.transformResponse(
+    Effect.flatMap((response) =>
+      response.headers["content-type"]?.startsWith("text/event-stream")
+        ? Stream.toReadableStreamEffect(
+            response.stream.pipe(Stream.timeout(STREAM_SILENCE_TIMEOUT)),
+          ).pipe(
+            Effect.map((body) =>
+              HttpClientResponse.fromWeb(
+                response.request,
+                new Response(body, { status: response.status, headers: response.headers }),
+              ),
+            ),
+          )
+        : Effect.succeed(response),
+    ),
+  );
+
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
@@ -106,7 +131,7 @@ const make = Effect.gen(function* () {
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
   const api = yield* CabriCodeApi.CabriCodeApi;
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = endSilentStreams(yield* HttpClient.HttpClient);
   const sql = yield* SqlClient.SqlClient;
 
   // Times, so a restarted server never repeats a revision a client has seen.
@@ -238,7 +263,9 @@ const make = Effect.gen(function* () {
         sent = links;
       });
 
-      const events = yield* client.issues.stream({ params: { orgId } });
+      const events = yield* client.issues
+        .stream({ params: { orgId } })
+        .pipe(Effect.timeout(REQUEST_TIMEOUT));
       const localChanges = Stream.merge(
         orchestrator
           .streamReactorEvents("lifecycle")

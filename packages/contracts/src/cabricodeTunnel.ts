@@ -27,6 +27,9 @@ export const CABRICODE_TUNNEL_MAX_FRAME_BYTES = 256 * 1024;
  */
 export const CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES = 256 * 1024;
 
+/** The largest message of a proxied WebSocket. Each end holds a whole one in memory. */
+export const CABRICODE_TUNNEL_MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+
 /** WebSocket close codes of the tunnel connection itself, and what the host does about each. */
 export const CABRICODE_TUNNEL_CLOSE = {
   /** The peer broke the frame protocol: reconnect with backoff. */
@@ -79,7 +82,8 @@ export const CabriCodeTunnelPath = Schema.String.check(
 const Headers = Schema.Array(
   Schema.Tuple([
     Schema.String.check(Schema.isPattern(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/)),
-    Schema.String.check(Schema.isPattern(/^[^\r\n\0]*$/)),
+    // Latin-1 only: written as such, a code point like U+010A would turn into a line feed.
+    Schema.String.check(Schema.isPattern(/^[\t\x20-\x7e\x80-\xff]*$/)),
   ]),
 );
 
@@ -106,6 +110,30 @@ const WsClose = Schema.Struct({
   code: Schema.Int.check(Schema.isBetween({ minimum: 1000, maximum: 4999 })),
   reason: Schema.String,
 });
+
+const MAX_CLOSE_REASON_BYTES = 123;
+
+/**
+ * The close to send on for one that was received. `ws` throws on codes that may not be sent and on
+ * longer reasons, which would leave the socket open. 1005 reports a normal close without a code.
+ */
+export function sendableCabriCodeTunnelClose(
+  code: number,
+  reason: string,
+): readonly [code: number, reason: string] {
+  const sendable =
+    (code >= 1000 && code <= 1003) ||
+    (code >= 1007 && code <= 1011) ||
+    (code >= 3000 && code <= 4999);
+  const bytes = textEncoder.encode(reason);
+  let end = Math.min(bytes.byteLength, MAX_CLOSE_REASON_BYTES);
+  // Back to the start of a character that the limit would split.
+  while (end < bytes.byteLength && (bytes[end]! & 0xc0) === 0x80) end -= 1;
+  return [
+    sendable ? code : code === 1005 ? 1000 : 1011,
+    textDecoder.decode(bytes.subarray(0, end)),
+  ];
+}
 
 const Welcome = Schema.Struct({
   /** The public hostname this connector now serves. */

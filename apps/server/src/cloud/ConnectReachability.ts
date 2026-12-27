@@ -33,6 +33,7 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   decodeRuntimeConfig,
+  RELAY_ISSUER_SECRET,
 } from "./config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 
@@ -178,7 +179,7 @@ export function classifyReachability(
   if (status === 502) {
     return fail(
       "origin_unreachable",
-      "The tunnel is up, but it cannot reach the T3 server on this machine.",
+      "The tunnel is up, but it cannot reach the CabriCode server on this machine.",
       "Restart CabriCode so the tunnel uses the port the server listens on.",
     );
   }
@@ -355,6 +356,22 @@ export class ConnectReachability extends Context.Service<
   }
 >()("t3/cloud/ConnectReachability") {}
 
+/** CabriCode Cloud serves tunnel hostnames on its own scheme and port, which can be custom. */
+export const cabriCodeTunnelOrigin = Effect.fn("ConnectReachability.cabriCodeTunnelOrigin")(
+  function* (secrets: ServerSecretStore.ServerSecretStore["Service"], hostname: string) {
+    const url = new URL(`https://${hostname}`);
+    const issuer = yield* secrets
+      .get(RELAY_ISSUER_SECRET)
+      .pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
+    const cloud = Option.isSome(issuer) ? URL.parse(new TextDecoder().decode(issuer.value)) : null;
+    if (cloud !== null) {
+      url.protocol = cloud.protocol;
+      url.port = cloud.port;
+    }
+    return url.origin;
+  },
+);
+
 const make = Effect.gen(function* () {
   const runtime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -462,8 +479,11 @@ const make = Effect.gen(function* () {
     function* (hostname: string, pid: number) {
       if (!ManagedEndpointRuntime.isTunnelClientPid(pid)) yield* awaitPublication(pid, hostname);
       // Like the relay's health check, a redirect is the endpoint's answer, never followed.
+      const origin = ManagedEndpointRuntime.isTunnelClientPid(pid)
+        ? yield* cabriCodeTunnelOrigin(secrets, hostname)
+        : `https://${hostname}`;
       const response = yield* httpClient
-        .get(`https://${hostname}/.well-known/t3/environment`, { acceptJson: true })
+        .get(`${origin}/.well-known/t3/environment`, { acceptJson: true })
         .pipe(
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
           Effect.timeoutOption(ENDPOINT_REQUEST_TIMEOUT),

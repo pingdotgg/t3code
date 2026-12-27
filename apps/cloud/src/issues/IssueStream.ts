@@ -13,7 +13,7 @@ import * as IssueAccess from "./IssueAccess.ts";
 
 type IssueEvent = Exclude<CabriCodeIssueStreamEvent, { readonly type: "reset" }>;
 
-const MEMBERSHIP_RECHECK = "25 seconds";
+const ACCESS_RECHECK = "25 seconds";
 
 /** Tells an org's open clients which issues to read again. */
 export class IssueStream extends Context.Service<
@@ -21,10 +21,14 @@ export class IssueStream extends Context.Service<
   {
     /** Call after the change committed, or a reader could still see the old issue. */
     readonly publish: (orgId: string, events: ReadonlyArray<IssueEvent>) => Effect.Effect<void>;
-    /** Ends when the caller leaves the org, is banned, or the org is suspended. */
+    /**
+     * Ends when the caller leaves the org, is banned, or the org is suspended, and when
+     * `credentialHolds` says that what they signed in with no longer does.
+     */
     readonly open: (
       principal: IssueAccess.Principal,
       orgId: string,
+      credentialHolds: Effect.Effect<boolean, CloudDb.CloudDbError>,
     ) => Effect.Effect<
       Stream.Stream<CabriCodeIssueStreamEvent>,
       CabriCodeNotFoundError | CloudDb.CloudDbError
@@ -49,18 +53,18 @@ export const layer = Layer.effect(
           events.map((event) => ({ orgId, event })),
         ).pipe(Effect.asVoid),
       ),
-      open: Effect.fn("IssueStream.open")(function* (principal, orgId) {
+      open: Effect.fn("IssueStream.open")(function* (principal, orgId, credentialHolds) {
         const check = access.requireOrg(principal, orgId, "read").pipe(IssueAccess.neverForbidden);
         yield* check;
-        const untilRemoved = Effect.sleep(MEMBERSHIP_RECHECK).pipe(
-          Effect.andThen(check),
-          Effect.as(false),
+        const untilRefused = Effect.sleep(ACCESS_RECHECK).pipe(
+          Effect.andThen(credentialHolds),
+          Effect.flatMap((holds) => (holds ? Effect.as(check, false) : Effect.succeed(true))),
           Effect.catchTags({
             CabriCodeNotFoundError: () => Effect.succeed(true),
             // A database blip must not disconnect everyone.
             CloudDbError: () => Effect.succeed(false),
           }),
-          Effect.repeat({ until: (removed) => removed }),
+          Effect.repeat({ until: (refused) => refused }),
         );
         return Stream.unwrap(
           // Subscribed before `reset` goes out, so nothing between the two is missed.
@@ -76,7 +80,7 @@ export const layer = Layer.effect(
               ),
             ),
           ),
-        ).pipe(Stream.interruptWhen(untilRemoved));
+        ).pipe(Stream.interruptWhen(untilRefused));
       }),
     });
   }),

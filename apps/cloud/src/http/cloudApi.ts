@@ -6,13 +6,14 @@ import {
   CabriCodeNotFoundError,
   CabriCodePrincipal,
 } from "@t3tools/contracts/cabricodeCloud";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
+import { type AuditHeaders, requestHeaders } from "../auth/audit.ts";
 import { findPendingInvitation } from "../auth/auth.ts";
 import * as Bootstrap from "../auth/Bootstrap.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
@@ -32,6 +33,12 @@ const dieOnDatabaseError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     ),
   );
 
+/** Resolves the caller's credential again: false once it stopped standing for them. */
+class CredentialHolds extends Context.Reference<Effect.Effect<boolean, CloudDb.CloudDbError>>(
+  "@cabricode/cloud/http/cloudApi/CredentialHolds",
+  { defaultValue: () => Effect.succeed(false) },
+) {}
+
 const layerAuth = Layer.effect(
   CabriCodeCloudAuth,
   Effect.gen(function* () {
@@ -47,18 +54,28 @@ const layerAuth = Layer.effect(
               environment: { environmentId: link.environmentId, orgId: link.orgId },
             };
       }
-      const userId = yield* identity.verifyCloudToken(token);
-      return Option.isNone(userId) ? null : { userId: userId.value, environment: null };
+      const caller = yield* identity.verifyCloudToken(token);
+      return Option.isNone(caller) ? null : { userId: caller.value.userId, environment: null };
     });
     return {
       bearer: Effect.fn("CloudApi.bearer")(function* (httpEffect, { credential }) {
-        const principal = yield* dieOnDatabaseError(
-          resolve(Redacted.value(credential).trimStart()),
-        );
+        const current = resolve(Redacted.value(credential).trimStart());
+        const principal = yield* dieOnDatabaseError(current);
         if (principal === null) {
           return yield* new CabriCodeAuthError({ detail: "Sign in to continue." });
         }
-        return yield* httpEffect.pipe(Effect.provideService(CabriCodePrincipal, principal));
+        const holds = current.pipe(
+          Effect.map(
+            (now) =>
+              now !== null &&
+              now.userId === principal.userId &&
+              now.environment?.orgId === principal.environment?.orgId,
+          ),
+        );
+        return yield* httpEffect.pipe(
+          Effect.provideService(CabriCodePrincipal, principal),
+          Effect.provideService(CredentialHolds, holds),
+        );
       }),
     };
   }),
@@ -79,10 +96,7 @@ const layerBootstrap = HttpApiBuilder.group(
       .handle(
         "setup",
         Effect.fn("CloudApi.bootstrapSetup")(function* ({ payload }) {
-          const request = yield* HttpServerRequest.HttpServerRequest;
-          return yield* bootstrap.setup(payload, {
-            get: (name) => request.headers[name] ?? null,
-          });
+          return yield* bootstrap.setup(payload, yield* requestHeaders);
         }, dieOnDatabaseError),
       );
   }),
@@ -133,6 +147,14 @@ const layerOrgs = HttpApiBuilder.group(
 const asCaller = <A, E>(use: (principal: IssueAccess.Principal) => Effect.Effect<A, E>) =>
   CabriCodePrincipal.pipe(Effect.flatMap(use), dieOnDatabaseError);
 
+/** Like `asCaller`, for a change that goes into the audit log. */
+const asAuditedCaller = <A, E>(
+  use: (principal: IssueAccess.Principal, headers: AuditHeaders) => Effect.Effect<A, E>,
+) =>
+  requestHeaders.pipe(
+    Effect.flatMap((headers) => asCaller((principal) => use(principal, headers))),
+  );
+
 const layerIssueScopes = HttpApiBuilder.group(
   CabriCodeCloudApi,
   "issueScopes",
@@ -141,7 +163,9 @@ const layerIssueScopes = HttpApiBuilder.group(
     return handlers
       .handle("list", () => asCaller(issues.listScopes))
       .handle("create", ({ params, payload }) =>
-        asCaller((caller) => issues.createScope(caller, params.orgId, payload)),
+        asAuditedCaller((caller, headers) =>
+          issues.createScope(caller, params.orgId, payload, headers),
+        ),
       )
       .handle("listRepoBindings", ({ params }) =>
         asCaller((caller) =>
@@ -151,11 +175,13 @@ const layerIssueScopes = HttpApiBuilder.group(
         ),
       )
       .handle("setRepoBinding", ({ params, payload }) =>
-        asCaller((caller) => issues.setRepoBinding(caller, params.orgId, payload)),
+        asAuditedCaller((caller, headers) =>
+          issues.setRepoBinding(caller, params.orgId, payload, headers),
+        ),
       )
       .handle("removeRepoBinding", ({ params, query }) =>
-        asCaller((caller) =>
-          issues.removeRepoBinding(caller, params.orgId, query.canonicalRepoKey),
+        asAuditedCaller((caller, headers) =>
+          issues.removeRepoBinding(caller, params.orgId, query.canonicalRepoKey, headers),
         ),
       );
   }),
@@ -209,7 +235,11 @@ const layerIssues = HttpApiBuilder.group(
           issues.syncThreadLinks(caller, params.orgId, params.environmentId, payload.links),
         ),
       )
-      .handle("stream", ({ params }) => asCaller((caller) => stream.open(caller, params.orgId)));
+      .handle("stream", ({ params }) =>
+        Effect.flatMap(CredentialHolds, (holds) =>
+          asCaller((caller) => stream.open(caller, params.orgId, holds)),
+        ),
+      );
   }),
 );
 

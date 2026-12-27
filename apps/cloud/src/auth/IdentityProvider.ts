@@ -15,14 +15,29 @@ import * as AuthService from "./AuthService.ts";
 /** Every credential check ends here, so a banned account is refused whatever it presents. */
 export const isActiveUser: SQL = sql`(${user.banned} is not true or ${user.banExpires} <= ${CloudDb.utcNow})`;
 
-type Verified = Effect.Effect<Option.Option<string>, CloudDb.CloudDbError>;
+export interface Identity {
+  readonly userId: string;
+  /** Null for a credential that outlives sessions: an API key or the CLI's token. */
+  readonly session: {
+    readonly id: string;
+    /** As stored: the user may have left this org since. */
+    readonly activeOrganizationId: string | null;
+  } | null;
+}
 
-/** Each method returns the user a credential belongs to, or none when it is not valid. */
+type Verified = Effect.Effect<Option.Option<Identity>, CloudDb.CloudDbError>;
+
+/** Each method returns whom a credential belongs to, or none when it is not valid. */
 export class IdentityProvider extends Context.Service<
   IdentityProvider,
   {
     /** The short-lived JWT from `/api/auth/token`. OAuth tokens have another audience. */
     readonly verifySessionJwt: (token: string) => Verified;
+    /** The session itself, for tokens minted from it: none once it expired or was signed out. */
+    readonly findSession: (input: {
+      readonly sessionId: string;
+      readonly userId: string;
+    }) => Verified;
     /** For the relay's client endpoints: a session JWT, a session token, or the CLI's token. */
     readonly verifyClientToken: (token: string) => Verified;
     /** For the orgs and issues API: a session JWT, a session token, or an API key. */
@@ -45,19 +60,31 @@ export const layer = Layer.effect(
     const digest = yield* Digest.Digest;
 
     const firstUser = (rows: ReadonlyArray<{ readonly userId: string | null }>) =>
-      Option.fromNullishOr(rows[0]?.userId);
+      Option.fromNullishOr(rows[0]?.userId).pipe(
+        Option.map((userId): Identity => ({ userId, session: null })),
+      );
 
-    const findSession = (match: SQL) =>
+    const querySession = (match: SQL) =>
       db
         .run("find-session", (tx) =>
           tx
-            .select({ userId: session.userId })
+            .select({
+              userId: session.userId,
+              session: {
+                id: session.id,
+                activeOrganizationId: session.activeOrganizationId,
+              },
+            })
             .from(session)
             .innerJoin(user, eq(user.id, session.userId))
             .where(and(match, gt(session.expiresAt, CloudDb.utcNow), isActiveUser))
             .limit(1),
         )
-        .pipe(Effect.map(firstUser));
+        .pipe(Effect.map((rows) => Option.fromNullishOr<Identity | undefined>(rows[0])));
+    const findSession = Effect.fn("IdentityProvider.findSession")(
+      (input: { readonly sessionId: string; readonly userId: string }) =>
+        querySession(and(eq(session.id, input.sessionId), eq(session.userId, input.userId))!),
+    );
 
     const verifySessionJwt = Effect.fn("IdentityProvider.verifySessionJwt")(function* (
       token: string,
@@ -70,11 +97,9 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => null),
       );
       const claims = decodeSessionClaims(payload);
-      if (Option.isNone(claims)) return Option.none<string>();
+      if (Option.isNone(claims)) return Option.none<Identity>();
       // Signing out ends the JWTs of that session at once, not when they expire.
-      return yield* findSession(
-        and(eq(session.id, claims.value.sid), eq(session.userId, claims.value.sub))!,
-      );
+      return yield* findSession({ sessionId: claims.value.sid, userId: claims.value.sub });
     });
 
     const verifyApiKey = Effect.fn("IdentityProvider.verifyApiKey")(function* (key: string) {
@@ -83,7 +108,7 @@ export const layer = Layer.effect(
         catch: (cause) => new CloudDb.CloudDbError({ operation: "verify-api-key", cause }),
       });
       const userId = verified.key?.referenceId;
-      if (!verified.valid || userId === undefined) return Option.none<string>();
+      if (!verified.valid || userId === undefined) return Option.none<Identity>();
       const rows = yield* db.run("find-user", (tx) =>
         tx
           .select({ userId: user.id })
@@ -121,10 +146,11 @@ export const layer = Layer.effect(
     const isJwt = (token: string) => token.split(".").length === 3;
     // Better Auth hands out `token.signature` to bearer clients; the first part is the token.
     const verifySessionToken = (token: string) =>
-      findSession(eq(session.token, token.split(".")[0]!));
+      querySession(eq(session.token, token.split(".")[0]!));
 
     return IdentityProvider.of({
       verifySessionJwt,
+      findSession,
       verifyClientToken: Effect.fn("IdentityProvider.verifyClientToken")(function* (token) {
         if (isJwt(token)) return yield* verifySessionJwt(token);
         const viaSession = yield* verifySessionToken(token);

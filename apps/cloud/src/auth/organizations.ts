@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { CabriCodeIssueScopeKey } from "@t3tools/contracts/cabricodeCloud";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 
 import { type CloudDatabase, utcNow } from "../db.ts";
 import { member, organization } from "../persistence/auth-schema.ts";
@@ -97,4 +97,29 @@ export async function ensureDefaultOrg(
       (await createOrganization(tx, { name: user.name || "Personal", ownerUserId: user.id })).id
     );
   });
+}
+
+const LINKING_ROLES = ["owner", "admin", "member"];
+
+/** The org a session has active, if the user may add machines to it now. */
+export async function findActiveOrg(
+  db: CloudDatabase,
+  userId: string,
+  activeOrganizationId: string | null,
+): Promise<string | undefined> {
+  if (activeOrganizationId === null) return undefined;
+  const [row] = await db
+    .select({ role: member.role })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(
+      and(
+        eq(member.userId, userId),
+        eq(member.organizationId, activeOrganizationId),
+        isNull(organization.suspendedAt),
+      ),
+    )
+    .limit(1);
+  const roles = parseRoles(row?.role ?? "");
+  return LINKING_ROLES.some((role) => roles.has(role)) ? activeOrganizationId : undefined;
 }

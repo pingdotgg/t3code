@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import type { AuditHeaders } from "../auth/audit.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as CloudConfig from "../config.ts";
@@ -48,6 +49,8 @@ export class EnvironmentLinker extends Context.Service<
   {
     readonly link: (input: {
       readonly userId: string;
+      readonly activeOrganizationId: string | null;
+      readonly headers: AuditHeaders;
       readonly request: RelayEnvironmentLinkRequest;
     }) => Effect.Effect<
       {
@@ -86,7 +89,7 @@ export const layer = Layer.effect(
     const signature = yield* Signature.Signature;
 
     return EnvironmentLinker.of({
-      link: Effect.fn("EnvironmentLinker.link")(function* ({ userId, request }) {
+      link: Effect.fn("EnvironmentLinker.link")(function* ({ request, ...caller }) {
         const { proof: token, ...capabilities } = request;
         const candidate = yield* decodeRelayJwt(token).pipe(
           Effect.flatMap(decodeProof),
@@ -114,7 +117,7 @@ export const layer = Layer.effect(
         }
         const challenge = yield* relayTokens.verifyLinkChallenge({
           token: proof.challenge,
-          userId,
+          userId: caller.userId,
           request: capabilities,
         });
         if (challenge === null) return yield* invalid("challenge_invalid")();
@@ -139,7 +142,7 @@ export const layer = Layer.effect(
 
         const linked = yield* links
           .link({
-            userId,
+            ...caller,
             environmentId: proof.environmentId,
             label: proof.descriptor.label,
             publicKey: proof.environmentPublicKey,

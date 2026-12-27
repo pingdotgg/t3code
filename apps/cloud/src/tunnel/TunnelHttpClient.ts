@@ -30,16 +30,19 @@ export const layer = Layer.effect(
           const tunnel = endpointKey === null ? undefined : registry.get(endpointKey);
           if (!tunnel) throw new TunnelStreamError({ code: "tunnel_closed" });
           const body = request.body._tag === "Uint8Array" ? request.body.body : new Uint8Array();
-          const stream = tunnel.openHttp({
-            method: request.method,
-            path: url.pathname + url.search,
-            // Replaced, not appended: Node refuses a request that names its length twice.
-            headers: Object.entries({
-              ...request.headers,
-              host: url.host,
-              "content-length": String(body.byteLength),
-            }),
-          });
+          const stream = tunnel.openHttp(
+            {
+              method: request.method,
+              path: url.pathname + url.search,
+              // Replaced, not appended: Node refuses a request that names its length twice.
+              headers: Object.entries({
+                ...request.headers,
+                host: url.host,
+                "content-length": String(body.byteLength),
+              }),
+            },
+            "cloud",
+          );
           signal.addEventListener("abort", () => stream.destroy(), { once: true });
           stream.end(body);
           const { status, headers } = await stream.response;

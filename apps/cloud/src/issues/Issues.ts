@@ -34,6 +34,7 @@ import type {
 } from "@t3tools/contracts/issue";
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
@@ -41,6 +42,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import { isActiveUser } from "../auth/IdentityProvider.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
@@ -85,6 +87,7 @@ export class Issues extends Context.Service<
       principal: Principal,
       orgId: string,
       input: CabriCodeIssueScopeCreateInput,
+      headers: AuditHeaders,
     ) => Effect.Effect<CabriCodeIssueScope, WriteError | CabriCodeConflictError>;
     readonly listRepoBindings: (
       principal: Principal,
@@ -94,11 +97,13 @@ export class Issues extends Context.Service<
       principal: Principal,
       orgId: string,
       input: CabriCodeRepoBinding,
+      headers: AuditHeaders,
     ) => Effect.Effect<void, WriteError>;
     readonly removeRepoBinding: (
       principal: Principal,
       orgId: string,
       canonicalRepoKey: string,
+      headers: AuditHeaders,
     ) => Effect.Effect<void, WriteError>;
     readonly list: (
       principal: Principal,
@@ -171,13 +176,23 @@ export class Issues extends Context.Service<
 
 const InstantText = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+  // Postgres refuses dates that do not exist, such as February 30, and has no year 0.
+  Schema.makeFilter((text) => {
+    const at = Option.getOrUndefined(DateTime.make(text));
+    return (
+      (at !== undefined && DateTime.formatIso(at) === text && !text.startsWith("0000")) ||
+      "must be a real date"
+    );
+  }),
 );
+/** Of the `integer` column. */
+const MAX_ISSUE_NUMBER = 0x7fff_ffff;
 const ListCursor = Schema.fromJsonString(
   Schema.Struct({
     v: Schema.Literal(1),
     sort: Schema.Literals(["updated", "created"]),
     at: InstantText,
-    number: Schema.Int,
+    number: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_ISSUE_NUMBER })),
   }),
 );
 const Uuid = Schema.String.check(Schema.isUUID());
@@ -409,6 +424,16 @@ const resolveAssignees = async (
   return rows;
 };
 
+/** A machine acts as its owner; the entry still says that it was the machine. */
+const machineOf = ({ environment }: Principal) =>
+  environment === null ? {} : { environmentId: environment.environmentId };
+const auditedBy = (principal: Principal, orgId: string, headers: AuditHeaders) => ({
+  orgId,
+  actorUserId: principal.userId,
+  metadata: machineOf(principal),
+  headers,
+});
+
 const isRefusal = Schema.is(Schema.Union([CabriCodeNotFoundError, CabriCodeValidationError]));
 
 export const layer = Layer.effect(
@@ -448,7 +473,7 @@ export const layer = Layer.effect(
         .where(and(eq(issues.scopeId, scope.id), eq(issues.number, number)))
         .$dynamic();
       const [row] =
-        issueKey.slice(0, separator) === scope.key && number <= 0x7fff_ffff
+        issueKey.slice(0, separator) === scope.key && number <= MAX_ISSUE_NUMBER
           ? await (lock ? query.for("update") : query)
           : [];
       if (!row) throw new CabriCodeNotFoundError({ detail: `${issueKey} was not found.` });
@@ -531,16 +556,24 @@ export const layer = Layer.effect(
         return { viewer: me.email, scopes: rows };
       }),
 
-      createScope: Effect.fn("Issues.createScope")(function* (principal, orgId, input) {
+      createScope: Effect.fn("Issues.createScope")(function* (principal, orgId, input, headers) {
         const { org } = yield* access.requireOrg(principal, orgId, "manage");
-        const inserted = yield* db.run("create-issue-scope", (tx) =>
-          tx
+        const created = yield* db.transaction("create-issue-scope", async (tx) => {
+          const inserted = await tx
             .insert(issueScopes)
             .values({ orgId, key: input.key, name: input.name })
             .onConflictDoNothing({ target: issueScopes.key })
-            .returning({ id: issueScopes.id }),
-        );
-        if (inserted.length === 0) {
+            .returning({ id: issueScopes.id });
+          if (inserted.length === 0) return false;
+          await recordAudit(tx, {
+            ...auditedBy(principal, orgId, headers),
+            action: "issue_scope.created",
+            targetType: "issue_scope",
+            targetId: input.key,
+          });
+          return true;
+        });
+        if (!created) {
           return yield* new CabriCodeConflictError({ detail: `${input.key} is already in use.` });
         }
         return { ...input, orgId: org.id };
@@ -562,41 +595,58 @@ export const layer = Layer.effect(
         return rows;
       }),
 
-      setRepoBinding: Effect.fn("Issues.setRepoBinding")(function* (principal, orgId, input) {
-        yield* access.requireOrg(principal, orgId, "manage");
-        yield* transaction("set-repo-binding", async (tx) => {
-          const [scope] = await tx
-            .select({ id: issueScopes.id })
-            .from(issueScopes)
-            .where(and(eq(issueScopes.orgId, orgId), eq(issueScopes.key, input.scopeKey)));
-          if (!scope) {
-            throw new CabriCodeValidationError({
-              detail: `${input.scopeKey} is not an issue scope of this organization.`,
+      setRepoBinding: Effect.fn("Issues.setRepoBinding")(
+        function* (principal, orgId, input, headers) {
+          yield* access.requireOrg(principal, orgId, "manage");
+          yield* transaction("set-repo-binding", async (tx) => {
+            const [scope] = await tx
+              .select({ id: issueScopes.id })
+              .from(issueScopes)
+              .where(and(eq(issueScopes.orgId, orgId), eq(issueScopes.key, input.scopeKey)));
+            if (!scope) {
+              throw new CabriCodeValidationError({
+                detail: `${input.scopeKey} is not an issue scope of this organization.`,
+              });
+            }
+            await tx
+              .insert(issueRepoBindings)
+              .values({ orgId, canonicalRepoKey: input.canonicalRepoKey, scopeId: scope.id })
+              .onConflictDoUpdate({
+                target: [issueRepoBindings.orgId, issueRepoBindings.canonicalRepoKey],
+                set: { scopeId: scope.id },
+              });
+            await recordAudit(tx, {
+              ...auditedBy(principal, orgId, headers),
+              action: "repo_binding.set",
+              targetType: "repository",
+              targetId: input.canonicalRepoKey,
+              metadata: { ...machineOf(principal), scopeKey: input.scopeKey },
             });
-          }
-          await tx
-            .insert(issueRepoBindings)
-            .values({ orgId, canonicalRepoKey: input.canonicalRepoKey, scopeId: scope.id })
-            .onConflictDoUpdate({
-              target: [issueRepoBindings.orgId, issueRepoBindings.canonicalRepoKey],
-              set: { scopeId: scope.id },
-            });
-        });
-      }),
+          });
+        },
+      ),
 
       removeRepoBinding: Effect.fn("Issues.removeRepoBinding")(
-        function* (principal, orgId, canonicalRepoKey) {
+        function* (principal, orgId, canonicalRepoKey, headers) {
           yield* access.requireOrg(principal, orgId, "manage");
-          yield* db.run("remove-repo-binding", (tx) =>
-            tx
+          yield* db.transaction("remove-repo-binding", async (tx) => {
+            const removed = await tx
               .delete(issueRepoBindings)
               .where(
                 and(
                   eq(issueRepoBindings.orgId, orgId),
                   eq(issueRepoBindings.canonicalRepoKey, canonicalRepoKey),
                 ),
-              ),
-          );
+              )
+              .returning({ scopeId: issueRepoBindings.scopeId });
+            if (removed.length === 0) return;
+            await recordAudit(tx, {
+              ...auditedBy(principal, orgId, headers),
+              action: "repo_binding.removed",
+              targetType: "repository",
+              targetId: canonicalRepoKey,
+            });
+          });
         },
       ),
 

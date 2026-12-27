@@ -2,6 +2,7 @@
 import * as NodeHttp from "node:http";
 import * as NodeStream from "node:stream";
 
+import { CABRICODE_TUNNEL_MAX_MESSAGE_BYTES } from "@t3tools/contracts/cabricodeTunnel";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
@@ -10,12 +11,16 @@ import * as Schema from "effect/Schema";
 import { WebSocketServer } from "ws";
 
 import { CLIENT_IP_HEADER } from "../auth/audit.ts";
+import { clientNetwork } from "../clientNetwork.ts";
 import * as CloudConfig from "../config.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import { endpointKeyFromHost } from "../environments/TunnelAllocations.ts";
 import { refuseUpgrade } from "./refuseUpgrade.ts";
 import { type Tunnel, TunnelStreamError } from "./Tunnel.ts";
 import * as TunnelRegistry from "./TunnelRegistry.ts";
+
+/** Requests and WebSockets one client address may have open, so none can use up a machine's. */
+const MAX_STREAMS_PER_CLIENT = 100;
 
 type HeaderPairs = ReadonlyArray<readonly [string, string]>;
 
@@ -103,6 +108,30 @@ export const layer = Layer.effect(
     const runFork = yield* FiberSet.makeRuntime();
     const proto = new URL(config.publicOrigin).protocol.slice(0, -1);
 
+    const openStreams = new Map<string, number>();
+    /** Counts a stream against its client until `connection`, which must still be open, closes. */
+    const countStream = (clientIp: string, connection: NodeStream.Stream) => {
+      const client = clientNetwork(clientIp);
+      const open = openStreams.get(client) ?? 0;
+      if (open >= MAX_STREAMS_PER_CLIENT) throw new TunnelStreamError({ code: "too_many_streams" });
+      openStreams.set(client, open + 1);
+      connection.once("close", () => {
+        const left = openStreams.get(client)! - 1;
+        if (left === 0) openStreams.delete(client);
+        else openStreams.set(client, left);
+      });
+    };
+
+    /** The subprotocol each machine's server picked, for the visitor's own handshake. */
+    const acceptedProtocols = new WeakMap<NodeHttp.IncomingMessage, string>();
+    const visitors = new WebSocketServer({
+      noServer: true,
+      clientTracking: false,
+      perMessageDeflate: false,
+      maxPayload: CABRICODE_TUNNEL_MAX_MESSAGE_BYTES,
+      handleProtocols: (_offered, request) => acceptedProtocols.get(request) ?? false,
+    });
+
     const forwardedHeaders = (request: NodeHttp.IncomingMessage, clientIp: string): HeaderPairs => [
       ...endToEndHeaders(headerPairs(request.rawHeaders)).filter(([name]) => {
         const lower = name.toLowerCase();
@@ -155,13 +184,15 @@ export const layer = Layer.effect(
             response.end(detail);
           },
           async (tunnel) => {
+            // Its `close` has already fired, so nothing below would ever be cleaned up.
+            if (response.destroyed) return;
+            countStream(clientIp, response);
             const stream = tunnel.openHttp({
               method: request.method ?? "GET",
               path: request.url ?? "/",
               headers: forwardedHeaders(request, clientIp),
             });
             response.on("close", () => stream.destroy());
-            if (response.destroyed) stream.destroy();
             request.pipe(stream);
             const { status, headers } = await stream.response;
             response.writeHead(status, endToEndHeaders(headers).flat());
@@ -176,6 +207,8 @@ export const layer = Layer.effect(
           request,
           (response) => refuseUpgrade(socket, response),
           async (tunnel) => {
+            if (socket.destroyed) return;
+            countStream(clientIp, socket);
             const outcome = await tunnel.openWebSocket({
               path: request.url ?? "/",
               headers: forwardedHeaders(request, clientIp),
@@ -198,13 +231,12 @@ export const layer = Layer.effect(
               return;
             }
             const { protocol, bridge, cancel } = outcome;
+            // The visitor may have left while the machine answered.
+            if (socket.destroyed) return cancel();
             // `ws` answers an invalid handshake itself and then never calls back.
             socket.once("close", cancel);
-            new WebSocketServer({
-              noServer: true,
-              perMessageDeflate: false,
-              handleProtocols: () => protocol ?? false,
-            }).handleUpgrade(request, socket, head, (visitor) => {
+            if (protocol !== null) acceptedProtocols.set(request, protocol);
+            visitors.handleUpgrade(request, socket, head, (visitor) => {
               socket.off("close", cancel);
               bridge(visitor);
             });

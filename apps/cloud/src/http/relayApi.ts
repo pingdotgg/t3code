@@ -30,6 +30,7 @@ import {
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, verifyRelayJwt } from "@t3tools/shared/relayJwt";
 import { sql } from "drizzle-orm";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
@@ -45,7 +46,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { CLIENT_IP_HEADER } from "../auth/audit.ts";
+import { CLIENT_IP_HEADER, requestHeaders } from "../auth/audit.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
@@ -233,11 +234,21 @@ const connectErrors = {
 const readCredential = (credential: Redacted.Redacted<string>) =>
   Redacted.value(credential).trimStart();
 
+/** These endpoints can answer nothing but "sign in" when the database does not. */
+const noIdentity = (error: CloudDb.CloudDbError) =>
+  Effect.logError(error).pipe(Effect.as(Option.none<IdentityProvider.Identity>()));
+
 const neverCache = HttpEffect.appendPreResponseHandler((_request, response) =>
   Effect.succeed(
     HttpServerResponse.setHeaders(response, { "cache-control": "no-store", pragma: "no-cache" }),
   ),
 );
+
+/** The org the caller's session has active; none for the CLI, whose token has no session. */
+class ActiveOrganizationId extends Context.Reference<string | null>(
+  "@cabricode/cloud/http/relayApi/ActiveOrganizationId",
+  { defaultValue: () => null },
+) {}
 
 const layerClientAuth = Layer.effect(
   RelayClientAuth,
@@ -246,14 +257,12 @@ const layerClientAuth = Layer.effect(
     return {
       clientBearer: Effect.fn("RelayApi.clientBearer")(function* (httpEffect, { credential }) {
         const token = readCredential(credential);
-        const userId = yield* identity
-          .verifyClientToken(token)
-          .pipe(
-            Effect.catch((error) => Effect.logError(error).pipe(Effect.as(Option.none<string>()))),
-          );
-        if (Option.isNone(userId)) return yield* authInvalid("invalid_bearer");
+        const caller = yield* identity.verifyClientToken(token).pipe(Effect.catch(noIdentity));
+        if (Option.isNone(caller)) return yield* authInvalid("invalid_bearer");
+        const { userId, session } = caller.value;
         return yield* httpEffect.pipe(
-          Effect.provideService(RelayClientPrincipal, { userId: userId.value, token }),
+          Effect.provideService(RelayClientPrincipal, { userId, token }),
+          Effect.provideService(ActiveOrganizationId, session?.activeOrganizationId ?? null),
         );
       }),
     };
@@ -263,6 +272,7 @@ const layerClientAuth = Layer.effect(
 const layerDpopClientAuth = Layer.effect(
   RelayDpopClientAuth,
   Effect.gen(function* () {
+    const identity = yield* IdentityProvider.IdentityProvider;
     const relayTokens = yield* RelayTokens.RelayTokens;
     return {
       relayDpop: Effect.fn("RelayApi.relayDpop")(function* (httpEffect, { credential }) {
@@ -279,6 +289,10 @@ const layerDpopClientAuth = Layer.effect(
           ? yield* relayTokens.verifyDpopAccessToken({ token })
           : null;
         if (claims === null) return yield* authInvalid("invalid_bearer");
+        const session = yield* identity
+          .findSession({ sessionId: claims.sid, userId: claims.sub })
+          .pipe(Effect.catch(noIdentity));
+        if (Option.isNone(session)) return yield* authInvalid("invalid_bearer");
         return yield* httpEffect.pipe(
           Effect.provideService(RelayClientPrincipal, {
             userId: claims.sub,
@@ -438,7 +452,10 @@ const layerClient = HttpApiBuilder.group(
           "listEnvironments",
           Effect.fn("RelayApi.listEnvironments")(function* () {
             const { userId } = yield* RelayClientPrincipal;
-            const environments = yield* links.listForUser(userId);
+            const environments = yield* links.listForUser({
+              userId,
+              activeOrganizationId: yield* ActiveOrganizationId,
+            });
             return {
               environments: environments.map((link) => ({
                 environmentId: link.environmentId as RelayEnvironmentId,
@@ -460,7 +477,12 @@ const layerClient = HttpApiBuilder.group(
               ok: true,
               cloudUserId: userId,
               ...(yield* linker
-                .link({ userId, request: payload })
+                .link({
+                  userId,
+                  activeOrganizationId: yield* ActiveOrganizationId,
+                  headers: yield* requestHeaders,
+                  request: payload,
+                })
                 .pipe(Effect.catchTags(linkErrors))),
               relayIssuer: config.publicOrigin,
               cloudMintPublicKey: mint.publicKey,
@@ -490,16 +512,18 @@ const layerClient = HttpApiBuilder.group(
           "unlinkEnvironment",
           Effect.fn("RelayApi.unlinkEnvironment")(function* ({ params }) {
             const { userId } = yield* RelayClientPrincipal;
-            return { ok: yield* links.unlink({ userId, environmentId: params.environmentId }) };
+            const { environmentId } = params;
+            const headers = yield* requestHeaders;
+            return { ok: yield* links.unlink({ userId, environmentId, headers }) };
           }, mapCommonErrors("not_authorized")),
         )
         .handle(
           "releaseEnvironmentTunnel",
           Effect.fn("RelayApi.releaseEnvironmentTunnel")(function* ({ params }) {
             const { userId } = yield* RelayClientPrincipal;
-            return {
-              ok: yield* links.releaseTunnel({ userId, environmentId: params.environmentId }),
-            };
+            const { environmentId } = params;
+            const headers = yield* requestHeaders;
+            return { ok: yield* links.releaseTunnel({ userId, environmentId, headers }) };
           }, mapCommonErrors("not_authorized")),
         )
         .handle(
@@ -520,6 +544,7 @@ const layerClient = HttpApiBuilder.group(
                 userId,
                 requestId: params.requestId,
                 hostKeyThumbprint: payload.hostKeyThumbprint,
+                headers: yield* requestHeaders,
               })
               .pipe(Effect.catchTags(hostRequestErrors));
           }, mapCommonErrors("not_authorized")),
@@ -529,7 +554,7 @@ const layerClient = HttpApiBuilder.group(
           Effect.fn("RelayApi.rejectHostRequest")(function* ({ params }) {
             const { userId } = yield* RelayClientPrincipal;
             return yield* hostRequests
-              .reject({ userId, requestId: params.requestId })
+              .reject({ userId, requestId: params.requestId, headers: yield* requestHeaders })
               .pipe(Effect.catchTags(hostRequestErrors));
           }, mapCommonErrors("not_authorized")),
         )
@@ -565,8 +590,9 @@ const layerToken = HttpApiBuilder.group(
         if (payload.resource !== config.publicOrigin || scopes === null) {
           return yield* new HttpApiError.Unauthorized({});
         }
-        const userId = yield* identity.verifySessionJwt(payload.subject_token);
-        if (Option.isNone(userId)) return yield* authInvalid("invalid_bearer");
+        const verified = yield* identity.verifySessionJwt(payload.subject_token);
+        const caller = Option.getOrNull(verified);
+        if (!caller?.session) return yield* authInvalid("invalid_bearer");
         const proofKeyThumbprint = yield* dpop.consumeProof();
         const now = yield* DateTime.now;
         const issuedAtEpochSeconds = Math.floor(now.epochMilliseconds / 1_000);
@@ -574,7 +600,8 @@ const layerToken = HttpApiBuilder.group(
         return {
           access_token: yield* relayTokens
             .issueDpopAccessToken({
-              userId: userId.value,
+              userId: caller.userId,
+              sessionId: caller.session.id,
               proofKeyThumbprint,
               jti: yield* random.uuidV4().pipe(Effect.orDie),
               issuedAtEpochSeconds,
@@ -723,7 +750,10 @@ const layerServer = HttpApiBuilder.group(
           Effect.fn("RelayApi.recoverManagedEndpoint")(function* ({ params, payload }) {
             yield* neverCache;
             const link = yield* authorizeRecovery({ action: "recover", ...params, payload });
-            const endpointRuntime = yield* links.recoverTunnel(link, payload.origin);
+            const endpointRuntime = yield* links.recoverTunnel(link, {
+              origin: payload.origin,
+              headers: yield* requestHeaders,
+            });
             if (endpointRuntime === null) return yield* new HttpApiError.Unauthorized({});
             return { endpoint: managedEndpoint(config, link.endpointKey), endpointRuntime };
           }, mapCommonErrors("not_authorized")),
@@ -789,7 +819,11 @@ const layerHostEnrollment = HttpApiBuilder.group(
         Effect.fn("RelayApi.linkHostRequest")(function* ({ params, payload }) {
           yield* neverCache;
           const linked = yield* hostRequests
-            .link({ requestId: params.requestId, proof: payload.proof })
+            .link({
+              requestId: params.requestId,
+              proof: payload.proof,
+              headers: yield* requestHeaders,
+            })
             .pipe(Effect.catchTags({ ...hostRequestErrors, ...linkErrors }));
           return {
             ok: true,

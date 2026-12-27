@@ -319,13 +319,13 @@ it.live("drops a cloud that breaks the protocol, and reconnects", () =>
       const socket = await first;
       send(socket, { type: "ping" });
       expect(await next(socket)).toEqual({ type: "pong" });
-      // A header Node cannot send on fails its own stream only.
+      // A subprotocol Node cannot send on fails its own stream only.
       send(socket, {
-        type: "http.open",
+        type: "ws.open",
         streamId: 1,
-        method: "GET",
-        path: "/headers",
-        headers: [["x-bad", "\u4e2d"]],
+        path: "/ws?ticket=1",
+        headers: [],
+        protocols: ["not a token"],
       });
       expect(await next(socket)).toEqual({
         type: "http.abort",

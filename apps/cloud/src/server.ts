@@ -12,7 +12,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 
-import { CLIENT_IP_HEADER } from "./auth/audit.ts";
+import { CLIENT_IP_HEADER, pruneAuditLogs } from "./auth/audit.ts";
 import * as AuthService from "./auth/AuthService.ts";
 import * as Bootstrap from "./auth/Bootstrap.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
@@ -20,6 +20,7 @@ import * as DpopProofs from "./auth/DpopProofs.ts";
 import * as IdentityProvider from "./auth/IdentityProvider.ts";
 import * as RelayTokens from "./auth/RelayTokens.ts";
 import * as CloudConfig from "./config.ts";
+import * as CloudDb from "./db.ts";
 import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
 import * as EnvironmentLinks from "./environments/EnvironmentLinks.ts";
@@ -70,12 +71,20 @@ export const layerServices = Layer.mergeAll(
 );
 
 const prune = Effect.gen(function* () {
+  const db = yield* CloudDb.CloudDb;
+  const { auditRetentionDays } = yield* CloudConfig.CloudConfig;
   const proofs = yield* DpopProofs.DpopProofs;
   const hostRequests = yield* HostRequests.HostRequests;
-  yield* Effect.all([proofs.pruneExpired, hostRequests.pruneExpired]).pipe(
+  const jobs = [
+    proofs.pruneExpired,
+    hostRequests.pruneExpired,
+    db.run("prune-audit-logs", (tx) => pruneAuditLogs(tx, auditRetentionDays)),
+  ];
+  yield* Effect.forEach(
+    jobs,
     Effect.catch((error) => Effect.logWarning("Pruning expired rows failed", error)),
-    Effect.repeat(Schedule.spaced("10 minutes")),
-  );
+    { discard: true },
+  ).pipe(Effect.repeat(Schedule.spaced("10 minutes")));
 });
 
 /** Listens until the scope closes. Resolves to the port, which the system picks when it is 0. */

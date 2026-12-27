@@ -41,6 +41,8 @@ const RelayDpopAccessTokenClaims = Schema.Struct({
   iss: Schema.String,
   aud: Schema.String,
   sub: Schema.String,
+  /** The session it was minted from; signing that out ends the token too. */
+  sid: Schema.NonEmptyString,
   jti: Schema.String,
   iat: Schema.Int,
   exp: Schema.Int,
@@ -92,6 +94,7 @@ export class RelayTokens extends Context.Service<
     }) => Effect.Effect<LinkChallengeClaims | null>;
     readonly issueDpopAccessToken: (input: {
       readonly userId: string;
+      readonly sessionId: string;
       readonly proofKeyThumbprint: string;
       readonly jti: string;
       readonly issuedAtEpochSeconds: number;
@@ -163,6 +166,7 @@ const make = Effect.gen(function* () {
         iss: issuer,
         aud: issuer,
         sub: input.userId,
+        sid: input.sessionId,
         jti: input.jti,
         iat: input.issuedAtEpochSeconds,
         exp: input.expiresAtEpochSeconds,

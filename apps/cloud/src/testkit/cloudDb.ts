@@ -19,6 +19,7 @@ export const TEST_CONFIG = CloudConfig.CloudConfig.of({
   authSecret: Redacted.make("test-secret-test-secret-test-secret"),
   bootstrapSecret: Option.some(Redacted.make("bootstrap-secret-1")),
   allowPublicSignup: false,
+  auditRetentionDays: 365,
   trustProxy: false,
 });
 

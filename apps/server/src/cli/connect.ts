@@ -40,12 +40,17 @@ import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
-import { formatReachabilityFailure, PUBLICATION_WAIT } from "../cloud/ConnectReachability.ts";
+import {
+  cabriCodeTunnelOrigin,
+  formatReachabilityFailure,
+  PUBLICATION_WAIT,
+} from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  decodeRuntimeConfig,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -575,14 +580,21 @@ const connectLinkCommand = Command.make("link", {
   ),
 );
 
-// A revoked link can still have a live connector.
-const hasManagedLink = Effect.fn("cli.mcp.hasManagedLink")(function* () {
+/** Where the managed link serves this machine, or null. A revoked one can still have a connector. */
+const managedLinkOrigin = Effect.fn("cli.mcp.managedLinkOrigin")(function* (hostname: string) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  return (
-    Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) &&
-    Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)) &&
-    Option.isNone(yield* secrets.get(CLOUD_LINK_REVOKED))
-  );
+  const runtime = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+  if (
+    Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
+    Option.isNone(runtime) ||
+    Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))
+  ) {
+    return null;
+  }
+  const config = decodeRuntimeConfig(new TextDecoder().decode(runtime.value));
+  return Option.isSome(config) && config.value.providerKind === "cabricode_tunnel"
+    ? yield* cabriCodeTunnelOrigin(secrets, hostname)
+    : `https://${hostname}`;
 });
 
 const mcpUrlCommand = Command.make("url", {
@@ -623,12 +635,15 @@ const mcpUrlCommand = Command.make("url", {
         ),
       );
       const local = new URL(origin);
-      const connect =
-        connectTunnel !== undefined &&
-        isProcessAlive(connectTunnel.pid) &&
-        (yield* hasManagedLink().pipe(
-          Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
-        ));
+      const linkedOrigin =
+        connectTunnel !== undefined && isProcessAlive(connectTunnel.pid)
+          ? yield* managedLinkOrigin(connectTunnel.hostname).pipe(
+              Effect.provide(
+                ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config))),
+              ),
+            )
+          : null;
+      const connect = linkedOrigin !== null;
       const loopback = isLocalLoopbackHost(local.hostname);
       if (!connect && local.protocol !== "https:" && !loopback) {
         return yield* new CliError.UserError({
@@ -641,12 +656,12 @@ const mcpUrlCommand = Command.make("url", {
         yield* Console.error(
           "Only agents on this machine can reach this URL. Turn on CabriCode Cloud for hosted agents.",
         );
-      } else if (connect && connectTunnel.unreachable) {
+      } else if (connect && connectTunnel?.unreachable) {
         yield* Console.error(
           "CabriCode Cloud is unreachable. This URL will work when it recovers.",
         );
       }
-      const url = connect ? `https://${connectTunnel.hostname}/mcp` : `${local.origin}/mcp`;
+      const url = `${linkedOrigin ?? local.origin}/mcp`;
       yield* flags.json ? printJson({ url, connect }) : Console.log(url);
     }),
   ),

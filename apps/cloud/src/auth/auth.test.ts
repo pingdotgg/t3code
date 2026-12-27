@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plays the clients outside the server.
 import * as NodeCrypto from "node:crypto";
 
+import { sql } from "drizzle-orm";
 import * as Option from "effect/Option";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -8,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { deviceCode } from "../persistence/auth-schema.ts";
 import { auditLogs } from "../persistence/schema.ts";
 import { type Cloud, type CloudUser, startCloud } from "../testkit/cloudServer.ts";
+import { pruneAuditLogs } from "./audit.ts";
 import { CLI_OAUTH_CLIENT_ID, DEVICE_CODE_GRANT, SESSION_JWT_AUDIENCE } from "./auth.ts";
 
 const SETUP = {
@@ -123,10 +125,63 @@ describe("a new instance", () => {
       ]),
     );
 
+    // Everyone owns an org and may invite to it, which must not open sign-up to outsiders.
+    const inviteAs = async (email: string) =>
+      (
+        await grace.auth("POST", "/api/auth/organization/invite-member", {
+          email,
+          role: "member",
+          organizationId: grace.orgId,
+        })
+      ).json.id as string;
+    const outsider = await signUp("friend@example.com", {
+      "x-cabricode-invitation-id": await inviteAs("friend@example.com"),
+    });
+    expect(outsider).toMatchObject({ status: 403 });
+    expect(outsider.json.code).toBe("INVITATION_REQUIRED");
+    const joined = await root.auth("POST", "/api/auth/organization/accept-invitation", {
+      invitationId: await inviteAs(root.email),
+    });
+    expect(joined.status).toBe(200);
+
     const banned = await root.auth("POST", "/api/auth/admin/ban-user", { userId: grace.id });
     expect(banned.status).toBe(200);
     expect((await grace.api("GET", "/v1/orgs")).status).toBe(401);
   });
+
+  it("forgets audit entries past the retention period", async () => {
+    const kept = await auditActions();
+    await cloud.db.insert(auditLogs).values([
+      { action: "old", metadata: {}, createdAt: sql`now() - interval '31 days'` },
+      { action: "recent", metadata: {}, createdAt: sql`now() - interval '29 days'` },
+    ]);
+    await pruneAuditLogs(cloud.db, 30);
+    expect((await auditActions()).toSorted()).toEqual([...kept, "recent"].toSorted());
+  });
+});
+
+it("locks cookies to the host on https, where tunnel pages could plant their own", async () => {
+  const cloud = await startCloud({
+    allowPublicSignup: true,
+    publicOrigin: "https://cloud.test",
+  });
+  try {
+    const reply = await cloud.client({ origin: "http://app.test" })(
+      "POST",
+      "/api/auth/sign-up/email",
+      { name: "Cookie", email: "cookie@example.com", password: "correct horse battery" },
+    );
+    const cookies = reply.headers["set-cookie"]!;
+    const session = cookies.find((value) => value.startsWith("__Host-cabricode.session_token="))!;
+    expect(session).toMatch(/; Path=\/;.*HttpOnly; Secure; SameSite=Lax/i);
+    // Browsers drop a `__Host-` cookie that names a domain.
+    expect(cookies.join("\n")).not.toMatch(/domain=/i);
+    const cookie = session.split(";")[0]!;
+    const current = await cloud.client({ cookie })("GET", "/api/auth/get-session");
+    expect(current.json.user.email).toBe("cookie@example.com");
+  } finally {
+    await cloud.stop();
+  }
 });
 
 describe("credentials", () => {

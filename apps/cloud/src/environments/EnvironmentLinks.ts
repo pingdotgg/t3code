@@ -12,9 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { recordAudit } from "../auth/audit.ts";
+import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import { isActiveUser } from "../auth/IdentityProvider.ts";
-import { ensureDefaultOrg } from "../auth/organizations.ts";
+import { ensureDefaultOrg, findActiveOrg } from "../auth/organizations.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
@@ -106,9 +106,11 @@ export interface EnvironmentKey {
 export class EnvironmentLinks extends Context.Service<
   EnvironmentLinks,
   {
-    readonly listForUser: (
-      userId: string,
-    ) => Effect.Effect<ReadonlyArray<ActiveLink>, CloudDb.CloudDbError>;
+    /** The user's machines in the org their session has active, or else in their default org. */
+    readonly listForUser: (input: {
+      readonly userId: string;
+      readonly activeOrganizationId: string | null;
+    }) => Effect.Effect<ReadonlyArray<ActiveLink>, CloudDb.CloudDbError>;
     readonly getForUser: (
       key: EnvironmentKey,
     ) => Effect.Effect<ActiveLink | null, CloudDb.CloudDbError>;
@@ -119,9 +121,15 @@ export class EnvironmentLinks extends Context.Service<
     readonly authenticate: (
       credential: string,
     ) => Effect.Effect<ActiveLink | null, CloudDb.CloudDbError>;
-    /** Links the machine and returns its new credential, plus a tunnel when `origin` is given. */
+    /**
+     * Links the machine and returns its new credential, plus a tunnel when `origin` is given. It
+     * joins the org the session has active; without one it stays where it is linked, and a new
+     * machine joins the user's default org.
+     */
     readonly link: (
       input: EnvironmentKey & {
+        readonly activeOrganizationId: string | null;
+        readonly headers: AuditHeaders;
         readonly label: string;
         readonly publicKey: string;
         readonly origin: RelayManagedEndpointOrigin | null;
@@ -137,8 +145,12 @@ export class EnvironmentLinks extends Context.Service<
       EnvironmentKeyMismatch | CloudDb.CloudDbError
     >;
     /** False when nothing was linked. Live connections end once the revocation is stored. */
-    readonly unlink: (key: EnvironmentKey) => Effect.Effect<boolean, CloudDb.CloudDbError>;
-    readonly releaseTunnel: (key: EnvironmentKey) => Effect.Effect<boolean, CloudDb.CloudDbError>;
+    readonly unlink: (
+      key: EnvironmentKey & { readonly headers: AuditHeaders },
+    ) => Effect.Effect<boolean, CloudDb.CloudDbError>;
+    readonly releaseTunnel: (
+      key: EnvironmentKey & { readonly headers: AuditHeaders },
+    ) => Effect.Effect<boolean, CloudDb.CloudDbError>;
     /** False when the host must ask for a new connector token instead. */
     readonly updateOrigin: (
       link: ActiveLink,
@@ -147,7 +159,7 @@ export class EnvironmentLinks extends Context.Service<
     /** Replaces the connector token. Null when the link was revoked meanwhile. */
     readonly recoverTunnel: (
       link: ActiveLink,
-      origin: RelayManagedEndpointOrigin,
+      input: { readonly origin: RelayManagedEndpointOrigin; readonly headers: AuditHeaders },
     ) => Effect.Effect<RelayManagedEndpointRuntimeConfig | null, CloudDb.CloudDbError>;
     readonly markConnected: (endpointKey: string) => Effect.Effect<void, CloudDb.CloudDbError>;
   }
@@ -165,11 +177,26 @@ export const layer = Layer.effect(
         .run(operation, (tx) => selectActiveLinks(tx, match).limit(1))
         .pipe(Effect.map((rows) => rows[0] ?? null));
 
+    const readUser = async (tx: CloudDb.CloudDatabase, userId: string) => {
+      const [row] = await tx
+        .select({ id: user.id, name: user.name })
+        .from(user)
+        .where(eq(user.id, userId));
+      if (!row) throw new Error("The calling user no longer exists");
+      return row;
+    };
+
     return EnvironmentLinks.of({
-      listForUser: Effect.fn("EnvironmentLinks.listForUser")((userId) =>
-        db.run("list-links", (tx) =>
-          selectActiveLinks(tx, eq(environmentLinks.ownerUserId, userId)),
-        ),
+      listForUser: Effect.fn("EnvironmentLinks.listForUser")(({ userId, activeOrganizationId }) =>
+        db.run("list-links", async (tx) => {
+          const orgId =
+            (await findActiveOrg(tx, userId, activeOrganizationId)) ??
+            (await ensureDefaultOrg(tx, await readUser(tx, userId)));
+          return selectActiveLinks(
+            tx,
+            and(eq(environmentLinks.ownerUserId, userId), eq(environmentLinks.orgId, orgId))!,
+          );
+        }),
       ),
       getForUser: Effect.fn("EnvironmentLinks.getForUser")(({ userId, environmentId }) =>
         findOne("get-link", forOwner(userId, environmentId)),
@@ -194,17 +221,13 @@ export const layer = Layer.effect(
       ),
 
       link: Effect.fn("EnvironmentLinks.link")(function* (input) {
-        const { userId, environmentId } = input;
+        const { userId, environmentId, headers } = input;
         const endpointKey = endpointKeyFor(userId, environmentId);
         const outcome = yield* db.transaction("link-environment", async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtextextended(${environmentId}, 2))`,
           );
-          const [owner] = await tx
-            .select({ id: user.id, name: user.name })
-            .from(user)
-            .where(eq(user.id, userId));
-          if (!owner) throw new Error("The linking user no longer exists");
+          const owner = await readUser(tx, userId);
           const [existing] = await tx
             .select()
             .from(environmentLinks)
@@ -225,10 +248,29 @@ export const layer = Layer.effect(
                 isNull(environmentLinks.revokedAt),
               ),
             )
-            .returning({ endpointKey: environmentLinks.endpointKey });
-          for (const other of moved) await releaseTunnel(tx, other.endpointKey);
+            .returning({
+              endpointKey: environmentLinks.endpointKey,
+              orgId: environmentLinks.orgId,
+              ownerUserId: environmentLinks.ownerUserId,
+            });
+          for (const other of moved) {
+            await releaseTunnel(tx, other.endpointKey);
+            await recordAudit(tx, {
+              action: "environment.taken_over",
+              // In the log of the org that lost the machine.
+              orgId: other.orgId,
+              actorUserId: userId,
+              targetType: "environment",
+              targetId: environmentId,
+              metadata: { previousOwnerUserId: other.ownerUserId },
+              headers,
+            });
+          }
 
-          const orgId = existing?.orgId ?? (await ensureDefaultOrg(tx, owner));
+          const orgId =
+            (await findActiveOrg(tx, userId, input.activeOrganizationId)) ??
+            existing?.orgId ??
+            (await ensureDefaultOrg(tx, owner));
           const endpoint =
             input.origin === null ? input.endpoint : managedEndpoint(config, endpointKey);
           const row = {
@@ -281,7 +323,12 @@ export const layer = Layer.effect(
             actorUserId: userId,
             targetType: "environment",
             targetId: environmentId,
-            metadata: { label: input.label, managedTunnel: input.origin !== null },
+            metadata: {
+              label: input.label,
+              managedTunnel: input.origin !== null,
+              ...(existing && existing.orgId !== orgId && { previousOrgId: existing.orgId }),
+            },
+            headers,
           });
           return { endpoint, runtime, credential, moved };
         });
@@ -292,7 +339,7 @@ export const layer = Layer.effect(
         return result;
       }),
 
-      unlink: Effect.fn("EnvironmentLinks.unlink")(function* ({ userId, environmentId }) {
+      unlink: Effect.fn("EnvironmentLinks.unlink")(function* ({ userId, environmentId, headers }) {
         const revoked = yield* db.transaction("unlink-environment", async (tx) => {
           const rows = await tx
             .update(environmentLinks)
@@ -307,6 +354,7 @@ export const layer = Layer.effect(
               actorUserId: userId,
               targetType: "environment",
               targetId: environmentId,
+              headers,
             });
           }
           return rows;
@@ -318,7 +366,17 @@ export const layer = Layer.effect(
       releaseTunnel: Effect.fn("EnvironmentLinks.releaseTunnel")(function* (key) {
         const link = yield* findOne("get-link", forOwner(key.userId, key.environmentId));
         if (link === null) return false;
-        yield* db.run("release-tunnel", (tx) => releaseTunnel(tx, link.endpointKey));
+        yield* db.transaction("release-tunnel", async (tx) => {
+          if (!(await releaseTunnel(tx, link.endpointKey))) return;
+          await recordAudit(tx, {
+            action: "tunnel.released",
+            orgId: link.orgId,
+            actorUserId: key.userId,
+            targetType: "environment",
+            targetId: link.environmentId,
+            headers: key.headers,
+          });
+        });
         yield* tunnels.close(link.endpointKey, "superseded");
         return true;
       }),
@@ -340,14 +398,24 @@ export const layer = Layer.effect(
         return rows.length > 0;
       }),
 
-      recoverTunnel: Effect.fn("EnvironmentLinks.recoverTunnel")((link, origin) =>
+      recoverTunnel: Effect.fn("EnvironmentLinks.recoverTunnel")((link, { origin, headers }) =>
         db.transaction("recover-tunnel", async (tx) => {
           const [active] = await tx
             .select({ id: environmentLinks.id })
             .from(environmentLinks)
             .where(and(eq(environmentLinks.id, link.id), isNull(environmentLinks.revokedAt)))
             .for("update");
-          return active ? provisionTunnel(tx, config, { ...link, origin }) : null;
+          if (!active) return null;
+          await recordAudit(tx, {
+            action: "tunnel.recovered",
+            orgId: link.orgId,
+            // The machine asks by itself, as its owner.
+            actorUserId: link.ownerUserId,
+            targetType: "environment",
+            targetId: link.environmentId,
+            headers,
+          });
+          return provisionTunnel(tx, config, { ...link, origin });
         }),
       ),
 

@@ -39,15 +39,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
-import * as IpNetwork from "effect/net/IpNetwork";
-import * as NetAddress from "effect/net/NetAddress";
 import * as Redacted from "effect/Redacted";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
+import { clientNetwork } from "../clientNetwork.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { hostRequests } from "../persistence/schema.ts";
@@ -68,16 +67,6 @@ const ACTIVE = ["pending", "approved"] as const satisfies ReadonlyArray<RelayHos
 const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
 type HostRequestRow = typeof hostRequests.$inferSelect;
-
-/** An IPv6 machine changes its address freely within its /64. */
-function requestNetwork(ip: string) {
-  const parsed = NetAddress.ipFromString(ip);
-  if (Result.isFailure(parsed)) return "unknown";
-  const address = NetAddress.toCanonical(parsed.success);
-  return NetAddress.isIpv4Address(address)
-    ? NetAddress.formatIp(address)
-    : IpNetwork.format(IpNetwork.fromAddressUnsafe(address, 64));
-}
 
 function sanitizeReported(reported: HostRequestRow["reported"]) {
   const name = reported.hostName.replace(/[^\p{L}\p{N}._-]/gu, "");
@@ -150,6 +139,7 @@ export class HostRequests extends Context.Service<
     readonly link: (input: {
       readonly requestId: string;
       readonly proof: string;
+      readonly headers: AuditHeaders;
     }) => Effect.Effect<
       Omit<RelayEnvironmentLinkResponse, "relayIssuer" | "cloudMintPublicKey" | "ok">,
       HostRequestError | EnvironmentLinker.EnvironmentLinkError
@@ -161,10 +151,12 @@ export class HostRequests extends Context.Service<
       readonly userId: string;
       readonly requestId: string;
       readonly hostKeyThumbprint: string;
+      readonly headers: AuditHeaders;
     }) => Effect.Effect<RelayHostRequest, HostRequestError>;
     readonly reject: (input: {
       readonly userId: string;
       readonly requestId: string;
+      readonly headers: AuditHeaders;
     }) => Effect.Effect<RelayHostRequest, HostRequestError>;
     readonly pruneExpired: Effect.Effect<void, CloudDb.CloudDbError>;
   }
@@ -331,9 +323,11 @@ export const layer = Layer.effect(
       readonly now: Date;
       readonly match?: SQL | undefined;
       readonly set?: Partial<Pick<HostRequestRow, "approverUserId" | "decidedAt" | "expiresAt">>;
+      /** The person who decided, for the audit log. */
+      readonly decidedBy?: { readonly userId: string; readonly headers: AuditHeaders };
     }) {
-      const [row] = yield* db.run("move-host-request", (tx) =>
-        tx
+      const row = yield* db.transaction("move-host-request", async (tx) => {
+        const [moved] = await tx
           .update(t)
           .set({ ...input.set, status: input.to })
           .where(
@@ -344,8 +338,22 @@ export const layer = Layer.effect(
               input.match,
             ),
           )
-          .returning(),
-      );
+          .returning();
+        if (moved && input.decidedBy) {
+          await recordAudit(tx, {
+            action: `host_request.${input.to}`,
+            actorUserId: input.decidedBy.userId,
+            targetType: "host_request",
+            targetId: moved.requestId,
+            metadata: {
+              environmentId: moved.environmentId,
+              hostKeyThumbprint: moved.hostKeyThumbprint,
+            },
+            headers: input.decidedBy.headers,
+          });
+        }
+        return moved;
+      });
       if (row) return row;
       return yield* new HostRequestConflict({
         status: effectiveStatus(yield* get(input.requestId), input.now),
@@ -432,7 +440,7 @@ export const layer = Layer.effect(
         creates.clear();
         windowStart = now;
       }
-      const network = requestNetwork(clientIp);
+      const network = clientNetwork(clientIp);
       const count = (creates.get(network) ?? 0) + 1;
       creates.set(network, count);
       if (count > CREATE_LIMIT) return yield* new HostRequestRateLimited({});
@@ -470,7 +478,7 @@ export const layer = Layer.effect(
               sha256,
               encoder.encode(Redacted.value(config.authSecret)),
               encoder.encode(
-                `cabricode-host-request-network-v1:${addressDigest}:${requestNetwork(input.clientIp)}`,
+                `cabricode-host-request-network-v1:${addressDigest}:${clientNetwork(input.clientIp)}`,
               ),
             ),
           ),
@@ -572,6 +580,9 @@ export const layer = Layer.effect(
         });
         const result = yield* linker.link({
           userId: approverUserId,
+          // The machine finishes this without the approver's session.
+          activeOrganizationId: null,
+          headers: input.headers,
           request: { proof: input.proof, ...challengeRequest(row) },
         });
         return { cloudUserId: approverUserId, ...result };
@@ -610,6 +621,7 @@ export const layer = Layer.effect(
           from: ["pending"],
           to: "approved",
           now: decidedAt,
+          decidedBy: input,
           set: {
             approverUserId: input.userId,
             decidedAt,
@@ -629,6 +641,7 @@ export const layer = Layer.effect(
           from: ACTIVE,
           to: "rejected",
           now,
+          decidedBy: input,
           set: { decidedAt: now },
         });
         return toClientRecord(rejected, now);

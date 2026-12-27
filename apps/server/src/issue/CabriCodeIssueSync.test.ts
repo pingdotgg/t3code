@@ -3,8 +3,12 @@ import { CABRICODE_KIND } from "@cabricode/issue-tracker-cabricode/shared/issueU
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { type Cloud, type CloudUser, startCloud } from "../../../cloud/src/testkit/cloudServer.ts";
 import {
@@ -13,6 +17,7 @@ import {
   linkIssueMachine,
   startIssueMachine,
 } from "../../testkit/CabriCodeIssueMachine.ts";
+import { endSilentStreams } from "./CabriCodeIssueSync.ts";
 
 const WEB = ProjectId.make("project-web");
 const API = ProjectId.make("project-api");
@@ -162,5 +167,39 @@ it.live("keeps a linked machine's issues, threads and repositories in step with 
     // An unreachable cloud leaves only this machine's threads.
     yield* Effect.promise(() => cloud.stop());
     expect(yield* sync.remoteThreads(key)).toEqual([]);
+  }),
+);
+
+it.effect("ends an event stream only once its keepalives stop", () =>
+  Effect.gen(function* () {
+    let socket!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => void (socket = controller),
+    });
+    const client = endSilentStreams(
+      HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(body, { headers: { "content-type": "text/event-stream" } }),
+          ),
+        ),
+      ),
+    );
+    const response = yield* client.get("https://cloud.test/stream");
+    const received = yield* Queue.unbounded<string>();
+    const reader = yield* response.stream.pipe(
+      Stream.decodeText(),
+      Stream.runForEach((text) => Queue.offer(received, text)),
+      Effect.forkChild,
+    );
+    for (let sent = 0; sent < 3; sent++) {
+      socket.enqueue(new TextEncoder().encode(": keepalive\n\n"));
+      expect(yield* Queue.take(received)).toBe(": keepalive\n\n");
+      yield* TestClock.adjust("40 seconds");
+    }
+    expect(reader.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("60 seconds");
+    yield* Fiber.join(reader);
   }),
 );

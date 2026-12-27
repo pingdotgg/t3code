@@ -12,6 +12,7 @@ import {
   CABRICODE_TUNNEL_CONNECT_PATH,
   CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES,
   CABRICODE_TUNNEL_MAX_FRAME_BYTES,
+  CABRICODE_TUNNEL_MAX_MESSAGE_BYTES,
   CABRICODE_TUNNEL_PROOF_HEADER,
   CABRICODE_TUNNEL_PROOF_TYP,
   type CabriCodeTunnelConnectProofPayload,
@@ -19,6 +20,7 @@ import {
   cabriCodeConnectorTokenGeneration,
   decodeCabriCodeTunnelFrame,
   encodeCabriCodeTunnelFrame,
+  sendableCabriCodeTunnelClose,
 } from "@t3tools/contracts/cabricodeTunnel";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import { normalizeRelayIssuer } from "@t3tools/shared/relayJwt";
@@ -135,10 +137,6 @@ const toBytes = (data: Buffer | ArrayBuffer | Array<Buffer>): Uint8Array =>
     : data instanceof ArrayBuffer
       ? new Uint8Array(data)
       : data;
-
-/** 1005, 1006 and 1015 report a close that carried no code; they may not be sent. */
-const sendableCloseCode = (code: number) =>
-  code === 1005 ? 1000 : code === 1006 || code === 1015 ? 1011 : code;
 
 const responseHeaders = ({ rawHeaders }: NodeHttp.IncomingMessage): HeaderPairs =>
   Array.from({ length: rawHeaders.length / 2 }, (_, index) => [
@@ -371,6 +369,7 @@ class HostTunnel {
     const local = new WebSocket(`${url.origin}${path}`, [...protocols], {
       headers: headerRecord(headers) as Record<string, string>,
       perMessageDeflate: false,
+      maxPayload: CABRICODE_TUNNEL_MAX_MESSAGE_BYTES,
       handshakeTimeout: Duration.toMillis(HANDSHAKE_TIMEOUT),
     });
     let refused: NodeHttp.ClientRequest | undefined;
@@ -426,7 +425,7 @@ class HostTunnel {
           }
           case "ws.close":
             this.#streams.delete(streamId);
-            return local.close(sendableCloseCode(frame.code), frame.reason);
+            return local.close(...sendableCabriCodeTunnelClose(frame.code, frame.reason));
           case "http.abort":
             this.#streams.delete(streamId);
             return stop();

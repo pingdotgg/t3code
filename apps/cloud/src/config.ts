@@ -37,6 +37,11 @@ const cloudConfig = Config.all({
   allowPublicSignup: Config.Boolean("CABRICODE_ALLOW_PUBLIC_SIGNUP").pipe(
     Config.withDefault(false),
   ),
+  /** Older audit log entries are deleted. */
+  auditRetentionDays: Config.schema(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 36_500 })),
+    "CABRICODE_AUDIT_RETENTION_DAYS",
+  ).pipe(Config.withDefault(365)),
   /** Trust the last `X-Forwarded-For` hop. Only behind a proxy that sets it. */
   trustProxy: Config.Boolean("CABRICODE_TRUST_PROXY").pipe(Config.withDefault(false)),
 });

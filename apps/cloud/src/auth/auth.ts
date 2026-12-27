@@ -19,7 +19,7 @@ import * as authSchema from "../persistence/auth-schema.ts";
 import { type AuditEvent, CLIENT_IP_HEADER, recordAudit } from "./audit.ts";
 import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
-import { createDefaultScope, ensureDefaultOrg } from "./organizations.ts";
+import { createDefaultScope, ensureDefaultOrg, parseRoles } from "./organizations.ts";
 
 /**
  * Audience of the JWTs `/api/auth/token` issues. The OAuth provider signs access tokens with the
@@ -41,6 +41,12 @@ export const trustedOrigins = (
 
 /** pnpm links these packages to another copy of the same core version, whose types do not unify. */
 const linked = <P>(plugin: P) => plugin as P & Omit<BetterAuthPlugin, "endpoints">;
+
+const INSTANCE_ADMIN_ROLES = ["superadmin", "admin"];
+const isInstanceAdmin = (role: string | null | undefined) => {
+  const roles = parseRoles(role ?? "");
+  return INSTANCE_ADMIN_ROLES.some((admin) => roles.has(admin));
+};
 
 /** The pending invitation `id` names, unless it expired. */
 export const findPendingInvitation = async (db: CloudDatabase, id: string) => {
@@ -110,7 +116,15 @@ export const makeAuth = (
     account: { encryptOAuthTokens: true },
     session: { expiresIn: 7 * 24 * 60 * 60, updateAge: 24 * 60 * 60 },
     advanced: {
-      cookiePrefix: "cabricode",
+      // Pages on tunnel hostnames can set cookies for a parent domain they share with the cloud.
+      // Browsers refuse those under `__Host-`, but not under Better Auth's own `__Secure-`.
+      ...(config.publicOrigin.startsWith("https://")
+        ? {
+            cookiePrefix: "__Host-cabricode",
+            useSecureCookies: false,
+            defaultCookieAttributes: { secure: true, sameSite: "lax", httpOnly: true, path: "/" },
+          }
+        : { cookiePrefix: "cabricode" }),
       crossSubDomainCookies: { enabled: false },
       disableCSRFCheck: false,
       // Better Auth turns this check off by itself when it detects a test run.
@@ -140,13 +154,17 @@ export const makeAuth = (
         const invitationId = ctx.headers?.get(INVITATION_HEADER);
         const invitation = invitationId ? await findPendingInvitation(db, invitationId) : undefined;
         const email = typeof ctx.body?.email === "string" ? ctx.body.email : "";
-        const invited = invitation?.email.trim().toLowerCase() === email.trim().toLowerCase();
-        // Anyone may invite any address to their own org, so only the admin's word verifies it.
-        if (request) request.invitedByAdmin = invited && invitation?.inviterRole === "superadmin";
-        if (!invited && !config.allowPublicSignup) {
+        // Anyone may invite any address to their own org, so only an instance admin's invitation
+        // verifies the address, and lets in someone who has no account yet.
+        const invitedByAdmin =
+          invitation?.email.trim().toLowerCase() === email.trim().toLowerCase() &&
+          isInstanceAdmin(invitation?.inviterRole);
+        if (request) request.invitedByAdmin = invitedByAdmin;
+        if (!invitedByAdmin && !config.allowPublicSignup) {
           throw new APIError("FORBIDDEN", {
             code: "INVITATION_REQUIRED",
-            message: "Sign-up needs a pending invitation for this email address.",
+            message:
+              "Sign-up needs a pending invitation for this email address from an administrator of this server.",
           });
         }
       }),

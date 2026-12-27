@@ -1,3 +1,7 @@
+import { lt, sql } from "drizzle-orm";
+import * as Effect from "effect/Effect";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+
 import type { CloudDatabase } from "../db.ts";
 import { auditLogs } from "../persistence/schema.ts";
 
@@ -15,6 +19,13 @@ export interface AuditEvent {
   readonly headers?: { readonly get: (name: string) => string | null } | null | undefined;
 }
 
+export type AuditHeaders = AuditEvent["headers"];
+
+/** Of the request being served, for the address and user agent of an entry. */
+export const requestHeaders = HttpServerRequest.HttpServerRequest.pipe(
+  Effect.map(({ headers }): AuditHeaders => ({ get: (name) => headers[name] ?? null })),
+);
+
 export const recordAudit = async (db: CloudDatabase, event: AuditEvent): Promise<void> => {
   await db.insert(auditLogs).values({
     action: event.action,
@@ -26,4 +37,11 @@ export const recordAudit = async (db: CloudDatabase, event: AuditEvent): Promise
     userAgent: event.headers?.get("user-agent")?.slice(0, 512) ?? null,
     metadata: event.metadata ?? {},
   });
+};
+
+/** shortcut: scans the table; index `created_at` once a deletion takes noticeable time. */
+export const pruneAuditLogs = async (db: CloudDatabase, retentionDays: number): Promise<void> => {
+  await db
+    .delete(auditLogs)
+    .where(lt(auditLogs.createdAt, sql`now() - make_interval(days => ${retentionDays}::int)`));
 };

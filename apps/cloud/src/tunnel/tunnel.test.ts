@@ -6,14 +6,20 @@ import {
   CABRICODE_TUNNEL_CLOSE,
   CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES,
   CABRICODE_TUNNEL_MAX_FRAME_BYTES,
+  CABRICODE_TUNNEL_MAX_MESSAGE_BYTES,
+  type CabriCodeTunnelFrame,
+  decodeCabriCodeTunnelFrame,
+  encodeCabriCodeTunnelFrame,
 } from "@t3tools/contracts/cabricodeTunnel";
 import { eq } from "drizzle-orm";
+import * as Result from "effect/Result";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import { WebSocket } from "ws";
 
 import { utcNow } from "../db.ts";
 import { organization } from "../persistence/auth-schema.ts";
 import { type Cloud, type CloudUser, makeMachine, startCloud } from "../testkit/cloudServer.ts";
+import { Tunnel } from "./Tunnel.ts";
 
 const WINDOW = CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES;
 
@@ -174,6 +180,27 @@ describe("HTTP", () => {
     expect(await again.closed).toBe(CABRICODE_TUNNEL_CLOSE.protocolError);
   });
 
+  it("lets one address open only so many requests", async () => {
+    const { host, hostname } = online;
+    const from = (ip: string) =>
+      cloud.open("GET", "/events", { host: hostname, headers: { "x-forwarded-for": ip } });
+    const held = Array.from({ length: 100 }, () => from("10.8.8.8"));
+    for (const { request } of held) {
+      request.end();
+      await host.next("http.open");
+    }
+    const refused = from("10.8.8.8");
+    refused.request.end();
+    expect((await refused.response).statusCode).toBe(503);
+    await quickRequest();
+    held[0]!.request.destroy();
+    await host.next("http.abort");
+    const next = from("10.8.8.8");
+    next.request.end();
+    await host.next("http.open");
+    for (const { request } of [...held, next]) request.destroy();
+  });
+
   it("tells an offline machine from an unreachable server on it", async () => {
     const { host, hostname } = online;
     const failures = [
@@ -256,6 +283,31 @@ describe("WebSockets", () => {
     expect(await closed).toEqual([4002, Buffer.from("done")]);
   });
 
+  it("end with a code and reason that browsers can receive", async () => {
+    const { visitor, streamId } = await connected();
+    const closed = NodeEvents.EventEmitter.once(visitor, "close");
+    online.host.send({ type: "ws.close", streamId, code: 1012, reason: "é".repeat(100) });
+    expect(await closed).toEqual([1011, Buffer.from("é".repeat(61))]);
+  });
+
+  it("refuse a message larger than either end takes", async () => {
+    const { visitor } = await connected();
+    visitor.on("error", () => {});
+    const closed = NodeEvents.EventEmitter.once(visitor, "close");
+    visitor.send(Buffer.alloc(CABRICODE_TUNNEL_MAX_MESSAGE_BYTES + 1));
+    expect((await closed)[0]).toBe(1009);
+  });
+
+  it("are canceled on the machine when the visitor left before it answered", async () => {
+    const visitor = connect("/ws");
+    visitor.on("error", () => {});
+    const { streamId } = await online.host.next("ws.open");
+    visitor.terminate();
+    await quickRequest();
+    online.host.send({ type: "ws.opened", streamId, protocol: null });
+    expect(await online.host.next("http.abort", streamId)).toMatchObject({ code: "canceled" });
+  });
+
   it("answer the visitor with the refusal of the machine's server", async () => {
     const visitor = connect("/ws");
     const refused = NodeEvents.EventEmitter.once(visitor, "unexpected-response");
@@ -330,6 +382,81 @@ describe("authorization", () => {
     await next.next("welcome");
     expect(await host.closed).toBe(CABRICODE_TUNNEL_CLOSE.superseded);
     expect(await connect({ jti })).toBe(401);
+  });
+});
+
+describe("a peer that does not read", () => {
+  /** A socket that reports what it sent only when told to. */
+  class StalledSocket extends NodeEvents.EventEmitter {
+    readonly OPEN = 1;
+    readyState = 1;
+    bufferedAmount = 0;
+    terminated = false;
+    readonly sent: Array<Uint8Array> = [];
+    readonly flush: Array<() => void> = [];
+    send(data: Uint8Array, ...rest: ReadonlyArray<unknown>) {
+      this.sent.push(data);
+      this.flush.push(rest.at(-1) as () => void);
+    }
+    close() {}
+    terminate() {
+      this.terminated = true;
+    }
+    receive(frame: CabriCodeTunnelFrame) {
+      this.emit("message", Buffer.from(Result.getOrThrow(encodeCabriCodeTunnelFrame(frame))));
+    }
+    get last() {
+      return Result.getOrThrow(decodeCabriCodeTunnelFrame(this.sent.at(-1)!));
+    }
+  }
+  const asWebSocket = (socket: StalledSocket) => socket as unknown as WebSocket;
+  const REQUEST = { method: "PUT", path: "/", headers: [] };
+  const emptyFrame = (streamId: number) =>
+    ({ type: "ws.frame", streamId, binary: true, final: true, data: new Uint8Array() }) as const;
+  const openedWebSocket = async () => {
+    const host = new StalledSocket();
+    const opening = new Tunnel(asWebSocket(host), 1).openWebSocket({ ...REQUEST, protocols: [] });
+    host.receive({ type: "ws.opened", streamId: 1, protocol: null });
+    const outcome = await opening;
+    if (outcome.type !== "opened") throw new Error("The WebSocket did not open");
+    return { host, ...outcome };
+  };
+
+  it("holds the upload until the bytes left for the machine", () => {
+    const host = new StalledSocket();
+    const upload = new Tunnel(asWebSocket(host), 1).openHttp(REQUEST);
+    upload.write(Buffer.alloc(CABRICODE_TUNNEL_CHUNK_BYTES + 1));
+    expect(host.sent).toHaveLength(3);
+    host.flush[1]!();
+    expect(upload.writableLength).toBeGreaterThan(0);
+    host.flush[2]!();
+    expect(upload.writableLength).toBe(0);
+    // Nothing is waited for once the machine is gone.
+    host.readyState = 3;
+    upload.write(Buffer.from("late"));
+    expect(upload.writableLength).toBe(0);
+  });
+
+  it("ends a WebSocket whose machine floods it with frames", async () => {
+    const early = await openedWebSocket();
+    for (let count = 0; count < 257; count++) early.host.receive(emptyFrame(1));
+    expect(early.host.last).toMatchObject({ type: "http.abort", streamId: 1 });
+
+    const { host, bridge } = await openedWebSocket();
+    const visitor = new StalledSocket();
+    bridge(asWebSocket(visitor));
+    for (let count = 0; count < 16_384; count++) host.receive(emptyFrame(1));
+    expect(visitor.terminated).toBe(false);
+    host.receive(emptyFrame(1));
+    expect(visitor.terminated).toBe(true);
+    expect(host.last).toMatchObject({ type: "http.abort", streamId: 1 });
+  });
+
+  it("leaves room for the cloud's own requests", () => {
+    const tunnel = new Tunnel(asWebSocket(new StalledSocket()), 1);
+    for (let count = 0; count < 984; count++) tunnel.openHttp(REQUEST);
+    expect(() => tunnel.openHttp(REQUEST)).toThrow("too_many_streams");
+    expect(() => tunnel.openHttp(REQUEST, "cloud")).not.toThrow();
   });
 });
 

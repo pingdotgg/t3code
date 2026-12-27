@@ -1,8 +1,16 @@
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { issues } from "../persistence/schema.ts";
+import * as CloudDb from "../db.ts";
+import { auditLogs, issues } from "../persistence/schema.ts";
 import { type Cloud, type CloudUser, makeMachine, startCloud } from "../testkit/cloudServer.ts";
+import * as IssueAccess from "./IssueAccess.ts";
+import * as IssueStream from "./IssueStream.ts";
 
 let cloud: Cloud;
 let ada: CloudUser;
@@ -98,6 +106,20 @@ describe("access", () => {
     const query = new URLSearchParams({ canonicalRepoKey: binding.canonicalRepoKey });
     expect((await ada.api("DELETE", `${bindings}?${query}`)).status).toBe(204);
     expect((await ada.api("GET", bindings)).json).toEqual({ bindings: [] });
+
+    // Removing nothing is not worth an entry.
+    expect((await ada.api("DELETE", `${bindings}?${query}`)).status).toBe(204);
+    const audited = await cloud.db
+      .select({ action: auditLogs.action, ipAddress: auditLogs.ipAddress })
+      .from(auditLogs)
+      .where(inArray(auditLogs.targetId, ["REPO", binding.canonicalRepoKey]))
+      .orderBy(auditLogs.createdAt);
+    expect(audited).toEqual(
+      ["issue_scope.created", "repo_binding.set", "repo_binding.removed"].map((action) => ({
+        action,
+        ipAddress: expect.any(String),
+      })),
+    );
   });
 });
 
@@ -241,6 +263,17 @@ describe("a listing", () => {
     }
     const { nextCursor } = (await list(scope, { limit: 3 })).json;
     expect((await list(scope, { sort: "updated", cursor: nextCursor })).status).toBe(400);
+    const valid = JSON.parse(Buffer.from(nextCursor, "base64url").toString());
+    const altered = [
+      { at: "2026-02-30T00:00:00.000Z" },
+      { at: "0000-01-01T00:00:00.000Z" },
+      { number: -1 },
+      { number: 2 ** 31 },
+    ];
+    for (const change of altered) {
+      const cursor = Buffer.from(JSON.stringify({ ...valid, ...change })).toString("base64url");
+      expect((await list(scope, { sort: "created", cursor })).status).toBe(400);
+    }
   });
 
   it("filters by text, number, labels, state and involvement", async () => {
@@ -363,4 +396,28 @@ describe("the event stream", () => {
     request.destroy();
     incoming.on("error", () => {});
   });
+
+  it("ends at the next check once its credential no longer holds", () =>
+    Effect.gen(function* () {
+      const { open } = yield* IssueStream.IssueStream;
+      const events = yield* open(
+        { userId: ada.id, environment: null },
+        ada.orgId,
+        Effect.succeed(false),
+      );
+      const reader = yield* Effect.forkChild(Stream.runDrain(events));
+      yield* TestClock.adjust("24 seconds");
+      expect(reader.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(reader);
+    }).pipe(
+      Effect.provide(
+        IssueStream.layer.pipe(
+          Layer.provide(IssueAccess.layer),
+          Layer.provide(Layer.sync(CloudDb.CloudDb, () => CloudDb.make(cloud.db))),
+          Layer.merge(TestClock.layer()),
+        ),
+      ),
+      Effect.runPromise,
+    ));
 });

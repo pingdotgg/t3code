@@ -89,7 +89,11 @@ export const provisionTunnel = async (
   const generation = (previous?.generation ?? 0) + 1;
   const connectorToken = `cctun_${generation}_${NodeCrypto.randomBytes(32).toString("base64url")}`;
   const row = {
-    ...input,
+    // Named, not spread: a caller passes its whole link, whose `createdAt` is not this row's.
+    orgId: input.orgId,
+    environmentId: input.environmentId,
+    endpointKey: input.endpointKey,
+    origin: input.origin,
     hostname: endpointHostname(config, input.endpointKey),
     tunnelId:
       previous && previous.releasedAt === null ? previous.tunnelId : NodeCrypto.randomUUID(),
@@ -110,12 +114,14 @@ export const provisionTunnel = async (
   };
 };
 
-/** The link keeps its hostname; the next provision gets a new token. */
-export const releaseTunnel = async (db: CloudDatabase, endpointKey: string): Promise<void> => {
-  await db
+/** The link keeps its hostname; the next provision gets a new token. False when it had no tunnel. */
+export const releaseTunnel = async (db: CloudDatabase, endpointKey: string): Promise<boolean> => {
+  const released = await db
     .update(tunnelAllocations)
     .set({ releasedAt: sql`now()`, updatedAt: sql`now()` })
     .where(
       and(eq(tunnelAllocations.endpointKey, endpointKey), isNull(tunnelAllocations.releasedAt)),
-    );
+    )
+    .returning({ endpointKey: tunnelAllocations.endpointKey });
+  return released.length > 0;
 };

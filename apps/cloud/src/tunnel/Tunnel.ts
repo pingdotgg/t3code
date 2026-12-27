@@ -12,6 +12,7 @@ import {
   type CabriCodeTunnelFrame,
   decodeCabriCodeTunnelFrame,
   encodeCabriCodeTunnelFrame,
+  sendableCabriCodeTunnelClose,
 } from "@t3tools/contracts/cabricodeTunnel";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -19,6 +20,16 @@ import type { RawData, WebSocket } from "ws";
 
 /** A stream nobody can open more of: past this a host is overloaded or being flooded. */
 const MAX_STREAMS = 1_000;
+/** Of those, kept for the cloud's own requests, so visitors cannot make a machine look offline. */
+const RESERVED_STREAMS = 16;
+/** Frames that arrived before the visitor's own handshake was done. */
+const MAX_EARLY_FRAMES = 256;
+/**
+ * What may wait for a visitor who does not read. The window bounds the bytes, but empty frames cost
+ * no credit, and thousands of them hold far more memory than the two bytes each one counts for.
+ */
+const MAX_VISITOR_BUFFERED_BYTES = 16 * 1024 * 1024;
+const MAX_VISITOR_UNSENT_FRAMES = 16_384;
 
 type Frame<Type extends CabriCodeTunnelFrame["type"]> = Extract<
   CabriCodeTunnelFrame,
@@ -62,14 +73,18 @@ interface StreamHandler {
   readonly onTunnelClosed: () => void;
 }
 
-/** Sends messages in order, in chunks, pausing whenever the peer has granted no more credit. */
+/**
+ * Sends messages in order, in chunks, pausing whenever the peer has granted no more credit. `emit`
+ * gets `done` with the last piece and calls it once the socket took it: a host can grant credit
+ * without reading, and the bytes would pile up here.
+ */
 const makeSender = () => {
   let credit = CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES;
   let offset = 0;
   let pumping = false;
   const queue: Array<{
     readonly data: Uint8Array;
-    readonly emit: (piece: Uint8Array, final: boolean) => void;
+    readonly emit: (piece: Uint8Array, final: boolean, done?: () => void) => void;
     readonly done: () => void;
   }> = [];
   const pump = () => {
@@ -82,11 +97,13 @@ const makeSender = () => {
       const piece = job.data.subarray(offset, offset + size);
       credit -= size;
       offset += size;
-      job.emit(piece, size === left);
-      if (size < left) continue;
+      if (size < left) {
+        job.emit(piece, false);
+        continue;
+      }
       queue.shift();
       offset = 0;
-      job.done();
+      job.emit(piece, true, job.done);
     }
     pumping = false;
   };
@@ -185,7 +202,8 @@ export class HttpTunnelStream extends NodeStream.Duplex implements StreamHandler
   override _write(chunk: Buffer, _encoding: BufferEncoding, done: () => void): void {
     this.#sender.send({
       data: chunk,
-      emit: (data) => this.#send({ type: "http.chunk", streamId: this.#streamId, data }),
+      emit: (data, _final, sent) =>
+        this.#send({ type: "http.chunk", streamId: this.#streamId, data }, sent),
       done,
     });
   }
@@ -212,10 +230,6 @@ const toBytes = (data: RawData): Uint8Array =>
     : data instanceof ArrayBuffer
       ? new Uint8Array(data)
       : data;
-
-/** 1005, 1006 and 1015 report a close that carried no code; they may not be sent. */
-const sendableCloseCode = (code: number) =>
-  code === 1005 ? 1000 : code === 1006 || code === 1015 ? 1011 : code;
 
 export type WebSocketOutcome =
   /** `bridge` joins the accepted visitor to the stream. Call it at once, or `cancel`. */
@@ -267,20 +281,21 @@ export class Tunnel {
     this.#socket.terminate();
   }
 
-  readonly send = (frame: CabriCodeTunnelFrame): void => {
-    if (this.#socket.readyState !== this.#socket.OPEN) return;
+  /** Calls `sent` once the frame left this process, or was dropped with the connection. */
+  readonly send = (frame: CabriCodeTunnelFrame, sent?: () => void): void => {
+    if (this.#socket.readyState !== this.#socket.OPEN) return sent?.();
     const bytes = encodeCabriCodeTunnelFrame(frame);
     if (Result.isFailure(bytes)) throw new TunnelStreamError({ code: "invalid_request" });
-    this.#socket.send(bytes.success);
+    this.#socket.send(bytes.success, () => sent?.());
   };
 
   /** Throws `TunnelStreamError` when the request cannot be carried. */
-  openHttp(request: HttpOpen): HttpTunnelStream {
+  openHttp(request: HttpOpen, from: "visitor" | "cloud" = "visitor"): HttpTunnelStream {
     return this.#open((streamId, forget) => {
       const stream = new HttpTunnelStream(streamId, this.send, forget);
       this.send({ type: "http.open", streamId, ...request });
       return stream;
-    });
+    }, from);
   }
 
   openWebSocket(request: WsOpen): Promise<WebSocketOutcome> {
@@ -322,16 +337,37 @@ export class Tunnel {
     const receiver = makeReceiver((credit) => this.send({ type: "window", streamId, credit }));
     const early: Array<CabriCodeTunnelFrame> = [];
     let visitor: WebSocket | undefined;
+    let unsentFrames = 0;
+    const stop = (code: number) => {
+      visitor?.close(code);
+      visitor?.terminate();
+    };
+    /** Ends a stream whose host sends more than its visitor takes. */
+    const overflow = () => {
+      this.#streams.delete(streamId);
+      early.length = 0;
+      this.send({ type: "http.abort", streamId, code: "canceled" });
+      // 1013 tells the client to try again later.
+      stop(1013);
+    };
     const deliver = (to: WebSocket, frame: CabriCodeTunnelFrame) => {
       switch (frame.type) {
         case "ws.frame":
-          to.send(frame.data, { binary: frame.binary, fin: frame.final }, () =>
-            receiver.consumed(frame.data.byteLength),
-          );
+          unsentFrames += 1;
+          to.send(frame.data, { binary: frame.binary, fin: frame.final }, () => {
+            unsentFrames -= 1;
+            receiver.consumed(frame.data.byteLength);
+          });
+          if (
+            unsentFrames > MAX_VISITOR_UNSENT_FRAMES ||
+            to.bufferedAmount > MAX_VISITOR_BUFFERED_BYTES
+          ) {
+            overflow();
+          }
           return;
         case "ws.close":
           this.#streams.delete(streamId);
-          to.close(sendableCloseCode(frame.code), frame.reason);
+          to.close(...sendableCabriCodeTunnelClose(frame.code, frame.reason));
           return;
         case "http.abort":
           this.#streams.delete(streamId);
@@ -348,13 +384,10 @@ export class Tunnel {
         if (frame.type === "ws.frame") receiver.received(frame.data.byteLength);
         // The host may speak before the visitor's own handshake is done.
         if (visitor) deliver(visitor, frame);
-        else early.push(frame);
+        else if (early.push(frame) > MAX_EARLY_FRAMES) overflow();
       },
-      onTunnelClosed: () => {
-        // 1012 tells the client to reconnect.
-        visitor?.close(1012);
-        visitor?.terminate();
-      },
+      // 1012 tells the client to reconnect.
+      onTunnelClosed: () => stop(1012),
     });
     return {
       cancel: () => {
@@ -365,13 +398,19 @@ export class Tunnel {
       bridge: (accepted: WebSocket) => {
         if (!this.#streams.has(streamId)) return accepted.close(1012);
         visitor = accepted;
+        // Messages that were already read still arrive after a pause.
+        let unsentMessages = 0;
         accepted.on("message", (data, binary) => {
+          unsentMessages += 1;
           accepted.pause();
           sender.send({
             data: toBytes(data),
-            emit: (piece, final) =>
-              this.send({ type: "ws.frame", streamId, binary, final, data: piece }),
-            done: () => accepted.resume(),
+            emit: (piece, final, sent) =>
+              this.send({ type: "ws.frame", streamId, binary, final, data: piece }, sent),
+            done: () => {
+              unsentMessages -= 1;
+              if (unsentMessages === 0) accepted.resume();
+            },
           });
         });
         accepted.on("error", () => {});
@@ -380,8 +419,11 @@ export class Tunnel {
           // Queued behind the messages still waiting for credit.
           sender.send({
             data: new Uint8Array(),
-            emit: () => this.send({ type: "ws.close", streamId, code, reason: reason.toString() }),
-            done: () => this.#streams.delete(streamId),
+            emit: () => {
+              this.send({ type: "ws.close", streamId, code, reason: reason.toString() });
+              this.#streams.delete(streamId);
+            },
+            done: () => {},
           });
         });
         for (const frame of early.splice(0)) deliver(accepted, frame);
@@ -389,10 +431,13 @@ export class Tunnel {
     };
   }
 
-  #open<S extends StreamHandler>(make: (streamId: number, forget: () => void) => S): S {
+  #open<S extends StreamHandler>(
+    make: (streamId: number, forget: () => void) => S,
+    from: "visitor" | "cloud" = "visitor",
+  ): S {
     if (this.#socket.readyState !== this.#socket.OPEN)
       throw new TunnelStreamError({ code: "tunnel_closed" });
-    if (this.#streams.size >= MAX_STREAMS)
+    if (this.#streams.size >= MAX_STREAMS - (from === "cloud" ? 0 : RESERVED_STREAMS))
       throw new TunnelStreamError({ code: "too_many_streams" });
     const streamId = (this.#lastStreamId = (this.#lastStreamId % 0xffff_ffff) + 1);
     const stream = make(streamId, () => this.#streams.delete(streamId));

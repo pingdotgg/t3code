@@ -8,6 +8,7 @@ import {
   type CabriCodeTunnelFrame,
   decodeCabriCodeTunnelFrame,
   encodeCabriCodeTunnelFrame,
+  sendableCabriCodeTunnelClose,
 } from "./cabricodeTunnel.ts";
 
 const encode = (frame: CabriCodeTunnelFrame) =>
@@ -127,6 +128,9 @@ describe("cabricode tunnel frames", () => {
     ["x-a", "1\r\nx-injected: 1"],
     ["x-a: 1\r\nx-b", "1"],
     ["", "1"],
+    // Written as latin1, these become a carriage return and a line feed.
+    ["x-a", "\u010d\u010a"],
+    ["x-a", "\u007f"],
   ])("refuses header injection through %j: %j", (name, value) => {
     expect(decodeReason(json(1, { method: "GET", path: "/", headers: [[name, value]] }))).toBe(
       "invalid_payload",
@@ -174,4 +178,18 @@ it("reads the generation from a connector token, and from nothing else", () => {
   for (const token of ["cctun_0_a", "cctun_01_a", "cctun_1_", "eyJhIjoiYiJ9", " cctun_1_a"]) {
     expect(cabriCodeConnectorTokenGeneration(token)).toBeNull();
   }
+});
+
+it("turns any received close into one that may be sent", () => {
+  const codeOf = (code: number) => sendableCabriCodeTunnelClose(code, "")[0];
+  for (const code of [1000, 1001, 1003, 1007, 1011, 3000, 4999]) expect(codeOf(code)).toBe(code);
+  expect(codeOf(1005)).toBe(1000);
+  for (const code of [999, 1004, 1006, 1012, 1015, 2999, 5000]) expect(codeOf(code)).toBe(1011);
+
+  const reasonOf = (reason: string) => sendableCabriCodeTunnelClose(1000, reason)[1];
+  expect(reasonOf("a".repeat(123))).toBe("a".repeat(123));
+  expect(reasonOf("a".repeat(124))).toBe("a".repeat(123));
+  expect(reasonOf(`${"a".repeat(122)}\u00e9`)).toBe("a".repeat(122));
+  expect(reasonOf(`${"a".repeat(120)}\u{1f600}`)).toBe("a".repeat(120));
+  expect(reasonOf(`${"a".repeat(119)}\u{1f600}b`)).toBe(`${"a".repeat(119)}\u{1f600}`);
 });

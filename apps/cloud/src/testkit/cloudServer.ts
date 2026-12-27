@@ -205,6 +205,15 @@ export class HostConnection {
     this.#socket.send(bytes);
   }
 
+  /** Stops reading, so what the cloud sends has to wait there. */
+  pause(): void {
+    this.#socket.pause();
+  }
+
+  resume(): void {
+    this.#socket.resume();
+  }
+
   /** The oldest unread frame of this type, if one has arrived. */
   take<Type extends CabriCodeTunnelFrame["type"]>(type: Type, streamId?: number) {
     const index = this.#frames.findIndex(

@@ -7,6 +7,7 @@ import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { user as userTable } from "../persistence/auth-schema.ts";
+import { auditLogs } from "../persistence/schema.ts";
 import {
   type Cloud,
   type CloudUser,
@@ -25,6 +26,17 @@ beforeAll(async () => {
   ada = await cloud.signUp("Ada");
 });
 afterAll(() => cloud.stop());
+
+const auditOf = (targetId: string) =>
+  cloud.db
+    .select({
+      action: auditLogs.action,
+      orgId: auditLogs.orgId,
+      actorUserId: auditLogs.actorUserId,
+      ipAddress: auditLogs.ipAddress,
+    })
+    .from(auditLogs)
+    .where(eq(auditLogs.targetId, targetId));
 
 describe("public metadata", () => {
   it("describes the server at its configured origin", async () => {
@@ -61,6 +73,15 @@ describe("DPoP tokens", () => {
     expect((await call(path, "/v1/environments/another/status")).status).toBe(401);
     // Accepted, but nothing is linked under this id.
     expect((await call(path)).status).toBe(403);
+  });
+
+  it("end with the session they were minted from", async () => {
+    const user = await cloud.signUp("Leaver");
+    const call = await cloud.dpopClient(user);
+    const path = `/v1/environments/${makeMachine().environmentId}/status`;
+    expect((await call(path)).status).toBe(403);
+    expect((await user.auth("POST", "/api/auth/sign-out", {})).status).toBe(200);
+    expect((await call(path)).status).toBe(401);
   });
 });
 
@@ -142,6 +163,60 @@ describe("a linked machine", () => {
     expect(stolen.json.reason).toBe("challenge_invalid");
   });
 
+  it("joins the org its user has active, and is listed there only", async () => {
+    const boss = await cloud.signUp("Boss");
+    const dev = await cloud.signUp("Dev");
+    await cloud.join(boss, dev, "member");
+    const activate = async (organizationId: string) => {
+      const reply = await dev.auth("POST", "/api/auth/organization/set-active", { organizationId });
+      expect(reply.status).toBe(200);
+    };
+    const listed = async () =>
+      (
+        (await dev.api("GET", "/v1/environments")).json.environments as Array<{
+          environmentId: string;
+        }>
+      ).map(({ environmentId }) => environmentId);
+    const own = makeMachine();
+    const work = makeMachine();
+    await activate(dev.orgId);
+    await cloud.link(dev, own);
+    await activate(boss.orgId);
+    await cloud.link(dev, work);
+    expect(await listed()).toEqual([work.environmentId]);
+    await activate(dev.orgId);
+    expect(await listed()).toEqual([own.environmentId]);
+    expect(await auditOf(work.environmentId)).toMatchObject([
+      { action: "environment.linked", orgId: boss.orgId, ipAddress: expect.any(String) },
+    ]);
+
+    // A session keeps its active org after its user lost the right to add machines to it.
+    await activate(boss.orgId);
+    const members = (
+      await boss.auth("GET", `/api/auth/organization/list-members?organizationId=${boss.orgId}`)
+    ).json.members as Array<{ id: string; userId: string }>;
+    const demoted = await boss.auth("POST", "/api/auth/organization/update-member-role", {
+      memberId: members.find(({ userId }) => userId === dev.id)!.id,
+      role: "viewer",
+      organizationId: boss.orgId,
+    });
+    expect(demoted.status).toBe(200);
+    expect(await listed()).toEqual([own.environmentId]);
+  });
+
+  it("records who took it over", async () => {
+    const machine = makeMachine();
+    const thief = await cloud.signUp("Taker");
+    await cloud.link(ada, machine);
+    await cloud.link(thief, machine);
+    expect(await auditOf(machine.environmentId)).toContainEqual({
+      action: "environment.taken_over",
+      orgId: ada.orgId,
+      actorUserId: thief.id,
+      ipAddress: expect.any(String),
+    });
+  });
+
   it("recovers its tunnel with a new connector token, which retires the old one", async () => {
     const { machine, linked, host } = await cloud.onlineMachine(ada);
     const api = cloud.client({ authorization: `Bearer ${linked.environmentCredential}` });
@@ -166,6 +241,9 @@ describe("a linked machine", () => {
     );
     const recovered = await api("POST", `${base}/tunnel`, request("recover"));
     expect(recovered.json.endpoint).toEqual(linked.endpoint);
+    expect(await auditOf(machine.environmentId)).toContainEqual(
+      expect.objectContaining({ action: "tunnel.recovered", ipAddress: expect.any(String) }),
+    );
     const stale = cloud.connectHost(machine, linked.environmentCredential, linked.endpointRuntime!);
     expect(await stale.closed).toBe(409);
     const fresh = cloud.connectHost(
@@ -216,6 +294,14 @@ describe("a linked machine", () => {
     expect(listed).not.toContainEqual(
       expect.objectContaining({ environmentId: machine.environmentId }),
     );
+    for (const action of ["tunnel.released", "environment.unlinked"]) {
+      expect(await auditOf(machine.environmentId)).toContainEqual({
+        action,
+        orgId: ada.orgId,
+        actorUserId: ada.id,
+        ipAddress: expect.any(String),
+      });
+    }
   });
 });
 
@@ -260,6 +346,9 @@ describe("host requests", () => {
     expect((await approve("another-key")).status).toBe(400);
     expect((await approve(thumbprint, ada)).status).toBe(404);
     expect((await approve(thumbprint)).status).toBe(200);
+    expect(await auditOf(requestId)).toMatchObject([
+      { action: "host_request.approved", actorUserId: owner.id, ipAddress: expect.any(String) },
+    ]);
 
     const { challenge } = (await act("poll")).json;
     const link = () =>
@@ -276,6 +365,17 @@ describe("host requests", () => {
       linked.json.endpointRuntime,
     );
     expect((await host.next("welcome")).hostname).toMatch(/\.tunnels\.test$/);
+  });
+
+  it("record who rejected them", async () => {
+    const owner = await cloud.signUp("Refuser");
+    await cloud.db.update(userTable).set({ emailVerified: true }).where(eq(userTable.id, owner.id));
+    const { requestId } = (await ask(makeMachine(), owner.email)).json;
+    const rejected = await owner.api("POST", `/v1/client/host-requests/${requestId}/reject`);
+    expect(rejected.status).toBe(200);
+    expect(await auditOf(requestId)).toMatchObject([
+      { action: "host_request.rejected", actorUserId: owner.id, ipAddress: expect.any(String) },
+    ]);
   });
 
   it("answer the same for an address nobody has", async () => {
