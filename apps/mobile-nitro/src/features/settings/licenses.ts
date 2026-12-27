@@ -106,6 +106,22 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     noticeText: mitNotice("Copyright (c) Software Mansion and T3 Code contributors"),
   },
   {
+    key: "ratex@0.1.15",
+    name: "RaTeX",
+    version: "0.1.15",
+    license: "MIT",
+    source: "https://github.com/erweixin/RaTeX",
+    noticeText: mitNotice("Copyright (c) erweixin"),
+  },
+  {
+    key: "katex-fonts",
+    name: "KaTeX mathematical fonts",
+    version: "RaTeX 0.1.15",
+    license: "OFL-1.1",
+    source: "https://github.com/KaTeX/KaTeX",
+    noticeText: oflNotice("Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>)"),
+  },
+  {
     key: "tree-sitter",
     name: "tree-sitter runtime and grammars",
     version: msg("pinned by the markdown fork"),

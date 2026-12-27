@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no statfs, and its layer is not a dependency of this client.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as NodeWorkerThreads from "node:worker_threads";
@@ -10,6 +12,7 @@ import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Function from "effect/Function";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -26,6 +29,8 @@ import * as Client from "effect/sql/SqlClient";
 import type * as SqlConnection from "effect/sql/SqlConnection";
 import * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
+
+import * as HostProcess from "./HostProcess.ts";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
@@ -200,6 +205,46 @@ const NOT_WAL = "ERR_SQLITE_NOT_WAL";
 // Only drain small batches: zero and overflowing counts can vacuum the entire free list.
 const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s*\)/i;
 
+// Settings that belong to a connection, so a replacement writer needs them again. Values stored in
+// the file (journal_mode, user_version) and pragmas that run a command must not be replayed.
+const connectionSettings = [
+  "analysis_limit",
+  "automatic_index",
+  "busy_timeout",
+  "cache_size",
+  "cache_spill",
+  "case_sensitive_like",
+  "cell_size_check",
+  "checkpoint_fullfsync",
+  "foreign_keys",
+  "fullfsync",
+  "ignore_check_constraints",
+  "journal_size_limit",
+  "legacy_alter_table",
+  "locking_mode",
+  "max_page_count",
+  "mmap_size",
+  "query_only",
+  "read_uncommitted",
+  "recursive_triggers",
+  "reverse_unordered_selects",
+  "secure_delete",
+  "synchronous",
+  "temp_store",
+  "threads",
+  "trusted_schema",
+  "wal_autocheckpoint",
+  "writable_schema",
+];
+const settingPragma = new RegExp(
+  `^\\s*PRAGMA\\s+((?:\\w+\\s*\\.\\s*)?(?:${connectionSettings.join("|")}))\\s*[=(]`,
+  "i",
+);
+
+// One thread history page can read more than SQLite's default 2 MiB cache holds.
+// Every pooled reader can fill its own cache, and 64 MiB measured no faster than this.
+const READER_CACHE_KIB = 16 * 1024;
+
 // Inline worker source also runs in bundles and single-executable builds without module files.
 const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -218,6 +263,8 @@ try {
     allowExtension: workerData.allowExtension,
   });
   next.exec("PRAGMA busy_timeout = 5000;");
+  if (workerData.readOnly) next.exec("PRAGMA cache_size = -${READER_CACHE_KIB};");
+  for (const setting of workerData.settings) next.prepare(setting).all();
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -229,6 +276,16 @@ try {
 } catch (error) {
   parentPort.postMessage({ type: "unavailable", ...describe(error) });
 }
+// Reported as each one succeeds, because a later statement in its batch can still fail.
+const reportSetting = (entry, sql) => {
+  entry.setting ??= ${settingPragma}.exec(sql)?.[1].toLowerCase() ?? "";
+  if (entry.setting === "") return;
+  // SQLite silently ignores this one inside a transaction, so report the value in effect.
+  const applied = entry.setting.endsWith("foreign_keys")
+    ? "PRAGMA foreign_keys = " + db.prepare("PRAGMA foreign_keys").get().foreign_keys
+    : sql;
+  parentPort.postMessage({ type: "setting", name: entry.setting, sql: applied });
+};
 const statements = new Map();
 const prepare = (sql, cached) => {
   if (!cached) return { statement: db.prepare(sql) };
@@ -276,6 +333,7 @@ parentPort.on("message", (request) => {
         // A discarded result is read as BigInt: see the same line in the in-process client.
         statement.setReadBigInts(!raw || safeIntegers);
         const result = statement.run(...query.params);
+        reportSetting(entry, sql);
         if (raw) rows = result;
         counts?.push(0);
         continue;
@@ -308,6 +366,7 @@ parentPort.on("message", (request) => {
         count++;
         bytes += rowBytes;
       }
+      reportSetting(entry, sql);
       counts?.push(count);
     }
     if (pendingBatch) Atomics.wait(received, 0, 0);
@@ -398,6 +457,12 @@ type WorkerStartup =
   | { readonly type: "ready" }
   | ({ readonly type: "unavailable" } & WorkerFailure);
 
+interface WorkerSetting {
+  readonly type: "setting";
+  readonly name: string;
+  readonly sql: string;
+}
+
 type WorkerReply =
   | {
       readonly id: number;
@@ -459,11 +524,94 @@ const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
 
+type WhileWaiting = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+
+const NFS_SUPER_MAGIC = 0x6969;
+const NFS_FLUSH_INTERVAL = Duration.millis(10);
+
+// On Linux NFS, releasing a file lock waits until the process's writes to that file reach the server.
+// A page another connection dirties meanwhile, often in the mmapped -shm, stays until the kernel's 5 s
+// writeback, and the lock with it. Flush the files while a worker request waits.
+const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
+  const passThrough: WhileWaiting = (effect) => effect;
+  if ((yield* HostProcess.Platform) !== "linux") return passThrough;
+
+  const requested = yield* Latch.make(false);
+  const files = new Map<string, NodeFSP.FileHandle>();
+  let onNfs = true;
+  let waiting = 0;
+
+  // Closing any descriptor of a file drops all of the process's locks on it, so these stay open
+  // until every connection has closed. Create the flusher before the connections.
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(
+      files.values(),
+      (file) => Effect.promise(() => file.close().catch(() => undefined)),
+      { discard: true },
+    ),
+  );
+
+  const flush = async (path: string) => {
+    try {
+      let file = files.get(path);
+      if (file === undefined) {
+        file = await NodeFSP.open(path, "r");
+        files.set(path, file);
+      }
+      await file.sync();
+    } catch {
+      // The -wal and -shm files appear with the first WAL access; the next pass retries.
+    }
+  };
+
+  yield* Effect.gen(function* () {
+    yield* requested.await;
+    const type = yield* Effect.promise(() =>
+      NodeFSP.statfs(filename).then(
+        (stats) => stats.type,
+        () => undefined,
+      ),
+    );
+    if (type !== NFS_SUPER_MAGIC) {
+      onNfs = false;
+      return;
+    }
+    while (true) {
+      yield* requested.await;
+      yield* Effect.sleep(NFS_FLUSH_INTERVAL);
+      if (waiting === 0) {
+        requested.closeUnsafe();
+        continue;
+      }
+      for (const suffix of ["-shm", "-wal", ""]) {
+        yield* Effect.uninterruptible(Effect.promise(() => flush(filename + suffix)));
+      }
+    }
+  }).pipe(Effect.forkScoped);
+
+  const whileWaiting: WhileWaiting = (effect) =>
+    onNfs
+      ? Effect.acquireUseRelease(
+          Effect.sync(() => {
+            waiting++;
+            requested.openUnsafe();
+          }),
+          () => effect,
+          () =>
+            Effect.sync(() => {
+              waiting--;
+            }),
+        )
+      : effect;
+  return whileWaiting;
+});
+
 // Bind transactions to one worker; fail after its exit instead of resuming outside the transaction on a replacement.
 const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly filename: string;
   readonly role: "reader" | "writer";
   readonly readOnly: boolean;
+  readonly whileWaiting: WhileWaiting;
   readonly onReply?: () => void;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
@@ -476,10 +624,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
     | undefined;
   let nextRequestId = 0;
-  // Materialize nested savepoints with the next statement; empty jobs need no worker round trip.
-  const pendingSavepoints: string[] = [];
-  // A replacement writer would lose the pragmas callers set on it, such as foreign_keys.
-  let writerStopped: string | undefined;
+  // Pragmas callers set on the writer, such as foreign_keys; a replacement starts with them.
+  const settings = new Map<string, string>();
+  let writerClosed = false;
 
   const start = () => {
     const worker = new NodeWorkerThreads.Worker(workerSource, {
@@ -490,8 +637,11 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         requireWal: options.role === "reader",
         allowExtension: false,
         prepareCacheSize: 200,
+        settings: [...settings.values()],
       },
     });
+    // Materialize nested savepoints with the next statement; empty jobs need no worker round trip.
+    const pendingSavepoints: string[] = [];
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
       announce = resolve;
@@ -508,7 +658,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     >();
     const stop = (message: string) => {
       stoppedMessage = message;
-      if (options.role === "writer") writerStopped = message;
       announce({ type: "unavailable", message });
       if (current?.worker === worker) current = undefined;
       for (const [id, request] of pending) {
@@ -520,8 +669,16 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
       pending.clear();
     };
-    worker.on("message", (reply: WorkerReply | WorkerStartup) => {
+    worker.on("message", (reply: WorkerReply | WorkerStartup | WorkerSetting) => {
       if ("type" in reply) {
+        if (reply.type === "setting") {
+          if (options.role === "writer") {
+            // Replay in the order last set: a qualified and a bare name can mean the same setting.
+            settings.delete(reply.name);
+            settings.set(reply.name, reply.sql);
+          }
+          return;
+        }
         announce(reply);
         if (pending.size === 0) worker.unref();
         return;
@@ -610,7 +767,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         });
         // A posted write runs to the end, as it did on the event loop; the caller and its lock
         // must not move on while the worker is still applying it. Reads stay cancellable.
-        return options.role === "writer" ? Effect.uninterruptible(reply) : reply;
+        return options.whileWaiting(
+          options.role === "writer" ? Effect.uninterruptible(reply) : reply,
+        );
       });
 
     const connection = Function.identity<SqlConnection.Connection>({
@@ -696,6 +855,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
 
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
+      writerClosed = options.role === "writer";
       const open = current;
       if (open === undefined) return;
       if (options.role === "writer") {
@@ -716,8 +876,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   };
 
   return Effect.suspend((): Effect.Effect<SqlConnection.Connection, SqlError.SqlError> => {
-    if (current === undefined && writerStopped !== undefined) {
-      return Effect.fail(failedWith({ message: writerStopped }, "execute"));
+    if (current === undefined && writerClosed) {
+      return Effect.fail(failedWith({ message: `${label} is closed` }, "execute"));
     }
     let entry: NonNullable<typeof current>;
     try {
@@ -768,8 +928,17 @@ const startFailure = (error: SqlError.SqlError) => {
 
 // A reader that cannot start turns off the whole pool, so routing never picks a dead slot, until
 // one background retry starts it again.
-const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavailable: boolean }) {
-  const acquire = yield* makeWorkerConnection({ filename, role: "reader", readOnly: true });
+const makeReader = Effect.fnUntraced(function* (
+  filename: string,
+  pool: { unavailable: boolean },
+  whileWaiting: WhileWaiting,
+) {
+  const acquire = yield* makeWorkerConnection({
+    filename,
+    role: "reader",
+    readOnly: true,
+    whileWaiting,
+  });
   const scope = yield* Effect.scope;
   const context = yield* Effect.context<never>();
 
@@ -1102,12 +1271,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
 
   const semaphore = yield* Semaphore.make(1);
   const writerWorker = options.writerWorker === true && isFileDatabase;
+  const whileWaiting: WhileWaiting =
+    isFileDatabase && options.readonly !== true && (writerWorker || options.readerWorker === true)
+      ? yield* makeNfsFlusher(options.filename)
+      : (effect) => effect;
   let checkpointAfterWrite: (() => void) | undefined;
   const writerConnection: Effect.Effect<SqlConnection.Connection, SqlError.SqlError> = writerWorker
     ? yield* makeWorkerConnection({
         filename: options.filename,
         role: "writer",
         readOnly: options.readonly ?? false,
+        whileWaiting,
         onReply: () => checkpointAfterWrite?.(),
       })
     : Effect.succeed(yield* makeConnection);
@@ -1129,7 +1303,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
     options.readerWorker && isFileDatabase
       ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
           Effect.map(
-            Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
+            Effect.all([makeReader(options.filename, readerPool, whileWaiting), Semaphore.make(1)]),
             ([acquire, lock]) => ({
               acquire,
               lock,
