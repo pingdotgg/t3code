@@ -35,6 +35,7 @@ describe("appendTerminalOutput", () => {
     ["right-aligned status", "test\u001b[8Gok\u001b[2Cend", "test   ok  end"],
     ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
     ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
+    ["redraw padded for wide characters", "downloading\r下载完成✅ \n", "下载完成✅ \n"],
     ["CRLF", "one\r\ntwo\r\n", "one\ntwo\n"],
     [
       "title, link and mode sequences",
