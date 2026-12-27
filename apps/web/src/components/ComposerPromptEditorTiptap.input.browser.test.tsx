@@ -228,6 +228,67 @@ it("keeps the dictation preview in place when the draft is redrawn from outside"
   await expect.poll(text).toBe("Now Alpha and beta gamma");
 });
 
+it("marks the selected words that dictation will replace until the draft is edited", async () => {
+  const draft = (text: string | null) => (
+    <Composer
+      value="Alpha beta gamma"
+      richTextEnabled
+      skills={[]}
+      dictationPreview={text === null ? null : { committed: text, tentative: "" }}
+    />
+  );
+  await using screen = await render(draft(null));
+  const editor = editorIn(screen.container);
+  const marked = () => editor.view.dom.querySelector(".line-through")?.textContent;
+  await act(() => {
+    editor.commands.setTextSelection({ from: 7, to: 11 });
+  });
+  await screen.rerender(draft("delta"));
+  expect(marked()).toBe("beta");
+  expect(editor.getText()).toBe("Alpha beta gamma");
+  await act(() => {
+    editor.commands.insertContentAt(1, "Now ");
+  });
+  expect(marked()).toBeUndefined();
+});
+
+it("follows dictation to the end of a long draft but leaves a reader who scrolled away", async () => {
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+  const draft = (committed: string | null) => (
+    <Composer
+      value={lines}
+      richTextEnabled={false}
+      skills={[]}
+      dictationPreview={committed === null ? null : { committed, tentative: "" }}
+    />
+  );
+  await using screen = await render(draft(null));
+  const editor = editorIn(screen.container);
+  const box = editor.view.dom;
+  box.style.maxHeight = "120px";
+  box.style.overflowY = "auto";
+  await act(() => {
+    editor.commands.setTextSelection(editor.state.doc.content.size);
+  });
+  await screen.rerender(draft("one"));
+  await screen.rerender(draft("one two three ".repeat(60)));
+  const words = box.querySelector("[data-dictation-preview]")!.getBoundingClientRect();
+  expect(words.bottom).toBeLessThanOrEqual(box.getBoundingClientRect().bottom + 1);
+  box.scrollTop = 0;
+  await screen.rerender(draft("one two three ".repeat(61)));
+  expect(box.scrollTop).toBe(0);
+
+  // The same when the words are above the part being read.
+  await screen.rerender(draft(null));
+  await act(() => {
+    editor.commands.setTextSelection(3);
+  });
+  await screen.rerender(draft("one"));
+  box.scrollTop = 200;
+  await screen.rerender(draft("one two"));
+  expect(box.scrollTop).toBe(200);
+});
+
 async function replaceDomText(editor: Editor, text: string, isComposing = false) {
   await act(async () => {
     const node = editor.view.dom.querySelector("p")?.firstChild;

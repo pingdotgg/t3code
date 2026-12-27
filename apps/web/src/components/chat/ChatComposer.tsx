@@ -5402,7 +5402,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         : undefined
                     }
                     dictationPreview={
-                      dictationLevelFloats && !speechInput.rawAudio
+                      (dictationLevelFloats || speechInput.state.phase === "post-processing") &&
+                      !speechInput.rawAudio
                         ? (speechInput.preview ?? NO_DICTATION_YET)
                         : null
                     }

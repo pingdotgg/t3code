@@ -46,11 +46,6 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
   // there, so stopping after real silence needs no further pass.
   const reach = (last: number) =>
     probs.slice((last + tail) / frame, (last + trail) / frame).some((p) => p > 0.1) ? trail : tail;
-  // A phrase that follows a full stop opens a sentence even when its own pass cannot tell.
-  const opened = (text: string) =>
-    /(?<!\b[ap]\.m)[.!?]$/i.test(settledText) && /^[\p{Ll}'’]+(?![\p{L}\p{N}])/u.test(text)
-      ? text[0]!.toUpperCase() + text.slice(1)
-      : text;
 
   // The speech not settled yet, at most `longest` of it.
   const speech = () => {
@@ -112,7 +107,7 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
     let count = 0;
     while (count < words.length && words[count]!.mid < at) count++;
     const done = words.slice(0, count);
-    settledText = join(settledText, opened(done.map((word) => word.text).join(" ")));
+    settledText = join(settledText, done.map((word) => word.text).join(" "));
     settledWords = [...settledWords, ...done].slice(-2);
     words = words.slice(count);
     shown = shown.slice(count);
@@ -194,7 +189,7 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
       )
         stable++;
       shown = next;
-      const text = opened(next.join(" "));
+      const text = next.join(" ");
       const split = next.slice(0, stable).join(" ").length;
       const committed = join(settledText, text.slice(0, split));
       const tentative = text.slice(split).trimStart();
@@ -213,7 +208,7 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
         }
         const after = now.complete ? reach(now.last) : tail;
         if (Math.min(length, now.last + after) > heardTo) await hear(now.last, after);
-        if (now.complete) return join(settledText, opened(words.map((w) => w.text).join(" ")));
+        if (now.complete) return join(settledText, words.map((w) => w.text).join(" "));
         // Audio that arrived faster than it was decoded still settles one phrase at a time.
         settle(settlePoint(now.last) ?? now.last + tail);
         heardTo = -1;

@@ -51,6 +51,8 @@ const mocks = vi.hoisted(() => ({
   microphoneRequests: [] as string[],
   transcribeCalls: [] as string[],
   cleanupCalls: [] as string[],
+  cleanupHold: undefined as Promise<void> | undefined,
+  onText: undefined as Parameters<typeof createBrowserVoiceInputPlatform>[0]["onText"] | undefined,
   cleanupDraft: vi.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
@@ -193,7 +195,8 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
     draft: unknown,
     options: SpeechPostProcessingOptions,
   ) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
+      await mocks.cleanupHold;
       mocks.cleanupCalls.push(prepared.environmentId);
       mocks.cleanupDraft(draft);
       mocks.cleanupOptions.push(options);
@@ -217,6 +220,7 @@ function mockPlatform(
 ) {
   mocks.platforms.push(environmentId);
   mocks.onLevel = input.onLevel;
+  mocks.onText = input.onText;
   return {
     recorder: {
       uri: `blob:${environmentId}`,
@@ -278,6 +282,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.microphoneRequests = [];
   mocks.transcribeCalls = [];
   mocks.cleanupCalls = [];
+  mocks.cleanupHold = undefined;
   mocks.cleanupDraft.mockClear();
   mocks.cleanupOptions = [];
   mocks.recordingOptions = [];
@@ -723,6 +728,25 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
   await screen.rerender(<Probe />);
   await act(() => mocks.voice.stop());
   expect(mocks.cleanupCalls).toHaveLength(1);
+});
+
+it("keeps the spoken words on screen until the cleaned ones are committed", async () => {
+  setup({ destination: "env-a" });
+  chooseTranscriptCleanup(true);
+  const cleanup = Promise.withResolvers<void>();
+  mocks.cleanupHold = cleanup.promise;
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  const spoken = { committed: "dictated", tentative: "" };
+  await act(async () => mocks.onText?.(spoken));
+  await act(async () => void mocks.voice.stop());
+  await expect.poll(() => mocks.voice.state.phase).toBe("post-processing");
+  expect(mocks.voice.preview).toEqual(spoken);
+  expect(mocks.committed).not.toHaveBeenCalled();
+  await act(async () => cleanup.resolve());
+  await expect.poll(() => mocks.voice.state.phase).toBe("idle");
+  expect(mocks.committed).toHaveBeenCalledOnce();
+  expect(mocks.voice.preview).toBeNull();
 });
 
 it("keeps a raw recording when the transcription connection changes", async () => {

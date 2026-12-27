@@ -71,29 +71,21 @@ export function removeSpeechFillerWords(
     pattern,
     (match, cue: string | undefined, separator: string, ending = "", at: number) => {
       if (cue) return cue;
+      if (!ending && at + match.length < text.length) return separator;
       AFTER_WORD.lastIndex = AFTER_SENTENCE.lastIndex = at;
+      const afterWord = AFTER_WORD.test(text);
       // The period before a comma ends an abbreviation (etc., uh?), not the sentence.
       const afterComma = /\S/.test(separator);
-      const opens = !afterComma && AFTER_SENTENCE.test(text);
-      // A filler that opened a sentence hands its capital to the next word.
-      const capital = opens && /^\p{Lu}/u.test(match.slice(separator.length)) ? "\0" : "";
-      if (!ending && at + match.length < text.length) return separator + capital;
-      const afterWord = AFTER_WORD.test(text);
-      const ownsEnding = opens ? !/…|\.\./.test(ending) : /^[.。．｡।۔]$/.test(ending);
-      if (!afterWord && ownsEnding) return capital;
+      const ownsEnding =
+        !afterComma && AFTER_SENTENCE.test(text)
+          ? !/…|\.\./.test(ending)
+          : /^[.。．｡।۔]$/.test(ending);
+      if (!afterWord && ownsEnding) return "";
       return afterWord || afterComma ? ending : separator + ending;
     },
   );
   return filtered
-    .replace(
-      /\0([\s\0]*)(\p{Ll}(?=[\p{Ll}'’]*(?![\p{L}\p{N}_])))?/gu,
-      (_match, gap: string, letter = "") => gap.replaceAll("\0", "") + letter.toUpperCase(),
-    )
     .replace(/[^\S\r\n]{2,}/g, " ")
     .replace(/[^\S\r\n]*([\r\n])[^\S\r\n]*/g, "$1")
     .trim();
 }
-
-/** Recognizers sometimes write the English pronoun "I" in lower case; "i.e." and "i7" are not it. */
-export const capitalizePronoun = (text: string) =>
-  text.replace(/(?<![\p{L}\p{N}_.'’/-])i(?=(?:['’](?:m|d|ll|ve))?[,.!?;:]?(?:\s|$))/gu, "I");

@@ -12,8 +12,6 @@ const join = (left: string, right: string) => (left && right ? `${left} ${right}
 const revises = /^(?:no|sorry|wait|actually|i mean|make (?:it|that)|scratch|scrap|strike)\b/i;
 // A cancel at the end of a chunk can be followed by another that acts on the sentence before.
 const edits = /\b(?:(?:scratch|scrap|strike) that|actually[ ,]+no)[.!?]\s*$/i;
-// A cancel left at the start had nothing recent to cancel, so it means a sentence settled earlier.
-const unspent = /^(?:scratch|scrap|strike) that(?=$|[,;.!?—–](?:\s|$))/i;
 
 /**
  * Cleans a dictation while it is spoken. Only the recent sentences are cleaned on each update,
@@ -47,15 +45,6 @@ export function makeLivePreview(
     done = { raw: done.raw + rest.slice(0, end), clean: join(done.clean, cleaned.text) };
   });
 
-  const cleanRest = Effect.fnUntraced(function* (raw: string) {
-    const rest = revised(raw);
-    if (!rest) return "";
-    const { text } = yield* clean(rest);
-    if (!done.raw || !unspent.test(text)) return text;
-    done = { raw: "", clean: "" };
-    return (yield* clean(raw.trim())).text;
-  });
-
   const revised = (text: string) => {
     if (!text.startsWith(done.raw)) done = { raw: "", clean: "" };
     return text.slice(done.raw.length).trim();
@@ -68,7 +57,7 @@ export function makeLivePreview(
       revised(raw);
       yield* settle(committed);
       const rest = revised(raw);
-      const cleaned = yield* cleanRest(raw);
+      const cleaned = rest ? (yield* clean(rest)).text : "";
       // The cleaner ends a sentence the speaker is still in the middle of.
       const text = /[.,!?]$/.test(rest) ? cleaned : cleaned.replace(/[.,!?]+$/, "");
       const all = words(join(done.clean, text));
@@ -82,8 +71,8 @@ export function makeLivePreview(
       return { committed: shown && moving ? `${shown} ` : shown, tentative: moving };
     }),
     finish: Effect.fnUntraced(function* (raw: string) {
-      const cleaned = yield* cleanRest(raw);
-      return join(done.clean, cleaned);
+      const rest = revised(raw);
+      return join(done.clean, rest ? (yield* clean(rest)).text : "");
     }),
   };
 }

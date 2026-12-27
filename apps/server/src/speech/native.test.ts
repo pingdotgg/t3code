@@ -278,7 +278,7 @@ it.each([
       createSession: () => ({
         dispose() {},
         run: async (pcm, { timestamps }) => timestamps === "word"
-          ? { words: [{ text: "hello", t0Ms: 0, t1Ms: 400 }, { text: "world", t0Ms: 400, t1Ms: 900 }] }
+          ? { text: "hello world", words: [{ text: "hello", t0Ms: 0, t1Ms: 400 }, { text: "world", t0Ms: 400, t1Ms: 900 }] }
           : { text: "whole recording" },
       }),
     }) };
@@ -296,3 +296,43 @@ it.each([
     }
   },
 );
+
+it("leaves live rehearing for text without spaces and keeps words from a cut-off pass", async () => {
+  const load = (run: string) =>
+    loadNativeSpeechModel(
+      "asr.gguf",
+      new AbortController().signal,
+      `data:text/javascript,${encodeURIComponent(`
+        export const TranscribeModel = { load: async () => ({
+          arch: "cohere_v2", device: { deviceType: "gpu" },
+          capabilities: { supportsStreaming: false, maxAudioMs: 0 },
+          supports: () => false,
+          createSession: () => ({ dispose() {}, run: ${run} }),
+        }) };
+      `)}`,
+    );
+  // As Cohere returns it: every character in the text, but not in the word list.
+  const chinese = await load(`async (pcm, { timestamps }) => timestamps === "word"
+    ? { text: "请打开设置", words: [{ text: "请", t0Ms: 0, t1Ms: 400 }, { text: "开", t0Ms: 400, t1Ms: 900 }] }
+    : { text: "请打开设置" }`);
+  const second = new Float32Array(16_000).fill(0.5);
+  try {
+    for (const feeds of [0, 1, 3]) {
+      await chinese.begin({ timestamps: "none" }, false);
+      for (let i = 0; i < feeds; i++) expect((await chinese.feed(second)).text).toBeNull();
+      if (feeds === 0) await chinese.feed(new Float32Array(1_600).fill(0.5));
+      expect(await chinese.finish()).toBe("请打开设置");
+    }
+  } finally {
+    await chinese.dispose();
+  }
+  const cutOff = await load(`async () => { throw Object.assign(new Error("run output truncated"), {
+    partialResult: { text: "hello", words: [{ text: "hello", t0Ms: 0, t1Ms: 900 }] } }) }`);
+  try {
+    await cutOff.begin({ timestamps: "none" }, false);
+    expect((await cutOff.feed(second)).text?.tentative).toBe("hello");
+    expect(await cutOff.finish()).toBe("hello");
+  } finally {
+    await cutOff.dispose();
+  }
+});

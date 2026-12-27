@@ -12,6 +12,7 @@ let nativeStreaming;
 let rehears;
 let live;
 let useVad;
+let filtering;
 let scored;
 let revision;
 let texts;
@@ -28,11 +29,33 @@ const resetAsr = () => {
   if (offlineSession) offlineSession.dispose();
   stream = session = offlineSession = live = undefined;
 };
+// Chinese and Japanese put no spaces between words, and the decoder's word list then drops
+// characters or returns a whole sentence as one word.
+const spaceless = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+class SpacelessText extends Error {}
+const hear = async (pcm) => {
+  let result;
+  try {
+    result = await session.run(pcm, { ...options, timestamps: "word" });
+  } catch (error) {
+    // A pass cut off at the output limit still heard the words before it. The next one starts over.
+    if (!error?.partialResult) throw error;
+    result = error.partialResult;
+  }
+  if (spaceless.test(result.text)) throw new SpacelessText();
+  return result.words;
+};
+// Gives such a recording the pause-by-pause path of a model that never streams, from its start.
+const stopRehearing = (error) => {
+  if (!(error instanceof SpacelessText)) throw error;
+  resetAsr();
+  nativeStreaming = false;
+};
 const newAudio = (filterSilence) =>
   createSpeechAudio({
     frameSamples: 512,
     filterSilence,
-    nativeStreaming,
+    nativeStreaming: nativeStreaming && !rehears,
     longForm: model.supports("long_form"),
     maxAudioMs: model.capabilities.maxAudioMs,
   });
@@ -40,9 +63,7 @@ const openAsr = async () => {
   if (nativeStreaming && rehears) {
     // The library allows one run or open stream per model, so live text comes from repeated runs.
     session = model.createSession(rehears);
-    live = createLiveTranscript(
-      async (pcm) => (await session.run(pcm, { ...options, timestamps: "word" })).words,
-    );
+    live = createLiveTranscript(hear);
   } else if (nativeStreaming) {
     session = model.createSession(threads);
     stream = await session.stream(options);
@@ -63,13 +84,15 @@ const loadVad = async (vadPath) => {
 const begin = async (message, live) => {
   resetAsr();
   options = message.options;
+  filtering = message.filterSilence;
   nativeStreaming = live && streams();
   texts = [];
   scored = revision = 0;
   heardAudio = false;
   useVad =
     Boolean(message.vadPath) &&
-    (message.filterSilence || (!nativeStreaming && !model.supports("long_form")));
+    (message.filterSilence ||
+      ((!nativeStreaming || rehears !== undefined) && !model.supports("long_form")));
   if (useVad) {
     try {
       await loadVad(message.vadPath);
@@ -122,10 +145,11 @@ const decode = async (final) => {
   }
   return preview;
 };
-// A detector that fails or is switched off counts everything as speech.
+// A detector that fails or is switched off counts everything as speech. With filtering off it
+// only finds pauses to split at, and nothing is left out of the live text.
 const score = (firstFrame, probs) => {
   audio.score(firstFrame, probs);
-  live?.score(probs);
+  live?.score(filtering ? probs : probs.map(() => 1));
 };
 const feed = async (pcm, final = false) => {
   if (pcm) {
@@ -166,7 +190,14 @@ const feed = async (pcm, final = false) => {
     live?.append(raw);
     score(0, new Array(scored).fill(1));
   }
-  if (live) return final ? null : await live.preview();
+  if (live) {
+    if (final) return null;
+    try {
+      return await live.preview();
+    } catch (error) {
+      stopRehearing(error);
+    }
+  }
   return await decode(final);
 };
 process.on("message", async (message) => {
@@ -231,13 +262,16 @@ process.on("message", async (message) => {
     } else if (message.kind === "finish") {
       await feed(undefined, true);
       if (stream && heardAudio) await stream.finalize();
-      const text = live
-        ? await live.finish()
-        : nativeStreaming
-          ? heardAudio
-            ? stream.text.full
-            : ""
-          : texts.join(" ").trim();
+      let text;
+      if (live) {
+        try {
+          text = await live.finish();
+        } catch (error) {
+          stopRehearing(error);
+          await decode(true);
+        }
+      }
+      text ??= nativeStreaming ? (heardAudio ? stream.text.full : "") : texts.join(" ").trim();
       resetAsr();
       audio = undefined;
       process.send({ type: "t3-speech-reply", ok: true, text });

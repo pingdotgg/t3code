@@ -231,7 +231,7 @@ async function loadNativeSpeechModelOnce(
       : [],
     supportsStreaming: loaded.supportsStreaming === true,
     supportsLongForm: loaded.supportsLongForm === true,
-    /** Live text already comes from full passes that use the vocabulary. */
+    /** Live text comes from full passes, so vocabulary the model supports is already in it. */
     rehears: loaded.rehears === true,
     supportsTranslation: loaded.supportsTranslation === true,
     supportsVocabulary: loaded.supportsVocabulary === true,

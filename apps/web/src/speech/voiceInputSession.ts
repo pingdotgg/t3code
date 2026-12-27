@@ -315,7 +315,10 @@ export class VoiceInputSession {
         if (this.target?.attachRecording) {
           for (const listener of registryListeners) listener();
         }
-        if (state.phase !== "recording" && state.phase !== "transcribing")
+        // The spoken words stay on screen until the cleaned ones replace them.
+        if (state.phase === "post-processing")
+          this.publishActivity({ ...SILENT_ACTIVITY, preview: this.activity.preview });
+        else if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
           this.pendingSubmission = null;

@@ -4,7 +4,8 @@ import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import type { Node } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
-type Preview = { anchor: number; text: SpeechStreamText };
+// `replaces` is where the selection the transcript will replace starts, while the draft is unedited.
+type Preview = { anchor: number; replaces?: number | undefined; text: SpeechStreamText };
 const key = new PluginKey<Preview | null>("composer-dictation");
 const NOTHING: SpeechStreamText = { committed: "", tentative: "" };
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -35,16 +36,23 @@ export const ComposerDictation = Extension.create({
             if (text === null || (!previous && text === undefined)) return null;
             if (previous && !tr.docChanged && text === undefined) return previous;
             const { doc, selection } = state;
-            const mapped = previous && tr.mapping.mapResult(previous.anchor);
-            const anchor = mapped
-              ? mapped.deletedAcross
-                ? keepPlace(before.doc, doc, previous.anchor)
-                : mapped.pos
-              : selection.from <= Selection.atStart(doc).from &&
-                  selection.to >= Selection.atEnd(doc).to
-                ? Selection.atEnd(doc).to
-                : selection.to;
-            return { anchor, text: text ?? previous?.text ?? NOTHING };
+            if (previous) {
+              const mapped = tr.mapping.mapResult(previous.anchor);
+              return {
+                anchor: mapped.deletedAcross
+                  ? keepPlace(before.doc, doc, previous.anchor)
+                  : mapped.pos,
+                replaces: tr.docChanged ? undefined : previous.replaces,
+                text: text ?? previous.text,
+              };
+            }
+            const end = Selection.atEnd(doc).to;
+            const all = selection.from <= Selection.atStart(doc).from && selection.to >= end;
+            return {
+              anchor: all ? end : selection.to,
+              replaces: all || selection.empty ? undefined : selection.from,
+              text: text ?? NOTHING,
+            };
           },
         },
         props: {
@@ -53,6 +61,7 @@ export const ComposerDictation = Extension.create({
             if (!preview?.text.committed && !preview?.text.tentative) return null;
             const {
               anchor,
+              replaces,
               text: { committed, tentative },
             } = preview;
             const before = state.doc.textBetween(Math.max(anchor - 1, 0), anchor);
@@ -61,6 +70,9 @@ export const ComposerDictation = Extension.create({
               Math.min(anchor + 1, state.doc.content.size),
             );
             return DecorationSet.create(state.doc, [
+              ...(replaces === undefined
+                ? []
+                : [Decoration.inline(replaces, anchor, { class: "line-through opacity-50" })]),
               Decoration.widget(
                 anchor,
                 (view) => {
@@ -99,18 +111,22 @@ export function syncDictation(editor: Editor | null, next: SpeechStreamText | nu
   const { state, view } = editor;
   const shown = key.getState(state)?.text ?? null;
   if (shown?.committed === next?.committed && shown?.tentative === next?.tentative) return;
+  // How far the words reach below the visible part of the draft.
+  const below = () => {
+    const words = view.dom.querySelector("[data-dictation-preview]");
+    return words
+      ? words.getBoundingClientRect().bottom - view.dom.getBoundingClientRect().bottom
+      : 0;
+  };
+  // Someone who scrolled away to read or type elsewhere stays there.
+  const following = below() <= 1;
   view.dispatch(state.tr.setMeta(key, next).setMeta("addToHistory", false));
   const previous = shown && shown.committed + shown.tentative;
   const text = next && next.committed + next.tentative;
   const preview = view.dom.querySelector<HTMLElement>("[data-dictation-preview]");
   if (!preview || !next || !text) return;
   const follow = () => {
-    if (view.dom.scrollHeight > view.dom.clientHeight) {
-      view.dom.scrollTop = Math.max(
-        0,
-        preview.offsetTop + preview.offsetHeight - view.dom.clientHeight,
-      );
-    }
+    if (following) view.dom.scrollTop += Math.max(0, below());
   };
 
   // Only reveal a short, newly appended suffix. Corrections and catch-up bursts are instant.

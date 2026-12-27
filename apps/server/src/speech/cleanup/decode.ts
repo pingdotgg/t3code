@@ -155,17 +155,9 @@ function danglingNonseamTerminal(
   atSentenceStart: boolean,
   rightRaw: string,
   clauseHasWh: boolean,
-  prefix: string,
 ): boolean {
   const left = norm(leftRaw);
   if (left === "the" || left === "an" || leftRaw === "a" || (atSentenceStart && leftRaw === "A"))
-    return true;
-  // In "by the time I arrive", the pronoun starts the clause that supplies the time.
-  if (
-    left === "time" &&
-    /(?:^|[ \t])by[ \t]+the[ \t]+$/i.test(prefix) &&
-    /^(?:I|you|we|they|he|she|it)(?:['’](?:m|re|s|ve|d|ll))?$/i.test(rightRaw)
-  )
     return true;
   if (clauseHasWh) return false;
   return PREPOSITIONS.includes(left) && AUXILIARIES.includes(norm(rightRaw).replaceAll("’", "'"));
@@ -214,7 +206,7 @@ const CLI_SUBCOMMANDS = [
 const PROSE_SENTENCE_CLOSERS = ',?!;:"”)]';
 
 /** CLI words that stay lowercase at a sentence start ("npm install", "git status"). */
-export function preservesLowercaseSentenceStart(word: string, next: string | undefined): boolean {
+function preservesLowercaseSentenceStart(word: string, next: string | undefined): boolean {
   const rest = trimEndChars(trimStartChars(word, "([{\"'“‘«"), PROSE_SENTENCE_CLOSERS);
   const stem = rest.endsWith(".") ? rest.slice(0, -1) : undefined;
   const core = stem !== undefined && !stem.includes(".") ? stem : rest;
@@ -327,7 +319,7 @@ function render(
       !hasRawPunct &&
       (punct === 3 || punct === 4) &&
       nextCore !== undefined &&
-      danglingNonseamTerminal(atom.core, prevEndedSentence, nextCore, clauseHasWh, out)
+      danglingNonseamTerminal(atom.core, prevEndedSentence, nextCore, clauseHasWh)
     )
       punct = 0;
     let caseEdit = 0;
@@ -335,7 +327,6 @@ function render(
       caseEdit = winner(logits[start]!.case, decode.minCaseEditProb);
       const preservesLower = preservesLowercaseSentenceStart(core, nextCore);
       if ((!prevEndedSentence || preservesLower) && caseEdit === 1) caseEdit = 0;
-      if (caseEdit === 2 && /^I(?:['’]\p{L}+)?$/u.test(core)) caseEdit = 0;
       const deletedFrom = prevSurvivorEnd === undefined ? 0 : prevSurvivorEnd + 1;
       if (
         prevEndedProseSentence &&

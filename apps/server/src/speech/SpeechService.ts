@@ -33,15 +33,8 @@ import {
   speechRecognitionWords,
 } from "./customWords.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
-import {
-  findIdRepair,
-  onlyDropsHesitations,
-  restoreRepeatedDigit,
-  speechParts,
-} from "./cleanup/spokenRepairs.ts";
 import { makeLivePreview } from "./cleanup/livePreview.ts";
-import { FINAL_BUDGET_MS } from "./cleanup/runtime.ts";
-import { capitalizePronoun, removeSpeechFillerWords } from "./fillerWords.ts";
+import { removeSpeechFillerWords } from "./fillerWords.ts";
 import {
   DEFAULT_SPEECH_MODEL_ID,
   effectiveSpeechLanguage,
@@ -658,38 +651,18 @@ const make = Effect.gen(function* () {
   // English goes through the cleanup tagger when it is installed and answers in time; anything
   // else keeps the word-list filler removal. A live update never waits for the tagger to load.
   const cleanEnglish = Effect.fnUntraced(function* (
-    heard: string,
-    // Every part of a final text shares one deadline; a live update has none.
-    input: { modelId: string; cue: string; terms: ReadonlyArray<string>; deadline?: number },
+    text: string,
+    input: { modelId: string; cue: string; terms: ReadonlyArray<string>; live: boolean },
   ) {
-    const text = capitalizePronoun(heard);
-    const { cue, terms, deadline } = input;
-    const asr = /parakeet/i.test(input.modelId) ? "parakeet" : "qwen3";
+    const { modelId, cue, terms, live } = input;
+    const asr = /parakeet/i.test(modelId) ? "parakeet" : "qwen3";
+    const cleaned = yield* cleanupTagger.clean({ text, asr, terms, live });
     // The correction cue is kept for the separately consented cleanup pass.
-    const parts = countCue(text, cue) > 0 ? [{ text, literal: false }] : speechParts(text, terms);
-    const cleaned: string[] = [];
-    let complete = true;
-    for (const part of parts) {
-      const result = yield* cleanupTagger.clean({
-        text: part.text,
-        asr,
-        terms,
-        ...(deadline === undefined ? {} : { deadline }),
-      });
-      if (result === undefined) complete = false;
-      if (part.literal)
-        cleaned.push(
-          result !== undefined && onlyDropsHesitations(part.text, result) ? result : part.text,
-        );
-      else if (result !== undefined && countCue(result, cue) === countCue(part.text, cue))
-        cleaned.push(result);
-      else cleaned.push(removeSpeechFillerWords(part.text, "en", cue));
-    }
-    const joined = cleaned
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .join(" ");
-    return { text: joined, complete };
+    const kept = cleaned !== undefined && countCue(cleaned, cue) === countCue(text, cue);
+    return {
+      text: (kept ? cleaned : removeSpeechFillerWords(text, "en", cue)).trim(),
+      complete: cleaned !== undefined,
+    };
   });
 
   const finalizeTranscript = Effect.fn("SpeechService.finalizeTranscript")(function* (
@@ -706,7 +679,7 @@ const make = Effect.gen(function* () {
         modelId,
         cue,
         terms: [...(options.speechHints ?? []), ...terms, cue],
-        deadline: now() + FINAL_BUDGET_MS,
+        live: false,
       })).text;
     return removeSpeechFillerWords(text, language, options.speechCorrectionWord).trim();
   });
@@ -908,7 +881,6 @@ const make = Effect.gen(function* () {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, lifetime.signal]);
     let finished = false;
-    let finalBy: number | undefined;
     let closed = false;
     let started = false;
     let loaded: LoadedModel | undefined;
@@ -965,7 +937,12 @@ const make = Effect.gen(function* () {
       loadModel(modelPath, definition, signal, settings.speechAcceleration, installedVadPath),
     );
     loaded = streamModel;
-    const vadPath = yield* silenceModelPath(streamModel, options, streamModel.supportsStreaming);
+    // Rehearing can turn into pause-by-pause decoding, which needs the pauses.
+    const vadPath = yield* silenceModelPath(
+      streamModel,
+      options,
+      streamModel.supportsStreaming && !streamModel.rehears,
+    );
     let translateToEnglish = false;
     // Native streaming decoders ignore vocabulary, so a stream with dictionary terms decodes
     // the finished recording once more the way a batch transcription would. Hints alone
@@ -997,22 +974,10 @@ const make = Effect.gen(function* () {
         ...(vocabulary ? { vocabulary } : {}),
       };
       await streamModel.begin(nativeOptions, options.speechSilenceFiltering, vadPath);
-      // Live rehearing already has the phrase's context. Matching by sound as well would rewrite
-      // everyday words, such as "like" for the term "lakh", so only listed spellings change.
-      const bySound = vocabulary || streamModel.rehears ? [] : customWords;
-      correct = makeSpeechTextCorrector(bySound, options.speechCustomWords);
+      correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, options.speechCustomWords);
       started = true;
     };
-    // For short English dictations keep at most 20 s (1.22 MiB of 16 kHz PCM)
-    // available for an ID check. Dictionary and CPU fallback retention are independent.
-    let canCheckId =
-      streamModel.supportsStreaming &&
-      !streamModel.rehears &&
-      /parakeet/i.test(definition.id) &&
-      language === "en" &&
-      options.speechRemoveFillerWords &&
-      !customWords.length;
-    let sampleCount = 0;
+    // Audio already fed is kept only for the final pass or while a CPU restart is still possible.
     const received: Float32Array[] = [];
     let retriedOnCpu = false;
     const shouldRetainForRetry = () =>
@@ -1030,8 +995,7 @@ const make = Effect.gen(function* () {
       loaded = streamModel;
       await beginStream();
       let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
-      const replay =
-        finalPass() || canCheckId ? [...received] : received.splice(0, received.length);
+      const replay = finalPass() ? [...received] : received.splice(0, received.length);
       for (const chunk of replay) {
         if (closed || signal.aborted) throw new Error("Speech stream is closed.");
         update = await streamModel.feed(chunk);
@@ -1056,7 +1020,7 @@ const make = Effect.gen(function* () {
               modelId: definition.id,
               cue,
               terms: [...(options.speechHints ?? []), ...customWords, cue],
-              ...(finalBy === undefined ? {} : { deadline: finalBy }),
+              live: !finished,
             }),
           )
         : undefined;
@@ -1086,12 +1050,7 @@ const make = Effect.gen(function* () {
               message: "Speech stream audio limit exceeded.",
             });
           const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
-          sampleCount += pcm.length;
-          if (canCheckId && sampleCount > 20 * 16_000) {
-            canCheckId = false;
-            if (!finalPass() && !shouldRetainForRetry()) received.length = 0;
-          }
-          if (finalPass() || canCheckId || shouldRetainForRetry()) received.push(pcm);
+          if (finalPass() || shouldRetainForRetry()) received.push(pcm);
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
           try {
             update = await streamModel.feed(pcm);
@@ -1137,13 +1096,7 @@ const make = Effect.gen(function* () {
           started = false;
           throw cause;
         }
-        const id =
-          canCheckId &&
-          received.length &&
-          !countCue(text, options.speechCorrectionWord?.trim() ?? "")
-            ? findIdRepair(text)
-            : undefined;
-        if (text && (finalPass() || id)) {
+        if (text && finalPass()) {
           const recording = new Float32Array(
             received.reduce((sum, chunk) => sum + chunk.length, 0),
           );
@@ -1159,10 +1112,10 @@ const make = Effect.gen(function* () {
               nativeOptions,
               options.speechSilenceFiltering,
               // A CPU fallback can turn the final pass on after the recording opened.
-              id ? vadPath : (finalVadPath ?? vadPath),
+              finalVadPath ?? vadPath,
             )
             .then(
-              (result) => (id ? restoreRepeatedDigit(text, id, result.text) : result.text || text),
+              (result) => result.text || text,
               () => {
                 // The streamed text stands; a model that failed a run is not reused.
                 dropModel(inference);
@@ -1170,9 +1123,7 @@ const make = Effect.gen(function* () {
               },
             );
         }
-        received.length = 0;
         finished = true;
-        finalBy = now() + FINAL_BUDGET_MS;
         return correct(text);
       }).pipe(
         Effect.flatMap((text) =>
