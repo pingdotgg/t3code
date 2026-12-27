@@ -323,6 +323,22 @@ function failure(code: OrchestratorMcpFailure["code"], message: string): Orchest
   return new OrchestratorMcpFailure({ code, message });
 }
 
+/** A delegated start would wait in the launch queue until the reset, so its caller hears now. */
+export const refuseLongQuotaHold = Effect.fn("OrchestratorMcpService.refuseLongQuotaHold")(
+  function* (
+    launches: Option.Option<DelegateLaunches.DelegateLaunches["Service"]>,
+    { instanceId, model }: Pick<ModelSelection, "instanceId" | "model">,
+  ) {
+    if (Option.isNone(launches)) return;
+    const block = yield* launches.value.quotaBlock(instanceId, model);
+    if (block)
+      return yield* failure(
+        "provider_unavailable",
+        `Cannot start ${model} on ${instanceId}. The ${block.scope} usage limit resets at ${block.resetAt}. No task was queued.`,
+      );
+  },
+);
+
 export function threadManagementFailure(error: unknown): OrchestratorMcpFailure {
   if (!isThreadManagementError(error)) return failure("orchestration_error", errorMessage(error));
   switch (error._tag) {
@@ -1823,9 +1839,7 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
-  const launches = Option.getOrUndefined(
-    yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches),
-  );
+  const launches = yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches);
   const sql = yield* SqlClient.SqlClient;
 
   const requireProject = (projectId: ProjectId) =>
@@ -3650,16 +3664,7 @@ const make = Effect.gen(function* () {
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
         skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
       });
-      if (launches && !isRetryOfAcceptedDelegation) {
-        const { instanceId, model } = target.modelSelection;
-        const block = yield* launches.quotaBlock(instanceId, model);
-        if (block) {
-          return yield* failure(
-            "provider_unavailable",
-            `Cannot start ${model} on ${instanceId}. The ${block.scope} usage limit resets at ${block.resetAt}. No task was queued.`,
-          );
-        }
-      }
+      if (!isRetryOfAcceptedDelegation) yield* refuseLongQuotaHold(launches, target.modelSelection);
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,

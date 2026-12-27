@@ -172,7 +172,11 @@ export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
-  const unified = "unifiedWindows" in info ? info.unifiedWindows : undefined;
+  // Every reply can carry the bundle. Publishing each changed reading would rewrite the
+  // provider snapshot mid-stream, so read it only once a limit has been reached.
+  const limited =
+    info.status === "rejected" || info.isUsingOverage === true || info.overageInUse === true;
+  const unified = limited && "unifiedWindows" in info ? info.unifiedWindows : undefined;
   const windows: ServerProviderUsageWindow[] = [];
   for (const id of [...Object.keys(WINDOWS), OVERAGE_INCLUDED_EVENT_TYPE]) {
     const nested =

@@ -3037,7 +3037,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const model = "claude-fable-5-2";
       const launches = yield* DelegateLaunches.DelegateLaunches;
       const now = yield* DateTime.now;
-      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
       const failed = {
         id: TurnItemId.make("usage-limit"),
         providerThreadId: ProviderThreadId.make("limited"),
@@ -3068,7 +3068,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.include(error.message, model);
 
         // A longer Fable-only cooldown must not keep other models waiting.
-        const modelReset = DateTime.formatIso(DateTime.add(now, { minutes: 2 }));
+        const modelReset = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
         yield* launches.observe(instanceId, failed, {
           timedRetries: new Map(),
           modelCooldown: { model, windowId: "seven_day_fable", resetAt: modelReset },
@@ -3079,7 +3079,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           driver: ProviderDriverKind.make("claudeAgent"),
           model,
         });
-        const sessionReset = DateTime.formatIso(DateTime.add(now, { seconds: 30 }));
+        const sessionReset = DateTime.formatIso(DateTime.add(now, { minutes: 30 }));
         const session = {
           id: "five_hour",
           kind: "session",
@@ -3128,13 +3128,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ),
           );
         }
-        yield* TestClock.adjust("1 minute");
+        // A reset this close stays queued: the launch queue starts the child by itself.
+        yield* TestClock.adjust("55 minutes");
         assert.isUndefined(yield* launches.quotaBlock(instanceId, "claude-sonnet-4-6"));
         assert.deepEqual(yield* launches.quotaBlock(instanceId, model), {
           scope: "model",
           resetAt: modelReset,
         });
-        yield* TestClock.adjust("1 minute");
+        yield* TestClock.adjust("1 hour");
         assert.isUndefined(yield* launches.quotaBlock(instanceId, model));
       }).pipe(
         Effect.provide(

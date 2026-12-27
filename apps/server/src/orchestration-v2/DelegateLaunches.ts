@@ -30,6 +30,8 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
+// Waiting in the queue suits a limit that clears soon. Past this, the caller should hear about it.
+const LONG_HOLD_MS = 5 * 60_000;
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -335,19 +337,25 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelResetAt({ modelResets }: Account, model: string | undefined) {
-  if (!model || !modelResets.size) return 0;
-  let reset = 0;
-  for (const [key, hold] of modelResets) {
-    const window = hold.model;
-    if (
-      key === model ||
-      (typeof window === "object" &&
-        (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))
-    ) {
-      reset = Math.max(reset, hold.reset);
-    }
-  }
+function holdLimitsModel({ model: window }: QuotaHold, model: string) {
+  return (
+    typeof window === "object" &&
+    (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))
+  );
+}
+
+function modelBlocked({ modelResets }: Account, model: string | undefined) {
+  return (
+    model &&
+    modelResets.size &&
+    (modelResets.has(model) || modelResets.values().some((hold) => holdLimitsModel(hold, model)))
+  );
+}
+
+function modelResetAt({ modelResets }: Account, model: string) {
+  let reset = modelResets.get(model)?.reset ?? 0;
+  for (const hold of modelResets.values())
+    if (holdLimitsModel(hold, model)) reset = Math.max(reset, hold.reset);
   return reset;
 }
 
@@ -357,7 +365,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelResetAt(account, job.model)) continue;
+    if (modelBlocked(account, job.model)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -774,8 +782,8 @@ const make = Effect.gen(function* () {
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
   return DelegateLaunches.of({
-    // Only a known quota deadline precludes new work. Startup probes and retry
-    // backoff still go through normal admission, as do previously accepted tasks.
+    // Only a known, distant quota deadline precludes new work. Short holds, startup
+    // probes and retry backoff still go through normal admission, as do accepted tasks.
     quotaBlock: Effect.fn("DelegateLaunches.quotaBlock")(function* (instanceId, model) {
       const { key, provider } = yield* accountKey(instanceId);
       const account = accounts.get(launchKey(key, model));
@@ -783,7 +791,7 @@ const make = Effect.gen(function* () {
       if (provider) updateLogin(account, provider);
       const accountReset = account.quota?.reset ?? 0;
       const reset = Math.max(accountReset, modelResetAt(account, model));
-      if (reset <= (yield* Clock.currentTimeMillis)) return;
+      if (reset - (yield* Clock.currentTimeMillis) <= LONG_HOLD_MS) return;
       return {
         scope: reset === accountReset ? "account" : "model",
         resetAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
@@ -806,7 +814,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelResetAt(pool, model)))
+            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
               blocked.push([instanceId, model]);
           }
       }
@@ -876,7 +884,7 @@ const make = Effect.gen(function* () {
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
-            modelResetAt(account, model)
+            modelBlocked(account, model)
           )
             return false;
           if (launch.phase === "starting") return true;
