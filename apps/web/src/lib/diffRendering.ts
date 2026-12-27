@@ -158,13 +158,15 @@ export const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
 
 // A diff costs lines times edits, so a rewritten file would freeze the app. A line that only one
 // side has never matches: leaving those lines out and putting them back gives the same rows.
-function diffStrippedText(oldText: string, newText: string) {
+// Context lines are always shared, so when no other line is, there is nothing to hide.
+function diffStrippedText(oldText: string, newText: string, contextLines: number) {
   const oldLines = oldText.split("\n").slice(0, -1);
   const newLines = newText.split("\n").slice(0, -1);
   const inOld = new Set(oldLines);
   const inNew = new Set(newLines);
   const oldShared = [...oldLines.keys()].filter((index) => inNew.has(oldLines[index]!));
   const newShared = [...newLines.keys()].filter((index) => inOld.has(newLines[index]!));
+  if (oldShared.length === contextLines && newShared.length === contextLines) return null;
   const shared = parseDiffFromFile(
     { name: "a", contents: oldShared.map((index) => `${oldLines[index]}\n`).join("") },
     { name: "b", contents: newShared.map((index) => `${newLines[index]}\n`).join("") },
@@ -198,14 +200,13 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
   let unifiedDelta = 0;
   const hunks = file.hunks.map((hunk) => {
+    const moved = {
+      ...hunk,
+      splitLineStart: hunk.splitLineStart + splitDelta,
+      unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
+    };
     // Re-diffing a one-sided hunk hides nothing but can move changed lines onto repeated context.
-    if (hunk.additionLines === 0 || hunk.deletionLines === 0) {
-      return {
-        ...hunk,
-        splitLineStart: hunk.splitLineStart + splitDelta,
-        unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
-      };
-    }
+    if (hunk.additionLines === 0 || hunk.deletionLines === 0) return moved;
     const oldContents = file.deletionLines
       .slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount)
       .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
@@ -215,9 +216,12 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
       .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
       .join("");
     const filtered =
-      oldContents === newContents ? undefined : diffStrippedText(oldContents, newContents);
+      oldContents === newContents
+        ? undefined
+        : diffStrippedText(oldContents, newContents, hunk.deletionCount - hunk.deletionLines);
+    if (filtered === null) return moved;
     const next = {
-      ...hunk,
+      ...moved,
       additionLines: filtered?.additionLines ?? 0,
       deletionLines: filtered?.deletionLines ?? 0,
       hunkContent: filtered
@@ -234,8 +238,6 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
               deletionLineIndex: hunk.deletionLineIndex,
             },
           ],
-      splitLineStart: hunk.splitLineStart + splitDelta,
-      unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
       splitLineCount: filtered?.splitLineCount ?? hunk.additionCount,
       unifiedLineCount: filtered?.unifiedLineCount ?? hunk.additionCount,
     };

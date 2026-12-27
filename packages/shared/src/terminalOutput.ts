@@ -157,17 +157,23 @@ function keepTail(text: string, maxChars: number) {
     if (escape !== -1) start = Math.max(start, text.indexOf("m", escape) + 1);
     if (/[\udc00-\udfff]/u.test(text[start] ?? "")) start += 1;
   }
+  const cut = restoreStyle(text.slice(0, start));
+  return { text: cut.style + text.slice(start), truncated: cut.truncated };
+}
+
+/** The style in effect after text cut from the front, and whether the cut lost more than styles. */
+function restoreStyle(dropped: string) {
   let pen: Pen = {};
   // The restored style can be longer than what was cut, so lengths cannot show whether text was lost.
   let styleChars = 0;
-  for (const [sequence] of text.slice(0, start).matchAll(SGR)) {
+  for (const [sequence] of dropped.matchAll(SGR)) {
     pen = applySgr(pen, sequence);
     styleChars += sequence.length;
   }
   const style = penSgr(pen);
   return {
-    text: (style === PLAIN_SGR ? "" : style) + text.slice(start),
-    truncated: start > styleChars,
+    style: style === PLAIN_SGR ? "" : style,
+    truncated: dropped.length > styleChars,
   };
 }
 
@@ -191,6 +197,93 @@ export function appendTerminalOutput(
     linePen: folded.linePen,
     truncated: state.truncated || truncated,
   };
+}
+
+/** `appendTerminalOutput` for many small writes: each costs its own length and the open line's,
+ * not a copy of the whole tail. `read` returns what appending every chunk in turn would. */
+export class TerminalOutputBuffer {
+  /** The kept text is `style + settled.slice(start) + recent + line`; only `line` can still change. */
+  private style = "";
+  private settled = "";
+  private start = 0;
+  private recent = "";
+  private line = "";
+  private pending = "";
+  private linePen: Pen = {};
+  private hasDropped = false;
+  private readonly maxChars: number;
+
+  constructor(maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS) {
+    this.maxChars = maxChars;
+  }
+
+  get truncated(): boolean {
+    return this.hasDropped;
+  }
+
+  append(chunk: string): void {
+    const folded = foldTerminalOutput(this.line + this.pending + chunk, this.linePen);
+    const lineStart = folded.text.lastIndexOf("\n") + 1;
+    this.recent += folded.text.slice(0, lineStart);
+    this.line = folded.text.slice(lineStart);
+    this.linePen = folded.linePen;
+    const oversized = chunk.length > 2 * this.maxChars;
+    this.pending = oversized ? copyTail(folded.pending) : folded.pending;
+    if (oversized || !this.dropSettledLines()) {
+      const { text, truncated } = keepTail(this.text(), this.maxChars);
+      this.hasDropped ||= truncated;
+      this.replaceText(oversized ? copyTail(text) : text);
+    } else if (this.recent.length > this.maxChars / 4) {
+      this.settle();
+    }
+  }
+
+  read(): TerminalOutputState {
+    this.settle();
+    return {
+      text: this.settled + this.line,
+      pending: this.pending,
+      truncated: this.hasDropped,
+      linePen: this.linePen,
+    };
+  }
+
+  /** Makes keepTail's cut by moving `start`. False when the cut is not at a line within `settled`. */
+  private dropSettledLines(): boolean {
+    const { style, settled, start, maxChars } = this;
+    const kept = style.length + settled.length - start + this.recent.length + this.line.length;
+    if (kept <= maxChars) return true;
+    const cut = start + kept - maxChars - style.length;
+    const newline = settled.indexOf("\n", Math.max(start, cut - 1));
+    if (newline === -1 || newline === settled.length - 1 || newline - cut >= maxChars / 4) {
+      return false;
+    }
+    const dropped = restoreStyle(style + settled.slice(start, newline + 1));
+    this.style = dropped.style;
+    this.start = newline + 1;
+    this.hasDropped ||= dropped.truncated;
+    return true;
+  }
+
+  private text(): string {
+    return this.style + this.settled.slice(this.start) + this.recent + this.line;
+  }
+
+  private settle(): void {
+    if (this.style === "" && this.start === 0 && this.recent === "") return;
+    // Joining copies, so the chunks and the dropped lines can be collected.
+    this.settled = [this.style, this.settled.slice(this.start), this.recent].join("");
+    this.style = this.recent = "";
+    this.start = 0;
+  }
+
+  private replaceText(text: string): void {
+    const lineStart = text.lastIndexOf("\n") + 1;
+    this.settled = text.slice(0, lineStart);
+    this.line = text.slice(lineStart);
+    this.style = this.recent = "";
+    this.start = 0;
+  }
 }
 
 export function normalizeTerminalOutput(
