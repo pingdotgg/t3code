@@ -1033,7 +1033,10 @@ function usageEnvironmentStatus(
     return environment.summary
       ? resolve(msg`${{ error: environment.error }} Showing saved totals.`)
       : environment.error;
-  if (!environment.isConnected) return resolve(msg("Waiting for connection…"));
+  if (!environment.isConnected)
+    return environment.summary
+      ? resolve(msg("Disconnected · showing saved usage"))
+      : resolve(msg("Waiting for connection…"));
   const progress = usageEnvironmentProgress(environment, refreshing);
   if (progress.phase === "loading") return resolve(msg("Loading usage…"));
   if (progress.phase === "stale") return resolve(msg("Updating usage…"));

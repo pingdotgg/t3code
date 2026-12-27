@@ -261,7 +261,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         report?.spend && report.prompts >= WRAPPED_MIN_PROMPTS
           ? wrappedSpendSince(sources.map(({ history }) => history))
           : null;
-      const accessPrompts: UsageAccessPrompt[] = [];
+      const unanswered: UsageAccessPrompt[] = [];
       const counting = new Set<EnvironmentId>();
       const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
         const { environmentId, label } = source;
@@ -284,13 +284,15 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
         if (isScanning) counting.add(environmentId);
         for (const { instanceId, driver } of unansweredUsageAccessRequests({
+          // Its spend is incomplete while offline too. Only the question waits for the connection.
+          isConnected: true,
           canAnswer:
             session._tag === "Success" &&
             sessionGrantsScope(session.value, AuthProvidersManageScope),
           summary: result.value,
           config: get(options.server.configValueAtom(environmentId)),
         })) {
-          accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+          unanswered.push({ environmentId, environmentLabel: label, instanceId, driver });
         }
         // Half a scan would make T3 Code's share look too large.
         return isScanning ? null : result.value;
@@ -306,7 +308,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                 ...source,
                 usage,
                 hasUnreadAgents:
-                  accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
+                  unanswered.some((prompt) => prompt.environmentId === environmentId) ||
                   config?.providers.some(
                     ({ instanceId, enabled }) =>
                       enabled &&
@@ -316,7 +318,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             });
       const isPending =
         isReading ||
-        (counting.size > 0 && get(usagePatienceAtom(accessPrompts.length))._tag !== "Success");
+        (counting.size > 0 && get(usagePatienceAtom(unanswered.length))._tag !== "Success");
       const machines = wrappedMachines(counted);
       const shown = environments.map((env): EnvironmentWrappedStatus =>
         counting.has(env.environmentId) ? { ...env, status: "loading" } : env,
@@ -325,7 +327,10 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         environments: shown,
         isPending,
         isLoading: shown.some(({ status }) => status === "loading"),
-        accessPrompts,
+        accessPrompts: unanswered.filter(
+          ({ environmentId }) =>
+            get(options.presentationsAtom).get(environmentId)?.connection.phase === "connected",
+        ),
         report:
           isPending || report === null ? null : { ...report, ...(machines ? { machines } : {}) },
       };

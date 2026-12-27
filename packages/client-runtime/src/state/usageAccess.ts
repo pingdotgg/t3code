@@ -38,16 +38,13 @@ export function resolveUsageAccess(
       error: resolve(msg("Could not check this connection's access to diagnostics and usage.")),
     };
   }
-  // The session and the last summary stay cached after a disconnect, but nothing can be read or
-  // answered through them until the environment is connected again.
-  if (input.session === null || input.connectionPhase !== "connected") {
+  if (input.session === null) {
     // An unprepared offline connection cannot finish its session check. Keep
     // it out of pending totals until the connection starts another attempt.
     const isPending =
-      input.session === null &&
-      (input.connectionPhase === "connected" ||
-        input.connectionPhase === "connecting" ||
-        input.connectionPhase === "reconnecting");
+      input.connectionPhase === "connected" ||
+      input.connectionPhase === "connecting" ||
+      input.connectionPhase === "reconnecting";
     return {
       canReadDiagnostics: false,
       isPending,
@@ -69,6 +66,8 @@ export function resolveUsageAccess(
  * began, and a first scan can run long, so it is checked against the live settings.
  */
 export function unansweredUsageAccessRequests(input: {
+  /** The session and the summary outlive the connection, but an answer can't be saved without it. */
+  readonly isConnected: boolean;
   readonly canAnswer: boolean;
   readonly summary: Pick<UsageSummary, "accessRequests"> | null;
   /** Null until the environment's settings and provider list have loaded. */
@@ -76,7 +75,7 @@ export function unansweredUsageAccessRequests(input: {
 }): readonly UsageAccessRequest[] {
   const { config } = input;
   // An answer is saved by rewriting the instance from live settings, so nothing is asked before they load.
-  if (!input.canAnswer || config === null) return [];
+  if (!input.isConnected || !input.canAnswer || config === null) return [];
   return (input.summary?.accessRequests ?? []).filter(
     (request) =>
       config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&

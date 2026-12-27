@@ -94,6 +94,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           (summary?.accessRequests?.length ?? 0) === 0
             ? []
             : unansweredUsageAccessRequests({
+                isConnected,
                 canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
                 summary,
                 config: get(serverEnvironment.configValueAtom(environmentId)),
