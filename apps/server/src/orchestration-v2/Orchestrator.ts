@@ -302,7 +302,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { isAutomaticWake, poolCooldownStartAt } from "./PoolCooldown.ts";
+import { isServerSentWake, poolCooldownStartAt } from "./PoolCooldown.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -3420,13 +3420,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
 
       const now = yield* DateTime.now;
-      const cooldownStartAt = poolCooldownStartAt({
-        latest: failedRun,
-        turnItems: projection.turnItems,
-        providerInstanceId: queuedRun.providerInstanceId,
-        message: queuedMessage,
-        now,
-      });
       const targetAdapter = yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -4218,7 +4211,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId,
             threadId,
             request: { type: "provider-turn.start", runId: queuedRun.id },
-            ...(cooldownStartAt === undefined ? {} : { availableAt: cooldownStartAt }),
           },
         ],
       );
@@ -9469,8 +9461,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const starting = projection.runs.find(
         (run) => run.status === "starting" && run.startedAt === null,
       );
-      const wake = projection.messages.find((message) => message.id === starting?.userMessageId);
-      if (wake !== undefined && isAutomaticWake(wake)) {
+      const wake =
+        starting === undefined
+          ? undefined
+          : projection.messages.find((message) => message.id === starting.userMessageId);
+      if (wake !== undefined && isServerSentWake(wake)) {
         yield* effectOutbox.releaseDelayedTurnStart(command.threadId).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Failed to release a wake waiting out a pool cooldown", {

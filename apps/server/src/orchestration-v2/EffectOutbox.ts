@@ -334,6 +334,11 @@ export interface EffectOutboxV2Shape {
   readonly awaitRestartContinuations: (
     threadId: ThreadId,
   ) => Effect.Effect<void, EffectOutboxError>;
+  /** When a run's turn start that was enqueued for later, and not yet tried, becomes claimable. */
+  readonly delayedTurnStartAt: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   /** Makes a turn start that was enqueued for later claimable now. */
   readonly releaseDelayedTurnStart: (threadId: ThreadId) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
@@ -831,6 +836,24 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           isEffectOutboxError(cause)
             ? cause
             : new EffectOutboxError({ operation: "await-restart-continuations", cause }),
+        ),
+      ),
+      delayedTurnStartAt: Effect.fn("EffectOutbox.delayedTurnStartAt")(
+        function* (threadId, runId) {
+          const rows = yield* sql<{ readonly available_at: string }>`
+            SELECT available_at FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND effect_type = 'provider-turn.start'
+              AND status = 'pending'
+              AND attempt_count = 0
+              AND available_at > created_at
+              AND json_extract(payload_json, '$.runId') = ${runId}
+            LIMIT 1
+          `;
+          return Option.flatMap(Option.fromNullishOr(rows[0]?.available_at), DateTime.make);
+        },
+        Effect.mapError(
+          (cause) => new EffectOutboxError({ operation: "delayed-turn-start-at", cause }),
         ),
       ),
       releaseDelayedTurnStart: Effect.fn("EffectOutbox.releaseDelayedTurnStart")(

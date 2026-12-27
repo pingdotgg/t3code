@@ -311,13 +311,24 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  const backgroundWake = {
+  // The provider's CLI starts this wake's turn itself; the server only shows it.
+  const providerWake = {
     createdBy: "agent" as const,
     creationSource: "provider" as const,
     notification: {
       source: { kind: "background_task" as const },
       outcome: "updated" as const,
       summary: "Background activity updated",
+    },
+  };
+  // The server sends this wake's prompt.
+  const serverWake = {
+    createdBy: "agent" as const,
+    creationSource: "server" as const,
+    notification: {
+      source: { kind: "monitor" as const },
+      outcome: "updated" as const,
+      summary: "Checks failed",
     },
   };
   const poolCooldown503 = {
@@ -334,28 +345,25 @@ describe("Spec: Queue and Holds", () => {
       providers: { claude: { driver: "claudeAgent" } },
     });
 
-  it.effect("[#66166] background wakes wait out a 503 pool cooldown, then deliver", () => {
+  it.effect("[#66166] a server-sent wake waits out a 503 pool cooldown, then delivers", () => {
     const t1 = Thread.ref("pool-cooldown-backoff");
     const plain = Thread.ref("plain-503");
     return claudeStory("pool-cooldown-backoff")(
-      // A wake buffered during the failing turn and a lone one arriving after it both wait.
       Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "wake-1", backgroundWake)),
       Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-      Story.advance("14 seconds"),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "wake-1", serverWake)),
+      Story.advance("13 seconds"),
       Story.runs(t1, ["failed", "starting"]),
       Story.advance("1 second"),
       Story.turnStarts(t1, "wake-1"),
       Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-      Story.advance("1 second"),
-      Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
-      Story.advance("13 seconds"),
-      Story.runs(t1, ["failed", "failed", "starting"]),
-      Story.advance("1 second"),
-      Story.turnStarts(t1, "wake-2"),
+      // The provider's own wake is already under way in its CLI, so holding it would only hide it.
+      Story.when(Thread.queue(t1, "cli-wake", providerWake)),
+      Story.turnStarts(t1, "cli-wake"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.when(Thread.queue(t1, "wake-3", backgroundWake)),
-      Story.turnStarts(t1, "wake-3"),
+      Story.when(Thread.queue(t1, "wake-2", serverWake)),
+      Story.turnStarts(t1, "wake-2"),
       Story.emit(Provider.turnCompleted(t1)),
 
       // Neither a 503 that names no cooldown nor a person's retry waits.
@@ -366,7 +374,7 @@ describe("Spec: Queue and Holds", () => {
           message: "Claude API server error (503).",
         }),
       ),
-      Story.when(Thread.queue(plain, "wake-now", backgroundWake)),
+      Story.when(Thread.queue(plain, "wake-now", serverWake)),
       Story.turnStarts(plain, "wake-now"),
       Story.emit(Provider.turnFailed(plain, poolCooldown503)),
       Story.when(Thread.send(plain, "try again")),
@@ -380,24 +388,26 @@ describe("Spec: Queue and Holds", () => {
     (continueThreads) => {
       const t1 = Thread.ref(`pool-cooldown-restart-${continueThreads}`);
       return claudeStory(`pool-cooldown-restart-${continueThreads}`, continueThreads)(
+        // A prompt queued before the failure stays held and sits between the failure and the wake.
         Story.runningTurn(t1, "active"),
-        Story.when(Thread.queue(t1, "buffered-wake", backgroundWake)),
+        Story.when(Thread.queue(t1, "held prompt")),
         Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+        Story.when(Thread.queue(t1, "wake-1", serverWake)),
         Story.advance("5 seconds"),
         Story.reconcile("shutdown"),
         Story.reconcile("startup"),
-        Story.runs(t1, ["failed", "starting"]),
-        Story.advance("10 seconds"),
-        Story.turnStarts(t1, "buffered-wake"),
+        Story.advance("9 seconds"),
+        Story.runs(t1, ["failed", "queued:held", "starting"]),
+        Story.advance("1 second"),
+        Story.turnStarts(t1, "wake-1"),
         Story.emit(Provider.turnFailed(t1, poolCooldown503)),
 
-        // A lone wake that arrived after the failure, cut by a crash with no shutdown pass.
-        Story.when(Thread.queue(t1, "lone-wake", backgroundWake)),
+        // A crash has no shutdown pass.
+        Story.when(Thread.queue(t1, "wake-2", serverWake)),
         Story.reconcile("startup"),
         Story.advance("15 seconds"),
-        Story.turnStarts(t1, "lone-wake"),
+        Story.turnStarts(t1, "wake-2"),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["failed", "failed", "completed"]),
       );
     },
   );
@@ -407,7 +417,7 @@ describe("Spec: Queue and Holds", () => {
     return claudeStory("pool-cooldown-stop")(
       Story.runningTurn(t1, "active"),
       Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-      Story.when(Thread.queue(t1, "wake", backgroundWake)),
+      Story.when(Thread.queue(t1, "wake", serverWake)),
       Story.runs(t1, ["failed", "starting"]),
       Story.when(Thread.stop(t1)),
       Story.advance("15 seconds"),
@@ -420,7 +430,7 @@ describe("Spec: Queue and Holds", () => {
     return claudeStory("pool-cooldown-send")(
       Story.runningTurn(t1, "active"),
       Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-      Story.when(Thread.queue(t1, "wake", backgroundWake)),
+      Story.when(Thread.queue(t1, "wake", serverWake)),
       Story.runs(t1, ["failed", "starting"]),
       Story.when(Thread.send(t1, "user follow-up")),
       Story.turnStarts(t1, "wake"),

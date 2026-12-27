@@ -38,9 +38,8 @@ import {
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
-import { isAutomaticWake, poolCooldownEndsAt } from "./PoolCooldown.ts";
+import { isServerSentWake } from "./PoolCooldown.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
-import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -492,52 +491,37 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
-      // A wake waiting out a pool cooldown was never sent, so the restart delivers it rather than
-      // cancelling it: without the wait it would have reached the provider already.
-      const waitingWakes = unstartedRuns.filter(
-        (run) =>
-          run.status === "starting" &&
-          queuedMessages.some(
-            (message) => message.id === run.userMessageId && isAutomaticWake(message),
+      // A server notification waiting out a pool cooldown was never sent, so the restart delivers
+      // it at the same time rather than cancelling it. The outbox still holds its delayed start.
+      // A delegated result is cancelled as before: delegated-task recovery offers it again.
+      const delayedStarts = new Map<RunId, DateTime.Utc>();
+      for (const run of unstartedRuns) {
+        if (
+          run.status !== "starting" ||
+          !queuedMessages.some(
+            (message) =>
+              message.id === run.userMessageId &&
+              message.delegatedCompletion === undefined &&
+              isServerSentWake(message),
+          )
+        )
+          continue;
+        const startAt = yield* outbox.delayedTurnStartAt(projection.thread.id, run.id).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "read-projections",
+                threadId: projection.thread.id,
+                cause,
+              }),
           ),
-      );
-      const cooldownEndsAt =
-        waitingWakes.length === 0
-          ? undefined
-          : yield* Effect.gen(function* () {
-              const { runs: recent } = yield* projections.getThreadRecords(
-                projection.thread.id,
-                ["runs"],
-                { latestRunLimit: waitingWakes.length + 1 },
-              );
-              const latest = latestExecutedRun(
-                recent.filter((run) => !waitingWakes.some((wake) => wake.id === run.id)),
-              );
-              if (
-                latest?.status !== "failed" ||
-                waitingWakes.some((run) => run.providerInstanceId !== latest.providerInstanceId)
-              )
-                return undefined;
-              const { turnItems } = yield* projections.getThreadRecords(
-                projection.thread.id,
-                ["turnItems"],
-                { turnItemTypes: ["error"], turnItemRunIds: [latest.id] },
-              );
-              return poolCooldownEndsAt(latest, turnItems);
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderRuntimeRecoveryError({
-                    operation: "read-projections",
-                    threadId: projection.thread.id,
-                    cause,
-                  }),
-              ),
-            );
+        );
+        if (Option.isSome(startAt)) delayedStarts.set(run.id, startAt.value);
+      }
       const resendCandidates =
-        continueAfterRestart || cooldownEndsAt !== undefined
+        continueAfterRestart || delayedStarts.size > 0
           ? unstartedRuns.filter((run) => {
-              if (cooldownEndsAt !== undefined && waitingWakes.includes(run)) return true;
+              if (delayedStarts.has(run.id)) return true;
               if (!continueAfterRestart) return false;
               if (run.status === "preparing") return false;
               if (retryableMessageIds.has(run.userMessageId)) {
@@ -633,14 +617,13 @@ export const make = Effect.gen(function* () {
         )
           continue;
         resentRuns.push(run);
+        const availableAt = delayedStarts.get(run.id);
         resends.push({
           id: `effect:restart-resend:${run.id}:${commandId}`,
           commandId: resendCommandId,
           threadId: projection.thread.id,
           request: { type: "provider-turn.start", runId: run.id },
-          ...(cooldownEndsAt !== undefined && waitingWakes.includes(run)
-            ? { availableAt: cooldownEndsAt }
-            : {}),
+          ...(availableAt === undefined ? {} : { availableAt }),
         });
       }
       for (const run of resentRuns) {

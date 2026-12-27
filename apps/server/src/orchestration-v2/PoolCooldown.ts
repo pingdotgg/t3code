@@ -7,6 +7,7 @@ import type {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 
 const POOL_COOLDOWN_BACKOFF_SECONDS = 15;
 const POOL_EXHAUSTED =
@@ -27,31 +28,23 @@ function isPoolCooldownFailure(failure: OrchestrationV2ProviderFailure | null): 
 
 type WakeMessage = Pick<
   OrchestrationV2ConversationMessage,
-  "createdBy" | "notification" | "delegatedCompletion"
+  "createdBy" | "creationSource" | "notification" | "delegatedCompletion"
 >;
 
-/** Nobody sent it: a background notification or a delegated result the server delivers itself. */
-export function isAutomaticWake(message: WakeMessage): boolean {
+/**
+ * A wake the server sends itself: a delegated result or a server notification. A provider's own
+ * wake is excluded, because its CLI has made the request before the server hears of it.
+ */
+export function isServerSentWake(message: WakeMessage): boolean {
   return (
     message.createdBy === "agent" &&
-    (message.notification !== undefined || message.delegatedCompletion !== undefined)
+    (message.notification !== undefined || message.delegatedCompletion !== undefined) &&
+    !isBufferedProviderNotification(message)
   );
 }
 
-/** When wakes may reach the provider again after `latest` failed on a pool cooldown. */
-export function poolCooldownEndsAt(
-  latest: OrchestrationV2Run | null,
-  turnItems: OrchestrationV2ThreadProjection["turnItems"],
-): DateTime.Utc | undefined {
-  return latest?.status === "failed" &&
-    latest.completedAt !== null &&
-    isPoolCooldownFailure(latestRootProviderFailure(latest, turnItems))
-    ? DateTime.add(latest.completedAt, { seconds: POOL_COOLDOWN_BACKOFF_SECONDS })
-    : undefined;
-}
-
 /**
- * The time an automatic wake waits for when the thread's latest executed run just failed on a
+ * The time a server-sent wake waits for when the thread's latest executed run just failed on a
  * pool cooldown of the same provider: started at once, it only repeats the failure.
  */
 export function poolCooldownStartAt(input: {
@@ -65,10 +58,14 @@ export function poolCooldownStartAt(input: {
   // The cheap checks come first: almost every automatic start ends here.
   if (
     latest?.status !== "failed" ||
+    latest.completedAt === null ||
     latest.providerInstanceId !== input.providerInstanceId ||
-    !isAutomaticWake(input.message)
+    !isServerSentWake(input.message)
   )
     return undefined;
-  const endsAt = poolCooldownEndsAt(latest, input.turnItems);
-  return endsAt !== undefined && DateTime.isGreaterThan(endsAt, input.now) ? endsAt : undefined;
+  const endsAt = DateTime.add(latest.completedAt, { seconds: POOL_COOLDOWN_BACKOFF_SECONDS });
+  return DateTime.isGreaterThan(endsAt, input.now) &&
+    isPoolCooldownFailure(latestRootProviderFailure(latest, input.turnItems))
+    ? endsAt
+    : undefined;
 }
