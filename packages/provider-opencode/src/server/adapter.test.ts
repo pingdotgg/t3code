@@ -1721,14 +1721,16 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     it.effect("a wake limit replayed after its reset says when it was hit", () =>
       Effect.gen(function* () {
         const fx = yield* openWakeFixture();
-        const message = "You've hit your session limit · Resets at 1970-01-01T00:00:01Z";
+        const hitAt = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(hitAt, { seconds: 1 }));
+        const message = `You've hit your session limit · Resets at ${resetAt}`;
         yield* fx.push(ev.error("UnknownError", { message }), ev.status("idle"), ev.idle());
         yield* TestClock.adjust("2 seconds");
         const terminal = yield* (yield* fx.startContinuation()).awaitTerminal();
         if (terminal.status !== "failed") return assert.fail(terminal.status);
         assert.equal(terminal.failure.class, "usage_limit");
-        assert.equal(terminal.failure.resetAt, "1970-01-01T00:00:01.000Z");
-        assert.equal(terminal.failedAt?.epochMilliseconds, 0);
+        assert.equal(terminal.failure.resetAt, resetAt);
+        assert.deepEqual(terminal.failedAt, hitAt);
       }),
     );
 
