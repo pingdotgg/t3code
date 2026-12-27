@@ -133,9 +133,10 @@ export function handoffCheck(input: {
   readonly request: Pick<HandoffRequestItem, "environmentId" | "projectId"> | undefined;
 }): HandoffCheck {
   const { chosen, answer, request } = input;
-  const option = answer?.options.find(
-    (candidate) => candidate.environmentId === chosen?.environmentId,
-  );
+  // Linking replaces an expired link, so what that one was refused for does not count.
+  const option = chosen?.toLink
+    ? undefined
+    : answer?.options.find((candidate) => candidate.environmentId === chosen?.environmentId);
   const suggestedProject =
     chosen !== undefined && chosen.environmentId === request?.environmentId
       ? request.projectId
@@ -154,7 +155,8 @@ export function handoffCheck(input: {
 
 /**
  * The destination's project for a move that needs one: the user's pick, else the only project there
- * with this repository. `choices` is empty when there is nothing to ask.
+ * with this repository. `choices` is empty when there is nothing to ask, and `missing` says that no
+ * project there has the repository, so it could be cloned.
  */
 export function handoffProject(input: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
@@ -169,22 +171,25 @@ export function handoffProject(input: {
 }): {
   readonly project: ThreadHandoffProjectChoice | undefined;
   readonly choices: ReadonlyArray<ThreadHandoffProjectChoice>;
+  readonly missing: boolean;
 } {
   const { targetId, named, picked } = input;
-  if (!input.needsProject) return { project: undefined, choices: [] };
+  if (!input.needsProject) return { project: undefined, choices: [], missing: false };
   const synced = input.projects.filter((project) => project.environmentId === targetId);
   const key = input.source?.repositoryIdentity?.canonicalKey;
   const matches = key && !named ? projectsWithRepository(synced, key) : [];
-  if (matches.length === 1) return { project: matches[0], choices: [] };
+  if (matches.length === 1) return { project: matches[0], choices: [], missing: false };
   const choices = named
     ? [...named, ...synced.filter((project) => !named.some(({ id }) => id === project.id))]
     : synced;
+  const project =
+    picked?.environmentId === targetId
+      ? choices.find((choice) => choice.id === picked?.projectId)
+      : undefined;
   return {
-    project:
-      picked?.environmentId === targetId
-        ? choices.find((choice) => choice.id === picked?.projectId)
-        : undefined,
+    project,
     choices,
+    missing: project === undefined && named === undefined && matches.length === 0,
   };
 }
 

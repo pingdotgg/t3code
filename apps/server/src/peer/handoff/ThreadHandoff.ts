@@ -19,7 +19,7 @@ import {
   type OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
 } from "@t3tools/contracts/orchestratorMcp";
-import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
+import { type PeerLink, ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
@@ -1131,6 +1131,14 @@ const make = Effect.gen(function* () {
         );
   };
 
+  /** Why nothing can move over this link, or null. */
+  const linkRefusal = (link: PeerLink, now: DateTime.Utc) =>
+    DateTime.isLessThanOrEqualTo(link.expiresAt, now)
+      ? "The link expired."
+      : link.access === "read-only"
+        ? "This link is read-only, so nothing can be moved over it."
+        : null;
+
   /** Refuses a thread that cannot move, wherever it is to go. */
   const requireMovable = (thread: OrchestrationV2AppThread) => {
     const refusal =
@@ -1183,12 +1191,7 @@ const make = Effect.gen(function* () {
           : links.get(environmentId).pipe(
               // The check below asks it, which shows whether it answers.
               Effect.map((link) =>
-                Option.toArray(link).map((found) => ({
-                  ...found,
-                  status: DateTime.isLessThanOrEqualTo(found.expiresAt, now)
-                    ? ("expired" as const)
-                    : ("reachable" as const),
-                })),
+                Option.toArray(link).map((found) => ({ ...found, status: "reachable" as const })),
               ),
             )
       ).pipe(
@@ -1201,18 +1204,10 @@ const make = Effect.gen(function* () {
         (link) =>
           Effect.gen(function* () {
             const destination = { environmentId: link.environmentId, label: link.label };
-            if (link.status !== "reachable" || link.access === "read-only") {
-              return {
-                ...destination,
-                projectId: null,
-                reason:
-                  link.status === "expired"
-                    ? "The link expired."
-                    : link.status !== "reachable"
-                      ? "Not answering right now."
-                      : "This link is read-only, so nothing can be moved over it.",
-              };
-            }
+            const refusal =
+              linkRefusal(link, now) ??
+              (link.status === "reachable" ? null : "Not answering right now.");
+            if (refusal !== null) return { ...destination, projectId: null, reason: refusal };
             const cannotMove = (error: ThreadHandoffError) =>
               Effect.succeed({ ...destination, projectId: null, reason: error.message });
             if (scratch) {
@@ -1405,6 +1400,10 @@ const make = Effect.gen(function* () {
           reason: "refused",
           message: "That environment is not linked.",
         });
+      }
+      const refusal = linkRefusal(link, yield* DateTime.now);
+      if (refusal !== null) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: refusal });
       }
       // The project the agent named holds only for the machine it suggested.
       const projectHint =

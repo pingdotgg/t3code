@@ -148,12 +148,12 @@ export function ThreadHandoffForm(props: {
         },
         m,
       );
+      if (failure === null) linked.refresh();
       const stays = failure ?? messaged(m);
       if (stays !== null) {
         stop(stays);
         return;
       }
-      linked.refresh();
       // Linking took a while: the sheet may be closed, and a message queued here meanwhile would
       // be stranded by the move.
       if ((sheet && !sheet.isOpen()) || threadHasQueuedMessages(threadKey)) {

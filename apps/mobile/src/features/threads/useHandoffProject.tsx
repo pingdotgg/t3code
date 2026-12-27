@@ -38,7 +38,7 @@ export function useHandoffProject(
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const { project, choices } = handoffProject({
+  const { project, choices, missing } = handoffProject({
     projects,
     source,
     targetId,
@@ -55,7 +55,7 @@ export function useHandoffProject(
   return {
     projectId: project?.id,
     clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
+      missing && targetId && mayClone && mayCreate && remoteUrl
         ? () =>
             navigation.dispatch(
               StackActions.push("AddProjectDestination", {

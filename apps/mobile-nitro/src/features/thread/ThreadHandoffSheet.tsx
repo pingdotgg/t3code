@@ -1,10 +1,8 @@
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { useLayoutEffect, useRef } from "react";
 import { Text } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -17,15 +15,6 @@ export function ThreadHandoffSheet() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { target, ...threadRef } = useRoute().params as DetailRoutes["ThreadHandoff"];
-  const focused = useIsFocused();
-  // Linking can outlast the sheet, so the move reads this once it is done.
-  const open = useRef(focused);
-  useLayoutEffect(() => {
-    open.current = focused;
-    return () => {
-      open.current = false;
-    };
-  }, [focused]);
 
   return (
     <ScrollPage
@@ -46,7 +35,7 @@ export function ThreadHandoffSheet() {
         threadRef={threadRef}
         target={target}
         sheet={{
-          isOpen: () => open.current,
+          isOpen: () => navigation.isFocused(),
           close: () => {
             impactHaptic();
             navigation.goBack();

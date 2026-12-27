@@ -227,12 +227,12 @@ export function ThreadHandoffForm(props: {
         },
         mNow,
       );
+      if (failure === null) appAtomRegistry.refresh(linkedAtom);
       const stays = failure ?? messaged(mNow);
       if (stays !== null) {
         stop(stays);
         return;
       }
-      appAtomRegistry.refresh(linkedAtom);
       // Linking took a while: the sheet may be closed, and a message queued here meanwhile would
       // be stranded by the move.
       if ((sheet && !sheet.isOpen()) || isQueued(appAtomRegistry.get(threadOutboxAtom))) {
