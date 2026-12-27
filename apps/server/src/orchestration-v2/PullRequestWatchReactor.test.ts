@@ -1449,6 +1449,69 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
+  it.effect("reports an identical bot save when a retry succeeds during the activity read", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key, watch } = yield* createWatchedThread("bot-retry");
+      const projectId = ProjectId.make(`${threadId}-project`);
+      const detail = watchedPullRequestDetail({
+        projectId,
+        number: key.number,
+        at: watch.startedAt,
+      });
+      const comment: PullRequestComment = {
+        id: "status",
+        kind: "issue-comment",
+        author: { login: "automation", name: null, avatarUrl: null, isBot: true },
+        body: "Review complete",
+        createdAt: watch.startedAt,
+        url: null,
+        path: null,
+        reviewState: null,
+      };
+      let attemptId = "first";
+      let editedAt: string | null = null;
+      const source = layerWatchSource({
+        watchFingerprint: () => Effect.succeed({ status: attemptId, remarks: editedAt ?? "" }),
+        detail: () =>
+          Effect.sync(() => ({
+            ...detail,
+            reviewDecision: "approved" as const,
+            checks: [{ ...detail.checks[0]!, status: "success" as const, attemptId }],
+          })),
+        activity: (ref) =>
+          Effect.gen(function* () {
+            yield* Effect.yieldNow;
+            if (ref.projectId === projectId && editedAt !== null) attemptId = "retry";
+            return {
+              comments: [{ ...comment, editedAt }],
+              commentCount: 1,
+              commentsTruncated: false,
+              reviewThreads: [],
+              commits: [],
+            };
+          }),
+      });
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, source)),
+      );
+      yield* reactor.sweep;
+      yield* TestClock.adjust("1 second");
+      editedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* reactor.sweep;
+      const records = orchestrator.getThreadRecords(threadId, ["runs"]);
+      assert.lengthOf((yield* records).runs, 2);
+
+      // Only the retry's status fingerprint has caught up. This detail-only poll must
+      // preserve the comparison for the next save on that same attempt.
+      yield* reactor.sweep;
+      yield* TestClock.adjust("1 second");
+      editedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* reactor.sweep;
+      assert.lengthOf((yield* records).runs, 2);
+    }),
+  );
+
   it.effect("combines new approvals behind a busy turn only for the same watched head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

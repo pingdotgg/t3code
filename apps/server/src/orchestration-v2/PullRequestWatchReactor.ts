@@ -719,18 +719,22 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       threadTails.delete(group.key);
     }
     const reference = referenceOf(group);
-    // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
-    const [detailRead, activityRead] = yield* Effect.all(
+    // A retry can finish while activity is in flight. Read its check attempts after the
+    // bot save before deciding whether to suppress it.
+    const compareBotUpdate =
+      plan.activity && group.targets.some(({ watch }) => watch.botUpdate !== undefined);
+    if (fingerprint !== null || restart || compareBotUpdate)
+      yield* pullRequests.invalidate({ reference });
+    const [activityRead, detailRead] = yield* Effect.all(
       [
-        Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
         Effect.exit(
           plan.activity
             ? pullRequests.activity(reference, pending?.next ?? "conversation").pipe(Effect.asSome)
             : Effect.succeed(Option.none<ProviderChangeRequestActivity>()),
         ),
+        Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
       ],
-      { concurrency: 2 },
+      { concurrency: compareBotUpdate ? 1 : 2 },
     );
     if (Exit.isFailure(detailRead)) {
       if (Cause.hasInterruptsOnly(detailRead.cause))
