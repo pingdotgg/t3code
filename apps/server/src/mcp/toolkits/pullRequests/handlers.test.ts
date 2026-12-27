@@ -2256,6 +2256,37 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("separates saved diffs by forge port even when the repository path is clipped", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const repo = `${"subgroup/".repeat(24)}app`;
+        const read = (port: number, patch: string) =>
+          Effect.gen(function* () {
+            const harness = yield* makeHarness({
+              project: makeProject(null),
+              scratch: true,
+              pullRequests: {
+                detail: () => Effect.succeed(detail),
+                activity: () => Effect.succeed(activity),
+                diff: () => Effect.succeed({ patch, truncated: false, nextCursor: null }),
+              },
+            });
+            const result = yield* harness.call("pull_request_read", {
+              url: `https://gitlab.example.test:${port}/${repo}/-/merge_requests/42`,
+              include: ["diff"],
+            });
+            return result.diff!.patchFile!;
+          });
+        const firstPatch = "+first change\n".repeat(1500);
+        const secondPatch = "+second change\n".repeat(1500);
+        const first = yield* read(8443, firstPatch);
+        const second = yield* read(9443, secondPatch);
+        expect(first).not.toBe(second);
+        expect(yield* fs.readFileString(first)).toBe(firstPatch);
+        expect(yield* fs.readFileString(second)).toBe(secondPatch);
+      }),
+    );
+
     it.effect("places review comments by the diff page that shows their line", () =>
       Effect.gen(function* () {
         const reviews: Array<PullRequestSubmitReviewInput> = [];

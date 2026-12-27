@@ -1301,6 +1301,7 @@ const readMachinePullRequest = async (
   if (fixture === undefined || built === undefined) return undefined;
   const include = Array.isArray(input.include) ? input.include : [];
   const { patch, headSha } = built;
+  const target = pullRequest(repo, { number });
   const page = { truncated: false, nextCursor: null };
   const files = patchFiles(patch);
   const diff = async () => {
@@ -1308,11 +1309,11 @@ const readMachinePullRequest = async (
     if (design === "inline" || (design === "current" && patch.length <= INLINE_PATCH_MAX_CHARS)) {
       return { patch, ...page };
     }
-    const name = patchFileName({ repository: repo, number, headSha, cursor: undefined });
+    const name = patchFileName({ target, headSha, cursor: undefined });
     return { files, patchFile: await machine.savePatch(name, patch), ...page };
   };
   return {
-    ...pullRequest(repo, { number }),
+    ...target,
     title: fixture.title,
     state: "open",
     isDraft: false,

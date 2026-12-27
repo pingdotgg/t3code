@@ -1,3 +1,4 @@
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import type { PullRequestOmittedFileStat } from "@t3tools/contracts/pullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
@@ -7,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+
+import type { ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
 
 /** Up to this size the patch costs less inline than the extra call that reads it from a file. */
 export const INLINE_PATCH_MAX_CHARS = 16_000;
@@ -44,22 +47,26 @@ export function patchFiles(
   return lines.join("\n");
 }
 
-/** The head commit is in the name, so a patch saved before a push cannot pass for the current one. */
 export const patchFileName = (input: {
-  readonly repository: string;
-  readonly number: number;
+  readonly target: ResolvedTarget;
   readonly headSha: string | null;
   readonly cursor: string | undefined;
-}) =>
-  `${[
-    input.repository,
-    input.number,
+}) => {
+  const { host, url, repository, number } = input.target;
+  // Some providers omit the web port from host. Keep the key outside the clipped label.
+  const origin = URL.parse(url)?.origin;
+  const key = canonicalJsonDigest([host, origin, repository, number, input.headSha, input.cursor]);
+  const maxLabelLength = 200 - key.length - 1;
+  const label = [
+    repository,
+    number,
     input.headSha?.slice(0, 12) ?? "unknown-head",
     ...(input.cursor === undefined ? [] : ["from", input.cursor]),
   ]
     .join("-")
-    .replace(/[^\w.-]+/g, "-")
-    .slice(-200)}.patch`;
+    .replace(/[^\w.-]+/g, "-");
+  return `${key}-${label.slice(-maxLabelLength)}.patch`;
+};
 
 const removeOldPatches = Effect.fn("PullRequestsToolkit.removeOldPatches")(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;

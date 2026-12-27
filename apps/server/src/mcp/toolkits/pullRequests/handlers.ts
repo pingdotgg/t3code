@@ -964,12 +964,7 @@ const make = Effect.gen(function* () {
     };
     const inline = { patch: diff.patch, ...page };
     if (diff.patch.length <= INLINE_PATCH_MAX_CHARS) return inline;
-    const name = patchFileName({
-      repository: target.repository,
-      number: target.number,
-      headSha,
-      cursor,
-    });
+    const name = patchFileName({ target, headSha, cursor });
     return yield* savePatch(attachmentsDir, name, diff.patch).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
