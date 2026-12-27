@@ -175,6 +175,7 @@ export function cloneUrlRepositoryPath(url: string): string | null {
   if (last.endsWith(".git")) segments[segments.length - 1] = last.slice(0, -".git".length);
   if (
     segments.length < 2 ||
+    last === "~" ||
     segments.some((s) => s === "" || UNSAFE_SEGMENT.test(s) || WINDOWS_DEVICE_NAME.test(s))
   )
     return null;
