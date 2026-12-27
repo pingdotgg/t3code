@@ -1,10 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpFailure, threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -179,4 +181,51 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       assert.deepEqual(retried, { ...first, created: false });
     }).pipe(Effect.provide(layerFor(dispatched, true)));
   }),
+);
+
+it.effect.each(["lands", "fails"] as const)(
+  "a checkout that outlives its request %s for the retry, prepared once",
+  (ending) =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+      yield* Effect.gen(function* () {
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const preparing = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        let prepared = 0;
+        const refusal = new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Checking out submodule libs/a took too long.",
+        });
+        const moving = {
+          ...request,
+          bundle: { attachmentId: "pending-1", branch: null, tip: "tip", snapshot: "snapshot" },
+          workspace: () =>
+            Effect.gen(function* () {
+              prepared += 1;
+              yield* Deferred.succeed(preparing, undefined);
+              yield* Deferred.await(finish);
+              if (ending === "fails") return yield* refusal;
+              return { worktreePath: "/worktrees/moved", branch: null, undo: Effect.void };
+            }),
+        };
+        // The tunnel cuts the first request while the checkout is still being prepared.
+        const cut = yield* imports.importThread(moving).pipe(Effect.forkChild);
+        yield* Deferred.await(preparing);
+        yield* Fiber.interrupt(cut);
+
+        const retry = yield* imports.importThread(moving).pipe(Effect.result, Effect.forkChild);
+        yield* Deferred.succeed(finish, undefined);
+        const outcome = yield* Fiber.join(retry);
+        const late = yield* imports.importThread(moving).pipe(Effect.result);
+        assert.equal(prepared, 1);
+        if (ending === "fails") {
+          assert.deepInclude(outcome, { _tag: "Failure", failure: refusal });
+          assert.deepInclude(late, { _tag: "Failure", failure: refusal });
+        } else {
+          assert.equal(outcome._tag, "Success");
+          assert.equal(late._tag, "Success");
+        }
+      }).pipe(Effect.provide(layerFor(dispatched)));
+    }),
 );

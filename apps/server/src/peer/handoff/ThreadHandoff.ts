@@ -167,10 +167,13 @@ const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
 const ALREADY_IMPORTED_REFUSAL = /^This handoff was already imported /;
 const NOT_PENDING = "The file must be a pending upload from t3_attachment_prepare_upload.";
 
-const isLegacyWorkspaceRefusal = (message: string) =>
-  message === "Only the caller that prepared a pending upload can import it." ||
+const isLostUpload = (message: string) =>
+  message === UPLOAD_OWNER_REFUSAL ||
   message === "The upload was not found. Upload it again." ||
-  message === NOT_PENDING ||
+  message === NOT_PENDING;
+
+const isLegacyWorkspaceRefusal = (message: string) =>
+  isLostUpload(message) ||
   message === "The No project folder could not be unpacked safely." ||
   message ===
     "The destination cannot preserve all file names in this folder. Check for names that differ only by case." ||
@@ -1036,8 +1039,12 @@ const make = Effect.gen(function* () {
           (handoff.confirmingImport === true && reply.failure.code !== "thread_not_found");
         return yield* fromRemote(reply.failure);
       }
-      uncertain = true;
-      return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
+      const again = yield* Effect.result(importThere);
+      if (again._tag === "Success") return again.success;
+      // Only a refusal after the lookup there proves no copy exists. The next sweep replaces
+      // an upload that got lost.
+      uncertain = again.failure.code !== "thread_not_found" || isLostUpload(again.failure.message);
+      return yield* fromRemote(uncertain ? reply.failure : again.failure);
     }).pipe(Effect.scoped, Effect.result);
     let result = yield* attempt;
     // Replace once per sweep. On the initial send the next sweep must read the persisted fence.

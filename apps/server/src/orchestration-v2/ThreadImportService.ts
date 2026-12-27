@@ -11,6 +11,7 @@ import type {
   OrchestrationV2LinkOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  type OrchestratorMcpFailure,
   threadMoveMessageId,
   type OrchestratorMcpThreadImportInput,
   type OrchestratorMcpThreadImportResult,
@@ -20,10 +21,12 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
@@ -65,7 +68,8 @@ export class ThreadImportOtherLinkError extends Schema.TaggedError<ThreadImportO
 export type ThreadImportError =
   | ThreadImportWriteError
   | ThreadImportOtherLinkError
-  | ThreadImportProjectMismatchError;
+  | ThreadImportProjectMismatchError
+  | OrchestratorMcpFailure;
 
 /** A checkout an import prepared for its thread. */
 export interface ImportedWorkspace {
@@ -77,23 +81,26 @@ export interface ImportedWorkspace {
 }
 
 /**
- * Creates a thread here from another environment's conversation. Its history is run-less and
- * marked imported, so the first run gets it as context whatever the provider. Ids derive from
- * the source thread and the handoff, so a retried import returns the first one's thread.
+ * Creates a thread here from another environment's conversation, run-less and marked imported.
+ * Ids derive from the source thread and the handoff, so a retry returns the first one's thread.
+ * An import outlives its request, which a tunnel cuts while a large checkout is prepared: a
+ * retry waits for the running import, or hears why preparing its upload failed.
  */
 export class ThreadImportService extends Context.Service<
   ThreadImportService,
   {
-    readonly importThread: <E = never>(
+    readonly importThread: (
       input: OrchestratorMcpThreadImportInput & {
         readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
-        readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
+        readonly workspace?: (
+          threadId: ThreadId,
+        ) => Effect.Effect<ImportedWorkspace, OrchestratorMcpFailure>;
       },
-    ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
+    ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError>;
   }
 >()("t3/orchestration-v2/ThreadImportService") {}
 
@@ -112,11 +119,19 @@ export const importedThreadId = (
       Effect.orDie,
     );
 
+interface ImportRun {
+  readonly upload: string | undefined;
+  readonly outcome: Deferred.Deferred<OrchestratorMcpThreadImportResult, ThreadImportError>;
+  workspaceFailed: boolean;
+}
+
 const make = Effect.gen(function* () {
+  const scope = yield* Scope.Scope;
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const crypto = yield* Digest.Digest;
   const imports = yield* KeyedLock.make<ThreadId>();
+  const runs = new Map<string, ImportRun>();
 
   const historyEvents = (
     threadId: ThreadId,
@@ -131,10 +146,10 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
-    "ThreadImportService.importThread",
-  )(function* (input) {
-    const threadId = yield* importedThreadId(crypto, input.source);
+  const runImport = Effect.fn("ThreadImportService.runImport")(function* (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+  ) {
     const created = yield* imports.withLock(
       threadId,
       Effect.gen(function* () {
@@ -247,6 +262,46 @@ const make = Effect.gen(function* () {
     );
     const runId = yield* startContinuation(threadId, input);
     return { threadId, projectId: input.projectId, created, runId };
+  });
+
+  const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
+    "ThreadImportService.importThread",
+  )(function* (input) {
+    const threadId = yield* importedThreadId(crypto, input.source);
+    // Another project or link must reach the checks that refuse it, not share this outcome.
+    const key = `${threadId}\n${input.projectId}\n${input.linkOrigin?.sessionId ?? ""}`;
+    const upload = input.bundle?.attachmentId ?? input.scratch;
+    const outcome = yield* Effect.suspend(() => {
+      const current = runs.get(key);
+      // A failed workspace spent its upload, so only another upload is worth a new run.
+      if (current && (!current.workspaceFailed || current.upload === upload)) {
+        return Effect.succeed(current.outcome);
+      }
+      const run: ImportRun = { upload, outcome: Deferred.makeUnsafe(), workspaceFailed: false };
+      runs.set(key, run);
+      const { workspace } = input;
+      return runImport(threadId, {
+        ...input,
+        ...(workspace && {
+          workspace: (id: ThreadId) =>
+            workspace(id).pipe(
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  run.workspaceFailed = true;
+                }),
+              ),
+            ),
+        }),
+      }).pipe(
+        Effect.onExit((exit) => {
+          if (!run.workspaceFailed) runs.delete(key);
+          return Deferred.done(run.outcome, exit);
+        }),
+        Effect.forkIn(scope),
+        Effect.as(run.outcome),
+      );
+    }).pipe(Effect.uninterruptible);
+    return yield* Deferred.await(outcome);
   });
 
   /** Sends the continuation prompt once; a retry replays the same command. */
