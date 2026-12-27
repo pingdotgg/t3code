@@ -436,14 +436,12 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
     const isReadable = (background: string, text: string) =>
       contrastRatio(hexToRgb(text), hexToRgb(background)) >= 3;
     if (isReadable(specified, foreground)) return specified;
-    // Settled thread titles use the canvas text, which can be dark on a dark sidebar (Slack Ochin).
-    const tints = [0, 0.1, 0.2, 0.3, 0.4].map((step) =>
-      themeRgbToHexColor(mixThemeRgbColors(base, hexToRgb(foreground), tint + step)),
-    );
-    return (
-      tints.find((color) => isReadable(color, foreground) && isReadable(color, textHex)) ??
-      (isReadable(specified, textHex) ? specified : tints[0]!)
-    );
+    const tinted = themeRgbToHexColor(mixThemeRgbColors(base, hexToRgb(foreground), tint));
+    // Settled threads use the canvas text colors. A dark sidebar beside a light canvas (Slack Ochin)
+    // leaves no background that suits every row, so the theme's own color stays.
+    return [foreground, textHex, derived.secondaryLabel].every((text) => isReadable(tinted, text))
+      ? tinted
+      : specified;
   };
 
   const overrides: Partial<Record<ThemeColorRole, string>> = {
