@@ -152,7 +152,7 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["number", "constant.numeric"],
   ["boolean", "constant.language.boolean", "constant.language"],
   ["constant", "variable.other.constant", "constant"],
-  ["constant.builtin", "constant.language.null"],
+  ["constant.builtin", "constant.language"],
   ["keyword", "keyword.control", "keyword", "storage"],
   ["keyword.declaration", "storage.type", "storage"],
   ["keyword.import", "keyword.control.import"],
