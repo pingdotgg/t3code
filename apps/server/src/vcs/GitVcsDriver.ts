@@ -3630,7 +3630,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               });
         const changedFolders = prepared.rewritePaths.map((entryPath) => path.dirname(entryPath));
         const fields = (diff?.stdout ?? "").split("\0");
-        for (let index = 0; index + 1 < fields.length; index += 2) {
+        // A list cut short can end inside a path; a whole one has another field after it.
+        for (let index = 0; index + 2 < fields.length; index += 2) {
           const entryPath = fields[index + 1]!;
           // Git sees no file at a link to another repository, or to a folder of ignored files.
           const mayBeLink = /^:(?:000000|160000) /.test(fields[index]!);
