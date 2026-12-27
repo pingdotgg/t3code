@@ -1,11 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- plays the visitors, and the server behind the tunnel.
 import * as NodeEvents from "node:events";
-import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeStreamConsumers from "node:stream/consumers";
 
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { WebSocket, WebSocketServer } from "@effect/platform-node/NodeWS";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
@@ -15,159 +11,29 @@ import {
   decodeCabriCodeTunnelFrame,
   encodeCabriCodeTunnelFrame,
 } from "@t3tools/contracts/cabricodeTunnel";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as RelayClient from "@t3tools/shared/relayClient";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Context from "effect/Context";
-import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpServer from "effect/http/HttpServer";
 
 import {
   type Cloud,
   type CloudUser,
   type Machine,
   makeMachine,
-  ORIGIN,
   startCloud,
 } from "../../../cloud/src/testkit/cloudServer.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as CabriCodeTunnelClient from "./CabriCodeTunnelClient.ts";
 import {
-  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-  RELAY_ISSUER_SECRET,
-  RELAY_URL_SECRET,
-} from "./config.ts";
-import { EnvironmentSigningKey } from "./environmentKeys.ts";
-import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
-import * as RelayClientLedger from "./RelayClientLedger.ts";
+  makeTunnelRuntime,
+  nextConnection,
+  startLocalServer,
+} from "../../testkit/CabriCodeTunnelMachine.ts";
+import * as CabriCodeTunnelClient from "./CabriCodeTunnelClient.ts";
+import type * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 
 const LARGE = CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES * 3 + 17;
 
-const listen = async (server: NodeHttp.Server) => {
-  server.listen(0, "127.0.0.1");
-  await NodeEvents.EventEmitter.once(server, "listening");
-  return (server.address() as NodeNet.AddressInfo).port;
-};
-
-/** Stands in for this machine's own server: real HTTP and WebSockets on loopback. */
-const startLocalServer = async () => {
-  const requests: Array<string> = [];
-  const closes: Array<number> = [];
-  const server = NodeHttp.createServer((request, response) => {
-    requests.push(`${request.method} ${request.url}`);
-    switch (new URL(request.url!, "http://local").pathname) {
-      case "/headers":
-        response.setHeader("set-cookie", ["one=1; Path=/", "two=2; Path=/"]);
-        response.end(JSON.stringify(request.headers));
-        return;
-      case "/echo":
-        response.writeHead(201, { "content-type": "application/octet-stream" });
-        request.pipe(response);
-        return;
-      case "/early":
-        response.writeHead(413).end("too large");
-        return;
-      case "/broken":
-        response.write("half");
-        setImmediate(() => response.destroy());
-        return;
-      default:
-        response.writeHead(404).end();
-    }
-  });
-  const sockets = new WebSocketServer({ noServer: true, handleProtocols: () => "t3" });
-  server.on("upgrade", (request, socket, head) => {
-    if (request.url !== "/ws?ticket=1") {
-      socket.end(
-        "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nConnection: close\r\n\r\nno ticket",
-      );
-      return;
-    }
-    sockets.handleUpgrade(request, socket, head, (accepted) => {
-      accepted.on("message", (data: Buffer, binary) => {
-        if (String(data) === "leave") accepted.close(4002, "done");
-        else accepted.send(data, { binary });
-      });
-      accepted.on("close", (code) => {
-        closes.push(code);
-        server.emit("socket-closed");
-      });
-    });
-  });
-  const port = await listen(server);
-  return { server, port, requests, closes };
-};
-
-/** This machine's connector, wired to the real tunnel client. It stops with the scope. */
-const makeRuntime = Effect.fnUntraced(function* (input: {
-  readonly machine: Machine;
-  readonly localPort: number;
-  readonly relayUrl: string;
-  readonly credential: string;
-}) {
-  const layerPlatform = ServerConfig.layerTest(process.cwd(), { prefix: "t3-tunnel-" }).pipe(
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerSecrets = Layer.effectDiscard(
-    Effect.gen(function* () {
-      const secrets = yield* ServerSecretStore.ServerSecretStore;
-      const stored = [
-        [RELAY_URL_SECRET, input.relayUrl],
-        [RELAY_ISSUER_SECRET, ORIGIN],
-        [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, input.credential],
-      ] as const;
-      for (const [name, value] of stored) {
-        yield* secrets.set(name, new TextEncoder().encode(value));
-      }
-    }),
-  ).pipe(Layer.provideMerge(ServerSecretStore.layer));
-  const environmentId = EnvironmentId.make(input.machine.environmentId);
-  const layerTunnelClient = CabriCodeTunnelClient.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(ServerEnvironment.ServerEnvironment, {
-          getEnvironmentId: Effect.succeed(environmentId),
-          getDescriptor: Effect.die("unused"),
-        }),
-        Layer.succeed(EnvironmentSigningKey, {
-          publicKey: input.machine.publicKeyPem,
-          sign: ({ typ, payload }) => Effect.sync(() => input.machine.sign(typ, payload)),
-        }),
-        Layer.succeed(HttpServer.HttpServer, {
-          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", input.localPort),
-          serve: () => Effect.void,
-        }),
-      ),
-    ),
-  );
-  const context = yield* Layer.build(
-    ManagedEndpointRuntime.layer.pipe(
-      Layer.provide(layerTunnelClient),
-      Layer.provide(ManagedPolicy.layerTest()),
-      Layer.provide(RelayClientLedger.layerTest),
-      Layer.provide(RelayClient.layerCloudflared({ baseDir: "/nonexistent" })),
-      Layer.provide(
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("unused")),
-        ),
-      ),
-      Layer.provide(layerSecrets),
-      Layer.provide(layerPlatform),
-    ),
-  );
-  return Context.get(context, ManagedEndpointRuntime.CloudManagedEndpointRuntime);
-});
 type Runtime = ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"];
 
-const nextConnection = (runtime: Runtime) => Stream.runHead(runtime.tunnelConnected);
 const nextRecovery = (runtime: Runtime) =>
   Effect.flatMap(Stream.runHead(runtime.recoveryRequests), Effect.fromOption);
 
@@ -180,13 +46,12 @@ beforeAll(async () => {
   local = await startLocalServer();
 });
 afterAll(async () => {
-  local.server.close();
-  local.server.closeAllConnections();
+  local.stop();
   await cloud.stop();
 });
 
 const machineRuntime = (machine: Machine, credential: string, localPort = local.port) =>
-  makeRuntime({
+  makeTunnelRuntime({
     machine,
     localPort,
     relayUrl: `http://127.0.0.1:${cloud.port}`,
@@ -335,7 +200,7 @@ describe("against the real cloud", () => {
 
   it.live("tells a stopped server apart from a disconnected machine", () =>
     Effect.gen(function* () {
-      const stopped = yield* Effect.promise(startLocalServer);
+      const stopped = yield* Effect.promise(() => startLocalServer());
       stopped.server.close();
       const machine = makeMachine();
       const linked = yield* Effect.promise(() => cloud.link(ada, machine));
@@ -439,7 +304,7 @@ it.live("drops a cloud that breaks the protocol, and reconnects", () =>
       return Result.getOrThrow(decodeCabriCodeTunnelFrame(data));
     };
     const first = accepted();
-    const runtime = yield* makeRuntime({
+    const runtime = yield* makeTunnelRuntime({
       machine: makeMachine(),
       localPort: local.port,
       relayUrl: `http://127.0.0.1:${port}`,

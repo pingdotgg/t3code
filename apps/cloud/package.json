@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testkit/cloudServer": "./src/testkit/cloudServer.ts"
   },
   "scripts": {
     "start": "node src/main.ts serve",

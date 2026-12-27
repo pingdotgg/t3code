@@ -11,7 +11,6 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@electric-sql/pglite": "0.3.15",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

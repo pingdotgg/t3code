@@ -1,21 +1,16 @@
 import { eq } from "drizzle-orm";
 import {
-  RELAY_HEALTH_RESPONSE_TYP,
   RELAY_HOST_REQUEST_TYP,
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
-  RELAY_MINT_RESPONSE_TYP,
 } from "@t3tools/shared/relayJwt";
 import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
-import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { user as userTable } from "../persistence/auth-schema.ts";
 import {
   type Cloud,
   type CloudUser,
-  epochSeconds,
-  type HostConnection,
-  isoTime,
+  DPOP_TOKEN_PATH,
   type Machine,
   makeDpopKey,
   makeMachine,
@@ -31,79 +26,6 @@ beforeAll(async () => {
 });
 afterAll(() => cloud.stop());
 
-const TOKEN_PATH = "/v1/client/dpop-token";
-const exchange = (
-  user: CloudUser,
-  key: ReturnType<typeof makeDpopKey>,
-  proof = key.proof("POST", TOKEN_PATH),
-) =>
-  cloud.client({ dpop: proof, "content-type": "application/x-www-form-urlencoded" })(
-    "POST",
-    TOKEN_PATH,
-    new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
-      subject_token: user.jwt,
-      subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
-      requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
-      resource: ORIGIN,
-      scope: "environment:connect environment:status",
-      client_id: "t3-web",
-    }).toString(),
-  );
-
-/** Calls a DPoP endpoint as the web app does. */
-const dpopClient = async (user: CloudUser) => {
-  const key = makeDpopKey();
-  const { access_token: token } = (await exchange(user, key)).json;
-  return (path: string, signedPath = path, signer = key) =>
-    cloud.client({
-      authorization: `DPoP ${token}`,
-      dpop: signer.proof("POST", signedPath, token),
-    })("POST", path, { clientProofKeyThumbprint: key.thumbprint });
-};
-
-/** Answers the next health or mint request as `machine` would. */
-const answer = async (host: HostConnection, machine: Machine, forge: object = {}) => {
-  const open = await host.next("http.open");
-  await host.next("http.end", open.streamId);
-  const chunk = await host.next("http.chunk", open.streamId);
-  const { proof } = JSON.parse(Buffer.from(chunk.data).toString());
-  const request = decodeJwt(proof) as { nonce: string; clientProofKeyThumbprint?: string };
-  const reply = (body: object) =>
-    host.respond(open.streamId, JSON.stringify(body), [["content-type", "application/json"]]);
-  if (open.path === "/api/t3-connect/health") {
-    const claims = {
-      environmentId: machine.environmentId,
-      status: "online",
-      descriptor: machine.descriptor,
-      checkedAt: isoTime(epochSeconds()),
-    };
-    reply({
-      ...claims,
-      proof: machine.sign(RELAY_HEALTH_RESPONSE_TYP, {
-        ...claims,
-        requestNonce: request.nonce,
-        ...forge,
-      }),
-    });
-  } else {
-    const exp = epochSeconds() + 120;
-    const credential = "pairing-credential";
-    reply({
-      credential,
-      expiresAt: isoTime(exp),
-      proof: machine.sign(RELAY_MINT_RESPONSE_TYP, {
-        exp,
-        credential,
-        clientProofKeyThumbprint: request.clientProofKeyThumbprint,
-        requestNonce: request.nonce,
-        ...forge,
-      }),
-    });
-  }
-  return { open, proof };
-};
-
 describe("public metadata", () => {
   it("describes the server at its configured origin", async () => {
     const anonymous = cloud.client();
@@ -111,7 +33,7 @@ describe("public metadata", () => {
     const metadata = await anonymous("GET", "/.well-known/oauth-authorization-server");
     expect(metadata.json).toMatchObject({
       issuer: ORIGIN,
-      token_endpoint: `${ORIGIN}${TOKEN_PATH}`,
+      token_endpoint: `${ORIGIN}${DPOP_TOKEN_PATH}`,
     });
     expect((await anonymous("GET", "/no-such-route")).status).toBe(404);
     expect((await anonymous("GET", "/v1/environments")).status).toBe(401);
@@ -121,18 +43,20 @@ describe("public metadata", () => {
 describe("DPoP tokens", () => {
   it("are bound to the client's key and refuse a replayed proof", async () => {
     const key = makeDpopKey();
-    const proof = key.proof("POST", TOKEN_PATH);
-    const token = await exchange(ada, key, proof);
+    const proof = key.proof("POST", DPOP_TOKEN_PATH);
+    const token = await cloud.exchange(ada.jwt, key, proof);
     expect(token.json).toMatchObject({
       token_type: "DPoP",
       scope: "environment:connect environment:status",
     });
-    expect((await exchange(ada, key, proof)).status).toBe(401);
-    expect((await exchange(ada, key, key.proof("POST", "/v1/environments"))).status).toBe(401);
+    expect((await cloud.exchange(ada.jwt, key, proof)).status).toBe(401);
+    expect((await cloud.exchange(ada.jwt, key, key.proof("POST", "/v1/environments"))).status).toBe(
+      401,
+    );
 
     const machine = makeMachine();
     const path = `/v1/environments/${machine.environmentId}/status`;
-    const call = await dpopClient(ada);
+    const call = await cloud.dpopClient(ada);
     expect((await call(path, path, makeDpopKey())).status).toBe(401);
     expect((await call(path, "/v1/environments/another/status")).status).toBe(401);
     // Accepted, but nothing is linked under this id.
@@ -161,13 +85,13 @@ describe("a linked machine", () => {
     const eve = await cloud.signUp("Eve");
     expect((await eve.api("GET", "/v1/environments")).json.environments).toEqual([]);
 
-    const call = await dpopClient(ada);
+    const call = await cloud.dpopClient(ada);
     const statusPath = `/v1/environments/${machine.environmentId}/status`;
-    const [status] = await Promise.all([call(statusPath), answer(host, machine)]);
+    const [status] = await Promise.all([call(statusPath), host.answerCloud(machine)]);
     expect(status.json).toMatchObject({ status: "online", descriptor: machine.descriptor });
 
     const connectPath = `/v1/environments/${machine.environmentId}/connect`;
-    const [connected] = await Promise.all([call(connectPath), answer(host, machine)]);
+    const [connected] = await Promise.all([call(connectPath), host.answerCloud(machine)]);
     expect(connected.json).toMatchObject({
       credential: "pairing-credential",
       endpoint: linked.endpoint,
@@ -175,12 +99,12 @@ describe("a linked machine", () => {
     // An answer to some other request is not taken for this one.
     const [replayed] = await Promise.all([
       call(connectPath),
-      answer(host, machine, { requestNonce: "older" }),
+      host.answerCloud(machine, { requestNonce: "older" }),
     ]);
     expect(replayed.status).toBe(502);
     expect(replayed.json).toMatchObject({ reason: "endpoint_response_invalid" });
 
-    const eveCall = await dpopClient(eve);
+    const eveCall = await cloud.dpopClient(eve);
     expect((await eveCall(connectPath)).status).toBe(403);
 
     host.disconnect();
@@ -268,7 +192,7 @@ describe("a linked machine", () => {
     const link = `/v1/client/environment-links/${machine.environmentId}`;
     expect((await ada.api("DELETE", `${link}/tunnel`)).status).toBe(200);
     expect(await host.closed).toBe(4409);
-    const call = await dpopClient(ada);
+    const call = await cloud.dpopClient(ada);
     const status = await call(`/v1/environments/${machine.environmentId}/status`);
     expect(status.json).toMatchObject({ status: "offline", offlineReason: "tunnel_released" });
 

@@ -24,15 +24,6 @@
       // The grader loads these answers by path, as the server loads a definitions file.
       "entry": ["workflow-authoring/fixtures/*.ts"],
     },
-    "fork-tests": {
-      // Declared for the suites Phase 0 adds; remove each entry with its first import.
-      "ignoreDependencies": [
-        "@cabricode/cloud",
-        "@cabricode/issue-tracker-cabricode",
-        "@electric-sql/pglite",
-        "@t3tools/shared",
-      ],
-    },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and
       // worktree setup (from t3.json) run directly. release-desktop.yml bundles the

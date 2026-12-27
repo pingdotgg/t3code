@@ -19,13 +19,18 @@ import type {
   RelayManagedEndpointRuntimeConfig,
 } from "@t3tools/contracts/relay";
 import { computeDpopAccessTokenHash, computeDpopJwkThumbprint } from "@t3tools/shared/dpop";
-import { RELAY_LINK_PROOF_TYP } from "@t3tools/shared/relayJwt";
+import {
+  RELAY_HEALTH_RESPONSE_TYP,
+  RELAY_LINK_PROOF_TYP,
+  RELAY_MINT_RESPONSE_TYP,
+} from "@t3tools/shared/relayJwt";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
+import { decodeJwt } from "jose";
 import { WebSocket } from "ws";
 
 import * as CloudConfig from "../config.ts";
@@ -34,6 +39,7 @@ import * as Server from "../server.ts";
 import { layerDb, TEST_CONFIG } from "./cloudDb.ts";
 
 export const ORIGIN = TEST_CONFIG.publicOrigin;
+export const DPOP_TOKEN_PATH = "/v1/client/dpop-token";
 
 interface RequestOptions {
   readonly host?: string;
@@ -126,6 +132,36 @@ export const makeMachine = (environmentId: string = NodeCrypto.randomUUID()) => 
         origin: this.origin,
         scopes: ["managed_tunnels", "agent_activity_notifications"],
         ...overrides,
+      });
+    },
+    /** The signed answer of a CabriCode server to the cloud's health or mint request. */
+    answerCloud(path: string, requestBody: string, forge: object = {}) {
+      const request = decodeJwt(JSON.parse(requestBody).proof) as {
+        nonce: string;
+        clientProofKeyThumbprint?: string;
+      };
+      if (path === "/api/t3-connect/health") {
+        const claims = {
+          environmentId,
+          status: "online",
+          descriptor,
+          checkedAt: isoTime(epochSeconds()),
+        };
+        const signed = { ...claims, requestNonce: request.nonce, ...forge };
+        return JSON.stringify({ ...claims, proof: sign(RELAY_HEALTH_RESPONSE_TYP, signed) });
+      }
+      const exp = epochSeconds() + 120;
+      const credential = "pairing-credential";
+      return JSON.stringify({
+        credential,
+        expiresAt: isoTime(exp),
+        proof: sign(RELAY_MINT_RESPONSE_TYP, {
+          exp,
+          credential,
+          clientProofKeyThumbprint: request.clientProofKeyThumbprint,
+          requestNonce: request.nonce,
+          ...forge,
+        }),
       });
     },
   };
@@ -222,6 +258,15 @@ export class HostConnection {
     this.send({ type: "http.end", streamId });
   }
 
+  /** Answers the next health or mint request as `machine` would. */
+  async answerCloud(machine: Machine, forge?: object) {
+    const open = await this.next("http.open");
+    await this.next("http.end", open.streamId);
+    const chunk = await this.next("http.chunk", open.streamId);
+    const body = machine.answerCloud(open.path, Buffer.from(chunk.data).toString(), forge);
+    this.respond(open.streamId, body, [["content-type", "application/json"]]);
+  }
+
   disconnect(): void {
     this.#socket.terminate();
   }
@@ -271,7 +316,10 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
     request.end(typeof options.body === "object" ? JSON.stringify(options.body) : options.body);
     const message = await response;
     const { statusCode: status = 0, headers } = message;
-    const text = await NodeStreamConsumers.text(message);
+    // An event stream has no end to wait for; `open` reads one.
+    const endless = headers["content-type"]?.startsWith("text/event-stream");
+    if (endless) message.destroy();
+    const text = endless ? "" : await NodeStreamConsumers.text(message);
     return {
       status,
       headers,
@@ -317,6 +365,42 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
     return { id, email, sessionToken, jwt, auth, api, orgId: orgs[0]!.id };
   };
   type User = Awaited<ReturnType<typeof signedIn>>;
+
+  /** Trades a session JWT for an access token bound to `key`. */
+  const exchange = (
+    subjectToken: string,
+    key: ReturnType<typeof makeDpopKey>,
+    proof = key.proof("POST", DPOP_TOKEN_PATH),
+  ) =>
+    client({ dpop: proof, "content-type": "application/x-www-form-urlencoded" })(
+      "POST",
+      DPOP_TOKEN_PATH,
+      new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+        subject_token: subjectToken,
+        subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
+        requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        resource: ORIGIN,
+        scope: "environment:connect environment:status",
+        client_id: "t3-web",
+      }).toString(),
+    );
+
+  /** Calls a DPoP endpoint as the web app does. */
+  const dpopClient = async (user: User) => {
+    const key = makeDpopKey();
+    const { access_token: token } = (await exchange(user.jwt, key)).json;
+    return (path: string, signedPath = path, signer = key) =>
+      client({ authorization: `DPoP ${token}`, dpop: signer.proof("POST", signedPath, token) })(
+        "POST",
+        path,
+        { clientProofKeyThumbprint: key.thumbprint },
+      );
+  };
+
+  /** A visitor's WebSocket to a machine's public hostname. */
+  const openSocket = (hostname: string, path: string, protocols: Array<string> = []) =>
+    new WebSocket(`ws://127.0.0.1:${port}${path}`, protocols, { headers: { host: hostname } });
 
   /** Adds `user` to the org of `owner`. */
   const join = async (owner: User, user: User, role: string) => {
@@ -390,6 +474,9 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
     client,
     signUp,
     signedIn,
+    exchange,
+    dpopClient,
+    openSocket,
     join,
     link,
     connectHost,
