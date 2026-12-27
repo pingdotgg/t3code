@@ -51,6 +51,8 @@ export type T3McpToolSummaryAction =
   | "project-update"
   | "project-delete"
   | "project-clone"
+  | "ports-list"
+  | "issue-autofix-status"
   | "environment-read"
   | "provider-fallback-read"
   | "provider-fallback-update"
@@ -465,6 +467,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Clean", "Cleaning", "Cleaned", "build caches"],
     "storage-manage",
   ),
+  t3_ports_list: tool(["List", "Listing", "Listed", "listening ports"], "ports-list", "device"),
   t3_storage_analyze: tool(["Check", "Checking", "Checked", "disk usage"], "storage-analyze"),
   t3_storage_manage: tool(["Change", "Changing", "Changed", "files on the host"], "storage-manage"),
   t3_thread_handoff: tool(
@@ -488,6 +491,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "environment-update",
   ),
   swarm_propose: tool(["Propose", "Proposing", "Proposed", "a swarm plan"], "delegate"),
+  t3_issue_autofix_status: tool(
+    ["Check", "Checking", "Checked", "issue auto-fix status"],
+    "issue-autofix-status",
+  ),
   t3_issue_autofix_list: tool(
     ["List", "Listing", "Listed", "issue auto-fix rules"],
     "schedule-list",

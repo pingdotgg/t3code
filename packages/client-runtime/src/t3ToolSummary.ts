@@ -1587,6 +1587,18 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "ports-list": {
+      label = done
+        ? resolve(msg("Listed listening ports"))
+        : resolve(msg("Tried to list listening ports"));
+      break;
+    }
+    case "issue-autofix-status": {
+      label = done
+        ? resolve(msg("Checked issue auto-fix status"))
+        : resolve(msg("Tried to check issue auto-fix status"));
+      break;
+    }
     case "storage-analyze": {
       label = done ? resolve(msg("Checked disk usage")) : resolve(msg("Tried to check disk usage"));
       break;
