@@ -970,7 +970,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   }
 
   private func updateDirections(_ json: String) {
-    clearDirections = !paragraphs.isEmpty && json == "[]"
+    clearDirections = (clearDirections || !paragraphs.isEmpty) && json == "[]"
     styledText = value
     paragraphs = (try? JSONDecoder().decode([Paragraph].self, from: Data(json.utf8))) ?? []
   }
@@ -1103,15 +1103,19 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
 
   func textViewDidChange(_ textView: UITextView) {
     guard !isApplyingDocument else { return }
-    textView.resolveComposerFirstLetter { location, direction in
-      if paragraphs.isEmpty {
-        return direction == .rightToLeft ? paragraphStyle(direction) : nil
-      }
-      let offset = self.textView.sourceOffset(forDisplayOffset: location)
-      let paragraph = paragraphs.last { $0.start <= offset }
-      return paragraph?.block == nil ? paragraphStyle(direction) : nil
-    }
     let state = currentState()
+    let growth = state.text.utf16.count - value.utf16.count
+    textView.resolveComposerFirstLetter(growth: growth) { lineStart, direction in
+      if paragraphs.isEmpty {
+        guard direction == .rightToLeft else { return nil }
+        clearDirections = true
+      } else {
+        let offset = self.textView.sourceOffset(forDisplayOffset: lineStart)
+        if let paragraph = paragraphs.last(where: { $0.start <= offset }),
+           paragraph.block == "body" || (paragraph.block == "end" && offset < paragraph.end) { return nil }
+      }
+      return paragraphStyle(direction)
+    }
     value = state.text
     // Edits move the chips after them; until JS answers, keep their offsets in step.
     tokens = renderedTokensWithOffsets()

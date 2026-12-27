@@ -1517,15 +1517,20 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     guard !isApplyingControlledValue else {
       return
     }
-    textView.resolveComposerFirstLetter { location, direction in
+    let draft = textView.serializedText()
+    let growth = draft.utf16.count - value.utf16.count
+    textView.resolveComposerFirstLetter(growth: growth) { lineStart, direction in
       if paragraphDirections.isEmpty {
-        return direction == .rightToLeft ? paragraphStyle(direction) : nil
+        guard direction == .rightToLeft else { return nil }
+        clearParagraphStyles = true
+      } else {
+        let offset = self.textView.sourceOffset(forDisplayOffset: lineStart)
+        if let paragraph = paragraphDirections.last(where: { $0.start <= offset }),
+           paragraph.block == "body" || (paragraph.block == "end" && offset < paragraph.end) { return nil }
       }
-      let offset = self.textView.sourceOffset(forDisplayOffset: location)
-      let paragraph = paragraphDirections.last { $0.start <= offset }
-      return paragraph?.block == nil ? paragraphStyle(direction) : nil
+      return paragraphStyle(direction)
     }
-    value = textView.serializedText()
+    value = draft
     revealSelectionAfterLayout()
     let selection = sourceSelection()
     nativeEventCount += 1

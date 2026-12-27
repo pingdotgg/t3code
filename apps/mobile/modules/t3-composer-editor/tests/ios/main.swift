@@ -56,30 +56,69 @@ do {
   check(typingStyle?.baseWritingDirection == .leftToRight, "The empty trailing paragraph must inherit English")
 }
 
-for (prefix, inherited, letter) in [("", "ltr", "נ"), ("שלום\n", "rtl", "H"), ("שלום\nHello\n", "ltr", "נ")] {
+func paragraphEditor(_ text: String, caret: Int, ranges: [[String: Any]]) -> T3ComposerEditorView {
   let view = T3ComposerEditorView()
   view.frame = CGRect(x: 0, y: 0, width: 350, height: 200)
-  let length = prefix.utf16.count
-  var ranges: [[String: Any]] = [["start": 0, "end": 5, "direction": "rtl"]]
-  if length > 5 {
-    ranges.append(["start": 5, "end": length, "direction": inherited])
-  }
-  ranges.append(["start": length, "end": length, "direction": inherited])
-  let payload: [String: Any] = [
-    "value": prefix, "tokensJson": "[]", "mostRecentEventCount": 0, "isNativeEcho": false,
-    "resetGeneration": 0, "selection": ["start": length, "end": length],
-    "paragraphDirections": length == 0 ? [] : ranges,
+  var payload: [String: Any] = [
+    "value": text, "tokensJson": "[]", "mostRecentEventCount": 0, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": caret, "end": caret],
   ]
+  if !ranges.isEmpty { payload["paragraphDirections"] = ranges }
   view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
-  let input = view.editor
-  input.frame = view.bounds
-  input.insertText(letter)
-  let style = input.textStorage.attribute(.paragraphStyle, at: length, effectiveRange: nil) as! NSParagraphStyle
-  let caret = input.caretRect(for: input.endOfDocument)
-  let rtl = letter == "נ"
-  check(style.baseWritingDirection == (rtl ? .rightToLeft : .leftToRight), "First letter used the previous line's direction before JS replied")
-  check(rtl ? caret.minX > input.bounds.midX : caret.minX < input.bounds.midX, "First letter appeared on the wrong side")
-  check(view.text == prefix + letter && input.selectedRange.location == length + 1, "First letter changed the draft or selection")
+  view.editor.frame = view.bounds
+  return view
+}
+
+do {
+  let hebrew: [String: Any] = ["start": 0, "end": 5, "direction": "rtl"]
+  let english: [String: Any] = ["start": 5, "end": 11, "direction": "ltr"]
+  for (prefix, insertion, rtl) in [
+    ("", "נ", true), ("שלום\n", "H", false), ("שלום\nHello\n", "נ", true),
+    ("שלום\n", "Hello ", false), ("שלום\n\u{2764}\u{FE0F} ", "H", false),
+  ] {
+    let length = prefix.utf16.count
+    var ranges: [[String: Any]] = []
+    if !prefix.isEmpty {
+      ranges.append(hebrew)
+      if prefix.hasSuffix("Hello\n") { ranges.append(english) }
+      let start = ranges.count == 2 ? 11 : 5
+      ranges.append(["start": start, "end": length, "direction": start == 11 ? "ltr" : "rtl"])
+    }
+    let view = paragraphEditor(prefix, caret: length, ranges: ranges)
+    let input = view.editor
+    input.insertText(insertion)
+    let style = input.textStorage.attribute(.paragraphStyle, at: length, effectiveRange: nil) as! NSParagraphStyle
+    let caret = input.caretRect(for: input.endOfDocument)
+    check(style.baseWritingDirection == (rtl ? .rightToLeft : .leftToRight), "Wrong direction before JS replied for \(view.text)")
+    check(rtl ? caret.minX > input.bounds.midX : caret.minX < input.bounds.midX, "First letter appeared on the wrong side")
+    check(view.text == prefix + insertion && input.selectedRange.location == view.text.utf16.count, "Insertion changed the draft or selection")
+  }
+
+  let inline = paragraphEditor("שלום\n`1`", caret: 6, ranges: [hebrew, ["start": 5, "end": 8, "direction": "rtl"]])
+  inline.editor.insertText("H")
+  let style = inline.editor.textStorage.attribute(.paragraphStyle, at: 6, effectiveRange: nil) as? NSParagraphStyle
+  check(style?.baseWritingDirection == .rightToLeft, "Inline code changed the paragraph direction")
+
+  for closed in [false, true] {
+    let text = closed ? "```\na\n```" : "```\na"
+    let end = text.utf16.count
+    var ranges: [[String: Any]] = [["start": 0, "end": 4, "direction": "ltr", "block": "body"],
+                                   ["start": 4, "end": closed ? 6 : end, "direction": "ltr", "block": "body"]]
+    if closed { ranges.append(["start": 6, "end": end, "direction": "ltr", "block": "end"]) }
+    let view = paragraphEditor(text, caret: end, ranges: ranges)
+    view.editor.insertText("\n")
+    view.editor.insertText("נ")
+    let caret = view.editor.caretRect(for: view.editor.endOfDocument)
+    check((caret.minX > view.bounds.midX) == closed, "Only a closed fence should release the next paragraph")
+  }
+
+  let view = paragraphEditor("12 ", caret: 3, ranges: [])
+  view.editor.insertText("נ")
+  view.editor.deleteBackward()
+  view.setControlledDocumentJson(document("12 ", revision: 2, isNativeEcho: true))
+  view.editor.insertText("Hello")
+  view.setControlledDocumentJson(document("12 Hello", revision: 3, isNativeEcho: true))
+  check(view.editor.caretRect(for: view.editor.endOfDocument).minX < view.bounds.midX, "Deleted RTL letter left its style behind")
 }
 
 func replace(_ view: T3ComposerEditorView, _ target: String, with replacement: String) {
