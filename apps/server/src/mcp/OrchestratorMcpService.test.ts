@@ -75,6 +75,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
+import { claudeRateLimitEventToUpdate } from "../provider/claudeUsageLimits.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -3087,23 +3088,35 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           resetsAt: sessionReset,
           usedPercent: 100,
         } as const;
-        for (const id of ["seven_day", "seven_day_fable"]) {
+        const names = { overageIncluded: "Fable" };
+        const unifiedWindows = {
+          seven_day: { utilization: 1, resetsAt: Date.parse(resetAt) / 1000 },
+          seven_day_overage_included: { utilization: 1, resetsAt: Date.parse(modelReset) / 1000 },
+        };
+        for (const id of ["seven_day", "seven_day_overage_included"] as const) {
           const account = id === "seven_day";
-          const usageLimits = applyUsageLimitsUpdate({
+          const permission = {
+            status: "rejected",
+            rateLimitType: id,
+            overageStatus: "allowed",
+            unifiedWindows,
+          } as const;
+          const allowed = applyUsageLimitsUpdate({
             previous: { checkedAt: DateTime.formatIso(now), windows: [session] },
-            update: {
-              windows: [
-                {
-                  id,
-                  kind: "weekly",
-                  label: account ? "Weekly" : "Fable",
-                  resetsAt: account ? resetAt : modelReset,
-                  usedPercent: 100,
-                  overageAllowed: true,
-                },
-              ],
-            },
+            update: claudeRateLimitEventToUpdate(permission, names)!,
             checkedAt: DateTime.formatIso(DateTime.add(now, { seconds: 1 })),
+          });
+          // The next session rejection repeats the weekly readings without deciding overage.
+          const sessionEvent = {
+            status: "rejected",
+            rateLimitType: "five_hour",
+            utilization: 1,
+            unifiedWindows,
+          } as const;
+          const usageLimits = applyUsageLimitsUpdate({
+            previous: allowed,
+            update: claudeRateLimitEventToUpdate(sessionEvent, names)!,
+            checkedAt: DateTime.formatIso(DateTime.add(now, { seconds: 2 })),
           });
           yield* Effect.gen(function* () {
             const queue = yield* DelegateLaunches.DelegateLaunches;

@@ -5,8 +5,13 @@ import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { ProviderMaintenanceCapabilities } from "./maintenance.ts";
 
+export type StreamUsageLimitsUpdate = ProviderUsageLimitsUpdate & {
+  /** These windows report utilization without a new overage decision. */
+  readonly usageOnlyWindowIds?: readonly string[];
+};
+
 /** authLabel names the plan, for drivers whose usage report carries it. */
-export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
+export type ProviderUsageLimitsReport = StreamUsageLimitsUpdate & {
   readonly checkedAt: string;
   readonly authLabel?: string;
   /** A full reading replaces sparse windows and clears a previous probe failure. */

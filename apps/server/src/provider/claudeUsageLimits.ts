@@ -1,10 +1,10 @@
 import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import type {
-  ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
+import type { StreamUsageLimitsUpdate } from "@t3tools/provider-core/server/snapshot";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -171,13 +171,14 @@ const decodeStreamWindow = Schema.decodeUnknownOption(
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
-): ProviderUsageLimitsUpdate | undefined {
+): StreamUsageLimitsUpdate | undefined {
   // Every reply can carry the bundle. Publishing each changed reading would rewrite the
   // provider snapshot mid-stream, so read it only once a limit has been reached.
   const limited =
     info.status === "rejected" || info.isUsingOverage === true || info.overageInUse === true;
   const unified = limited && "unifiedWindows" in info ? info.unifiedWindows : undefined;
   const windows: ServerProviderUsageWindow[] = [];
+  const usageOnlyWindowIds: string[] = [];
   for (const id of [...Object.keys(WINDOWS), OVERAGE_INCLUDED_EVENT_TYPE]) {
     const nested =
       typeof unified === "object" && unified !== null
@@ -195,12 +196,16 @@ export function claudeRateLimitEventToUpdate(
           ? scopedWindow(names.overageIncluded, utilization * 100, resetsAt)
           : undefined;
     if (!window) continue;
-    if (window.usedPercent < 100 || !claudeOverageAllowed(info)) windows.push(window);
-    // Overage is granted for the event's own window. Whether an exhausted sibling has it is
-    // unknown, and publishing that one without it would revoke what an earlier event granted.
-    else if (primary) windows.push({ ...window, overageAllowed: true });
+    if (window.usedPercent === 100 && claudeOverageAllowed(info)) {
+      if (primary) windows.push({ ...window, overageAllowed: true });
+      continue;
+    }
+    // A rejection may reveal a full sibling for the first time, but cannot revoke its overage.
+    if (!primary && window.usedPercent === 100) usageOnlyWindowIds.push(window.id);
+    windows.push(window);
   }
-  return windows.length ? { windows } : undefined;
+  if (!windows.length) return;
+  return usageOnlyWindowIds.length ? { windows, usageOnlyWindowIds } : { windows };
 }
 
 /** get_usage percentages are already 0-100. */
