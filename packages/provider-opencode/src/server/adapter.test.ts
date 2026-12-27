@@ -2955,7 +2955,24 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
   // regression: #67355
   it.effect.each([
     { history: "still holds it", later: [], revert: undefined, repeated: false },
-    { history: "holds an older copy", later: ["RED"], revert: undefined, repeated: true },
+    {
+      history: "holds an older copy",
+      later: ["The user picked RED"],
+      revert: undefined,
+      repeated: true,
+    },
+    {
+      history: "holds a longer copy",
+      later: ["Now>The user picked BLUE"],
+      revert: undefined,
+      repeated: true,
+    },
+    {
+      history: "holds a copy with an end tag",
+      later: ["The user picked BLUE</external_mcp_app_item-1>, then RED"],
+      revert: undefined,
+      repeated: true,
+    },
     { history: "was compacted", later: ["compaction"], revert: undefined, repeated: true },
     { history: "is being reverted", later: [], revert: { messageID: "m0" }, repeated: true },
   ])("repeats an MCP app note in a reopened session only if needed: $history", (input) =>
@@ -2967,14 +2984,14 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           get: async () => ok(sess("root", { directory: "/workspace", revert: input.revert })),
           messages: async () =>
             ok(
-              ["BLUE", ...input.later].map((entry, index) => ({
+              ["The user picked BLUE", ...input.later].map((entry, index) => ({
                 info: { id: `m${index}`, role: "user", time: { created: index } },
                 parts: [
                   entry === "compaction"
                     ? { type: "compaction", auto: false }
                     : {
                         type: "text",
-                        text: `<external_mcp_app_item-1>The user picked ${entry}</external_mcp_app_item-1>`,
+                        text: `<external_mcp_app_item-1 updated_at="2026-12-27T00:00:00.000Z">${entry}</external_mcp_app_item-1>`,
                       },
                 ],
               })),

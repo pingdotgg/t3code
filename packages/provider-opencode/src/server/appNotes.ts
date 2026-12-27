@@ -14,11 +14,25 @@ export const recordAppNotes = (delivered: DeliveredAppNotes, notes: AppNotes) =>
   for (const note of notes) delivered.set(note.key, note.text);
 };
 
+// Note text can hold anything, tags included. Reading to the last end tag then yields too much
+// text, which sends the note again rather than dropping it.
+const sentNoteText = (message: string, key: string) => {
+  const starts = [`<external_${key}>`, `<external_${key} updated_at="`]
+    .map((tag) => message.indexOf(tag))
+    .filter((index) => index >= 0);
+  const end = message.lastIndexOf(`</external_${key}>`);
+  if (starts.length === 0 || end < 0) return undefined;
+  return message.slice(message.indexOf(">", Math.min(...starts)) + 1, end);
+};
+
 /** The notes whose latest copy in these messages, newest first, is unchanged. */
-export const appNotesInHistory = (notes: AppNotes, texts: ReadonlyArray<string>): AppNotes =>
+export const appNotesInHistory = (notes: AppNotes, messages: ReadonlyArray<string>): AppNotes =>
   notes.filter((note) => {
-    const end = `</external_${note.key}>`;
-    return texts.find((text) => text.includes(end))?.includes(`>${note.text}${end}`) === true;
+    for (const message of messages) {
+      const sent = sentNoteText(message, note.key);
+      if (sent !== undefined) return sent === note.text;
+    }
+    return false;
   });
 
 // Notes are written by the app, so they are tagged as external rather than as the user's words.
