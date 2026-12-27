@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitManagerError,
   GitCommandError,
@@ -408,27 +407,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
         return null;
       }
-      const result = yield* git.execute({
-        operation: "GitWorkflowService.currentBranch",
-        cwd,
-        args: ["symbolic-ref", "--quiet", "HEAD"],
-        allowNonZeroExit: true,
-        timeoutMs: 5_000,
-      });
-      if (result.exitCode === 0) {
-        return trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null;
-      }
-      if (result.exitCode === 1) return null;
-      return yield* new GitCommandError({
-        operation: "GitWorkflowService.currentBranch",
-        command: "git symbolic-ref",
-        cwd,
-        argumentCount: 3,
-        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
-        stdoutLength: result.stdout.length,
-        stderrLength: result.stderr.length,
-        detail: "Failed to read the checked-out branch.",
-      });
+      return yield* git.readCurrentBranch(cwd, { failOnError: true });
     }),
     upstreamDivergence: Effect.fn("GitWorkflowService.upstreamDivergence")(function* (cwd) {
       const details = yield* git.statusDetailsRemote(cwd, { refreshUpstream: false });

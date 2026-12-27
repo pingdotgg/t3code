@@ -460,7 +460,10 @@ export class GitVcsDriver extends Context.Service<
     readonly execute: (input: ExecuteGitInput) => Effect.Effect<ExecuteGitResult, GitCommandError>;
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;
     readonly readNonDefaultBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
-    readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
+    readonly readCurrentBranch: (
+      cwd: string,
+      options?: { readonly failOnError?: boolean },
+    ) => Effect.Effect<string | null, GitCommandError>;
     readonly statusDetails: (
       cwd: string,
       options?: Pick<GitLocalStatusOptions, "includeNumstat">,

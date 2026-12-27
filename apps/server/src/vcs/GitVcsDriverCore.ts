@@ -3410,6 +3410,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const branch = yield* readCurrentBranchFromMetadata(cwd, repository);
     return branch !== undefined ? branch : yield* readCurrentBranch(operation, cwd);
   });
+  const readCurrentBranchFromCachedLayout = Effect.fnUntraced(function* (cwd: string) {
+    const repository = yield* resolveCheckoutRepositoryPaths(cwd).pipe(
+      Effect.catchTags({ GitCommandError: () => Effect.succeed(null) }),
+    );
+    return repository === null ? undefined : yield* readCurrentBranchFromMetadata(cwd, repository);
+  });
 
   const resolveReviewRepository = Effect.fn("resolveReviewRepository")(function* (
     cwd: string,
@@ -3617,21 +3623,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const visibleRefs = includeRootRefs
         ? result.stdout
         : filterPrivateCheckpointRefs(result.stdout);
-      const symbolicHead = yield* executeGit(
-        "GitVcsDriver.readBranchPickerRefs",
-        cwd,
-        ["symbolic-ref", "--quiet", "HEAD"],
-        { allowNonZeroExit: true },
-      );
-      // Exit 1 means detached HEAD; other failures require a full status read.
-      if (symbolicHead.exitCode !== 0 && symbolicHead.exitCode !== 1) return null;
+      const repository = yield* resolveCheckoutRepositoryPaths(cwd);
+      if (repository === null) return null;
+      const headBranch = yield* readCurrentBranchFromMetadata(cwd, repository);
+      let symbolicHeadStdout: string;
+      if (headBranch !== undefined) {
+        symbolicHeadStdout = `refs/heads/${headBranch}\n`;
+      } else {
+        const symbolicHead = yield* executeGit(
+          "GitVcsDriver.readBranchPickerRefs",
+          cwd,
+          ["symbolic-ref", "--quiet", "HEAD"],
+          { allowNonZeroExit: true },
+        );
+        // Exit 1 means detached HEAD; other failures require a full status read.
+        if (symbolicHead.exitCode !== 0 && symbolicHead.exitCode !== 1) return null;
+        symbolicHeadStdout = symbolicHead.stdout;
+      }
       // Deepening a shallow clone changes ancestry without moving refs.
-      const gitCommonDir = yield* resolveGitCommonDir(cwd);
-      const shallowPath = path.join(gitCommonDir, "shallow");
+      const shallowPath = path.join(repository.gitCommonDir, "shallow");
       const shallow = (yield* fileSystem.exists(shallowPath))
         ? yield* fileSystem.readFileString(shallowPath)
         : "";
-      return `${visibleRefs}\0${symbolicHead.stdout}\0${shallow}`;
+      return `${visibleRefs}\0${symbolicHeadStdout}\0${shallow}`;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -12615,8 +12629,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   return GitVcsDriver.GitVcsDriver.of({
     execute,
     status,
-    readCurrentBranch: Effect.fnUntraced(function* (cwd) {
-      return yield* readCurrentBranch("GitVcsDriver.readCurrentBranch", cwd);
+    readCurrentBranch: Effect.fnUntraced(function* (cwd, options) {
+      const branch = yield* readCurrentBranchFromCachedLayout(cwd);
+      if (branch !== undefined) return branch;
+      if (!options?.failOnError) {
+        return yield* readCurrentBranch("GitVcsDriver.readCurrentBranch", cwd);
+      }
+      const result = yield* executeGit(
+        "GitWorkflowService.currentBranch",
+        cwd,
+        ["symbolic-ref", "--quiet", "HEAD"],
+        { allowNonZeroExit: true, timeoutMs: 5_000 },
+      );
+      if (result.exitCode === 0) {
+        return trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null;
+      }
+      if (result.exitCode === 1) return null;
+      return yield* new GitCommandError({
+        operation: "GitWorkflowService.currentBranch",
+        command: "git symbolic-ref",
+        cwd,
+        argumentCount: 3,
+        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+        stdoutLength: result.stdout.length,
+        stderrLength: result.stderr.length,
+        detail: "Failed to read the checked-out branch.",
+      });
     }),
     statusDetails,
     readNonDefaultBranch,
