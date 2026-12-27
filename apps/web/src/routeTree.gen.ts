@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as StudioRouteImport } from './routes/studio'
 import { Route as PairRouteImport } from './routes/pair'
@@ -76,6 +77,11 @@ import { Route as ChatBotsEnvironmentIdBotIdRouteImport } from './routes/_chat.b
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 import { Route as ChatBotsTrusphereBotIdComputerRouteImport } from './routes/_chat.bots.trusphere.$botId.computer'
 
+const WrappedRoute = WrappedRouteImport.update({
+  id: '/wrapped',
+  path: '/wrapped',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
   path: '/welcome',
@@ -426,6 +432,7 @@ export interface FileRoutesByFullPath {
   '/pair': typeof PairRoute
   '/studio': typeof StudioRoute
   '/welcome': typeof WelcomeRoute
+  '/wrapped': typeof WrappedRoute
   '/bots': typeof ChatBotsRouteWithChildren
   '/comms': typeof ChatCommsRouteWithChildren
   '/issues': typeof ChatIssuesRoute
@@ -492,6 +499,7 @@ export interface FileRoutesByTo {
   '/pair': typeof PairRoute
   '/studio': typeof StudioRoute
   '/welcome': typeof WelcomeRoute
+  '/wrapped': typeof WrappedRoute
   '/comms': typeof ChatCommsRouteWithChildren
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
@@ -559,6 +567,7 @@ export interface FileRoutesById {
   '/pair': typeof PairRoute
   '/studio': typeof StudioRoute
   '/welcome': typeof WelcomeRoute
+  '/wrapped': typeof WrappedRoute
   '/_chat/bots': typeof ChatBotsRouteWithChildren
   '/_chat/comms': typeof ChatCommsRouteWithChildren
   '/_chat/issues': typeof ChatIssuesRoute
@@ -629,6 +638,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/studio'
     | '/welcome'
+    | '/wrapped'
     | '/bots'
     | '/comms'
     | '/issues'
@@ -695,6 +705,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/studio'
     | '/welcome'
+    | '/wrapped'
     | '/comms'
     | '/issues'
     | '/new'
@@ -761,6 +772,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/studio'
     | '/welcome'
+    | '/wrapped'
     | '/_chat/bots'
     | '/_chat/comms'
     | '/_chat/issues'
@@ -830,12 +842,20 @@ export interface RootRouteChildren {
   PairRoute: typeof PairRoute
   StudioRoute: typeof StudioRoute
   WelcomeRoute: typeof WelcomeRoute
+  WrappedRoute: typeof WrappedRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/wrapped': {
+      id: '/wrapped'
+      path: '/wrapped'
+      fullPath: '/wrapped'
+      preLoaderRoute: typeof WrappedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/welcome': {
       id: '/welcome'
       path: '/welcome'
@@ -1471,6 +1491,7 @@ const rootRouteChildren: RootRouteChildren = {
   PairRoute: PairRoute,
   StudioRoute: StudioRoute,
   WelcomeRoute: WelcomeRoute,
+  WrappedRoute: WrappedRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,
 }

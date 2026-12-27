@@ -52,6 +52,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -79,7 +80,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
-import { ProjectToolkit } from "./tools.ts";
+import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
@@ -136,15 +137,10 @@ const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
   worktreePath: string,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => null));
   const registered = yield* git
-    .listWorktreePaths(workspaceRoot)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  const requested = yield* real(worktreePath);
-  for (const candidate of registered) {
-    if (requested !== null && (yield* real(candidate)) === requested) return candidate;
-  }
+    .findWorktreePath(workspaceRoot, worktreePath)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (registered !== null) return registered;
   return yield* new OrchestratorMcpFailure({
     code: "invalid_request",
     message:
@@ -245,6 +241,23 @@ const sanitizeBotProject = ({
   defaultModelSelection: null,
 });
 
+// The repository key stays: linked environments match projects by it.
+const sanitizeBotListRow = ({
+  id,
+  title,
+  workspaceRoot,
+  repositoryIdentity,
+}: ProjectListRow): ProjectListRow => ({
+  id,
+  title,
+  workspaceRoot,
+  ...(repositoryIdentity == null
+    ? {}
+    : { repositoryIdentity: { canonicalKey: repositoryIdentity.canonicalKey } }),
+  scripts: [],
+  defaultModelSelection: null,
+});
+
 // A bot only needs project identities to route work. Keep scripts, tracked
 // folders and other projects' model defaults out of its prompt on either host.
 const botProjectPage = Effect.fnUntraced(function* (
@@ -253,10 +266,10 @@ const botProjectPage = Effect.fnUntraced(function* (
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   if (!scope.capabilities.has("bot")) return page;
-  const visible: Array<ProjectRecord> = [];
+  const visible: Array<ProjectListRow> = [];
   for (const project of page.projects) {
     if (yield* isHiddenBotProject(project, remote)) continue;
-    visible.push(sanitizeBotProject(project));
+    visible.push(sanitizeBotListRow(project));
   }
   return { ...page, projects: visible };
 });
@@ -302,6 +315,27 @@ const withSavedProjectSettings = Effect.gen(function* () {
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
+
+/** Clients outside a thread keep the full row: the CLI and linked environments can run an older version. */
+const agentProjectRow = ({
+  id,
+  title,
+  workspaceRoot,
+  repositoryIdentity,
+  trackedFolders,
+  pinnedAt,
+  archivedAt,
+}: ProjectListRow): ProjectListRow => ({
+  id,
+  title,
+  workspaceRoot,
+  ...(repositoryIdentity == null
+    ? {}
+    : { repositoryIdentity: { canonicalKey: repositoryIdentity.canonicalKey } }),
+  ...(trackedFolders === undefined || trackedFolders.length === 0 ? {} : { trackedFolders }),
+  ...(pinnedAt == null ? {} : { pinnedAt }),
+  ...(archivedAt == null ? {} : { archivedAt }),
+});
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
@@ -616,12 +650,22 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
             message: "Bot brain projects cannot be targeted for delegation.",
           });
         }
+        const projectSettings =
+          replaying || project === undefined
+            ? undefined
+            : yield* ServerSettings.ServerSettingsService.pipe(
+                Effect.flatMap((settings) => settings.getSettings),
+                Effect.mapError(unavailable),
+                Effect.map(
+                  (settings) => resolveProjectSettings(settings, projectId, project).settings,
+                ),
+              );
         let validatedModelSelection = input.modelSelection;
         if (!replaying && input.modelSelection !== undefined) {
           const requestedSelection = input.modelSelection;
           const { instanceId, model } = requestedSelection;
           const registry = yield* ProviderRegistry.ProviderRegistry;
-          // The thread runs in this folder, whose own provider config can add models.
+          // The thread runs in this folder, whose own provider config can add models and options.
           const cwd =
             workspaceStrategy?.type === "existing_worktree"
               ? workspaceStrategy.worktreePath
@@ -651,6 +695,15 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
             if (optionCatalogModel === undefined) {
               yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
             }
+            // A task delegated over a link takes this environment's saved options, as a local one does.
+            const savedOptions =
+              requestedSelection.options === undefined &&
+              linkOrigin !== undefined &&
+              input.delegatedFrom !== undefined &&
+              projectSettings !== undefined
+                ? OrchestrationMcp.savedModelOptions(projectSettings, provider, model)
+                : undefined;
+            if (savedOptions !== undefined) return { ...requestedSelection, options: savedOptions };
             const options = yield* OrchestrationMcp.validateModelOptions(
               provider,
               model,
@@ -666,7 +719,7 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
             ? checked
             : checked.pipe(
                 Effect.catchIf(
-                  (error) => error.code === "model_unavailable",
+                  (error) => error.code === "model_unavailable" || error.code === "invalid_request",
                   () =>
                     Project.ProjectService.pipe(
                       Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
@@ -678,16 +731,6 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
                 ),
               );
         }
-        const projectSettings =
-          replaying || project === undefined
-            ? undefined
-            : yield* ServerSettings.ServerSettingsService.pipe(
-                Effect.flatMap((settings) => settings.getSettings),
-                Effect.mapError(unavailable),
-                Effect.map(
-                  (settings) => resolveProjectSettings(settings, projectId, project).settings,
-                ),
-              );
         // An outside caller that names no workspace follows the new-threads-in-a-worktree
         // default, as the composer does.
         const requestedStrategy =
@@ -728,18 +771,29 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
         // project's effective defaults, as the composer does. Its mode stays
         // within the ceiling it was approved with.
         const projectDefaults = caller === undefined ? projectSettings : undefined;
+        const models = projectDefaults && {
+          settings: projectDefaults,
+          providers: yield* ProviderRegistry.ProviderRegistry.pipe(
+            Effect.flatMap((registry) => registry.getProviders),
+          ),
+        };
         const modelSelection =
           launchedModel ??
           validatedModelSelection ??
           caller?.modelSelection ??
-          (projectDefaults
+          (models
             ? resolveNewThreadModelSelection({
-                defaultSelection: projectDefaults.defaultModelSelection,
-                fallbackSelection: projectDefaults.fallbackModelSelection,
-                providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-                  Effect.flatMap((registry) => registry.getProviders),
+                defaultSelection: replaceHiddenModel(
+                  models,
+                  projectId,
+                  models.settings.defaultModelSelection,
                 ),
-                settings: projectDefaults,
+                fallbackSelection: replaceHiddenModel(
+                  models,
+                  projectId,
+                  models.settings.fallbackModelSelection,
+                ),
+                ...models,
                 projectId,
                 now: DateTime.toEpochMillis(yield* DateTime.now),
               }).selection
@@ -1046,16 +1100,24 @@ export const layer = McpToolAccess.toLayer(
               const page = yield* projects
                 .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
                 .pipe(Effect.mapError(unavailable));
+              const rows =
+                scope.thread !== undefined
+                  ? page.projects.map(agentProjectRow)
+                  : page.projects.map(yield* withSavedProjectSettings);
               return yield* withCapturedLocalFs(
-                botProjectPage(
-                  { ...page, projects: page.projects.map(yield* withSavedProjectSettings) },
-                  false,
-                ),
+                botProjectPage({ ...page, projects: rows }, false),
                 capturedLocalFs,
               );
             }),
           ),
-          (_input, _environmentId, page) => botProjectPage(page, true),
+          (_input, _environmentId, listed) =>
+            Effect.gen(function* () {
+              const scope = yield* McpInvocationContext.McpInvocationContext;
+              const page = yield* botProjectPage(listed, true);
+              return scope.thread === undefined
+                ? page
+                : { ...page, projects: page.projects.map(agentProjectRow) };
+            }),
         ),
       ),
       t3_project_read: McpToolAccess.audited(
