@@ -1184,24 +1184,22 @@ const stateCounts = (counts: StateCounts) =>
 
 const UNFINISHED_STATES = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "WAITING"]);
 
-// GitHub lists each state at zero when a commit has none, so null counts are ones it did not give.
-const unfinishedCount = (counts: StateCounts | undefined) =>
-  counts?.reduce(
-    (total, { state, count }) => (UNFINISHED_STATES.has(state) ? total + count : total),
-    0,
-  ) ?? null;
-
 export function toPullRequestWatchFingerprint(
   pr: WatchedPullRequest,
 ): GitHubPullRequestWatchFingerprint {
-  const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
+  const commit = pr.commits.nodes?.[0]?.commit;
+  const checkRuns = commit?.statusCheckRollup?.contexts.checkRunCountsByState ?? null;
+  const statuses = commit?.status?.contexts ?? [];
   return {
     status: [
       pr.state,
       pr.mergeable,
       pr.headRefOid,
-      stateCounts(contexts?.checkRunCountsByState ?? null),
-      stateCounts(contexts?.statusContextCountsByState ?? null),
+      stateCounts(checkRuns),
+      statuses
+        .map(({ context, state }) => JSON.stringify([context, state]))
+        .toSorted()
+        .join(","),
       pr.mergeQueueRemovals?.filteredCount ?? 0,
     ].join(" "),
     remarks: [
@@ -1212,9 +1210,10 @@ export function toPullRequestWatchFingerprint(
       pr.reviewThreads.totalCount,
     ].join(" "),
     // The detail merges a check run and a commit status of one name, so its count can hide the run.
+    // GitHub lists each state at zero when a commit has no runs, so null is a list it did not give.
     pendingStatuses:
-      unfinishedCount(contexts?.checkRunCountsByState) === 0
-        ? unfinishedCount(contexts?.statusContextCountsByState)
+      checkRuns?.every(({ state, count }) => count === 0 || !UNFINISHED_STATES.has(state)) === true
+        ? statuses.filter(({ state }) => UNFINISHED_STATES.has(state)).length
         : null,
   };
 }

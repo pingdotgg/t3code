@@ -818,7 +818,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
   it.effect.each([
     { held: "a commit status", reads: 1 },
     { held: "a commit status beside a run without jobs", running: true, reads: 3 },
-    { held: "a commit status that trades places with a failed one", failing: true, reads: 3 },
+    { held: "a required status that trades places with an optional one", trades: true, reads: 2 },
     { held: "a commit status after a failed approval read", unread: true, reads: 3 },
     { held: "a commit status after a failed run lookup", unavailable: true, reads: 3 },
   ])("reads the detail $reads times in 3 sweeps while $held is pending", (scenario) =>
@@ -884,7 +884,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             layerWatchSource({
               watchFingerprint: () =>
                 Effect.sync(() => ({
-                  status: approved ? "approved" : "held",
+                  status: approved ? "approved" : traded ? "traded" : "held",
                   remarks: "",
                   pendingStatuses: approved ? 0 : 1,
                 })),
@@ -901,9 +901,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                     ...(scenario.unavailable && { unfinishedRunsUnavailable: true as const }),
                     checks: [
                       check("lint", "success"),
-                      check("approval", approved ? "success" : traded ? "failure" : "pending"),
-                      ...(scenario.failing
-                        ? [check("e2e", approved ? "success" : traded ? "pending" : "failure")]
+                      {
+                        ...check("approval", approved || traded ? "success" : "pending"),
+                        ...(scenario.trades && { required: true }),
+                      },
+                      ...(scenario.trades
+                        ? [check("preview", traded && !approved ? "pending" : "success")]
                         : []),
                       ...(scenario.running
                         ? [check("test", approved ? "success" : "pending")]
@@ -927,13 +930,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ),
       );
       yield* reactor.sweep;
-      traded = scenario.failing === true;
+      traded = scenario.trades === true;
       for (const _ of [1, 2]) {
         yield* TestClock.adjust("2 minutes");
         yield* reactor.sweep;
       }
       assert.strictEqual(reads, scenario.reads);
-      if (scenario.failing) assert.strictEqual(yield* lastWake, "#14: checks failed");
+      if (scenario.trades) assert.strictEqual(yield* lastWake, "#14: checks passed");
       yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
       assert.strictEqual(reads, scenario.reads + 1);

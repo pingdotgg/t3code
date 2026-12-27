@@ -1249,6 +1249,7 @@ describe("pull request watch fingerprints", () => {
       readonly failed: number;
       readonly commentEditedAt: string | null;
       readonly reviews: number;
+      readonly required?: "PENDING" | "SUCCESS";
       readonly removals: number;
       readonly timelineItems: number;
     }) => ({
@@ -1273,11 +1274,16 @@ describe("pull request watch fingerprints", () => {
                           { state: "FAILURE", count: input.failed },
                           { state: "SUCCESS", count: 0 },
                         ],
-                  statusContextCountsByState: [
-                    { state: "PENDING", count: 1 },
-                    { state: "SUCCESS", count: 2 },
-                  ],
                 },
+              },
+              status: {
+                contexts: [
+                  { context: "required", state: input.required ?? "PENDING" },
+                  {
+                    context: "optional",
+                    state: input.required === "SUCCESS" ? "PENDING" : "SUCCESS",
+                  },
+                ],
               },
             },
           },
@@ -1299,6 +1305,8 @@ describe("pull request watch fingerprints", () => {
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });
     const replied = fingerprint({ ...base, reviews: 2 });
 
+    // The swap can pass the required checks while the counts stay alike.
+    expect(fingerprint({ ...base, required: "SUCCESS" }).status).not.toBe(before.status);
     expect(before.pendingStatuses).toBeNull();
     expect(fingerprint({ ...base, running: 0 }).pendingStatuses).toBe(1);
     expect(fingerprint({ ...base, running: null }).pendingStatuses).toBeNull();

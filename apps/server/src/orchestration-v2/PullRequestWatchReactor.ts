@@ -57,7 +57,6 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
-  isFailedCheck,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -95,7 +94,7 @@ const CURSOR_FAILURE_LIMIT = 3;
 const GROUP_READS = 4;
 /** Without fingerprints, reread quiet PRs on snapshot changes or this interval to catch edits. */
 const QUIET_REREAD_MS = 10 * 60_000;
-/** Reread pending commit statuses despite unchanged counts, which miss two that trade states. */
+/** Reread pending commit statuses despite unchanged fingerprints; they miss runs without jobs. */
 const STATUS_REREAD_MS = 10 * 60_000;
 /** Reread despite unchanged fingerprints; they miss review-thread comment edits. */
 const FINGERPRINT_REREAD_MS = 30 * 60_000;
@@ -226,7 +225,7 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .sort()
     .join("\n");
 
-/** Whether a detail read can wait for the counts of commit statuses in the fingerprint to move. */
+/** Whether commit statuses are all that is pending, each of which moves the fingerprint. */
 function onlyStatusesPending(
   detail: Pick<
     ProviderChangeRequestDetail,
@@ -235,7 +234,7 @@ function onlyStatusesPending(
   pendingStatuses: number | null | undefined,
 ): boolean {
   if (
-    pendingStatuses == null ||
+    !pendingStatuses ||
     detail.unfinishedRunsUnavailable === true ||
     detail.mergeability === "unknown"
   ) {
@@ -243,8 +242,7 @@ function onlyStatusesPending(
   }
   let pending = 0;
   for (const check of detail.checks) {
-    // A failed status can trade states with a pending one, which leaves the counts alike.
-    if (check.status === "action-required" || isFailedCheck(check)) return false;
+    if (check.status === "action-required") return false;
     if (check.status === "pending") pending += 1;
   }
   return pending === pendingStatuses;

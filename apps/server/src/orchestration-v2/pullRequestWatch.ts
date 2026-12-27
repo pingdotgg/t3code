@@ -50,7 +50,7 @@ export interface PullRequestWatchReport {
   readonly exhausted: boolean;
 }
 
-export const isFailedCheck = (check: PullRequestCheck) =>
+const isFailedCheck = (check: PullRequestCheck) =>
   check.status === "failure" || check.status === "cancelled";
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
