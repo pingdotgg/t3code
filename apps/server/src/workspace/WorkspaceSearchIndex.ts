@@ -2669,10 +2669,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     imageOnly: boolean | undefined,
   ) {
     const { entries: allSymlinks, linkPaths } = yield* listSymlinkEntries();
+    // fff's mixed search returns only folders when the query ends in a slash.
+    const linkKind = kind ?? (query.endsWith("/") ? "directory" : undefined);
     const symlinks = allSymlinks.filter((entry) =>
       imageOnly
         ? entry.kind === "file" && isProjectFaviconPath(entry.path)
-        : kind === undefined || entry.kind === kind,
+        : linkKind === undefined || entry.kind === linkKind,
     );
     // Index results that are filtered-out links get dropped in the merge, so fetch past them.
     const indexLimit = limit + linkPaths.size - symlinks.length;
