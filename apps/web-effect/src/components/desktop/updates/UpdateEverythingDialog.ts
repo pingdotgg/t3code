@@ -5,6 +5,7 @@ import type { M as Messages } from "gt-i18n";
 
 import { Button } from "../../../ui/index.ts";
 import * as Dialog from "../../../ui/Dialog.ts";
+import { ServerUpdateErrorText } from "../../settings/connections/ServerUpdate.ts";
 import type { UpdateEverythingRow } from "../../../domain/updates/updateEverything.logic.ts";
 
 // Port of apps/web's UpdateEverythingDialog: one row per machine with what updates there, the
@@ -189,7 +190,7 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
                             .key(`${row.environmentId ?? "this-app"}:reason`)
                             .attr("data-skip-reason", row.label)
                             .class("wrap-anywhere")
-                            .children(row.skipped ?? ""),
+                            .children(ServerUpdateErrorText(h, row.skipped ?? "", m)),
                         ]),
                       ),
                   ),

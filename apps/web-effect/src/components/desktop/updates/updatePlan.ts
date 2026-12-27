@@ -36,8 +36,12 @@ export function planUpdateEverything(input: {
     ...machine,
     connectionError: machine.connectionError == null ? null : m(machine.connectionError),
   }));
-  const { targets: servers, skipped } = channelSwitch
-    ? collectChannelSwitchTargets(resolved, channelSwitch, m)
+  const {
+    targets: servers,
+    skipped,
+    hasRefusal,
+  } = channelSwitch
+    ? { ...collectChannelSwitchTargets(resolved, channelSwitch, m), hasRefusal: false }
     : collectServerUpdateTargets(resolved, targetVersion, m);
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
@@ -69,6 +73,7 @@ export function planUpdateEverything(input: {
   return {
     ...view,
     hasUpdates: servers.length > 0 || providerMachines.length > 0,
+    hasRefusedServer: hasRefusal,
     servers,
     restarts,
     providerMachines,
