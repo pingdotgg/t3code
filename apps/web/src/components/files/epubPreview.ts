@@ -135,7 +135,7 @@ const svgAttrs = (
 const mathAttrs = (
   "display displaystyle mathvariant mathsize mathcolor mathbackground accent accentunder columnalign " +
   "columnlines columnspacing rowalign rowlines rowspacing rowspan columnspan depth height width " +
-  "linethickness lspace rspace stretchy fence separator symmetric minsize maxsize movablelimits " +
+  "linethickness lspace rspace voffset stretchy fence separator symmetric minsize maxsize movablelimits " +
   "notation scriptlevel largeop form open close separators frame longdivstyle position shift length crossout"
 ).split(" ");
 
