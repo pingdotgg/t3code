@@ -379,11 +379,11 @@ function WorkspaceColumns(
           (!layout.usesSplitView && !activeDetailKey),
         layout.variant === "medium",
       );
-  const portraitDisplayMode = sidebarByOrientation
+  const portraitMode = sidebarByOrientation
     ? sidebarDisplayMode(sidebarByOrientation.portrait, true)
-    : repeatsDisplayMode
-      ? preferredDisplayMode
-      : undefined;
+    : preferredDisplayMode;
+  const portraitDisplayMode =
+    portraitMode === preferredDisplayMode && !repeatsDisplayMode ? undefined : portraitMode;
   return (
     <Split.Host
       ref={hostRef}
@@ -420,7 +420,6 @@ function WorkspaceColumns(
         if (
           currentDisplayMode === "oneOverSecondary" &&
           layout.usesSplitView &&
-          !sidebarByOrientation &&
           preferredDisplayMode === "secondaryOnly"
         )
           startTransition(() => setRepeatsDisplayMode((repeats) => !repeats));
