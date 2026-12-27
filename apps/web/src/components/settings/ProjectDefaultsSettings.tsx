@@ -106,6 +106,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     providers,
     fallbackSelection?.instanceId,
     fallbackSelection?.model,
+    { keepHiddenSelection: settings.fallbackModelSelection !== null && !mixedFallback },
   );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
@@ -127,7 +128,11 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     ? resolveProjectSettings(target.settings, null, null, null).settings
     : null;
 
-  const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    "defaultModelSelection",
+    settings,
+    entries,
+  );
   const effortDisabledReason = selection
     ? modelDisabledReason(selection.instanceId, selection.model)
     : null;
@@ -155,8 +160,8 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       description={
         isProjectScope
           ? gt`Model for new threads in this project.`
-          : !unavailable && modelSource !== "project" && automaticModel
-            ? gt`Default model for new threads, selected automatically. Projects can override it.`
+          : !unavailable && modelSource !== "project" && automaticModel && !mixedModel && selection
+            ? gt`New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.`
             : gt`Default model for new threads. Projects can override it.`
       }
       status={

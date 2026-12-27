@@ -14,11 +14,11 @@ import {
   type ComposerThreadDraftState,
   type PersistedComposerFileAttachment,
   type PersistedComposerImageAttachment,
-  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
   hydrateImagesFromPersisted,
+  readStoredComposerDrafts,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
@@ -392,7 +392,6 @@ export function useComposerStash(input: {
           file.uploadedAttachmentId ? [file.uploadedAttachmentId] : [],
         ),
       );
-      const existingFileKeys = new Set(composerFilesNow.map(composerFileDedupKey));
       const reattachMarkers = composerFilesNow.filter(composerFileNeedsReattach);
       const restoredMarkerIds = new Set<string>();
       const duplicateFiles: PersistedComposerFileAttachment[] = [];
@@ -401,7 +400,6 @@ export function useComposerStash(input: {
       const unrestoredFileIds: string[] = [];
       for (const file of stashedFiles) {
         const expired = expiredAttachmentIds.has(file.attachmentId);
-        const key = composerFileDedupKey(file);
         const restored: ComposerFileAttachment = {
           type: "file",
           id: file.id,
@@ -426,7 +424,6 @@ export function useComposerStash(input: {
         );
         if (reattachMarker) {
           restoredMarkerIds.add(reattachMarker.id);
-          existingFileKeys.add(key);
           if (expired) {
             expiredFileNames.push(file.name);
             unrestoredFileIds.push(file.id);
@@ -437,15 +434,11 @@ export function useComposerStash(input: {
           }
           continue;
         }
-        if (existingFileKeys.has(key)) {
-          if (!expired && !retainedUploadIds.has(file.attachmentId)) {
-            duplicateFiles.push(file);
-          }
+        if (retainedUploadIds.has(file.attachmentId)) {
           unrestoredFileIds.push(file.id);
           continue;
         }
         existingFileIds.add(file.id);
-        existingFileKeys.add(key);
         if (expired) {
           expiredFileNames.push(file.name);
         } else {
@@ -476,30 +469,41 @@ export function useComposerStash(input: {
         setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
         promptChanged = true;
       }
+      const unrestoredUploads = [
+        ...duplicateFiles.map(({ id, attachmentId }) => ({ id, attachmentId })),
+        ...skippedFiles.flatMap(({ id, uploadedAttachmentId }) =>
+          uploadedAttachmentId ? [{ id, attachmentId: uploadedAttachmentId }] : [],
+        ),
+      ];
       // A non-durable take can resurrect the stash entry after a reload;
       // deleting these uploads would leave it pointing at nothing.
-      if (durable) {
-        for (const file of duplicateFiles) {
-          releasePersistedAttachmentUpload({
-            id: file.id,
-            environmentId,
-            attachmentId: file.attachmentId,
-          });
-        }
-        for (const file of skippedFiles) {
-          forgetVoiceRecording(file.name);
-          if (file.uploadedAttachmentId) {
-            releasePersistedAttachmentUpload({
-              id: file.id,
-              environmentId,
-              attachmentId: file.uploadedAttachmentId,
-            });
-          }
+      // Recordings stay too: their bytes are pruned once no draft or stash names them.
+      if (durable && unrestoredUploads.length > 0) {
+        const { draftsByThreadKey, sendingDraftsByThreadKey } = useComposerDraftStore.getState();
+        const usedUploadIds = new Set([
+          ...[...Object.values(draftsByThreadKey), ...Object.values(sendingDraftsByThreadKey)]
+            .flatMap((draft) => draft.files)
+            .map((file) => file.uploadedAttachmentId),
+          // Other tabs' drafts reach this tab only through storage.
+          ...[...readStoredComposerDrafts(), ...usePromptStashStore.getState().entries]
+            .flatMap((saved) => saved.files ?? [])
+            .map((file) => file.attachmentId),
+        ]);
+        for (const upload of unrestoredUploads) {
+          if (usedUploadIds.has(upload.attachmentId)) continue;
+          releasePersistedAttachmentUpload({ ...upload, environmentId });
         }
       }
-      const restoredFiles = [...markerReplacements, ...filesToAppend];
-      if (restoredFiles.length > 0) {
-        addComposerDraftFiles(composerDraftTarget, restoredFiles, { appendReference: true });
+      if (markerReplacements.length > 0) {
+        addComposerDraftFiles(composerDraftTarget, markerReplacements, { appendReference: true });
+      }
+      if (filesToAppend.length > 0) {
+        addComposerDraftFiles(composerDraftTarget, filesToAppend, {
+          allowDuplicates: true,
+          appendReference: true,
+        });
+      }
+      if (markerReplacements.length > 0 || filesToAppend.length > 0) {
         const restoredFilePrompt = getComposerDraft(composerDraftTarget)?.prompt;
         if (restoredFilePrompt !== undefined && restoredFilePrompt !== promptRef.current) {
           promptRef.current = restoredFilePrompt;
