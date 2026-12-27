@@ -251,7 +251,7 @@ export function ResearchLibrary({
           <FileButton
             accept=".pdf,application/pdf"
             label={gt`Index PDF`}
-            choose={(file) => void change(file)}
+            choose={([file]) => file && void change(file)}
           >
             <T>Add a PDF</T>
           </FileButton>

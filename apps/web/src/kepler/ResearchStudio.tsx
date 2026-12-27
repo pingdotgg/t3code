@@ -501,7 +501,7 @@ export function ResearchStudio({
                 <FileButton
                   accept=".docx,.pdf,.md,.txt"
                   label={gt`Import manuscript`}
-                  choose={(f) => void file(f, false)}
+                  choose={([f]) => f && void file(f, false)}
                 >
                   <T>Import Word, PDF or text</T>
                 </FileButton>
@@ -587,7 +587,7 @@ export function ResearchStudio({
                   <FileButton
                     accept=".csv,.txt,.py,.R"
                     label={gt`Analysis file`}
-                    choose={(f) => void file(f, true)}
+                    choose={([f]) => f && void file(f, true)}
                   >
                     <T>Add a CSV or script</T>
                   </FileButton>

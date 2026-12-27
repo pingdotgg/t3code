@@ -60,11 +60,13 @@ export function FileButton({
   accept,
   label,
   choose,
+  multiple = false,
   children,
 }: {
-  accept: string;
+  accept?: string;
+  multiple?: boolean;
   label: string;
-  choose: (file: File) => void;
+  choose: (files: File[]) => void;
   children: ReactNode;
 }) {
   return (
@@ -74,10 +76,11 @@ export function FileButton({
         type="file"
         aria-label={label}
         accept={accept}
+        multiple={multiple}
         onChange={(e) => {
-          const file = e.target.files?.[0];
+          const files = [...(e.target.files ?? [])];
           e.target.value = "";
-          if (file) choose(file);
+          if (files.length) choose(files);
         }}
       />
       {children}

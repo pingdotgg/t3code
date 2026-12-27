@@ -3,7 +3,8 @@ import { ResearchNavigation, type Area } from "./ResearchNavigation";
 import { TeamPicker } from "./TeamPicker";
 import { ResearchStudio } from "./ResearchStudio";
 import { SourceShelf } from "./SourceShelf";
-import { StudyStatus } from "./StudyStatus";
+import { FileButton, StudyStatus } from "./StudyStatus";
+import { RoomFile, useRoomFiles } from "./roomFiles";
 import { discussionFile, shelfFile } from "./studyData";
 import { useStudyFile } from "./studyFiles";
 import ChatMarkdown from "../components/ChatMarkdown";
@@ -56,6 +57,7 @@ const Composer = Schema.Struct({
   question: Schema.String,
   picks: Schema.NullOr(Schema.Array(Schema.String)),
   included: Schema.Array(Schema.String),
+  files: Schema.optionalKey(Schema.Array(RoomFile)),
 });
 const emptyComposer: typeof Composer.Type = {
   area: "chat",
@@ -231,6 +233,10 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
     setNotice("");
     if (next !== "chat") setPreview(false);
   }
+  const files = composer.files ?? [];
+  const attached = useRoomFiles(project.environmentId, files, (change) =>
+    setComposer((previous) => ({ ...previous, files: change(previous.files ?? []) })),
+  );
   const [offset, setOffset] = useState(0);
   const talk = useStudyFile(project, discussionFile);
   const discussion = talk.value.current;
@@ -280,6 +286,7 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
     prompt.length <= maxRoomCharacters &&
     team.length > 0 &&
     team.length === picks.length &&
+    !attached.uploading.length &&
     (phase !== "verify" || active.length > 0) &&
     (!preview || reviewed === prompt) &&
     (!pending || partial) &&
@@ -290,11 +297,24 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
     lock.current = true;
     setSending(true);
     setNotice("");
+    if (!(await attached.check())) {
+      lock.current = false;
+      setSending(false);
+      setPreview(false);
+      return;
+    }
+    const attachments = files.map(({ key: _, ...file }) => file);
     const results = await Promise.allSettled(
       team.map(async ({ modelSelection, label }, index) => {
         // The model goes first, since the sidebar cuts long titles off at the end.
         const model = label.split(" · ")[1] ?? label;
-        return launch({ modelSelection }, ids[index]!, prompt, model + ": " + question.trim());
+        return launch(
+          { modelSelection },
+          ids[index]!,
+          prompt,
+          model + ": " + question.trim(),
+          attachments,
+        );
       }),
     );
     lock.current = false;
@@ -313,7 +333,10 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
     if (phase === "group" && failed.length < team.length) {
       const next = {
         history,
-        question: question.trim(),
+        // Later rounds share this text, so it names the files those answers were based on.
+        question:
+          question.trim() +
+          (files.length ? "\n\nAttached files: " + files.map((f) => f.name).join(", ") : ""),
         ids: ids.filter((_, i) => !failed.includes(team[i]!)),
         team: [...picks],
       };
@@ -393,6 +416,11 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
             <pre className="max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs whitespace-pre-wrap break-words">
               {reviewed}
             </pre>
+            {files.length > 0 && (
+              <p className="break-words">
+                <T>Attached files</T>: {files.map((file) => file.name).join(", ")}
+              </p>
+            )}
             <div className="flex gap-2">
               <Button variant="outline" disabled={sending} onClick={() => setPreview(false)}>
                 <T>Back</T>
@@ -424,6 +452,7 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
                       setPartial(false);
                       setReplies([]);
                       setIncluded([]);
+                      attached.remove(files);
                       setQuestion("");
                       setNotice("");
                     }}
@@ -480,7 +509,17 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
               </div>
             )}
             <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <div className={card}>
+              <div
+                className={card}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  if (!e.dataTransfer.files.length) return;
+                  e.preventDefault();
+                  attached.add([...e.dataTransfer.files]);
+                }}
+              >
                 <h2 className="text-base font-semibold">
                   {phase === "group" && discussion
                     ? gt`Continue the discussion`
@@ -573,6 +612,9 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
                   placeholder={gt`Type your research question…`}
                 />
                 <div className="flex flex-wrap gap-2">
+                  <FileButton multiple label={gt`Add files`} choose={attached.add}>
+                    <T>Add files</T>
+                  </FileButton>
                   <Button variant="outline" onClick={() => go("sources")}>
                     {active.length
                       ? gt`Selected excerpts` + " · " + active.length
@@ -588,7 +630,31 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
                       × S{item.ref} {item.title}
                     </button>
                   ))}
+                  {files.map((file) => (
+                    <button
+                      type="button"
+                      className="max-w-56 truncate rounded-lg bg-muted px-2 text-xs"
+                      key={file.key}
+                      onClick={() => attached.remove([file])}
+                    >
+                      × {file.name}
+                    </button>
+                  ))}
+                  {attached.uploading.map((file) => (
+                    <span className="max-w-56 truncate px-2 py-2 text-xs" key={file.key}>
+                      <T>Uploading</T> {file.name}
+                    </span>
+                  ))}
                 </div>
+                {attached.problem && <p role="alert">{attached.problem}</p>}
+                {files.length > 0 && (
+                  <p className={subtle}>
+                    <T>
+                      Every selected assistant gets these files, and they stay attached for
+                      follow-ups. Remove the ones you no longer need.
+                    </T>
+                  </p>
+                )}
               </div>
               <div className={choices.length ? card : card + " order-first md:order-last"}>
                 <TeamPicker choices={choices} picks={[...picks]} change={setPicks} />

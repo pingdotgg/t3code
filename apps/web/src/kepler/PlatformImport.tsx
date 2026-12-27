@@ -86,7 +86,7 @@ export function PlatformImport({ save }: { save: (source: Omit<StudioSource, "id
             <FileButton
               accept=".json,.xml,.atom"
               label={gt`Load saved record`}
-              choose={(f) => void lookup(f)}
+              choose={([f]) => f && void lookup(f)}
             >
               <T>Or load saved JSON or Atom XML</T>
             </FileButton>

@@ -1,0 +1,150 @@
+name: Check T3 updates
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * *"
+  push:
+    branches: [main]
+    paths: [".github/workflows/kepler-t3-sync.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: kepler-t3-sync
+env:
+  UPSTREAM: https://github.com/pingdotgg/t3code.git
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  GIT_COMMITTER_NAME: github-actions[bot]
+  GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+jobs:
+  # Runs T3's new code, so this job has no write access.
+  check:
+    if: github.repository == 'KAVentures/Kepler'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      upstream: ${{ steps.merge.outputs.upstream }}
+      branch: ${{ steps.merge.outputs.branch }}
+      base: ${{ steps.merge.outputs.base }}
+      main: ${{ steps.merge.outputs.main }}
+      count: ${{ steps.merge.outputs.count }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Merge T3 into a test copy
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # An open update is extended, so fixes made on its branch are kept.
+          branch=$(gh pr list --state open --base main --json headRefName,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not) | .headRefName | select(startswith("t3-sync-"))][0] // ""')
+          if [ -n "$branch" ]; then
+            git fetch -q origin "refs/heads/$branch"
+            git checkout -q --detach FETCH_HEAD
+          else
+            branch="t3-sync-$(date -u +%Y-%m-%d)-$GITHUB_RUN_NUMBER"
+            git checkout -q --detach origin/main
+          fi
+          base=$(git rev-parse HEAD)
+          git fetch -q --filter=blob:none "$UPSTREAM" main
+          upstream=$(git rev-parse FETCH_HEAD)
+          count=$(git rev-list --count "HEAD..$upstream")
+          if [ "$count" = 0 ]; then
+            echo "Kepler already has every T3 change." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for ref in origin/main "$upstream"; do
+            if ! git merge -q --no-edit "$ref"; then
+              {
+                echo "## T3 and Kepler changed the same lines"
+                echo "Nothing was changed in the repository. These files need a person to choose:"
+                git diff --name-only --diff-filter=U | sed 's/^/- /'
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          done
+          {
+            echo "upstream=$upstream"
+            echo "branch=$branch"
+            echo "base=$base"
+            echo "main=$(git rev-parse origin/main)"
+            echo "count=$count"
+          } >> "$GITHUB_OUTPUT"
+      - if: steps.merge.outputs.count
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+      - name: Install the test browser
+        if: steps.merge.outputs.count
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Kepler tests
+        if: steps.merge.outputs.count
+        run: vp test run apps/web/src/kepler/ packages/client-runtime/src/kepler/ apps/web/src/components/ChatView.browser.test.tsx
+      - name: Types and lint
+        if: ${{ !cancelled() && steps.merge.outputs.count }}
+        run: vp run check apps/web/src/kepler packages/client-runtime/src/kepler
+      - name: Build the app
+        if: ${{ !cancelled() && steps.merge.outputs.count }}
+        run: vp run --filter @t3tools/web build
+      - name: Start the host
+        if: ${{ !cancelled() && steps.merge.outputs.count }}
+        run: node --test kepler/test/local.mjs kepler/test/host.mjs
+      - name: Explain a failed check
+        if: failure() && steps.merge.outputs.count
+        run: echo "T3's changes merge, but a check above failed. Nothing was changed in the repository." >> "$GITHUB_STEP_SUMMARY"
+
+  # Repeats the checked merge without running any of it.
+  propose:
+    needs: check
+    if: needs.check.outputs.count
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: ${{ needs.check.outputs.branch }}
+      BASE: ${{ needs.check.outputs.base }}
+      MAIN: ${{ needs.check.outputs.main }}
+      COMMIT: ${{ needs.check.outputs.upstream }}
+      COUNT: ${{ needs.check.outputs.count }}
+      # GitHub's own token cannot push T3's workflow edits. See README, "Maintaining the fork".
+      GH_TOKEN: ${{ secrets.KEPLER_SYNC_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          token: ${{ secrets.KEPLER_SYNC_TOKEN || github.token }}
+      - name: Open or update the pull request
+        run: |
+          git fetch -q --filter=blob:none "$UPSTREAM" main
+          git checkout -q --detach "$BASE"
+          git merge -q --no-edit "$MAIN"
+          git merge -q --no-edit -m "Merge T3 Code through ${COMMIT:0:8}" "$COMMIT"
+          if ! git push origin "HEAD:refs/heads/$BRANCH"; then
+            echo "The update passed its checks but could not be pushed. If GitHub mentions workflows above, add the KEPLER_SYNC_TOKEN secret described in the README." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ -n "$(gh pr list --state open --head "$BRANCH" --json number --jq '.[].number')" ]; then
+            echo "Updated the open pull request." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/body.md" <<EOF
+          Brings in $COUNT T3 Code commits, through ${COMMIT:0:8}.
+
+          Kepler's tests, type checks, web build and host start passed with these changes. They do not cover the installed desktop apps or real AI accounts.
+
+          Choose **Create a merge commit**. Squashing or rebasing makes later updates conflict.
+          EOF
+          if ! gh pr create --base main --head "$BRANCH" --title "Update from T3 Code ($COUNT commits)" --body-file "$RUNNER_TEMP/body.md"; then
+            echo "The update passed and is on [$BRANCH](https://github.com/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1). To have the pull request opened for you, allow GitHub Actions to create pull requests under Settings, Actions, General." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

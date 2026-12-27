@@ -1,4 +1,5 @@
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import { beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -13,6 +14,37 @@ import {
 import { openApp } from "../openApp";
 import { installStudyFolder } from "./studyFolder";
 import { markdownFromWord, wordFromMarkdown } from "../../src/kepler/wordFile";
+
+/** Accepts every upload under its own id without sending its bytes, until disposed. */
+function acceptUploads(): Disposable {
+  let count = 0;
+  const answers = [
+    answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
+      Effect.succeed({
+        attachmentId: "pending-" + String(++count),
+        relativeUrl: "/upload",
+        expiresAt: 0,
+      }),
+    ),
+    answerRpc(WS_METHODS.assetsCreateUrl, () =>
+      Effect.succeed({ relativeUrl: "/file", expiresAt: 0 }),
+    ),
+    answerRpc(WS_METHODS.attachmentsDelete, () => Effect.succeed({})),
+  ];
+  const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
+  const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+    this: XMLHttpRequest,
+  ) {
+    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+  });
+  return {
+    [Symbol.dispose]: () => {
+      send.mockRestore();
+      status.mockRestore();
+      for (const answer of answers) answer[Symbol.dispose]();
+    },
+  };
+}
 
 // Reuse the chat integration suite’s transport and full application boot.
 export function registerResearchWorkspaceTests() {
@@ -52,6 +84,49 @@ export function registerResearchWorkspaceTests() {
         }),
       );
     }
+  });
+
+  it("sends added files to every assistant and keeps them for the follow-up", async () => {
+    using _environment = installFakeEnvironment([], {
+      providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+    });
+    using folder = installStudyFolder();
+    const calls: { initialMessage: { attachments: unknown[] } }[] = [];
+    using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input) => {
+      calls.push(input as (typeof calls)[number]);
+      const { threadId } = input as { threadId: string };
+      return Effect.succeed({ threadId, sequence: 1 });
+    });
+    using _uploads = acceptUploads();
+    await using _app = await openApp("/");
+    await page.getByLabelText("Research question").fill("What does the data show?");
+    const models = page.getByRole("combobox", { name: "Add a model" });
+    await models.selectOptions(page.getByRole("option", { name: /gpt-5\.4/i }));
+    await models.selectOptions(page.getByRole("option", { name: /Claude Opus 4\.6/ }));
+    await page
+      .getByLabelText("Add files")
+      .upload([new File(["a,b"], "trial.sav"), new File(["x"], "model.R")]);
+    await expect.element(page.getByRole("button", { name: "× trial.sav" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "× model.R" })).toBeVisible();
+    await page.getByRole("button", { name: "Review message" }).click();
+    await expect.element(page.getByText(/Attached files: /)).toBeVisible();
+    await page.getByRole("button", { name: "Send to selected models" }).click();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    for (const call of calls)
+      expect(call.initialMessage.attachments).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "file", name: "trial.sav" }),
+          expect.objectContaining({ type: "file", name: "model.R" }),
+        ]),
+      );
+    await vi.waitFor(() =>
+      expect(folder.json("discussion.json").current.question).toMatch(
+        /Attached files: .*trial\.sav/,
+      ),
+    );
+    await page.getByRole("button", { name: "× model.R" }).click();
+    await expect.element(page.getByRole("button", { name: "× trial.sav" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "× model.R" })).not.toBeInTheDocument();
   });
 
   it("previews distinct manuscript reviewer roles before launching two independent chats", async () => {

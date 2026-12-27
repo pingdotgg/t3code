@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { newMessageId, type newThreadId } from "../lib/utils";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -12,13 +13,14 @@ export function useResearchLaunch(project: EnvironmentProject) {
     id: ReturnType<typeof newThreadId>,
     message: string,
     name: string,
+    attachments: readonly ChatAttachment[] = [],
   ) {
     const createdAt = new Date().toISOString();
     const result = await start({
       environmentId: project.environmentId,
       input: {
         threadId: id,
-        message: { messageId: newMessageId(), role: "user", text: message, attachments: [] },
+        message: { messageId: newMessageId(), role: "user", text: message, attachments },
         modelSelection,
         runtimeMode: "approval-required",
         interactionMode: "default",
