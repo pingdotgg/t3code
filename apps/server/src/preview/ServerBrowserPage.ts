@@ -171,24 +171,47 @@ const refsFor = (page: Page) => {
   return state;
 };
 
+const refValidationTimedOut = () =>
+  new ServerBrowserOperationError({
+    tag: "PreviewAutomationTimeoutError",
+    message: "The page did not answer in time to verify the element ref.",
+    detail: { reason: "The page did not answer in time to verify the element ref." },
+  });
+
 /**
  * Playwright's events don't tell `history.pushState` from a new document, but its native refs match
  * nothing once their document is gone, so refs are only checked after some frame has changed.
  */
-const refIsGone = async (page: Page, state: PageRefs, nativeRef: string) =>
-  state.frameChanges !== state.issuedAt &&
-  // Rejects for a detached frame. An unanswered check leaves the action to time out by itself.
-  (await answered(
+const refIsGone = async (
+  page: Page,
+  state: PageRefs,
+  ref: string,
+  nativeRef: string,
+  deadline: number,
+) => {
+  if (state.frameChanges === state.issuedAt) return false;
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw refValidationTimedOut();
+  // Rejects for a detached frame. An unanswered check leaves the action to time out by itself,
+  // unless it already spent the action's whole deadline.
+  const count = await answered(
     page
       .locator(`aria-ref=${nativeRef}`)
       .count()
       .catch(() => 0),
-    TARGET_COUNT_MS,
-  )) === 0;
+    Math.min(TARGET_COUNT_MS, remaining),
+  );
+  if (count === 0 || !state.refs.has(ref)) return true;
+  if ((count === undefined && remaining <= TARGET_COUNT_MS) || Date.now() >= deadline) {
+    throw refValidationTimedOut();
+  }
+  return false;
+};
 
 const targetLocator = async (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
+  deadline: number,
 ): Promise<Locator | null> => {
   const selector = input.locator ?? input.selector;
   if (selector === undefined) return null;
@@ -204,7 +227,7 @@ const targetLocator = async (
       !state ||
       ref === undefined ||
       nativeRef === undefined ||
-      (await refIsGone(page, state, nativeRef)) ||
+      (await refIsGone(page, state, ref, nativeRef, deadline)) ||
       // A takeover can revoke the ref during that check.
       !state.refs.has(ref)
     ) {
@@ -1167,7 +1190,7 @@ export const click = async (
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input);
+  const locator = await targetLocator(page, input, deadline);
   try {
     return await clickTarget(page, locator, input, remaining, pointer);
   } catch (cause) {
@@ -1499,7 +1522,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input);
+  const locator = await targetLocator(page, input, deadline);
   const timeout = remaining();
   await using field =
     locator === null
@@ -1613,7 +1636,7 @@ export const hover = async (
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input);
+  const locator = await targetLocator(page, input, deadline);
   try {
     await pointer(await targetPoint(page, locator, input, remaining), "move");
     if (locator === null) {
@@ -1632,7 +1655,7 @@ export const select = async (
 ): Promise<PreviewAutomationSelectResult> => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = (await targetLocator(page, input))!;
+  const locator = (await targetLocator(page, input, deadline))!;
   const options = await locator.evaluate(
     (element) =>
       element.tagName === "SELECT"
@@ -1678,8 +1701,8 @@ export const drag = async (
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const source = (await targetLocator(page, { locator: input.source }))!;
-  const target = (await targetLocator(page, { locator: input.target }))!;
+  const source = (await targetLocator(page, { locator: input.source }, deadline))!;
+  const target = (await targetLocator(page, { locator: input.target }, deadline))!;
   await pointer(await targetPoint(page, source, {}, remaining), "move");
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
@@ -1694,9 +1717,10 @@ export const drag = async (
 };
 
 export const setInputFiles = async (page: Page, input: PreviewAutomationUploadInput) => {
-  const locator = await targetLocator(page, input);
+  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const locator = await targetLocator(page, input, deadline);
   if (locator === null) return false;
-  await locator.setInputFiles([...input.paths], { timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+  await locator.setInputFiles([...input.paths], { timeout: Math.max(1, deadline - Date.now()) });
   return true;
 };
 
@@ -1723,14 +1747,17 @@ export const press = async (
 };
 
 export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout: number) => {
+  const deadline = Date.now() + timeout;
   const delta = [input.deltaX ?? 0, input.deltaY ?? 0] as const;
-  const locator = await targetLocator(page, input);
+  const locator = await targetLocator(page, input, deadline);
   if (locator === null) {
     // Page-side code is passed as source: the server compiles without DOM types.
     await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
     return;
   }
-  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta, { timeout });
+  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta, {
+    timeout: Math.max(1, deadline - Date.now()),
+  });
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
@@ -1873,7 +1900,8 @@ const showsText = async (page: Page, text: string) => {
 
 export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const locator = await targetLocator(page, input);
+  const deadline = Date.now() + timeoutMs;
+  const locator = await targetLocator(page, input, deadline);
   const { text, urlIncludes } = input;
   const checks: Array<() => Promise<boolean>> = [];
   if (locator !== null) checks.push(async () => (await locator.count()) > 0);
@@ -1892,7 +1920,7 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
             message: `Waited ${timeoutMs}ms without every condition holding.`,
           }),
         ),
-      timeoutMs,
+      Math.max(0, deadline - Date.now()),
     );
   });
   try {
