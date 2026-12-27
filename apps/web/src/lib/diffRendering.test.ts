@@ -273,6 +273,31 @@ describe("getRenderablePatch", () => {
   });
 });
 
+describe("large patch cache", () => {
+  it("keeps a patch over the shared cache's limit with the result it came from", () => {
+    const patch = [
+      "diff --git a/large.ts b/large.ts",
+      "--- a/large.ts",
+      "+++ b/large.ts",
+      "@@ -0,0 +1 @@",
+      `+${"x".repeat(1_100_000)}`,
+    ].join("\n");
+    const source = {};
+    const parse = (options: Parameters<typeof getRenderablePatch>[2]) => {
+      const parsed = getRenderablePatch(patch, "large", options);
+      if (parsed?.kind !== "files") throw new Error("Expected parsed files");
+      return parsed;
+    };
+    const first = parse({ source });
+    const again = parse({ source });
+    expect(again.sourceFiles).toBe(first.sourceFiles);
+    // Pierre changes the files it renders, so each caller gets its own.
+    expect(again.files[0]).not.toBe(first.files[0]);
+    expect(parse({ source, ignoreWhitespace: true }).sourceFiles).not.toBe(first.sourceFiles);
+    expect(parse({ source: {} }).sourceFiles).not.toBe(first.sourceFiles);
+  });
+});
+
 describe("diff file reconciliation", () => {
   it("keeps identities stable and versions local to the changed file", () => {
     const patch = (secondLine: string) =>
