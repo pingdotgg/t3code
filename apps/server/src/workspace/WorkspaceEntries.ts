@@ -377,7 +377,7 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const searchLiteralPath: WorkspaceEntries["Service"]["search"] = Effect.fnUntraced(
+  const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
     function* (input) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
       const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
@@ -402,18 +402,6 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
-    function* (input) {
-      const result = yield* searchLiteralPath(input);
-      if (result.entries.length > 0 || input.kind === "directory") return result;
-      // fff understands file:line:column, but links and nested worktrees are matched separately.
-      // Try the literal name first because a colon can be part of a filename.
-      const position = splitFilePathPosition(input.query.trim());
-      if (!position.line || !position.path) return result;
-      return yield* searchLiteralPath({ ...input, query: position.path });
-    },
-  );
-
   // The index skips gitignored folders, where agents often put worktrees (`.worktrees/x`).
   // A path relative to such a worktree is found only when it names an existing file exactly.
   const findNestedWorktreeFiles = Effect.fn("WorkspaceEntries.findNestedWorktreeFiles")(function* (
@@ -425,17 +413,18 @@ export const make = Effect.gen(function* () {
     const trimmed = query.trim();
     const hostPath = (yield* HostProcess.isWindows) ? trimmed.replaceAll("\\", "/") : trimmed;
     const relativePath = hostPath.replace(/^(?:\.\/)+/, "");
+    const isIndexed = (filePath: string) =>
+      indexed.some(
+        (entry) =>
+          entry.kind === "file" && (entry.path === filePath || entry.path.endsWith(`/${filePath}`)),
+      );
     if (
       !relativePath.includes("/") ||
       relativePath.endsWith("/") ||
       path.isAbsolute(relativePath) ||
       isWindowsAbsolutePath(relativePath) ||
       relativePath.split("/").some((segment) => segment === "..") ||
-      indexed.some(
-        (entry) =>
-          entry.kind === "file" &&
-          (entry.path === relativePath || entry.path.endsWith(`/${relativePath}`)),
-      )
+      isIndexed(relativePath)
     ) {
       return [];
     }
@@ -482,22 +471,31 @@ export const make = Effect.gen(function* () {
         const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
         return stat?.isFile() ? candidate : null;
       });
-    // A pasted workspace-relative path may already name the worktree. A checkout can also
-    // hold a directory of its own name, so a miss still searches inside each worktree.
-    if (
-      worktreeRoots.some((root) => relativePath.startsWith(`${root}/`)) &&
-      (yield* isFile(relativePath)) !== null
-    ) {
-      return [{ path: relativePath, kind: "file" } satisfies ProjectEntry];
+    const findFiles = Effect.fnUntraced(function* (filePath: string) {
+      // A pasted workspace-relative path may already name the worktree. A checkout can also
+      // hold a directory of its own name, so a miss still searches inside each worktree.
+      if (
+        worktreeRoots.some((root) => filePath.startsWith(`${root}/`)) &&
+        (yield* isFile(filePath)) !== null
+      ) {
+        return [{ path: filePath, kind: "file" } satisfies ProjectEntry];
+      }
+      const matches = yield* Effect.forEach(
+        worktreeRoots,
+        (root) => isFile(`${root}/${filePath}`),
+        { concurrency: "unbounded" },
+      );
+      return matches
+        .filter((candidate) => candidate !== null)
+        .map((candidate): ProjectEntry => ({ path: candidate, kind: "file" }));
+    });
+    const files = yield* findFiles(relativePath);
+    // A colon can be part of a filename, so `:line:column` is dropped only when that finds nothing.
+    const { path: unpositionedPath } = splitFilePathPosition(relativePath);
+    if (files.length > 0 || unpositionedPath === relativePath || isIndexed(unpositionedPath)) {
+      return files;
     }
-    const matches = yield* Effect.forEach(
-      worktreeRoots,
-      (root) => isFile(`${root}/${relativePath}`),
-      { concurrency: "unbounded" },
-    );
-    return matches
-      .filter((candidate) => candidate !== null)
-      .map((candidate): ProjectEntry => ({ path: candidate, kind: "file" }));
+    return yield* findFiles(unpositionedPath);
   });
 
   const searchContents: WorkspaceEntries["Service"]["searchContents"] = Effect.fn(

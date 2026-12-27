@@ -36,6 +36,7 @@ import type {
 } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
@@ -1546,8 +1547,17 @@ function mergeSymlinkMatches(
   // fff's watcher indexes links created after its scan, under a kind of its own choosing, so a
   // path it already returned takes the link's kind (or drops out of a kind-filtered search).
   const symlinkByPath = new Map(symlinks.map((entry) => [entry.path, entry]));
-  const { fuzzy, matches } = parseGlobQuery(query);
-  const score = (entry: ProjectEntry) => {
+  const literal = parseGlobQuery(query);
+  // Outside globs, fff ignores a `:line:column` ending the query. A filename can also hold a colon.
+  const { path: unpositionedQuery } = splitFilePathPosition(query);
+  const unpositioned =
+    unpositionedQuery && unpositionedQuery !== query && !GLOB_WORD.test(query)
+      ? parseGlobQuery(unpositionedQuery)
+      : null;
+  const scoreQuery = (
+    { fuzzy, matches }: ReturnType<typeof parseGlobQuery>,
+    entry: ProjectEntry,
+  ) => {
     if (!matches(entry.path)) return Number.POSITIVE_INFINITY;
     const lowerPath = entry.path.toLowerCase();
     let total = 0;
@@ -1557,6 +1567,12 @@ function mergeSymlinkMatches(
       total += wordScore;
     }
     return total;
+  };
+  const score = (entry: ProjectEntry) => {
+    const literalScore = scoreQuery(literal, entry);
+    return unpositioned && !Number.isFinite(literalScore)
+      ? scoreQuery(unpositioned, entry)
+      : literalScore;
   };
   const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
   const pending = symlinks
