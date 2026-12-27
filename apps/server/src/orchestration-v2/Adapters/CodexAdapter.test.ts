@@ -1988,21 +1988,30 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect.each([
     { policy: { inherit: "all" }, expected: "" },
     { policy: { set: { NO_PROXY: "internal" } }, expected: undefined },
-  ])("restores the shells' proxy bypass unless the config sets it: $policy", (row) =>
-    Effect.gen(function* () {
-      const { controller } = yield* openCodexHarness({
-        shellProxyBypass: { name: "NO_PROXY", value: "" },
-        client: {
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "config/read"
-              ? Effect.succeed({ config: { shell_environment_policy: row.policy }, origins: {} })
-              : fallback(),
-        },
-      });
-      const params = controller.requests().find(({ method }) => method === "thread/start")
-        ?.params as { readonly config: Record<string, unknown> };
-      assert.equal(params.config["shell_environment_policy.set.NO_PROXY"], row.expected);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    { policy: { exclude: ["no_*"] }, expected: undefined },
+  ])(
+    "restores the shells' proxy bypass after a failed config read, unless the config decides it: $policy",
+    (row) =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const { controller } = yield* openCodexHarness({
+          shellProxyBypass: { name: "NO_PROXY", value: "" },
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method !== "config/read"
+                ? fallback()
+                : reads++ === 0
+                  ? Effect.fail(CodexError.CodexAppServerRequestError.internalError("busy"))
+                  : Effect.succeed({
+                      config: { shell_environment_policy: row.policy },
+                      origins: {},
+                    }),
+          },
+        });
+        const params = controller.requests().find(({ method }) => method === "thread/start")
+          ?.params as { readonly config: Record<string, unknown> };
+        assert.equal(params.config["shell_environment_policy.set.NO_PROXY"], row.expected);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>

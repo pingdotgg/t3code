@@ -1930,6 +1930,26 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   defaultCompactLimit: false,
 };
 
+/** Whether a shell policy excludes a variable. `*` and `?` are its only wildcards. */
+function codexShellExcludes(policy: unknown, name: string): boolean {
+  const exclude = readCodexProtocolPath(policy, "exclude");
+  const patterns = [
+    ...(Array.isArray(exclude) ? exclude.map(String) : []),
+    ...Object.entries(readCodexProtocolPath(policy, "filters") ?? {}).flatMap(([pattern, rule]) =>
+      rule === "exclude" ? [pattern] : [],
+    ),
+  ];
+  return patterns.some((pattern) =>
+    new RegExp(
+      `^${pattern
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replaceAll("*", ".*")
+        .replaceAll("?", ".")}$`,
+      "i",
+    ).test(name),
+  );
+}
+
 /** Names of the MCP servers in a `config/read` config. */
 function codexMcpServerNames(
   config: {
@@ -1945,7 +1965,8 @@ function codexMcpServerNames(
   const shellProxyBypass =
     launchBypass !== undefined &&
     shellInherit === "all" &&
-    readCodexProtocolPath(shellPolicy, "set", launchBypass.name) == null
+    readCodexProtocolPath(shellPolicy, "set", launchBypass.name) == null &&
+    !codexShellExcludes(shellPolicy, launchBypass.name)
       ? launchBypass
       : undefined;
   const mcpServers = config.mcp_servers;
@@ -2949,6 +2970,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
+            // Without the config, the thread's shells would keep the launch's bypass list.
+            Effect.retry({ times: client.shellProxyBypass === undefined ? 0 : 1 }),
             Effect.map((response) => codexMcpServerNames(response.config, client.shellProxyBypass)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
