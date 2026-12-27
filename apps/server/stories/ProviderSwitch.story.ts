@@ -273,9 +273,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   });
 
   it.effect(
-    "[#65727] Stop reaches roster-only work on the previous provider after a handoff",
+    "[#65727] Stop after a handoff leaves no roster-only work on the previous provider",
     () => {
-      let claudeBusy = true;
       const handoff = Story.make({
         name: "stop-roster-during-handoff",
         defaultModel: claudeModel,
@@ -288,7 +287,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
                 supportsMultipleProviderThreadsPerSession: false,
               },
             },
-            hasPendingBackgroundWork: Effect.sync(() => claudeBusy),
+            hasPendingBackgroundWork: Effect.succeed(true),
           },
           codex: { driver: "codex" },
         },
@@ -308,13 +307,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         }),
         Story.when(Thread.stop(thread)),
         Story.turnInterrupts(thread, { provider: handoff.providers.codex }),
-        Story.call(handoff.providers.claude.interruptTurn, {
-          threadId: thread,
-        }),
-        Story.projection(thread, () => {
-          claudeBusy = false;
-        }),
-        Story.succeed(handoff.providers.claude.interruptTurn),
+        // The Hub: switching to another provider already stopped Claude's work and closed its
+        // session (#69), so Stop has nothing left to reach on Claude.
         Story.shell(thread, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
       );
     },
