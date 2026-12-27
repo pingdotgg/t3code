@@ -6,7 +6,8 @@ import remarkMath from "remark-math";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
-import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
+import { mayContainMath } from "./markdownDisplayMath.ts";
+import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,

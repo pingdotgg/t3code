@@ -895,6 +895,10 @@ describe("DesktopUpdates", () => {
 
         const result = yield* updates.install;
         assert.isTrue(result.accepted);
+        assert.equal(
+          result.state.message,
+          "Electron updater failed to quit and install the update on channel latest (silent: true, force run after: true). Error: installer refused",
+        );
         assert.isFalse(yield* Ref.get(desktopState.quitting));
         assert.deepEqual(harness.installSteps, [
           "closeSshTunnels",
@@ -954,7 +958,12 @@ describe("DesktopUpdates", () => {
         const recovered = yield* Stream.runHead(changes).pipe(Effect.forkChild);
         yield* flushCallbacks;
         harness.emit("error", new Error("native installer refused"));
-        assert.equal(Option.getOrThrow(yield* Fiber.join(recovered)).errorContext, "install");
+        const failed = Option.getOrThrow(yield* Fiber.join(recovered));
+        assert.equal(failed.errorContext, "install");
+        assert.equal(
+          failed.message,
+          "Desktop updater install operation reported an error. Error: native installer refused",
+        );
 
         assert.deepEqual(starts, [wsl.id]);
         assert.isFalse((yield* primary.snapshot).desiredRunning);

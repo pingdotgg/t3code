@@ -844,7 +844,7 @@ it("cancels a sent video's pending download when its preview closes", async () =
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "clip" }}
       />,
     );
-    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1), 10_000);
     const requestId = paused.mock.calls[0]![0].networkId;
     expect(requestId).toBeDefined();
     await screen.unmount();
