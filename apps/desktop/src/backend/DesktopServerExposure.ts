@@ -112,20 +112,20 @@ const resolveLanAdvertisedHost = (
         (address) =>
           !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
       )
-      .map((address) => ({
-        name,
-        address: address.address,
-        isTunnel: isLikelyTunnelAddress(address),
-      })),
+      .map((entry) => ({ name, entry })),
   );
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` comes after it.
-  const candidates = lanAddresses.filter(({ name }) => !isHostOnlyInterface(name));
   const preferred =
-    candidates.find(({ name, isTunnel }) => !isTunnel && !name.startsWith("br-")) ??
-    candidates.find(({ isTunnel }) => !isTunnel) ??
-    candidates[0] ??
+    lanAddresses.find(
+      ({ name, entry }) =>
+        !isLikelyTunnelAddress(entry) && !isHostOnlyInterface(name) && !name.startsWith("br-"),
+    ) ??
+    lanAddresses.find(
+      ({ name, entry }) => !isLikelyTunnelAddress(entry) && !isHostOnlyInterface(name),
+    ) ??
+    lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];
-  return preferred?.address ?? null;
+  return preferred?.entry.address ?? null;
 };
 
 const resolveDesktopServerExposure = (input: {

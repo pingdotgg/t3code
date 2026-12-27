@@ -195,15 +195,20 @@ const resolveHeadlessConnectionHost = (
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
   if (externalIpv4) {
-    if (!isLikelyTunnelAddress(externalIpv4)) return externalIpv4.address;
+    // A tailnet address stays: unlike another VPN's, the scanning device may well reach it.
+    if (!isLikelyTunnelAddress(externalIpv4) || isSharedAddressSpaceHost(externalIpv4.address)) {
+      return externalIpv4.address;
+    }
     // Docker and VM networks are never a better answer than the tunnel; a cloud NIC can look like one.
-    const isVirtualEntry = (entry: NodeOS.NetworkInterfaceInfo) =>
-      isWindowsHostAdapter(entry) ||
-      Object.entries(interfaces).some(
-        ([name, entries]) => isVirtualInterface(name, platform) && entries?.includes(entry),
-      );
+    const virtualEntries = Object.entries(interfaces).flatMap(([name, entries]) =>
+      isVirtualInterface(name, platform) ? (entries ?? []) : [],
+    );
     const lanIpv4 = externalIpv4Entries.find(
-      (entry) => !isLikelyTunnelAddress(entry) && !isVirtualEntry(entry),
+      (entry) =>
+        isPrivateNetworkAddress(entry.address) &&
+        !isLikelyTunnelAddress(entry) &&
+        !isWindowsHostAdapter(entry) &&
+        !virtualEntries.includes(entry),
     );
     return (lanIpv4 ?? externalIpv4).address;
   }

@@ -165,6 +165,23 @@ it("pairs over a /32 VPN tunnel only when no LAN address exists", () => {
   }
 });
 
+it("never swaps a VPN or tailnet address for a link-local one", () => {
+  const tunnel = (address: string) => ({ ...ipv4(address), netmask: "255.255.255.255" });
+  const hostFor = (interfaces: NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]>) =>
+    resolveHeadlessConnectionString("0.0.0.0", 3773, { interfaces, platform: "win32" });
+  const Ethernet = [ipv4("169.254.20.5")];
+  const WiFi = [ipv4("192.168.178.22")];
+
+  expect(hostFor({ ProtonVPN: [tunnel("10.2.0.2")], Ethernet, "Wi-Fi": WiFi })).toBe(
+    "http://192.168.178.22:3773",
+  );
+  expect(hostFor({ ProtonVPN: [tunnel("10.2.0.2")], Ethernet })).toBe("http://10.2.0.2:3773");
+  expect(hostFor({ Tailscale: [tunnel("100.80.1.2")], Ethernet, "Wi-Fi": WiFi })).toBe(
+    "http://100.80.1.2:3773",
+  );
+  expect(hostFor({ Tailscale: [tunnel("100.80.1.2")], Ethernet })).toBe("http://100.80.1.2:3773");
+});
+
 it("names the bound loopback address instead of localhost", () => {
   const options = { interfaces: {}, platform: "linux" as const };
   expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");
