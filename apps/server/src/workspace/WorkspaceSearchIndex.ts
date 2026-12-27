@@ -1027,11 +1027,9 @@ function parseGlobQuery(query: string) {
   const filters: Array<(path: string) => boolean> = [];
   const fuzzy: string[] = [];
   for (const word of query.split(/\s+/).filter(Boolean)) {
-    // fff counts UTF-8 bytes after "!" and recognizes folder filters even for short names.
-    if (
-      word.startsWith("!") &&
-      (GLOB_WORD.test(word) ? Buffer.byteLength(word) > 3 : isGrepFilterWord(word))
-    ) {
+    // fff reads `!` before a short plain word as ordinary text, but always as an exclusion before
+    // a glob or a folder.
+    if (word.startsWith("!") && (GLOB_WORD.test(word) || isGrepFilterWord(word))) {
       const excluded = exclusionMatcher(word.slice(1));
       filters.push((path) => !excluded(path));
       continue;
