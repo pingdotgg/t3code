@@ -7367,12 +7367,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           { path: "src/old.ts", insertions: 0, deletions: 0 },
         ]);
         yield* git(cwd, ["config", "i18n.commitEncoding", "ISO-8859-1"]);
-        yield* driver.commit(cwd, "Update café notes", "Résumé", {
+        yield* git(cwd, ["config", "commit.cleanup", "strip"]);
+        yield* driver.commit(cwd, "#123 Update café notes", "Résumé", {
           stage: { filePaths: status.workingTree.files.map((file) => file.path) },
         });
         assert.equal(
           yield* git(cwd, ["log", "-1", "--encoding=UTF-8", "--format=%B"]),
-          "Update café notes\n\nRésumé",
+          "#123 Update café notes\n\nRésumé",
         );
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }),

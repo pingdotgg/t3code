@@ -6539,8 +6539,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               });
             }
           }
-          // `strip` also drops lines that start with "#", which can be the subject.
-          const stripsComments = (yield* readConfigValue(cwd, "commit.cleanup")) === "strip";
+          // `strip` drops lines that start with core.commentChar ("#"), even the subject. Only a
+          // line that starts with a symbol can match, so other messages skip the config read.
+          const stripsComments =
+            /^[^\p{L}\p{N}\s]/mu.test(`${subject}\n${body}`) &&
+            (yield* readConfigValue(cwd, "commit.cleanup")) === "strip";
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
