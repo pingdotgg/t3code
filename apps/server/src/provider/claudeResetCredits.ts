@@ -134,7 +134,9 @@ export function claudeResetCreditsToContract(
   nowMs: number,
 ): ServerProviderResetCredits | undefined {
   const parsed = decodeCedarEmber(block);
-  if (Option.isNone(parsed) || !parsed.value.eligible) return undefined;
+  if (Option.isNone(parsed)) return undefined;
+  // Claude answered: there is nothing to use. Leaving it out would read as "not checked".
+  if (!parsed.value.eligible) return { availableCount: 0 };
   const live = (parsed.value.grants ?? [])
     .flatMap((raw) => Option.toArray(decodeGrant(raw)))
     .filter(
