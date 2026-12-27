@@ -19,43 +19,53 @@ export function modelPickerUsage(
   const limits = provider?.usageLimits;
   if (!limits || limits.needsUsageAccess || limits.unavailable) return [];
 
-  // The rail represents an account before a model is chosen. A model-specific cap
-  // must never make every model on that account look exhausted.
   // Like Usage, keep the last reported balance at reset until the provider refreshes it.
   const windows = planUsageWindows(provider.driver, limits.windows).filter(
     (window) =>
-      !window.modelIds?.length &&
-      !window.providerIds?.length &&
-      windowLimitsModel(window, null) &&
-      (provider.driver !== "antigravity" || !antigravityUsagePool(window.id)),
+      !window.modelIds?.length && !window.providerIds?.length && windowLimitsModel(window, null),
   );
+  const poolOf = (id: string) =>
+    provider.driver === "antigravity" ? antigravityUsagePool(id) : undefined;
   const readings = [];
-  for (const kind of ["session", "weekly", "monthly", "other"] as const) {
-    const window = windows.find((entry) => entry.kind === kind);
-    if (!window) continue;
-    const remaining = remainingPercent(window);
-    const percent = usageLimitDisplayPercent(remaining, showUsed);
-    const value = showUsed
-      ? resolve(msg`${{ used: percent }}% used`)
-      : resolve(msg`${{ remaining }}% left`);
-    const reset = formatResetsIn(window, now, resolve);
-    const timeLeft = paceRemainingPercent(window, now);
-    readings.push({
-      id: window.id,
-      pace: timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
-      refill: formatResetsIn(window, now, resolve, "refill"),
-      hatch: reset ? 100 - remaining : 0,
-      showUsed,
-      label: window.label,
-      percent,
-      value,
-      reset,
-      low: remaining <= 20,
-      description: [window.label, value, reset].filter(Boolean).join(" · "),
-    });
-    if (readings.length === 2) break;
+  for (const pool of new Set(windows.map((window) => poolOf(window.id)))) {
+    let count = 0;
+    for (const kind of ["session", "weekly", "monthly", "other"] as const) {
+      const window = windows.find((entry) => entry.kind === kind && poolOf(entry.id) === pool);
+      if (!window) continue;
+      const remaining = remainingPercent(window);
+      const percent = usageLimitDisplayPercent(remaining, showUsed);
+      const value = showUsed
+        ? resolve(msg`${{ used: percent }}% used`)
+        : resolve(msg`${{ remaining }}% left`);
+      const reset = formatResetsIn(window, now, resolve);
+      const timeLeft = paceRemainingPercent(window, now);
+      const label =
+        pool === "gemini" && !/^gemini\b/i.test(window.label)
+          ? "Gemini " + window.label
+          : window.label;
+      readings.push({
+        pool,
+        id: window.id,
+        pace: timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
+        refill: formatResetsIn(window, now, resolve, "refill"),
+        hatch: reset ? 100 - remaining : 0,
+        showUsed,
+        label,
+        percent,
+        value,
+        reset,
+        low: remaining <= 20,
+        description: [label, value, reset].filter(Boolean).join(" · "),
+      });
+      if (++count === 2) break;
+    }
   }
   return readings;
 }
 
 export type ModelPickerUsage = ReturnType<typeof modelPickerUsage>;
+
+// An unlabeled bar under an account icon must apply to every model.
+export function accountUsageBars(readings: ModelPickerUsage = []) {
+  return readings.filter((reading) => !reading.pool);
+}

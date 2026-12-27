@@ -95,6 +95,7 @@ import { threadAllowsProviderSwitch } from "../../state/thread-provider-switchin
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import {
+  accountUsageBars,
   modelPickerUsage,
   type ModelPickerUsage,
 } from "@t3tools/client-runtime/model-picker-usage";
@@ -983,7 +984,7 @@ function ModelRail() {
       >
         {choices.map(({ key, label, model }) => {
           const selected = session.rail === key;
-          const usage = session.usageByInstance.get(key);
+          const usage = accountUsageBars(session.usageByInstance.get(key));
           return (
             <Pressable
               key={key}
