@@ -400,7 +400,7 @@ export function toolOutputIndicatesFailure(text: string): boolean {
   );
 }
 
-/** Whether a command failed. A reported exit code outranks text in its output. */
+/** Whether a command failed. A reported exit code or result outranks text in its output. */
 export function commandIndicatesFailure(command: {
   readonly exitCode?: number | undefined;
   readonly outputIndicatesFailure?: boolean | undefined;

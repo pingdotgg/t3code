@@ -127,6 +127,7 @@ describe("workEntryIndicatesToolFailure", () => {
   it.each([
     [{ exitCode: 2 }, true],
     [{ output: "sh: missing-command: command not found" }, true],
+    [{ output: "app.log: command not found", outputIndicatesFailure: false }, false],
   ] as const)(
     "preserves command failure state after removing displayed output: %j",
     (fields, failed) => {
@@ -158,21 +159,6 @@ describe("workEntryIndicatesToolFailure", () => {
       expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
     },
   );
-
-  it("trusts an explicit provider success when output contains failure words", () => {
-    const entry: WorkLogPresentationEntry = {
-      ...base,
-      tone: "tool",
-      itemType: "command_execution",
-      toolLifecycleStatus: "completed",
-      command: 'rg "ENOENT|command not found|exit code 1" logs fixtures',
-      structuredPayload: commandItem({
-        output: "ENOENT command not found exit code 1",
-        outputIndicatesFailure: false,
-      }),
-    };
-    expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
-  });
 });
 
 describe("resolveWorkEntryToolPresentation", () => {
