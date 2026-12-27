@@ -700,6 +700,8 @@ export const make = Effect.gen(function* () {
 
   const moveThreadFolders = Effect.fn("ProjectService.moveThreadFolders")(
     function* (projectId: ProjectId, previousRoot: string, workspaceRoot: string) {
+      const moved = (folder: string) =>
+        path.join(workspaceRoot, path.relative(previousRoot, folder));
       const snapshot = yield* threadProjections.getShellSnapshot({ projectId });
       yield* Effect.forEach(
         [...snapshot.threads, ...snapshot.archivedThreads],
@@ -723,10 +725,8 @@ export const make = Effect.gen(function* () {
                     occurredAt: yield* DateTime.now,
                     payload: {
                       ...thread,
-                      worktreePath: path.join(
-                        workspaceRoot,
-                        path.relative(previousRoot, thread.worktreePath),
-                      ),
+                      worktreePath: moved(thread.worktreePath),
+                      workingDirectory: thread.workingDirectory && moved(thread.workingDirectory),
                     },
                   },
                 ],
