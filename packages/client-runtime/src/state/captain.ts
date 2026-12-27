@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ThreadCaptain,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { CAPTAIN_ROLE_ITEM_PREFIX, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
@@ -28,6 +29,7 @@ import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "./threadRequests.ts";
+import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { isAnsweringChildQuestion } from "./threadShell.ts";
 import type { ThreadListStatus } from "./threadStatus.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
@@ -738,8 +740,15 @@ export function captainRowLine(
   return text === null ? null : { text, working: 0 };
 }
 
-export type CaptainThreadGroup = "needsYou" | "working" | "waiting" | "failed" | "done";
-export const CAPTAIN_THREAD_GROUPS = ["needsYou", "working", "waiting", "failed", "done"] as const;
+export const CAPTAIN_THREAD_GROUPS = [
+  "needsYou",
+  "working",
+  "waiting",
+  "failed",
+  "done",
+  "stopped",
+] as const;
+export type CaptainThreadGroup = (typeof CAPTAIN_THREAD_GROUPS)[number];
 
 const threadKeys = (threads: ReadonlyArray<EnvironmentThreadShell>): ReadonlySet<string> =>
   new Set(threads.map(({ environmentId, id }) => threadKey({ environmentId, threadId: id })));
@@ -754,7 +763,8 @@ function captainThreadGroup(
   // The captain recovers from a failure, so it is not the user's to settle.
   if (row.status === "failed") return "failed";
   if (row.status === "pending" || row.status === "waiting") return "waiting";
-  return row.active ? "working" : "done";
+  if (row.active) return "working";
+  return row.status === "completed" ? "done" : "stopped";
 }
 
 /** Sorts a captain's threads by what the user should know about them first. */
@@ -794,6 +804,46 @@ export function orderCaptainRows(
     tree.rank = Math.min(tree.rank, rank);
   }
   return trees.sort((a, b) => a.rank - b.rank).flatMap((tree) => tree.rows);
+}
+
+export interface CaptainThreadModel {
+  readonly label: string;
+  /** Undefined while its machine's providers are unknown. */
+  readonly provider: ServerProvider | undefined;
+}
+
+/** The model a captain's thread runs on, by the name its picker has. */
+export function captainThreadModel(
+  row: Pick<ThreadSubagentOverviewRow, "childShell" | "subagent" | "rawSubagent">,
+  providersOf: (
+    remoteEnvironmentId: EnvironmentId | undefined,
+  ) => ReadonlyArray<ServerProvider> | undefined,
+  resolve: M,
+): CaptainThreadModel | null {
+  const { childShell, subagent } = row;
+  const selection = childShell?.modelSelection ?? subagent?.modelSelection;
+  const instanceId = selection?.instanceId ?? subagent?.providerInstanceId;
+  const provider = providersOf((row.rawSubagent ?? subagent)?.remoteChild?.environmentId)?.find(
+    (candidate) => candidate.instanceId === instanceId,
+  );
+  const { modelLabel, modelSlug } = resolveSubagentMetadata(
+    { model: selection?.model ?? subagent?.model ?? null, provider },
+    resolve,
+  );
+  return modelSlug === null ? null : { label: modelLabel, provider };
+}
+
+/** The model all of a captain's threads run on, to name once instead of on every row. */
+export function sharedCaptainModel(
+  models: ReadonlyArray<CaptainThreadModel | null>,
+): CaptainThreadModel | null {
+  const [first = null] = models;
+  if (first === null) return null;
+  return models.every(
+    (model) => model?.label === first.label && model.provider?.driver === first.provider?.driver,
+  )
+    ? first
+    : null;
 }
 
 /**

@@ -9,8 +9,10 @@ import {
   canRemoveFromCaptain,
   captainCounts,
   captainCountsText,
+  captainThreadModel,
   orderCaptainRows,
   pickCaptainRequest,
+  sharedCaptainModel,
   type CaptainRequest,
 } from "@t3tools/client-runtime/state/captain";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -442,6 +444,20 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   >({});
 
   const canMoveThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const sharedModel = captain
+    ? sharedCaptainModel(
+        overview.rows.map((row) =>
+          captainThreadModel(
+            row,
+            (remote) =>
+              remote === undefined
+                ? [...providerLookup.byInstanceId.values()].map(({ provider }) => provider)
+                : undefined,
+            messages,
+          ),
+        ),
+      )
+    : null;
   const tree: AgentTreeContext = {
     environmentId: target.environmentId,
     reach,
@@ -452,6 +468,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     projectsById,
     requestByThread,
     canMoveThreads,
+    modelNamedOnce: sharedModel !== null,
     onOpen: openChildThread,
     onOpenPullRequest: (url, projectId) => {
       const open = () =>
@@ -549,7 +566,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const count = overview.liveCount;
   const subtitle = captain
-    ? (captainCountsText(captainCounts(captain, requestThreads), messages) ?? undefined)
+    ? [captainCountsText(captainCounts(captain, requestThreads), messages), sharedModel?.label]
+        .filter((text) => text != null)
+        .join(" · ") || undefined
     : hasLiveAgent
       ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
       : undefined;
@@ -586,6 +605,7 @@ type AgentTreeContext = {
   readonly onShowRequest: (request: CaptainRequest) => void;
   readonly onOpenPullRequest: (url: string, projectId: ProjectId) => void;
   readonly canMoveThreads: boolean;
+  readonly modelNamedOnce: boolean;
   readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
 };
 
@@ -764,7 +784,7 @@ function AgentRowBody(props: {
               </Text>
             </>
           ) : null}
-          <MetaSeparator />
+          {tree.modelNamedOnce ? null : <MetaSeparator />}
           <SubagentMetadataSegments
             environmentId={tree.environmentId}
             subagent={displaySubagent}
@@ -773,6 +793,7 @@ function AgentRowBody(props: {
               parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
               childShell: row.childShell,
               projectsById: tree.projectsById,
+              modelNamedOnce: tree.modelNamedOnce,
             }}
           />
         </>

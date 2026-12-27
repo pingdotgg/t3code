@@ -5,16 +5,16 @@ import {
   captainRequestsByThread,
   captainRequestText,
   captainRowThreadKey,
+  captainThreadModel,
   canRemoveFromCaptain,
   groupCaptainThreads,
   pickCaptainRequest,
+  sharedCaptainModel,
   type CaptainRequest,
   type CaptainThreadGroup,
+  type CaptainThreadModel,
 } from "@t3tools/client-runtime/state/captain";
-import {
-  formatSubagentDisplayTitle,
-  resolveSubagentMetadata,
-} from "@t3tools/client-runtime/state/subagent-display";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
@@ -26,6 +26,7 @@ import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thr
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
@@ -98,24 +99,20 @@ const GROUP_ICON: Record<
   working: { icon: CircleDashedIcon, className: "text-info-foreground" },
   waiting: { icon: CircleIcon, className: "text-muted-foreground" },
   done: { icon: CircleCheckFilledIcon, className: "text-success-foreground" },
+  stopped: { icon: CircleSlashIcon, className: "text-muted-foreground" },
 };
-
-const STOPPED_ICON = { icon: CircleSlashIcon, className: "text-muted-foreground" };
 
 const rowTitle = (row: ThreadSubagentOverviewRow) =>
   formatSubagentDisplayTitle(
     row.childShell?.title ?? row.subagent?.title ?? promptTitle(row.subagent?.prompt ?? "") ?? "",
   );
 
-function RowState({
-  group,
-  row,
-  environmentId,
-}: {
-  group: CaptainThreadGroup;
-  row: ThreadSubagentOverviewRow;
-  environmentId: ScopedThreadRef["environmentId"];
-}) {
+/** What a row says of its thread's time; null when its group says it all. */
+function rowState(
+  group: CaptainThreadGroup,
+  row: ThreadSubagentOverviewRow,
+  environmentId: ScopedThreadRef["environmentId"],
+): ReactNode {
   switch (group) {
     case "needsYou":
       return null;
@@ -135,38 +132,14 @@ function RowState({
     case "waiting":
       return <T context="a thread waiting for its turn">Queued</T>;
     case "done":
-      return row.status === "completed" ? (
-        row.updatedAt === null ? null : (
-          <RelativeTime timestamp={DateTime.formatIso(row.completedAt ?? row.updatedAt)} />
-        )
-      ) : (
-        <T context="a stopped thread">Stopped</T>
-      );
+    case "stopped": {
+      const endedAt = row.completedAt ?? row.updatedAt;
+      return endedAt === null ? null : <RelativeTime timestamp={DateTime.formatIso(endedAt)} />;
+    }
   }
 }
 
-/** The model a thread runs on, by the name its picker has. */
-function RowModel({
-  row,
-  environmentId,
-}: {
-  row: ThreadSubagentOverviewRow;
-  environmentId: ScopedThreadRef["environmentId"];
-}) {
-  const m = useMessages();
-  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
-  const { childShell, subagent } = row;
-  const selection = childShell?.modelSelection ?? subagent?.modelSelection;
-  const instanceId = selection?.instanceId ?? subagent?.providerInstanceId;
-  const remote = (row.rawSubagent ?? subagent)?.remoteChild?.environmentId;
-  const provider = providersByEnvironment
-    .get(remote ?? environmentId)
-    ?.find((candidate) => candidate.instanceId === instanceId);
-  const { modelLabel, modelSlug } = resolveSubagentMetadata(
-    { model: selection?.model ?? subagent?.model ?? null, provider },
-    m,
-  );
-  if (modelSlug === null) return null;
+function ModelName({ model: { label, provider } }: { readonly model: CaptainThreadModel }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground">
       {provider === undefined ? null : (
@@ -178,29 +151,30 @@ function RowModel({
           iconClassName="size-3 opacity-60"
         />
       )}
-      <span className="truncate">{modelLabel}</span>
+      <span className="truncate">{label}</span>
     </span>
   );
 }
 
-/** The pull request a thread works on. Opens beside the captain, so review needs no other thread. */
+/**
+ * The pull request a thread works on. Opens beside the captain, so review needs no other thread.
+ * A button cannot hold another, so it lies over the row, on the line below the title.
+ */
 function RowPullRequest({
-  row,
+  link,
   captainRef,
 }: {
-  row: ThreadSubagentOverviewRow;
+  link: ThreadPullRequestLink;
   captainRef: ScopedThreadRef;
 }) {
   const m = useMessages();
   const openLink = useOpenPrLink(captainRef);
-  const link = resolveThreadCurrentPullRequestLink(row.childShell?.pullRequests ?? []);
-  if (link === null) return null;
   const state = resolvePullRequestState(
     { state: link.snapshot?.state ?? "open", isDraft: link.snapshot?.isDraft ?? false },
     m,
   );
   return (
-    <span className="flex h-8 shrink-0 items-center gap-1 pe-2.5 text-xs tabular-nums">
+    <span className="absolute end-2.5 top-7 flex h-4 items-center gap-1 text-xs tabular-nums">
       <state.Icon aria-hidden className={cn("size-3.5 shrink-0", state.toneClassName)} />
       <InlineButton
         aria-label={`#${link.number} ${state.label}`}
@@ -281,6 +255,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const shells = useDescendantSubagentShells(threadRef);
   const hiddenKeys = useHiddenThreadKeys();
   const reopenedRemoteTasks = useReopenedRemoteTasks(threadRef);
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const stopThread = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const moveToCaptain = useMoveToCaptain();
@@ -304,6 +279,13 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
     childShellsComplete: familyRead === "settled",
     resolve: m,
   });
+  const models = new Map(
+    rows.map((row) => [
+      row.key,
+      captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
+    ]),
+  );
+  const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
   const groups = groupCaptainThreads(
     folded === "" ? rows : rows.filter((row) => foldSearchQuery(rowTitle(row)).includes(folded)),
@@ -357,15 +339,18 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   return (
     <div data-testid="captain-threads" className="pb-1.5">
       <div className="flex min-h-10 items-center gap-0.5 ps-4.5 pe-2 pt-1.5">
-        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground tabular-nums">
-          {gt`${plural(
-            { count: rows.length },
-            {
-              one: part`${{ count: rows.length }} thread`,
-              other: part`${{ count: rows.length }} threads`,
-            },
-          )}`}
-        </h3>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <h3 className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
+            {gt`${plural(
+              { count: rows.length },
+              {
+                one: part`${{ count: rows.length }} thread`,
+                other: part`${{ count: rows.length }} threads`,
+              },
+            )}`}
+          </h3>
+          {sharedModel === null ? null : <ModelName model={sharedModel} />}
+        </div>
         {rows.length >= SEARCH_FROM ? (
           <SharedTooltipTrigger
             render={
@@ -448,7 +433,8 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
         const members = groups.get(group)!;
         if (members.length === 0) return null;
         // Beside live work, what is over starts folded: the captain handles failures. A search opens all it finds.
-        const startsOpen = !anyLive || (group !== "done" && group !== "failed");
+        const isOver = group === "done" || group === "stopped";
+        const startsOpen = !anyLive || !(isOver || group === "failed");
         const isOpen = folded !== "" || startsOpen !== toggled.has(group);
         const shown = full.has(group) || folded !== "" ? members : members.slice(0, GROUP_PREVIEW);
         return (
@@ -467,8 +453,10 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                 <T context="group of running threads">Working</T>
               ) : group === "waiting" ? (
                 <T context="group of threads waiting to run">Waiting</T>
-              ) : (
+              ) : group === "done" ? (
                 <T context="group of finished threads">Done</T>
+              ) : (
+                <T context="group of stopped threads">Stopped</T>
               )}
               <span className="tabular-nums">{members.length}</span>
               <ChevronRightIcon
@@ -485,10 +473,12 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
               <ul>
                 {shown.map((row) => {
                   const title = rowTitle(row);
-                  const { icon: Icon, className } =
-                    group === "done" && row.status !== "completed"
-                      ? STOPPED_ICON
-                      : GROUP_ICON[group];
+                  const { icon: Icon, className } = GROUP_ICON[group];
+                  const model = sharedModel === null ? (models.get(row.key) ?? null) : null;
+                  const state = rowState(group, row, environmentId);
+                  const link = resolveThreadCurrentPullRequestLink(
+                    row.childShell?.pullRequests ?? [],
+                  );
                   const request =
                     group === "needsYou"
                       ? requestByThread.get(captainRowThreadKey(row, environmentId) ?? "")
@@ -500,7 +490,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                         ? row.childShell?.lastError
                         : undefined;
                   return (
-                    <li key={row.key} className="flex items-start">
+                    <li key={row.key} className="relative">
                       <CaptainThreadButton
                         row={row}
                         title={title}
@@ -515,14 +505,23 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                             dir={textDirection(title)}
                             className={cn(
                               "truncate",
-                              group === "done"
-                                ? "text-muted-foreground"
-                                : "font-medium text-foreground/90",
+                              isOver ? "text-muted-foreground" : "font-medium text-foreground/90",
                             )}
                           >
                             {title}
                           </span>
-                          <RowModel row={row} environmentId={environmentId} />
+                          {model === null && state === null && link === null ? null : (
+                            <span
+                              className={cn(
+                                "flex h-4 min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums",
+                                link !== null && "pe-16",
+                              )}
+                            >
+                              {model === null ? null : <ModelName model={model} />}
+                              {model === null || state === null ? null : <span aria-hidden>·</span>}
+                              {state === null ? null : <span className="shrink-0">{state}</span>}
+                            </span>
+                          )}
                           {detail ? (
                             <span
                               dir={textDirection(detail)}
@@ -532,11 +531,8 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                             </span>
                           ) : null}
                         </span>
-                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                          <RowState group={group} row={row} environmentId={environmentId} />
-                        </span>
                       </CaptainThreadButton>
-                      <RowPullRequest row={row} captainRef={threadRef} />
+                      {link === null ? null : <RowPullRequest link={link} captainRef={threadRef} />}
                     </li>
                   );
                 })}

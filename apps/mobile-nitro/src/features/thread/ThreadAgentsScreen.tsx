@@ -7,8 +7,10 @@ import {
   canRemoveFromCaptain,
   captainCounts,
   captainCountsText,
+  captainThreadModel,
   orderCaptainRows,
   pickCaptainRequest,
+  sharedCaptainModel,
   type CaptainRequest,
 } from "@t3tools/client-runtime/state/captain";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -279,6 +281,7 @@ type AgentTreeContext = {
   /** What a captain's threads need from the user. */
   readonly requestByThread: ReadonlyMap<string, CaptainRequest>;
   readonly canMoveThreads: boolean;
+  readonly modelNamedOnce: boolean;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
   readonly onShowRequest: (request: CaptainRequest) => void;
   readonly onOpenPullRequest: (
@@ -458,7 +461,7 @@ function AgentRowBody(props: {
               <MetaText shrink>{m(msg`on ${{ label: presentation.runsOn }}`)}</MetaText>
             </>
           )}
-          <MetaSeparator />
+          {tree.modelNamedOnce ? null : <MetaSeparator />}
           <SubagentMetadataSegments
             environmentId={environmentId}
             subagent={displaySubagent}
@@ -467,6 +470,7 @@ function AgentRowBody(props: {
               parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
               childShell: row.childShell,
               projectsById: tree.projectsById,
+              modelNamedOnce: tree.modelNamedOnce,
             }}
           />
         </>
@@ -692,6 +696,20 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   };
 
   const canMoveThreads = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const sharedModel = isCaptain
+    ? sharedCaptainModel(
+        overview.rows.map((row) =>
+          captainThreadModel(
+            row,
+            (remote) =>
+              remote === undefined
+                ? [...providerLookup.byInstanceId.values()].map(({ provider }) => provider)
+                : undefined,
+            m,
+          ),
+        ),
+      )
+    : null;
   const tree: AgentTreeContext = {
     environmentId: threadRef.environmentId,
     reach,
@@ -701,6 +719,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     projectsById,
     requestByThread,
     canMoveThreads,
+    modelNamedOnce: sharedModel !== null,
     onOpen: open,
     onOpenPullRequest: (pr, projectId) => {
       const target = {
@@ -725,7 +744,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const running = overview.liveCount;
   const subtitle =
     parent?.captain != null
-      ? captainCountsText(captainCounts(parent, requestThreads), m)
+      ? [captainCountsText(captainCounts(parent, requestThreads), m), sharedModel?.label]
+          .filter((text) => text != null)
+          .join(" · ") || null
       : running > 0
         ? m(
             msg`${plural({ count: running }, { one: part`${{ count: running }} running`, other: part`${{ count: running }} running` })}`,
