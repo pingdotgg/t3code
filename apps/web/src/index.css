@@ -739,13 +739,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 /* Removed, not paused: the terminal pulse sets its start time to stay in sync, which overrides a
    paused play state. It syncs again when the animation restarts. */
 @utility animate-status-pulse {
-  body[data-window-hidden] & {
+  [data-animations-paused] & {
     animation: none;
   }
 }
 
 @utility animate-status-ping {
-  body[data-window-hidden] & {
+  [data-animations-paused] & {
     animation: none;
   }
 }
@@ -755,7 +755,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
-  body[data-window-hidden] & {
+  [data-animations-paused] & {
     animation-play-state: paused;
   }
 }
@@ -813,7 +813,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
-  body[data-window-hidden] & {
+  [data-animations-paused] & {
     animation-play-state: paused;
   }
 
@@ -830,7 +830,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
-  body[data-window-hidden] & {
+  [data-animations-paused] & {
     animation-play-state: paused;
   }
 

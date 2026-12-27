@@ -57,7 +57,7 @@ import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
-import { syncDocumentWindowHiddenAttribute } from "./lib/visibleAnimation";
+import { syncDocumentAnimationsPausedAttribute } from "./lib/visibleAnimation";
 import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
@@ -294,7 +294,7 @@ export function startAppServices(): AppRouter {
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
     syncDocumentWindowControlsOverlayClass();
-    syncDocumentWindowHiddenAttribute();
+    syncDocumentAnimationsPausedAttribute();
   }
 
   syncDocumentPinchZoomAttribute();
