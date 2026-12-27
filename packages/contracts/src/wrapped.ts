@@ -99,15 +99,19 @@ export const WrappedHistory = Schema.Struct({
           ]),
         ),
       ),
-      /**
-       * Thread, UTC day start and an estimate of what its turns without token counts cost: each
-       * at the average of its provider's counted turns here, or 0 when that provider has none.
-       */
+      /** Thread, UTC day start, provider and how many of its turns were stored without counts. */
       missed: Schema.optionalKey(
+        Schema.Array(Schema.Tuple([WrappedIndex, WrappedMillis, Schema.String, NonNegativeInt])),
+      ),
+      /**
+       * Provider, priced turns and their USD. A missed turn weighs that provider's average, which
+       * another machine may be the only one to know.
+       */
+      counted: Schema.optionalKey(
         Schema.Array(
           Schema.Tuple([
-            WrappedIndex,
-            WrappedMillis,
+            Schema.String,
+            NonNegativeInt,
             Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
           ]),
         ),

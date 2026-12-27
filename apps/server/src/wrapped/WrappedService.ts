@@ -291,16 +291,6 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const missedByDay = new Map<string, { t: number; dayMs: number; usd: number }>();
-    for (const { t, dayMs, d, turns: missed } of missedTurns.values()) {
-      const counted = countedByProvider.get(d);
-      const usd = counted ? (missed * counted.usd) / counted.turns : 0;
-      const dayKey = `${t}:${dayMs}`;
-      const existing = missedByDay.get(dayKey);
-      if (existing) existing.usd += usd;
-      else missedByDay.set(dayKey, { t, dayMs, usd });
-    }
-
     const spend: WrappedHistory["spend"] =
       rateTable === null
         ? undefined
@@ -322,8 +312,14 @@ const make = Effect.gen(function* () {
               ({ t, dayMs, m, d, usd }) =>
                 [t, dayMs, m ?? null, d, Math.round(usd * 10_000) / 10_000] as const,
             ),
-            missed: Array.from(missedByDay.values()).map(
-              ({ t, dayMs, usd }) => [t, dayMs, Math.round(usd * 100) / 100] as const,
+            missed: Array.from(
+              missedTurns.values(),
+              ({ t, dayMs, d, turns: missed }) => [t, dayMs, d, missed] as const,
+            ),
+            counted: Array.from(
+              countedByProvider,
+              ([d, { turns: priced, usd }]) =>
+                [d, priced, Math.round(usd * 10_000) / 10_000] as const,
             ),
           };
 

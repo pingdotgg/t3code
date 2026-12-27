@@ -63,47 +63,63 @@ function usageProviderOf(driver: string): UsageProviderKind | null {
 
 type WrappedSpend = NonNullable<WrappedHistory["spend"]>;
 
+/** A period that would be shown as $0 is no period. */
+const LEAST_PERIOD_USD = 1;
+
 /**
- * The UTC day the spend period starts on, when that is after the first priced turn; else null.
- * Turns stored without token counts cost something too, so a stretch where they outweigh the
- * priced ones would be named with almost nothing of what it cost. The period starts on the priced
- * day from which priced spend exceeds the estimate of the missed turns by the most.
+ * The UTC day the spend period starts on when that is after the first priced turn, else null.
+ * A turn stored without token counts weighs its provider's average priced turn on all machines.
+ * The period starts on the priced day from which priced spend exceeds that weight by the most.
  */
 export function wrappedSpendStart(histories: ReadonlyArray<WrappedHistory>): number | null {
+  // Most years have every turn counted, and start where they start.
+  if (!histories.some(({ spend }) => spend?.missed?.length)) return null;
   // A thread moved between machines is on both, and counts once, as in the report.
   const priced = new Map<string, { readonly dayMs: number; readonly usd: number }>();
-  const missed = new Map<string, { readonly dayMs: number; readonly usd: number }>();
+  const missed = new Map<string, { readonly dayMs: number; readonly d: string; turns: number }>();
+  const counted = new Map<string, { turns: number; usd: number }>();
   for (const { threads, spend } of histories) {
     if (!spend || spend.items.length === 0) continue;
     // An older server has no days to start a later period from.
     if (spend.days === undefined) return null;
-    for (const [list, rows] of [
-      [priced, spend.byDay ?? []],
-      [missed, spend.missed ?? []],
-    ] as const) {
-      for (const [t, dayMs, usd] of rows) {
-        const key = `${threads[t]}\n${dayMs}`;
-        if (usd > (list.get(key)?.usd ?? 0)) list.set(key, { dayMs, usd });
-      }
+    for (const [t, dayMs, usd] of spend.byDay ?? []) {
+      const key = `${threads[t]}\n${dayMs}`;
+      if (usd > (priced.get(key)?.usd ?? 0)) priced.set(key, { dayMs, usd });
+    }
+    for (const [t, dayMs, d, turns] of spend.missed ?? []) {
+      const key = `${threads[t]}\n${dayMs}\n${d}`;
+      if (turns > (missed.get(key)?.turns ?? 0)) missed.set(key, { dayMs, d, turns });
+    }
+    for (const [d, turns, usd] of spend.counted ?? []) {
+      const known = counted.get(d);
+      counted.set(d, { turns: (known?.turns ?? 0) + turns, usd: (known?.usd ?? 0) + usd });
     }
   }
   const net = new Map<number, number>();
-  const pricedDays = new Set<number>();
+  const pricedOn = new Map<number, number>();
   for (const { dayMs, usd } of priced.values()) {
-    pricedDays.add(dayMs);
+    pricedOn.set(dayMs, (pricedOn.get(dayMs) ?? 0) + usd);
     net.set(dayMs, (net.get(dayMs) ?? 0) + usd);
   }
-  for (const { dayMs, usd } of missed.values()) net.set(dayMs, (net.get(dayMs) ?? 0) - usd);
+  for (const { dayMs, d, turns } of missed.values()) {
+    const known = counted.get(d);
+    // A provider no machine has priced weighs nothing: there is nothing to go by.
+    const usd = known && known.turns > 0 ? (turns * known.usd) / known.turns : 0;
+    net.set(dayMs, (net.get(dayMs) ?? 0) - usd);
+  }
   let start: number | null = null;
   let first: number | null = null;
   let best = -Infinity;
   let ahead = 0;
+  let pricedAhead = 0;
   for (const [dayMs, usd] of Array.from(net).sort((a, b) => b[0] - a[0])) {
     ahead += usd;
-    if (!pricedDays.has(dayMs)) continue;
+    const pricedUsd = pricedOn.get(dayMs);
+    if (pricedUsd === undefined) continue;
+    pricedAhead += pricedUsd;
     first = dayMs;
     // Going back in time, so of two equal starts the earlier one wins.
-    if (ahead >= best) {
+    if (pricedAhead >= LEAST_PERIOD_USD && ahead >= best) {
       best = ahead;
       start = dayMs;
     }
@@ -111,23 +127,30 @@ export function wrappedSpendStart(histories: ReadonlyArray<WrappedHistory>): num
   return start === first ? null : start;
 }
 
+const periodItems = new WeakMap<
+  WrappedSpend,
+  { readonly from: number; readonly items: WrappedSpend["items"] }
+>();
+
 /** A machine's `items`, or of the days from `from` on alone. */
 export function wrappedSpendItems(spend: WrappedSpend, from: number | null): WrappedSpend["items"] {
   if (from === null || spend.days === undefined) return spend.items;
-  const items = new Map<string, WrappedSpend["items"][number]>();
+  const known = periodItems.get(spend);
+  if (known?.from === from) return known.items;
+  const byKey = new Map<string, WrappedSpend["items"][number]>();
   for (const [t, dayMs, m, d, usd] of spend.days) {
     if (dayMs < from) continue;
     const key = `${t}:${m ?? ""}:${d}`;
-    const item = items.get(key);
-    items.set(key, { t, ...(m === null ? {} : { m }), d, usd: (item?.usd ?? 0) + usd });
+    const item = byKey.get(key);
+    byKey.set(key, { t, ...(m === null ? {} : { m }), d, usd: (item?.usd ?? 0) + usd });
   }
-  return Array.from(items.values());
+  const items = Array.from(byKey.values());
+  periodItems.set(spend, { from, items });
+  return items;
 }
 
-/** When the spend period starts. Earlier spend has no T3 Code side to compare. */
+/** When T3 Code first stored what a turn cost. Earlier spend has no T3 Code side to compare. */
 export const wrappedSpendSince = (histories: ReadonlyArray<WrappedHistory>): number | null => {
-  const start = wrappedSpendStart(histories);
-  if (start !== null) return start;
   const starts = histories.flatMap(({ spend }) => (spend && spend.since > 0 ? [spend.since] : []));
   return starts.length === 0 ? null : Math.min(...starts);
 };
@@ -136,13 +159,14 @@ export const wrappedSpendSince = (histories: ReadonlyArray<WrappedHistory>): num
  * What each computer spent. A provider's history on disk includes the sessions T3 Code ran, so the
  * larger of the two counts, never their sum. It also has the subagents those sessions started,
  * which T3 Code's own turns lack, while the turns have sessions since deleted from disk.
+ * `from` is the report's `spend.startAt`, when its period starts after the first priced turn.
  */
 export function wrappedMachines(
   sources: ReadonlyArray<WrappedMachineSource>,
+  from: number | null = null,
 ): WrappedMachines | undefined {
   // A thread moved between machines is on both. It counts where it cost more, as in the report.
   const claims = new Map<string, { source: WrappedMachineSource; driver: string; usd: number }>();
-  const from = wrappedSpendStart(sources.map(({ history }) => history));
   for (const source of sources) {
     const { threads, models, spend } = source.history;
     for (const { t, m, d = "", usd } of spend ? wrappedSpendItems(spend, from) : []) {

@@ -259,7 +259,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       // Without a story, or a Spend slide to compare with, there is nothing to ask permission for.
       const since =
         report?.spend && report.prompts >= WRAPPED_MIN_PROMPTS
-          ? wrappedSpendSince(sources.map(({ history }) => history))
+          ? (report.spend.startAt ?? wrappedSpendSince(sources.map(({ history }) => history)))
           : null;
       const accessPrompts: UsageAccessPrompt[] = [];
       const counting = new Set<EnvironmentId>();
@@ -317,7 +317,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       const isPending =
         isReading ||
         (counting.size > 0 && get(usagePatienceAtom(accessPrompts.length))._tag !== "Success");
-      const machines = wrappedMachines(counted);
+      const machines = wrappedMachines(counted, report?.spend?.startAt);
       const shown = environments.map((env): EnvironmentWrappedStatus =>
         counting.has(env.environmentId) ? { ...env, status: "loading" } : env,
       );

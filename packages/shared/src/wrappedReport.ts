@@ -218,8 +218,10 @@ export interface WrappedReport {
     readonly restUsd: number;
     /** What the compared days cost, and its place among everyone's T3 Code spend if in the top 10%. */
     readonly recentUsd: number;
-    /** Set when turns in the compared days were stored without token counts, so they cost more. */
+    /** Set when the compared days cost more: turns without token counts, or days before `since`. */
     readonly recentMissed?: true;
+    /** The UTC day `since` starts on, only when that is after the first priced turn. */
+    readonly startAt?: number;
     readonly topPercent?: number;
     /** Single highest-spend day across all machines. */
     readonly peakDay?: { readonly day: string; readonly usd: number };
@@ -779,7 +781,6 @@ function spendReport(
     else byModel.set(item.model.name, { model: item.model, usd: item.usd });
     byFamily.set(item.model.family, (byFamily.get(item.model.family) ?? 0) + item.usd);
   }
-  if (Math.round(totalUsd) < 1) return undefined;
   const sorted = Array.from(byModel.values()).sort((a, b) => b.usd - a.usd);
   const topModels = sorted.slice(0, 3);
   const restUsd = sorted.slice(3).reduce((sum, entry) => sum + entry.usd, unlistedUsd);
@@ -795,6 +796,8 @@ function spendReport(
   );
   const spendShare = topSpendFamily ? topSpendFamily.usd / totalUsd : 0;
   const contrast =
+    // That sentence takes the place of the dates, which a later start has to show.
+    !period &&
     topPromptFamily &&
     topSpendFamily &&
     topPromptFamily.family !== topSpendFamily.family &&
@@ -820,11 +823,12 @@ function spendReport(
   );
   const peakDay = peakDayEntry && peakDayEntry.usd >= 1 ? peakDayEntry : undefined;
 
-  const recentUsd = byDay.reduce(
-    (total, { dayMs, usd }) => (dayMs >= COMPARED_FROM_MS ? total + usd : total),
-    0,
-  );
-  const place = topPercent(recentUsd, EVERYONE.stats.spend);
+  const recent = (list: typeof byDay) =>
+    list.reduce((total, { dayMs, usd }) => (dayMs >= COMPARED_FROM_MS ? total + usd : total), 0);
+  // People are ranked by all they spent in the compared days. The slides only tell the period's.
+  const place = topPercent(recent(byDay), EVERYONE.stats.spend);
+  const recentUsd = recent(days);
+  const isRecentPartial = recentMissed || (period !== null && period.from > COMPARED_FROM_MS);
 
   // A later start is a UTC day, like the days the peak and the end are read from.
   const since = period
@@ -834,7 +838,8 @@ function spendReport(
     since,
     until: Array.from(dailySpend.keys()).reduce((a, b) => (b > a ? b : a), since),
     recentUsd,
-    ...(recentMissed ? { recentMissed: true as const } : {}),
+    ...(isRecentPartial ? { recentMissed: true as const } : {}),
+    ...(period ? { startAt: period.from } : {}),
     ...(place !== null && place <= 10 ? { topPercent: place } : {}),
     totalUsd,
     models: topModels,
