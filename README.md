@@ -32,7 +32,7 @@ You need [T3 Code (Nightly)](https://t3.codes/download), updated to the latest v
 On a Mac, paste this into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend/scripts/custom-frontend/get.sh | bash
+curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/main/scripts/custom-frontend/get.sh | bash
 ```
 
 It takes a few seconds and copies a folder for you. In T3 Code, choose **View → Use Custom Frontend…**, press **⌘V**, and choose **Trust and Use**.
@@ -41,7 +41,7 @@ Or ask an agent on macOS, Windows or Linux. Paste this into a chat in T3 Code:
 
 ```text
 Install Better T3 by following
-https://github.com/paolo-auletta/better-t3/blob/my-frontend/docs/custom-frontend/agent-install.md
+https://github.com/paolo-auletta/better-t3/blob/main/docs/custom-frontend/agent-install.md
 ```
 
 The installer, automatic updates, the ⇧⌘F shortcut and the GitHub calendar are macOS only for now. On Windows and Linux the agent places the files for you, and you ask it again to update. That path hasn't been tested on those systems yet.

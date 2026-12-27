@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the update. Otherwise this is a rehearsal.
+        description: Publish main, even for the current Nightly. Leave off for a rehearsal.
         type: boolean
         default: false
   # A backup for update.sh: GitHub starts scheduled runs hours late, or not at all.
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   discover:
-    if: github.repository == 'paolo-auletta/better-t3' && github.ref == 'refs/heads/my-frontend' && ((github.event_name == 'workflow_dispatch' && !inputs.publish) || vars.BETTER_T3_CI == 'enabled')
+    if: github.repository == 'paolo-auletta/better-t3' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && !inputs.publish) || vars.BETTER_T3_CI == 'enabled')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -38,8 +38,12 @@ jobs:
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           [[ "$latest" == better-t3-* ]]
           old=${latest#better-t3-}
-          if [[ "$LIVE" == true && $(printf '%s\n' "$old" "$version" | sort -V | head -1) == "$version" ]]; then exit 0; fi
-          base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release" --jq .object.sha)
+          if [[ "$old" == "$version" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then exit 0; fi
+          elif [[ "$LIVE" == true && $(printf '%s\n' "$old" "$version" | sort -V | head -1) == "$version" ]]; then
+            exit 0
+          fi
+          base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           # A conflict needs a person. A new Nightly or a new release commit starts over.
           failures=$(gh api "repos/$GITHUB_REPOSITORY/commits/$base/statuses?per_page=100" --jq "[.[] | select(.context == \"better-t3/$version\")] | length")
           if [[ "$LIVE" == true && "$failures" -ge 3 ]]; then exit 0; fi
@@ -169,7 +173,7 @@ jobs:
           path: ${{ runner.temp }}/pack
           retention-days: 1
       # The built-in token can't push upstream commits that change workflow files.
-      - name: Push the release branch
+      - name: Fast-forward main
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_KEY: ${{ secrets.BETTER_T3_DEPLOY_KEY }}
@@ -183,10 +187,10 @@ jobs:
           gh api meta --jq '.ssh_keys[]' | sed 's/^/github.com /' > "$RUNNER_TEMP/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
           remote="git@github.com:$GITHUB_REPOSITORY.git"
-          test "$(git ls-remote "$remote" refs/heads/release | cut -f1)" = "$BASE"
+          test "$(git ls-remote "$remote" refs/heads/main | cut -f1)" = "$BASE"
           rehearse=--dry-run
           if [[ "$LIVE" == true ]]; then rehearse=--porcelain; fi
-          git push "$rehearse" "$remote" "$CANDIDATE:refs/heads/release"
+          git push "$rehearse" "$remote" "$CANDIDATE:refs/heads/main"
       - name: Publish descriptor last
         if: env.LIVE == 'true'
         env:

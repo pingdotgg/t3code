@@ -61,10 +61,13 @@ case "$REPO/" in
   ;;
 esac
 
+if grep -qx SOURCE=download "$STATE/config" 2>/dev/null; then
+  die "This Mac follows signed releases." "Use t3-frontend update, or build a feature in a separate worktree."
+fi
 step "Preparing the checkout"
 cd "$REPO"
 branch=$(git symbolic-ref --short HEAD 2>/dev/null) || die "The checkout isn't on a branch." \
-  "git checkout my-frontend"
+  "git checkout main"
 [ -z "$(git status --porcelain)" ] || die "The checkout has uncommitted changes." \
   "Commit or stash them; the updater only builds a clean checkout."
 current=$(git remote get-url upstream 2>/dev/null || true)
@@ -91,6 +94,10 @@ T3CODE_APP="$APP" T3CODE_NODE_VERSION="$NODE_VERSION" bash "$REPO/scripts/custom
   sed 's/^/  /' || die "install.sh failed (see its output above)." \
   "bash -x \"$REPO/scripts/custom-frontend/install.sh\" shows the failing line"
 
+if grep -qx SOURCE=download "$STATE/config"; then
+  "$HOME/.local/bin/t3-frontend" update
+  exit 0
+fi
 step "Building the frontend for T3 Code $version (a few minutes the first time)"
 echo "  Follow along in another terminal: tail -f \"$LOG\""
 # install.sh starts the updater, which may already hold the lock. Then --force returns at

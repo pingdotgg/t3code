@@ -22,7 +22,7 @@ This part is for macOS only. Don't use `sudo`, and never edit `~/.t3/userdata`, 
 1. Run this. It needs T3 Code (Nightly) and nothing else:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend/scripts/custom-frontend/get.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/main/scripts/custom-frontend/get.sh | bash
    ```
 
    It installs one folder, `~/Library/Application Support/T3 Code Custom Frontend`, plus a small
@@ -153,7 +153,7 @@ permission before the background updater can open the checkout.
 
 ```bash
 mkdir -p ~/Developer
-git clone --branch my-frontend https://github.com/paolo-auletta/better-t3.git ~/Developer/better-t3
+git clone --branch main https://github.com/paolo-auletta/better-t3.git ~/Developer/better-t3
 ~/Developer/better-t3/scripts/custom-frontend/setup.sh
 ```
 
@@ -212,7 +212,7 @@ sidebar toggle when threads finish while the sidebar is collapsed.
   thread in T3 Code. `local.t3code.custom-frontend.service` serves the calendar data and the
   frontend switch on `127.0.0.1:5734`.
 - **Pull new custom features** from the fork:
-  `git -C ~/Developer/better-t3 pull --no-rebase origin my-frontend`, then
+  `git -C ~/Developer/better-t3 pull --no-rebase origin main`, then
   `"$HOME/Library/Application Support/T3 Code Custom Frontend/update.sh" --force`.
 - **Don't leave edits uncommitted** in the checkout. The updater postpones builds until it's
   clean.

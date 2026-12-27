@@ -10,7 +10,7 @@
 # Environment overrides: T3CODE_APP (default: the Nightly app), T3CODE_BRANCH (default: current
 # branch), T3CODE_NODE_VERSION (default: engines.node in package.json), T3CODE_CONFLICT_PUSH (a git remote: an
 # agent then resolves conflicting updates itself and pushes there; default: keep the current choice,
-# or only explain the conflict and ask), T3CODE_PUBLISH (a GitHub remote: only the remote release branch is updated
+# or only explain the conflict and ask), T3CODE_PUBLISH (a GitHub remote: only remote main is updated
 # and published there for people who installed with get.sh; default: keep the current choice, or don't).
 set -euo pipefail
 
@@ -37,9 +37,17 @@ LOGIN=$( (sed -n 's/^T3CODE_GITHUB_LOGIN=//p' "$REPO/.env" 2>/dev/null || true) 
 CONFLICT_PUSH=${T3CODE_CONFLICT_PUSH-$(. "$STATE/config" 2>/dev/null && echo "${CONFLICT_PUSH:-}" || true)}
 RELEASE_REMOTE=${T3CODE_PUBLISH-$(. "$STATE/config" 2>/dev/null && echo "${RELEASE_REMOTE:-}" || true)}
 
+# The maintainer receives signed builds too. Only the publish watcher needs the checkout.
+signed=0
+if [ "$BRANCH" = main ] && [ -n "$CONFLICT_PUSH" ] && [ -z "$RELEASE_REMOTE" ]; then
+  case "$(git -C "$REPO" remote get-url "$CONFLICT_PUSH")" in
+    https://github.com/paolo-auletta/better-t3|https://github.com/paolo-auletta/better-t3.git|git@github.com:paolo-auletta/better-t3.git) signed=1 ;;
+  esac
+fi
+
 mkdir -p "$SERVICE/apps/web/scripts/custom-frontend" "$SERVICE/apps/web/vite" "$AGENTS" "$LOGS" \
   "$HOME/.local/bin"
-cat >"$STATE/config" <<EOF
+cat >"$STATE/config.next" <<EOF
 REPO=$(printf %q "$REPO")
 APP=$(printf %q "$APP")
 BRANCH=$(printf %q "$BRANCH")
@@ -53,6 +61,12 @@ install -m 755 "$REPO/scripts/custom-frontend/update.sh" "$STATE/update.sh"
 cp "$REPO/apps/web/scripts/custom-frontend/service.ts" "$REPO/apps/web/scripts/custom-frontend/frontendSwitch.ts" \
   "$SERVICE/apps/web/scripts/custom-frontend/"
 cp "$REPO/apps/web/vite/githubContributionsData.ts" "$SERVICE/apps/web/vite/"
+if [ "$signed" = 1 ]; then
+  cp "$REPO"/apps/web/scripts/custom-frontend/{frontendDownload,frontendRelease}.ts "$SERVICE/apps/web/scripts/custom-frontend/"
+  cp "$REPO/scripts/custom-frontend/release-key.pub" "$STATE/"
+  printf '%s\n' SOURCE=download RELEASES=https://github.com/paolo-auletta/better-t3/releases/download >>"$STATE/config.next"
+fi
+mv "$STATE/config.next" "$STATE/config"
 rm -rf "$STATE/github"
 if [ -f "$REPO/apps/web/dist/index.html" ] && [ ! -e "$STATE/frontend" ] &&
   [ ! -e "$STATE/builds/custom" ]; then
@@ -64,7 +78,8 @@ cat >"$HOME/.local/bin/t3-frontend" <<EOF
 #!/bin/bash
 # Switches T3 Code between your fork and the standard frontend. No argument toggles.
 #   t3-frontend [toggle|custom|standard|status]
-exec $(printf %q "$NODE_BIN") $(printf %q "$SWITCH") "\${1:-toggle}"
+[ \$# -gt 0 ] || set -- toggle
+exec $(printf %q "$NODE_BIN") $(printf %q "$SWITCH") "\$@"
 EOF
 chmod 755 "$HOME/.local/bin/t3-frontend"
 # The release tag the fork is based on, so the next rebase moves only the fork's own commits.

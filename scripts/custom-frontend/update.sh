@@ -86,7 +86,7 @@ NODE_BIN="$HOME/.nvm/versions/node/v$NODE_VERSION/bin/node"
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-# Only the remote release tip and the installed upstream tag can enter a public build.
+# Only the remote main tip and the installed upstream tag can enter a public build.
 publish_release() (
   set -e
   set +u
@@ -95,7 +95,7 @@ publish_release() (
   url=$(git remote get-url "$remote")
   slug=$(sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##' <<<"$url")
   [[ "$slug" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || exit 1
-  git fetch --no-tags "$remote" "+refs/heads/release:refs/better-t3/public"
+  git fetch --no-tags "$remote" "+refs/heads/main:refs/better-t3/public"
   base=$(git rev-parse refs/better-t3/public)
   git fetch --no-tags upstream "+refs/tags/$tag:refs/better-t3/installed"
   target=$(git rev-parse 'refs/better-t3/installed^{commit}')
@@ -134,7 +134,7 @@ publish_release() (
   publisher=apps/web/scripts/custom-frontend/frontendPublish.ts
   node "$publisher" pack "$work/dist" "$work/pack" "$version" "$candidate"
   test "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" = "$version"
-  git push "$remote" "$candidate:refs/heads/release"
+  git push "$remote" "$candidate:refs/heads/main"
   node "$publisher" upload "$work/pack" "$slug"
   echo "$tag" >>"$STATE/release-published"
   rm -f "$STATE/release-failed"
@@ -188,7 +188,7 @@ prepare_pending() (
 # The public release as it is on GitHub. Fails where the remote has none.
 fetch_release() {
   [ -n "$CONFLICT_PUSH" ] &&
-    git fetch --quiet --no-tags "$CONFLICT_PUSH" "+refs/heads/release:refs/better-t3/public"
+    git fetch --quiet --no-tags "$CONFLICT_PUSH" "+refs/heads/main:refs/better-t3/public" "+refs/heads/main:refs/remotes/$CONFLICT_PUSH/main"
 }
 
 conflicts() { # base, upstream commit
@@ -205,11 +205,16 @@ release_chat_active() { # release commit
 }
 
 # GitHub publishes Nightlies that merge cleanly. This starts it, because GitHub's own schedule runs
-# hours late. A chat here fixes `release` for the others, and GitHub then publishes that. People run the newest Nightly, so this doesn't wait for the installed app.
+# hours late. A chat here fixes `main` for the others, and GitHub then publishes that. People run the newest Nightly, so this doesn't wait for the installed app.
 review_release() {
-  local newest public slug latest failures reason also=
+  local newest public slug latest failures reason changes
   cd "$REPO" && fetch_release || return 0
   public=$(git rev-parse refs/better-t3/public)
+  if [ "${SOURCE:-}" = download ] && [ "$(git symbolic-ref --short -q HEAD)" = main ] &&
+    [ "$(git rev-parse HEAD)" != "$public" ] && git merge-base --is-ancestor HEAD "$public" &&
+    changes=$(git status --porcelain) && [ -z "$changes" ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+    git merge --ff-only "$public" || log "Left the local checkout unchanged"
+  fi
   newest=$(gh api 'repos/pingdotgg/t3code/releases?per_page=50' --jq '[.[] | select(.draft == false and (.tag_name | test("^v[0-9.]+-nightly[.][0-9]+[.][0-9]+$")) and any(.assets[]; .name | startswith("T3-Code-") and endswith("-arm64.zip")))][0].tag_name')
   [[ "$newest" =~ ^v[0-9.]+-nightly\.[0-9]+\.[0-9]+$ ]] || return 0
   [ "$(cat "$STATE/release-thread" 2>/dev/null)" != "$newest $public" ] || return 0
@@ -228,7 +233,7 @@ review_release() {
       # A run takes about 5 minutes. Without a result by then, start another.
       if [ "$(cat "$STATE/release-started" 2>/dev/null)" != "$newest $public $failures" ] ||
         [ -z "$(find "$STATE/release-started" -mmin -30)" ]; then
-        gh workflow run better-t3.yml -R "$slug" --ref my-frontend -f publish=true || return 0
+        gh workflow run better-t3.yml -R "$slug" --ref main -f publish=true || return 0
         echo "$newest $public $failures" >"$STATE/release-started"
         log "Asked GitHub to publish $newest"
       fi
@@ -236,13 +241,8 @@ review_release() {
     fi
     reason="It merges cleanly, but GitHub failed to build or publish it three times (see the runs of better-t3.yml)"
   fi
-  # The personal build reuses the fix for the version this Mac runs.
-  if [ "$tag" != "$newest" ] && git rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null &&
-    ! git merge-base --is-ancestor "$tag" "$public" && git merge-base --is-ancestor "$tag" "$newest"; then
-    also=" Merge $tag first, as a merge of its own: this Mac still runs that version."
-  fi
   if t3 thread start --title "Better T3 update ${newest#v}" "$HOME/.t3/scratch" \
-    "T3 Code $newest is out. $reason (branch release on the remote $CONFLICT_PUSH of $REPO, at $public).$also Fix the public release and push it to release on $CONFLICT_PUSH; you have my go-ahead for that, and GitHub then publishes it. Follow the section 'Fix the public release' in $REPO/docs/custom-frontend/updating.md step by step, and $REPO/docs/custom-frontend/design.md for how everything should look. Never bring in unreleased work from $BRANCH. Ask me only if something would be lost. This chat is my record of the update, so end it with the report that guide describes."; then
+    "T3 Code $newest is out. $reason (branch main on the remote $CONFLICT_PUSH of $REPO, at $public). Fix the public release and push it to main on $CONFLICT_PUSH; you have my go-ahead for that, and GitHub then publishes it. Follow the section 'Fix the public release' in $REPO/docs/custom-frontend/updating.md step by step, and $REPO/docs/custom-frontend/design.md for how everything should look. Do not merge feature branches. Check the remote again before building to avoid duplicate work. Ask me only if something would be lost. This chat is my record of the update, so end it with the report that guide describes."; then
     echo "$newest $public" >"$STATE/release-thread"
     log "Started a chat to fix the public release for $newest"
     notify "T3 Code ${newest#v} needs a fix" "A chat in T3 Code is updating Better T3."
@@ -266,6 +266,14 @@ merge_source() {
   echo "$tag"
 }
 
+# The signed-build service handles downloads and prefetching independently of the checkout.
+if [ "${SOURCE:-}" = download ] && [ "${1:-}" != --publish ]; then
+  if [ "$FORCE" = 1 ]; then
+    echo "Use t3-frontend update for signed builds." >&2
+    exit 1
+  fi
+  exit 0
+fi
 if [ "${1:-}" = --prepare ]; then
   prepare_pending
   exit $?
@@ -345,7 +353,7 @@ just_merged=0
 start_conflict_thread() {
   local detail_path=$1
   local prompt=$2
-  if [ -n "$CONFLICT_PUSH" ]; then
+  if [ -n "$CONFLICT_PUSH" ] && [ "$BRANCH" != main ]; then
     prompt="$prompt Resolve it, build it, install it and push $BRANCH to the remote $CONFLICT_PUSH; you have my go-ahead for all of that. Follow $REPO/docs/custom-frontend/updating.md step by step, and $REPO/docs/custom-frontend/design.md for how everything should look: keep my customizations, integrate well with what upstream changed, and make its new features fit my design system. Ask me only if something would be lost."
   else
     prompt="Read-only review. $prompt Explain what changed, recommend how to preserve my customizations and the new features, and ask me before making changes. Do not edit, build or install anything yet."

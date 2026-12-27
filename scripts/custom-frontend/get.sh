@@ -2,7 +2,7 @@
 # Installs Better T3, the unofficial frontend, on a Mac that already has T3 Code (Nightly). It
 # downloads finished builds: no checkout, no build tools. To change the code, use setup.sh instead.
 #
-#   curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/release/scripts/custom-frontend/get.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/main/scripts/custom-frontend/get.sh | bash
 #
 # Safe to rerun. Everything lives in one folder plus a launchd agent and ~/.local/bin/t3-frontend,
 # and `t3-frontend uninstall` removes all of it.
@@ -17,7 +17,7 @@ main() {
   local state=${T3CODE_CUSTOM_FRONTEND_STATE:-"$HOME/Library/Application Support/T3 Code Custom Frontend"}
   local testing=${T3CODE_CUSTOM_FRONTEND_STATE:+1}
   local releases=${T3CODE_RELEASES:-https://github.com/paolo-auletta/better-t3/releases/download}
-  local raw=https://raw.githubusercontent.com/paolo-auletta/better-t3/release
+  local raw=https://raw.githubusercontent.com/paolo-auletta/better-t3/main
   local label=local.t3code.custom-frontend.service
   local agents="$HOME/Library/LaunchAgents" logs="$HOME/Library/Logs"
 
@@ -28,8 +28,8 @@ main() {
         "Install T3 Code (Nightly) from https://t3.codes/download, open it once, then run this again."
     die "No T3 Code app at $app." "Install T3 Code (Nightly) from https://t3.codes/download, then run this again."
   fi
-  if [ -f "$state/config" ] && ! grep -qx SOURCE=download "$state/config"; then
-    die "This Mac builds its custom frontend from a checkout ($(sed -n 's/^REPO=//p' "$state/config"))." \
+  if [ -f "$state/config" ] && { grep -q "^REPO=" "$state/config" || ! grep -qx SOURCE=download "$state/config"; }; then
+    die "This Mac manages its custom frontend from a checkout ($(sed -n 's/^REPO=//p' "$state/config"))." \
       "Keep using it, or run its scripts/custom-frontend/uninstall.sh first."
   fi
 
