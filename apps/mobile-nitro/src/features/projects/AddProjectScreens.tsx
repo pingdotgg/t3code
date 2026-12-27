@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { watchForMessages } from "@t3tools/client-runtime/handoff-request";
 import {
+  listedCloneStarts,
+  waitForProjectClone,
+} from "@t3tools/client-runtime/state/source-control";
+import {
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
   addProjectRemoteSourceProvider,
@@ -60,7 +64,6 @@ import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
-import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -809,7 +812,11 @@ export function AddProjectDestinationScreen() {
       return;
     }
     // The server can reuse a project whose earlier clone is still listed when the reply arrives.
-    const earlierStarts = listedCloneStarts(environment.environmentId);
+    const clones = sourceControlEnvironment.projectClones({
+      environmentId: environment.environmentId,
+      input: {},
+    });
+    const earlierStarts = listedCloneStarts(appAtomRegistry, clones);
     const started = await runAtomCommand(
       appAtomRegistry,
       sourceControlEnvironment.startProjectClone,
@@ -834,7 +841,7 @@ export function AddProjectDestinationScreen() {
     void suggestAppAccessForRemote(environment.environmentId, remoteUrl);
     const { projectId } = started.value;
     if (handoff) {
-      const clone = await waitForProjectClone(environment.environmentId, projectId, earlierStarts);
+      const clone = await waitForProjectClone(appAtomRegistry, clones, projectId, earlierStarts);
       if (clone?.phase === "done") {
         setClonedProject(projectId);
         await finishHandoff(projectId);
@@ -860,11 +867,6 @@ export function AddProjectDestinationScreen() {
 
   return (
     <SettingsPage lazy>
-      {error === null ? null : (
-        <Note key="error" tone="danger">
-          {error}
-        </Note>
-      )}
       <GroupedSection key="repository">
         <View
           layout={{ gap: 2, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}
@@ -900,6 +902,7 @@ export function AddProjectDestinationScreen() {
             disabled={!canClone || submitting}
             onPress={() => void submit()}
           />
+          {error === null ? null : <Note tone="danger">{error}</Note>}
           {canClone ? null : <Note>{m(msg("This connection cannot clone projects."))}</Note>}
         </View>
       )}
