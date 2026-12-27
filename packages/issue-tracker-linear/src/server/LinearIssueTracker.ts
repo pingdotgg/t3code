@@ -334,7 +334,7 @@ const failed = (operation: string, detail: string) =>
 
 /**
  * Every node of a connection whose first page is already read. Stops at a page with nothing new,
- * since a Linear cursor can repeat nodes.
+ * since a Linear cursor can repeat nodes. Untraced: `getIssue`'s span covers it.
  */
 const readAll = Effect.fnUntraced(function* <A extends { readonly id: string }>(
   first: {

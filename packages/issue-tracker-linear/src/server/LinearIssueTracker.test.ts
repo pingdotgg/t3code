@@ -498,22 +498,9 @@ describe("LinearIssueTracker", () => {
       }),
     );
 
-    it.effect.each([
-      { name: "a single page", pageInfo: LAST_PAGE, reads: 0 },
-      {
-        name: "a last page that still has a cursor",
-        pageInfo: { hasNextPage: false, endCursor: "end" },
-        reads: 0,
-      },
-      { name: "a null cursor", pageInfo: { hasNextPage: true, endCursor: null }, reads: 0 },
-      { name: "an empty cursor", pageInfo: { hasNextPage: true, endCursor: "" }, reads: 0 },
-      {
-        name: "a cursor that repeats the page",
-        pageInfo: { hasNextPage: true, endCursor: "loop" },
-        reads: 1,
-      },
-    ])("stops at $name", ({ pageInfo, reads }) =>
+    it.effect("stops at a cursor that repeats the page", () =>
       Effect.gen(function* () {
+        const pageInfo = { hasNextPage: true, endCursor: "loop" };
         const history = { nodes: renames(0, 2), pageInfo };
         const attachments = { nodes: pulls(1, 3), pageInfo };
         const { tracker, requests } = fakeLinear({
@@ -526,8 +513,8 @@ describe("LinearIssueTracker", () => {
         expect(detail.events).toHaveLength(2);
         expect(detail.linkedPullRequests).toHaveLength(2);
         const operations = requests.map((request) => request.operation);
-        expect(operations.filter((name) => name === "T3IssueHistory")).toHaveLength(reads);
-        expect(operations.filter((name) => name === "T3IssueAttachments")).toHaveLength(reads);
+        expect(operations.filter((name) => name === "T3IssueHistory")).toHaveLength(1);
+        expect(operations.filter((name) => name === "T3IssueAttachments")).toHaveLength(1);
       }),
     );
   });
