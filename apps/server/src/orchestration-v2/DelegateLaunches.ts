@@ -30,6 +30,8 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
+// The queue suits a limit that clears soon. Past this, a new delegation's caller hears instead.
+const LONG_HOLD_MS = 5 * 60_000;
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -310,18 +312,18 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
+function holdLimitsModel({ model: window }: QuotaHold, model: string) {
+  return (
+    typeof window === "object" &&
+    (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))
+  );
+}
+
 function modelBlocked({ modelResets }: Account, model: string | undefined) {
   return (
     model &&
     modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
+    (modelResets.has(model) || modelResets.values().some((hold) => holdLimitsModel(hold, model)))
   );
 }
 
@@ -350,6 +352,10 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
+    readonly quotaBlock: (
+      instanceId: ProviderInstanceId,
+      model: string,
+    ) => Effect.Effect<{ scope: "account" | "model"; resetAt: string } | undefined>;
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
@@ -743,6 +749,24 @@ const make = Effect.gen(function* () {
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
   return DelegateLaunches.of({
+    // Only a confirmed reset counts. Startup candidates, probes and retry backoff
+    // carry no deadline a caller could act on, so those starts still queue.
+    quotaBlock: Effect.fn("DelegateLaunches.quotaBlock")(function* (instanceId, model) {
+      const { key, provider } = yield* accountKey(instanceId);
+      const account = accounts.get(launchKey(key, model));
+      if (!account) return;
+      if (provider) updateLogin(account, provider);
+      const accountReset = account.quota?.reset ?? 0;
+      let modelReset = account.modelResets.get(model)?.reset ?? 0;
+      for (const hold of account.modelResets.values())
+        if (holdLimitsModel(hold, model)) modelReset = Math.max(modelReset, hold.reset);
+      const reset = Math.max(accountReset, modelReset);
+      if (reset - (yield* Clock.currentTimeMillis) <= LONG_HOLD_MS) return;
+      return {
+        scope: accountReset >= modelReset ? "account" : "model",
+        resetAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
+      } as const;
+    }),
     quotaBlocks: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const blocked: [ProviderInstanceId, string | null][] = [];

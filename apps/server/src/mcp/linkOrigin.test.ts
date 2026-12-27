@@ -42,6 +42,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -401,6 +402,49 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
+    }),
+  );
+
+  it.effect("refuses a delegated task whose model is out of quota here", () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const now = yield* DateTime.now;
+      const model = "gpt-limited";
+      const resetAt = DateTime.formatIso(DateTime.add(now, { days: 3 }));
+      yield* launches.observe(
+        instanceId,
+        {
+          id: TurnItemId.make("usage-limit"),
+          providerThreadId: null,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "Weekly limit reached",
+            resetAt,
+            retryable: false,
+          },
+        },
+        { timedRetries: new Map(), modelCooldown: { model, resetAt } },
+      );
+      const modelSelection = { instanceId, model };
+      const refused = yield* call(laptop, "t3_thread_launch", {
+        projectId,
+        title: "Delegated from the laptop",
+        modelSelection,
+        message: "Do the work.",
+        delegatedFrom: {
+          environmentId: "environment-laptop",
+          threadId: "thread:laptop-parent",
+          title: "Laptop parent",
+        },
+      });
+      assert.equal(failureCode(refused), "provider_unavailable");
+      assert.include(failureOf(refused)?.message, resetAt);
+      // An ordinary thread never waits in the launch queue, so it still starts.
+      yield* launch(laptop, "Not a delegated task", { modelSelection });
     }),
   );
 
