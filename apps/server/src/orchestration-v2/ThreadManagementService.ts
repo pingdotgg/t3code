@@ -682,6 +682,8 @@ export interface ThreadManagementServiceShape {
     readonly stoppedBy?: OrchestrationV2ThreadReference | undefined;
     /** Only these of the thread's tasks. */
     readonly taskIds?: ReadonlyArray<NodeId>;
+    /** In linked environments, stop the open tasks' runs and leave the rest of their threads. */
+    readonly remoteRunsOnly?: boolean;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -693,6 +695,8 @@ export interface ThreadManagementServiceShape {
   readonly stopRunDelegatedTasks: (
     input: Omit<ThreadManagementInterruptInput, "runId" | "followRestart"> & {
       readonly runIds: ReadonlyArray<RunId>;
+      /** Also the runs these messages started. */
+      readonly messageIds?: ReadonlyArray<MessageId>;
     },
   ) => Effect.Effect<void, ThreadManagementFailure>;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
@@ -2640,6 +2644,7 @@ const make = Effect.gen(function* () {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
+        if (task.result !== null && input.remoteRunsOnly === true) continue;
         const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
         yield* (input.remoteDispatch ?? dispatch)(
           task.result === null
@@ -2653,6 +2658,7 @@ const make = Effect.gen(function* () {
                   input.reason === undefined
                     ? "Stopped with its parent."
                     : `Stopped with its parent: ${input.reason}`,
+                ...(input.remoteRunsOnly === true ? { stopRunOnly: true } : {}),
               }
             : {
                 type: "delegated_task.remote.stop",
@@ -2719,6 +2725,7 @@ const make = Effect.gen(function* () {
             commandId: input.commandId,
             reason: input.reason,
             stoppedBy: input.stoppedBy,
+            ...(input.remoteRunsOnly === undefined ? {} : { remoteRunsOnly: input.remoteRunsOnly }),
           });
         }
       }).pipe(
@@ -2737,10 +2744,27 @@ const make = Effect.gen(function* () {
   const stopRunDelegatedTasks: ThreadManagementServiceShape["stopRunDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopRunDelegatedTasks",
   )(function* (input) {
-    const { runIds: _runIds, ...stop } = input;
+    const { runIds: _runIds, messageIds = [], ...stop } = input;
     const { threadId } = input;
+    // A message can also be steered into someone else's turn, which is not this caller's to stop.
+    const startedBy = Effect.fnUntraced(function* (
+      messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "id" | "runId">>,
+    ) {
+      const ids = new Set(messages.map((message) => message.id));
+      const runIds = messages.flatMap((message) => message.runId ?? []);
+      if (runIds.length === 0) return [];
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], { runIds });
+      return runs.filter((run) => ids.has(run.userMessageId));
+    });
     const stopped = new Set<RunId>();
     let next = input.runIds;
+    if (messageIds.length > 0) {
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user"],
+        messageIds,
+      });
+      next = [...next, ...(yield* startedBy(messages)).map((run) => run.id)];
+    }
     while (next.length > 0) {
       const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
         runIds: next,
@@ -2774,21 +2798,13 @@ const make = Effect.gen(function* () {
         messageRoles: ["user"],
         delegatedTaskMessagesOnly: true,
       });
-      const wakes = new Map(
-        messages.flatMap((message) =>
-          message.runId !== null &&
-          message.delegatedCompletion !== undefined &&
-          runIds.includes(message.delegatedCompletion.parentRunId)
-            ? [[message.runId, message.id] as const]
-            : [],
+      const started = yield* startedBy(
+        messages.filter(
+          (message) =>
+            message.delegatedCompletion !== undefined &&
+            runIds.includes(message.delegatedCompletion.parentRunId),
         ),
       );
-      if (wakes.size === 0) break;
-      const { runs: wakeRuns } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
-        runIds: [...wakes.keys()],
-      });
-      // A result can also be steered into someone else's turn, which is not this run's to stop.
-      const started = wakeRuns.filter((run) => run.userMessageId === wakes.get(run.id));
       for (const run of started) {
         if (run.status === "completed") continue;
         yield* interruptThread({
@@ -2852,6 +2868,7 @@ const make = Effect.gen(function* () {
       reason: input.reason,
       stoppedBy: input.stoppedBy,
       taskIds,
+      remoteRunsOnly: true,
     });
   });
 

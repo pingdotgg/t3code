@@ -386,7 +386,8 @@ const make = Effect.gen(function* () {
         yield* threads
           .stopRunDelegatedTasks({
             ...stop,
-            runIds: [...(target.earlierTurnIds ?? []), target.turnId].map((id) => RunId.make(id)),
+            runIds: [RunId.make(target.turnId)],
+            messageIds: (target.earlierRequestIds ?? []).map((id) => MessageId.make(id)),
           })
           .pipe(Effect.mapError(failed("Could not stop the tasks its agent delegated")));
       }

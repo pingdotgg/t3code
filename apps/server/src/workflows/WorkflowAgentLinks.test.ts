@@ -405,7 +405,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.interrupt(
-          { threadId: "thread-1", turnId: "turn-2", earlierTurnIds: ["turn-1"] },
+          { threadId: "thread-1", turnId: "turn-2", earlierRequestIds: ["first"] },
           "env-b",
         ),
       ),
@@ -414,7 +414,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     assert.deepInclude(stopped.calls.at(-1)?.arguments, {
       threadId: "thread-1",
       runId: "turn-2",
-      stopTasksOf: ["turn-1", "turn-2"],
+      stopTasksOf: ["first"],
       reason: "Its workflow run was cancelled",
     });
 

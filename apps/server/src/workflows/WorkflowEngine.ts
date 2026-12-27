@@ -62,7 +62,13 @@ import {
 import { issueReference, noteFor, stepReferences, subjectSet } from "./runReferences.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
-import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
+import {
+  answerProblem,
+  earlierRequestIds,
+  settleTurn,
+  TurnEnd,
+  TurnWatch,
+} from "./workflowAgent.ts";
 import {
   answersPullRequestQuery,
   type Issue,
@@ -1456,12 +1462,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const threads = yield* store.runningThreads(runId);
     const stopped = yield* Effect.filter(
       threads,
-      ({ name, turn }) =>
+      ({ name, turn, messageId }) =>
         Effect.gen(function* () {
-          const result = yield* stopTurn(turn, { once: true }).pipe(
-            Effect.result,
-            Effect.timeoutOption(STOP_TIMEOUT),
-          );
+          const earlier = earlierRequestIds(runId, name, messageId);
+          const result = yield* stopTurn(
+            earlier.length === 0 ? turn : { ...turn, earlierRequestIds: earlier },
+            { once: true },
+          ).pipe(Effect.result, Effect.timeoutOption(STOP_TIMEOUT));
           if (Option.isNone(result)) return false;
           if (Result.isSuccess(result.value)) return true;
           if (!result.value.failure.final) return false;

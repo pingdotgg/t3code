@@ -1058,7 +1058,18 @@ const make = Effect.gen(function* () {
         const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
         // Named for its run too: a follow-up task shares the thread there and counts its own stops.
         const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
-        yield* stopTaskThere(scope, remote, key).pipe(
+        const stop =
+          remote.stopRunOnly === true && remote.runId !== undefined
+            ? forwarding
+                .interruptThread(scope, remote.environmentId, {
+                  threadId: remote.threadId,
+                  runId: remote.runId,
+                  stopTasksOf: [],
+                  clientRequestId: `${key}:${remote.threadId}`,
+                })
+                .pipe(Effect.asVoid)
+            : stopTaskThere(scope, remote, key);
+        yield* stop.pipe(
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchIf(isModeRefusal, (error) =>

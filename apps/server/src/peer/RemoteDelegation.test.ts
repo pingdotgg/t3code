@@ -730,6 +730,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
               Effect.andThen(real.stopDelegatedTasks(input)),
             ),
           ),
+        stopRunDelegatedTasks: (input) =>
+          there(Effect.void, (real) => real.stopRunDelegatedTasks(input)),
         sendToThread: (input) =>
           there(mocked.sendToThread(input), (real) => real.sendToThread(input)),
       }),
@@ -2546,6 +2548,57 @@ it.effect(
         }).toEqual({ active: "interrupted", newerHeld: 50 });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("stopping only a run's tasks leaves other messages queued on their remote thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
+      const messageId = MessageId.make("message:box-person");
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:send:box-person"),
+        messageId,
+        createdBy: "user",
+        creationSource: "web",
+        threadId: remoteThreadId,
+        text: "Then summarize the results.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      const task = parent.subagents.find((candidate) => candidate.id === started)!;
+
+      yield* a.threads.stopRunDelegatedTasks({
+        projectId: parent.thread.projectId,
+        threadId: parentThreadId,
+        commandId: CommandId.make("command:stop:workflow-step"),
+        runIds: [task.runId!],
+        reason: "Its workflow run was cancelled",
+      });
+      yield* a.orchestrator
+        .streamStoredEventsFrom({
+          threadId: remoteThreadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === task.remoteChild?.runId &&
+              event.payload.status === "interrupted",
+          ),
+          Stream.runHead,
+        );
+      yield* stoppedThere(a, started, null);
+
+      const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+      const person = runs.find((run) => run.userMessageId === messageId);
+      expect(person?.queueHeld ?? false).toBe(false);
+      expect(person?.status).not.toBe("cancelled");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a follow-up queued there is pending here until its run starts there", () =>

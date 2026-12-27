@@ -41,6 +41,28 @@ export interface AgentThread {
 }
 
 const CORRECTIONS = 2;
+// Far more rounds than a person resumes a step, so a message id that is not a step's ends the search.
+const MAX_ROUNDS = 1000;
+
+const turnKey = (runId: string, step: string, key: string) => `${runId}/${step}/${key}`;
+
+/**
+ * The ids a step's turns before its latest message were asked for under. Derived when a run is
+ * cancelled, so that no turn has to record the ones before it.
+ */
+export const earlierRequestIds = (runId: string, step: string, latest: string | undefined) => {
+  const ids: Array<string> = [];
+  if (latest === undefined) return ids;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    for (let turn = 0; turn <= CORRECTIONS; turn++) {
+      const key = turn === 0 ? `${round}` : `${round}/correct/${turn - 1}`;
+      const id = agentMessageId(turnKey(runId, step, key));
+      if (id === latest) return ids;
+      ids.push(id);
+    }
+  }
+  return [];
+};
 // Reads of a linked turn's result that may fail in a row before the step gives the turn up. Each
 // is one round of the link's own retries, as many as it took to give up before reads were repeated.
 const LOST_READS = 4;
@@ -276,7 +298,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
-  const keyOf = (key: string) => `${run.runId}/${name}/${key}`;
+  const keyOf = (key: string) => turnKey(run.runId, name, key);
   const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
     agents
       .start({

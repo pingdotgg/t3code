@@ -25,7 +25,6 @@ import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
 import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/158_WorkflowRunsParentWaitIndex.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
-import WorkflowStepEarlierTurnsMigration from "../persistence/Migrations/190_WorkflowStepEarlierTurns.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -57,7 +56,6 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowExpiryIndexesMigration),
         Effect.andThen(WorkflowRunsParentWaitIndexMigration),
         Effect.andThen(WorkflowStepMessageMigration),
-        Effect.andThen(WorkflowStepEarlierTurnsMigration),
       ),
     );
     return yield* Effect.provide(

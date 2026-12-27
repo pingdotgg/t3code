@@ -4905,13 +4905,23 @@ const make = Effect.gen(function* () {
               ),
         ),
       );
-      if (input.stopTasksOf !== undefined) {
+      if (input.stopTasksOf !== undefined && input.runId !== undefined) {
+        const messageIds = yield* Effect.forEach(input.stopTasksOf, (requestKey) =>
+          launchCommandId(scope.requestNamespace, requestKey).pipe(
+            Effect.provideService(Digest.Digest, digest),
+            Effect.map((launch) => [
+              MessageId.make(launch),
+              stableOperationMessageId({ scope, requestKey, operation: "thread-send" }),
+            ]),
+          ),
+        );
         yield* threadManagement
           .stopRunDelegatedTasks({
             projectId: target.thread.projectId,
             commandId: stableCommandId({ scope, requestKey: key, operation: "run-tasks-stop" }),
             threadId: input.threadId,
-            runIds: input.stopTasksOf,
+            runIds: [input.runId],
+            messageIds: messageIds.flat(),
             reason: agentStopReason(input.reason),
             ...(stoppedBy === undefined ? {} : { stoppedBy }),
           })

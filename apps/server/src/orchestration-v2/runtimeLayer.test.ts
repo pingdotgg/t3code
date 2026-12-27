@@ -5341,7 +5341,10 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
             thread: started.threadId,
           });
           yield* end(1);
-          stopping = { ...correction, earlierTurnIds: [started.turnId] };
+          stopping = {
+            ...correction,
+            earlierRequestIds: [agentMessageId(step.key)],
+          };
         }
 
         yield* agents.interrupt(stopping);

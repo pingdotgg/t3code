@@ -355,7 +355,7 @@ export const make = Effect.gen(function* () {
   });
 
   const interrupt = (
-    { threadId, turnId, earlierTurnIds = [] }: Parameters<Service["interrupt"]>[0],
+    { threadId, turnId, earlierRequestIds = [] }: Parameters<Service["interrupt"]>[0],
     environment: string,
     options?: Parameters<Service["interrupt"]>[1],
   ) => {
@@ -365,7 +365,7 @@ export const make = Effect.gen(function* () {
       ...(turnId === undefined ? {} : { runId: turnId }),
       ...(turnId === undefined || options?.reason !== undefined
         ? {}
-        : { stopTasksOf: [...earlierTurnIds, turnId] }),
+        : { stopTasksOf: earlierRequestIds }),
       reason: options?.reason ?? RUN_CANCELLED,
     });
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(

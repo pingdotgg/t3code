@@ -27,8 +27,7 @@ import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_Wo
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
-import WorkflowStepEarlierTurnsMigration from "../persistence/Migrations/190_WorkflowStepEarlierTurns.ts";
-import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
+import { agentMessageId, type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import * as Workflows from "./Workflows.ts";
@@ -123,7 +122,6 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
       Effect.andThen(WorkflowStepMessageMigration),
-      Effect.andThen(WorkflowStepEarlierTurnsMigration),
     ),
     database,
   );
@@ -730,7 +728,9 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
             environment: "env-b",
             turnId: `${runId}/${late}`,
             // The turn before a correction may have delegated what the step still waits for.
-            ...(late === "work/0" ? {} : { earlierTurnIds: [`${runId}/work/0`] }),
+            ...(late === "work/0"
+              ? {}
+              : { earlierRequestIds: [agentMessageId(`${runId}/work/0`)] }),
           },
         ]);
       }).pipe(

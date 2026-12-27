@@ -13036,7 +13036,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     const remoteChild =
       command.stoppedThere === undefined
-        ? task.remoteChild
+        ? {
+            ...task.remoteChild,
+            ...(command.stopRunOnly === true ? { stopRunOnly: true } : {}),
+          }
         : { ...task.remoteChild, stoppedThere: true };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
@@ -13292,6 +13295,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     task: OrchestrationV2Subagent,
     remoteChild: OrchestrationV2RemoteTaskChild,
   ) {
+    // Each stop has its own reach, so an earlier one's does not narrow this one.
+    const { stopRunOnly: _stopRunOnly, ...wholeThread } = remoteChild;
     const now = yield* DateTime.now;
     yield* emit(
       events,
@@ -13306,9 +13311,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: {
         ...task,
         remoteChild: {
-          ...remoteChild,
+          ...wholeThread,
           stoppedThere: false,
           stopCount: (remoteChild.stopCount ?? 0) + 1,
+          ...(command.type === "delegated_task.remote.complete" && command.stopRunOnly === true
+            ? { stopRunOnly: true }
+            : {}),
         },
         updatedAt: now,
       },
