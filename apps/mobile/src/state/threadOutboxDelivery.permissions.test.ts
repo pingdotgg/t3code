@@ -187,6 +187,7 @@ import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import {
   cancellingCreationMessageIdsAtom,
   clearPendingThreadCreationCancelling,
+  isPendingThreadCreationCancelling,
   isPendingThreadCreationDispatched,
   markPendingThreadCreationCancelling,
   pendingThreadCreationOutcomesAtom,
@@ -538,6 +539,7 @@ describe("queued task launches", () => {
       upload.resolve();
       await held;
       clearPendingThreadCreationCancelling(queued.messageId);
+      expect(isPendingThreadCreationCancelling(queued.messageId)).toBe(true);
       expect(sendingMessageIds()).toEqual([]);
       expect(state.start).not.toHaveBeenCalled();
       expect(state.draftText).toBe("Keep this draft separate");
