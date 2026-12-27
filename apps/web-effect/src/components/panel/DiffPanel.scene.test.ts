@@ -11,6 +11,7 @@ import { DraftReviewComments } from "../composer/reviewComments.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import { DiffPanelMessage, DiffPanelNoDeps, RefreshDiff, TrackDiffTop } from "./DiffPanel.ts";
 import { DiffViewSession, DiffWhitespaceOverride, EMPTY_DIFF_VIEW_SESSION } from "./diffSession.ts";
+import { AppClock } from "../../lib/appClock.ts";
 
 const props = (threadId: string, turnCount = 1) =>
   ({
@@ -30,6 +31,7 @@ const scene = (p: ReturnType<typeof props>) =>
       .shared(DesktopCopyFile, false)
       .shared(DiffWhitespaceOverride, null)
       .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
+      .shared(AppClock, "2026-01-01T00:00:00.000Z")
       .shared(DraftReviewComments, [])
       .keepPending("context")
       .keepPending("vcsStatus"),

@@ -14,9 +14,10 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import type { DesktopCopyFileInput } from "@t3tools/contracts/ipc";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
-import { thread } from "../testkit/FakeServer.ts";
+import { project, thread } from "../testkit/FakeServer.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
@@ -765,6 +766,58 @@ it.effect(
               workspace: {
                 files: { "~/notes.md": "# Notes\n" },
                 searches: { notes: ["~/notes.md"] },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "Go to file shows the new project's files, not the previous one's, when the project changes while it is open, as apps/web (#66432)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const search = HtmlLocator.label("Command palette search");
+      yield* play.press("k", mod());
+      yield* play.type(search, "go to file");
+      yield* play.keydown(search, "Enter");
+      yield* play.type(search, "src");
+      yield* play.expect(HtmlLocator.role("option", { name: /alpha\.ts/ })).toExist();
+      yield* router.push(
+        AppRoute.EnvironmentThread({
+          params: {
+            environmentId: EnvironmentId.make("local"),
+            threadId: ThreadId.make("thread-2"),
+          },
+        }),
+      );
+      yield* play.expect(HtmlLocator.role("option", { name: /beta\.ts/ })).toExist();
+      yield* play.expect(HtmlLocator.role("option", { name: /alpha\.ts/ })).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                projects: [
+                  project({ id: "proj-1", title: "alpha", workspaceRoot: "/workspace/alpha" }),
+                  project({ id: "proj-2", title: "beta", workspaceRoot: "/workspace/beta" }),
+                ],
+                threads: [
+                  thread({ id: "thread-1", projectId: "proj-1", title: "Alpha work" }),
+                  thread({ id: "thread-2", projectId: "proj-2", title: "Beta work" }),
+                ],
+              },
+              workspace: {
+                searchesIn: {
+                  "/workspace/alpha": { src: ["src/alpha.ts"] },
+                  "/workspace/beta": { src: ["src/beta.ts"] },
+                },
               },
             },
           }),

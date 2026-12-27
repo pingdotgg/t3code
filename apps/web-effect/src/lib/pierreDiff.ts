@@ -40,6 +40,11 @@ import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "./keybindings.ts";
 import { isElementOfAnyWindow } from "./ownerWindow.ts";
 import { keepFileScroll } from "./fileScroll.ts";
+import {
+  additionLineOf,
+  expandPartialDiffToLine,
+  removesLine,
+} from "@t3tools/client-runtime/diff-line-reveal";
 import { DiffTextSelection } from "@t3tools/client-runtime/diff-text-selection";
 import {
   fileRows,
@@ -303,6 +308,15 @@ export const PierreLineRange = Schema.Struct({
 });
 export type PierreLineRange = typeof PierreLineRange.Type;
 
+/** A linked line range to select and show, its ends on either side of a split diff. */
+export const DiffRevealRange = Schema.Struct({
+  start: Schema.Number,
+  end: Schema.Number,
+  side: Schema.Literals(["additions", "deletions"]),
+  endSide: Schema.Literals(["additions", "deletions"]),
+});
+export type DiffRevealRange = typeof DiffRevealRange.Type;
+
 /** A review conversation drawn at its diff line, its words already translated by the caller. */
 export const DiffThreadAnnotation = Schema.Struct({
   side: Schema.Literals(["additions", "deletions"]),
@@ -334,6 +348,8 @@ export type DiffThreadAnnotation = typeof DiffThreadAnnotation.Type;
  * conversation's button.
  */
 export type ReviewDiffEvent =
+  /** `reveal`'s lines are selected and drawn, unchanged ones opened as needed. */
+  | { readonly _tag: "Revealed" }
   | { readonly _tag: "Gutter"; readonly range: PierreLineRange }
   | { readonly _tag: "Selected"; readonly range: PierreLineRange }
   | { readonly _tag: "LoadMoreComments"; readonly threadId: string; readonly cursor: string }
@@ -544,6 +560,7 @@ interface ReviewDiffArgs {
   readonly emptyLabel?: string;
   readonly contents?: PullRequestContentsSource | null;
   readonly annotations?: ReadonlyArray<DiffThreadAnnotation>;
+  readonly reveal?: DiffRevealRange | null;
 }
 
 /** The pull request file a review diff expands its unchanged lines from. */
@@ -655,6 +672,8 @@ const REVIEW_DIFF_ARGS = {
   commentable: Schema.Boolean,
   /** The translated empty-state text; English when the caller has no locale. */
   emptyLabel: Schema.optionalKey(Schema.String),
+  /** apps/web's linked range: selected, and its unchanged lines opened so they show. */
+  reveal: Schema.optionalKey(Schema.NullOr(DiffRevealRange)),
 };
 
 const viewerSelections = new WeakMap<
@@ -753,6 +772,7 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
                 ),
               );
             }
+            hydrated = true;
             return {
               oldFile:
                 fileDiff.type === "rename-pure"
@@ -764,9 +784,57 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
         );
       };
 
+      // apps/web's codeViewReveal: a patch-only diff opens a linked line's gap by loading the
+      // file, after which the viewer's revealLine opens what is still folded.
+      let hydrated = false;
+      let revealing: "idle" | "loading" | "done" = "idle";
+      let drawnDiff: FileDiffMetadata | null = null;
+      let canExpand = false;
+      const applyReveal = () => {
+        const reveal = args.reveal;
+        const current = instance;
+        if (reveal == null || current === null || drawnDiff === null || revealing === "done")
+          return;
+        current.setSelectedLines({ ...reveal });
+        if (!hydrated) {
+          if (revealing === "loading") return;
+          const diff = drawnDiff;
+          const ends = [
+            [reveal.start, reveal.side],
+            [reveal.end, reveal.endSide],
+          ] as const;
+          const outside = [
+            ...new Set(
+              ends.flatMap(([line, side]) =>
+                removesLine(diff, line, side) ? [] : [additionLineOf(diff, line, side)],
+              ),
+            ),
+          ];
+          const opened = canExpand
+            ? outside.map((line) =>
+                expandPartialDiffToLine(diff, line, (index, direction, count) =>
+                  current.expandHunk(index, direction, count),
+                ),
+              )
+            : [];
+          if (opened.some(Boolean)) {
+            revealing = "loading";
+            return;
+          }
+        } else {
+          const startOpened = current.revealLine(reveal.start, reveal.side);
+          const endOpened = current.revealLine(reveal.end, reveal.endSide);
+          if (startOpened || endOpened) return;
+        }
+        revealing = "done";
+        Queue.offerUnsafe(queue, { _tag: "Revealed" });
+      };
+
       const draw = () => {
         instance?.cleanUp();
         instance = null;
+        hydrated = false;
+        revealing = "idle";
         if (!slotted) node.innerHTML = "";
         node.style.minHeight = "";
         const fileDiff = buildFileDiffMetadata(diffs, { ...args, oldStr: "", newStr: "" });
@@ -783,6 +851,8 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
         // them, and would bring back the lines just cut, so it does not expand.
         const cut = hasCutLines(args.diffStr);
         const expandable = Boolean(args.contents) && loadContents !== null && !cut;
+        drawnDiff = fileDiff;
+        canExpand = expandable;
         const { name, themes } = diffThemesFor(diffs, args.theme);
         drawnTheme = name;
         instance = new diffs.FileDiff({
@@ -798,6 +868,8 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
             if (cut) markCutLineNotes(fileContainer);
             markLongLineNotes(fileContainer);
             textSelection?.selection.onPostRender(fileContainer, drawn, phase, fileKey);
+            // Out of the viewer's render, which an expansion or selection would re-enter.
+            if (args.reveal != null && revealing !== "done") queueMicrotask(applyReveal);
           },
           enableGutterUtility: args.commentable,
           enableLineSelection: args.commentable,
@@ -921,9 +993,18 @@ export interface ReviewLineEvent {
 }
 
 const lineEvent = (event: ReviewDiffEvent) =>
-  event._tag === "ThreadAction" || event._tag === "LoadMoreComments"
+  event._tag === "ThreadAction" || event._tag === "LoadMoreComments" || event._tag === "Revealed"
     ? Result.failVoid
     : Result.succeed<ReviewLineEvent>({ range: event.range, selected: event._tag === "Selected" });
+
+/** What a slotted review diff reports: its line presses and selections, and its linked range drawn. */
+export type SlottedReviewDiffEvent = Extract<
+  ReviewDiffEvent,
+  { readonly _tag: "Gutter" | "Selected" | "Revealed" }
+>;
+
+const isSlottedEvent = (event: ReviewDiffEvent): event is SlottedReviewDiffEvent =>
+  event._tag === "Gutter" || event._tag === "Selected" || event._tag === "Revealed";
 
 /** Pierre's `diffs-container`: draws the diff in its shadow root and shows slotted children. */
 export const DiffsContainer = Html.customElement({ tag: "diffs-container" });
@@ -969,7 +1050,7 @@ export const RenderSlottedReviewDiff = Mount.makeStream(
           true,
         ),
       ),
-    ).pipe(Stream.filterMap(lineEvent));
+    ).pipe(Stream.filter(isSlottedEvent));
   },
 );
 

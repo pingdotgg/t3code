@@ -15,18 +15,31 @@ export interface ToolCallEdit {
   readonly newStr: string;
 }
 
+interface ToolCallDiff {
+  readonly files: ReadonlyArray<PatchFile>;
+  readonly content: { readonly before: string; readonly after: string } | null;
+  readonly truncated: boolean;
+}
+
+// As apps/web: splitting a rewritten file's patch takes tens of ms, and each view asks again.
+const toolCallDiffs = new WeakMap<
+  ToolCallEdit,
+  { readonly workspaceRoot: string | undefined; readonly diff: ToolCallDiff }
+>();
+
 /**
  * apps/web's toolCallDiff, for what the timeline keeps of a tool call: its patch as files, or the
  * recorded file content when the provider left no patch. A bare hunk gets the file's header.
  */
-export const toolCallDiff = (
-  edit: ToolCallEdit,
-  workspaceRoot?: string,
-): {
-  readonly files: ReadonlyArray<PatchFile>;
-  readonly content: { readonly before: string; readonly after: string } | null;
-  readonly truncated: boolean;
-} => {
+export const toolCallDiff = (edit: ToolCallEdit, workspaceRoot?: string): ToolCallDiff => {
+  const known = toolCallDiffs.get(edit);
+  if (known !== undefined && known.workspaceRoot === workspaceRoot) return known.diff;
+  const diff = buildToolCallDiff(edit, workspaceRoot);
+  toolCallDiffs.set(edit, { workspaceRoot, diff });
+  return diff;
+};
+
+const buildToolCallDiff = (edit: ToolCallEdit, workspaceRoot: string | undefined): ToolCallDiff => {
   const diff = recorded(edit.diffStr);
   const before = recorded(edit.oldStr);
   const after = recorded(edit.newStr);

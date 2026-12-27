@@ -4,6 +4,7 @@ import {
   T3_FILE_ICON_SPRITE,
   T3_PIERRE_ICONS,
 } from "@t3tools/shared/fileTreeIcons";
+import { fileBasename } from "@t3tools/shared/path";
 
 // Pierre's coloured file-type icons (as apps/web's tree draws them) as an inline style, so any
 // view, code-block header included, can paint one onto a span.
@@ -75,7 +76,8 @@ function symbolMask(name: string): string | undefined {
  * when Pierre has no icon for it. Put it on an `inline-block shrink-0` span.
  */
 export const fileTypeIconStyle = (path: string, size = 14): string | null => {
-  const icon = getResolver().resolveIcon("file-tree-icon-file", path);
+  // Pierre splits paths only on `/`, so a Windows path would lose its filename-specific icon.
+  const icon = getResolver().resolveIcon("file-tree-icon-file", fileBasename(path));
   const mask = symbolMask(icon.name);
   if (mask === undefined) return null;
   const documentColor = DOCUMENT_ICON_COLORS[icon.name];

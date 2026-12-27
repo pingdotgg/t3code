@@ -70,7 +70,7 @@ const recentRow = <Msg>(
       PlainButton(h, { onPress: options.onRemove(entry.url) })
         .attr("aria-label", options.m(msg`Remove ${{ url: label }} from history`))
         .class(
-          "absolute right-3 cursor-pointer rounded p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100",
+          "absolute right-3 cursor-pointer rounded p-1 text-muted-foreground opacity-0 pointer-coarse:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100",
         )
         .children(LucideIcon(h, X, { size: 14 }).attr("class", "pointer-events-none size-3.5")),
     );

@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -145,6 +146,31 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect("a commit's age in the scope menu keeps counting up while the menu stays open", () =>
+  Effect.gen(function* () {
+    const play = yield* openDiff;
+    yield* play.click(scope("Changes"));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Commits" }));
+    const commit = HtmlLocator.role("menuitemradio", { name: /^Add usage view/ });
+    yield* play.expect(commit).toHaveText(/just now/);
+    yield* TestClock.adjust("3 minutes");
+    yield* play.expect(commit).toHaveText(/3m ago/);
+  }).pipe(
+    Effect.provide(
+      diffApp({
+        branch: { files: [{ path: "src/usage.ts", hunks: hunk("usage") }] },
+        commits: [
+          {
+            sha: "abc1234",
+            subject: "Add usage view",
+            files: [{ path: "src/usage.ts", hunks: hunk("usage") }],
+          },
+        ],
+      }),
+    ),
+  ),
 );
 
 it.effect(
@@ -386,6 +412,51 @@ it.effect("a file unfolded by hand stays so when its Diff tab closes and opens a
     yield* play.expect(toggle("Collapse", "src/math.ts")).toExist();
     yield* play.expect(toggle("Expand", "src/usage.ts")).toExist();
   }).pipe(Effect.provide(foldedApp())),
+);
+
+const folder = (path: string) =>
+  Locator.and(HtmlLocator.role("treeitem"), Locator.attr("title", path));
+
+it.effect(
+  "the Diff file tree keeps folders collapsed when the panel opens again and the scope changes, as apps/web (#65938)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openDiff;
+      yield* play.click(HtmlLocator.role("button", { name: "Show file tree" }));
+      yield* play.click(folder("src"));
+      yield* play.expect(folder("src")).toHaveAttribute("aria-expanded", "false");
+      yield* play.expect(folder("lib")).toHaveAttribute("aria-expanded", "true");
+      yield* play.click(HtmlLocator.role("button", { name: "Close Diff" }));
+      yield* play.expect(folder("src")).toBeAbsent();
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+      yield* play.expect(folder("src")).toHaveAttribute("aria-expanded", "false");
+      yield* play.expect(folder("lib")).toHaveAttribute("aria-expanded", "true");
+
+      yield* play.click(scope("Changes"));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: "Uncommitted" }));
+      yield* play.expect(region("lib/four.ts")).toExist();
+      yield* play.expect(folder("src")).toHaveAttribute("aria-expanded", "false");
+    }).pipe(
+      Effect.provide(
+        diffApp({
+          branch: {
+            files: [
+              { path: "src/a/one.ts", hunks: hunk("one") },
+              { path: "src/b/two.ts", hunks: hunk("two") },
+              { path: "lib/three.ts", hunks: hunk("three") },
+            ],
+          },
+          workingTree: {
+            files: [
+              { path: "src/a/one.ts", hunks: hunk("one") },
+              { path: "src/b/two.ts", hunks: hunk("two") },
+              { path: "lib/four.ts", hunks: hunk("four") },
+            ],
+          },
+        }),
+      ),
+    ),
 );
 
 // Runs after the story above, which unfolded the same thread's file in an app of its own.

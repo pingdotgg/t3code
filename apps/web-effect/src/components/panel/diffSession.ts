@@ -22,24 +22,29 @@ export interface DiffViewSessionState {
   readonly collapsedFileKeysByScopeKey: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly knownFileKeysByScopeKey: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly anchorByScopeKey: Readonly<Record<string, CodeTop>>;
+  /** The file tree's collapsed folders by panel key: per thread, so a scope change keeps them. */
+  readonly collapsedFoldersByPanelKey: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 
 export const EMPTY_DIFF_VIEW_SESSION: DiffViewSessionState = {
   collapsedFileKeysByScopeKey: {},
   knownFileKeysByScopeKey: {},
   anchorByScopeKey: {},
+  collapsedFoldersByPanelKey: {},
 };
 
 const DiffViewSessionSchema = Schema.Struct({
   collapsedFileKeysByScopeKey: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   knownFileKeysByScopeKey: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   anchorByScopeKey: Schema.Record(Schema.String, CodeTop),
+  collapsedFoldersByPanelKey: Schema.Record(Schema.String, Schema.Array(Schema.String)),
 });
 
 /** A panel's folds by `${scope}:${path}`, and the file each scope was scrolled to. */
 export interface PanelView {
   readonly collapsed: Readonly<Record<string, boolean>>;
   readonly anchors: Readonly<Record<string, CodeTop>>;
+  readonly collapsedFolders: ReadonlySet<string>;
 }
 
 /** What a panel saves: its folds, replacing what the session holds for it, or one scope's place. */
@@ -47,6 +52,7 @@ export type DiffViewChange = {
   readonly panelKey: string;
   readonly collapsed?: PanelView["collapsed"];
   readonly anchor?: { readonly scope: string; readonly top: CodeTop };
+  readonly collapsedFolders?: ReadonlyArray<string>;
 };
 
 /** A file id's scope and path: the scope is `branch`, `unstaged` or `<kind>:<id>`. */
@@ -72,14 +78,26 @@ export const panelViewOf = (session: DiffViewSessionState, panelKey: string): Pa
   for (const [scopeKey, anchor] of Object.entries(session.anchorByScopeKey)) {
     if (scopeKey.startsWith(prefix)) anchors[scopeKey.slice(prefix.length)] = anchor;
   }
-  return { collapsed, anchors };
+  return {
+    collapsed,
+    anchors,
+    collapsedFolders: new Set(session.collapsedFoldersByPanelKey[panelKey] ?? []),
+  };
 };
 
 const withPanelView = (
   session: DiffViewSessionState,
-  { panelKey, collapsed, anchor }: DiffViewChange,
+  { panelKey, collapsed, anchor, collapsedFolders }: DiffViewChange,
 ): DiffViewSessionState => {
   const prefix = `${panelKey}:`;
+  if (collapsedFolders !== undefined)
+    session = {
+      ...session,
+      collapsedFoldersByPanelKey: {
+        ...session.collapsedFoldersByPanelKey,
+        [panelKey]: collapsedFolders,
+      },
+    };
   const anchorByScopeKey =
     anchor === undefined
       ? session.anchorByScopeKey
@@ -100,6 +118,7 @@ const withPanelView = (
     collapsedFileKeysByScopeKey: { ...others(session.collapsedFileKeysByScopeKey), ...folded },
     knownFileKeysByScopeKey: { ...others(session.knownFileKeysByScopeKey), ...known },
     anchorByScopeKey,
+    collapsedFoldersByPanelKey: session.collapsedFoldersByPanelKey,
   };
 };
 

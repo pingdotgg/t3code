@@ -71,50 +71,52 @@ const HostProps = Schema.Struct({
   revealLine: Schema.optional(CodeTopLine),
 });
 
-const Host = Html.component({
-  name: "PullRequestCodeTabHost",
-  props: HostProps,
-  model: Schema.Null,
-  message: Schema.Never,
-})
-  .make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) =>
-      I18n(h, {
-        props: {},
-        view: () =>
-          Toast.Provider(h, {
-            children: [
-              h.div.class("flex h-[400px] w-[700px] flex-col").children(
-                PullRequestCodeTab(h, {
-                  props: {
-                    reference: REFERENCE,
-                    theme: "dark",
-                    headSha: null,
-                    commits: [],
-                    reviewThreads: [],
-                    pendingComments: [],
-                    canInlineComment: false,
-                    canRangeComment: false,
-                    canMarkViewed: false,
-                    ...h.props,
-                  },
-                }),
-              ),
-            ],
-          }),
-      }),
+const makeHost = (diff: typeof pagedDiff) =>
+  Html.component({
+    name: "PullRequestCodeTabHost",
+    props: HostProps,
+    model: Schema.Null,
+    message: Schema.Never,
   })
-  .pipe(Component.provide(pagedDiff), Component.provide(ImageLightbox.layer));
+    .make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) =>
+        I18n(h, {
+          props: {},
+          view: () =>
+            Toast.Provider(h, {
+              children: [
+                h.div.class("flex h-[400px] w-[700px] flex-col").children(
+                  PullRequestCodeTab(h, {
+                    props: {
+                      reference: REFERENCE,
+                      theme: "dark",
+                      headSha: null,
+                      commits: [],
+                      reviewThreads: [],
+                      pendingComments: [],
+                      canInlineComment: false,
+                      canRangeComment: false,
+                      canMarkViewed: false,
+                      ...h.props,
+                    },
+                  }),
+                ),
+              ],
+            }),
+        }),
+    })
+    .pipe(Component.provide(diff), Component.provide(ImageLightbox.layer));
+const Host = makeHost(pagedDiff);
 
-const mountTabWith = (props: typeof HostProps.Type) =>
+const mountTabWith = (props: typeof HostProps.Type, host = Host) =>
   Effect.gen(function* () {
     const container = yield* Effect.acquireRelease(
       Effect.sync(() => document.body.appendChild(document.createElement("div"))),
       (container) => Effect.sync(() => container.remove()),
     );
-    yield* Layer.build(BrowserHost.mount(Host, props, container));
+    yield* Layer.build(BrowserHost.mount(host, props, container));
     return container;
   });
 const mountTab = mountTabWith({});
@@ -345,6 +347,72 @@ it.live.each([
         );
       }),
     ).pipe(
+      Effect.provide(
+        sourceControlBrowserApp({
+          storage: { local: { "t3code:client-settings:v1": `{"diffFilesCollapsed":false}` } },
+        }),
+      ),
+    ),
+);
+
+// A file changed at line 50 only: the rest of its 100 lines sit folded around that hunk.
+const CONTEXT_FILE = "src/ctx.ts";
+const contextLine = (line: number, changed = false) =>
+  `export const v${line} = ${changed ? "changed" : line};\n`;
+const contextOld = Array.from({ length: 100 }, (_, index) => contextLine(index + 1)).join("");
+const contextNew = Array.from({ length: 100 }, (_, index) =>
+  contextLine(index + 1, index + 1 === 50),
+).join("");
+const contextPatch = [
+  `diff --git a/${CONTEXT_FILE} b/${CONTEXT_FILE}`,
+  `--- a/${CONTEXT_FILE}`,
+  `+++ b/${CONTEXT_FILE}`,
+  "@@ -47,7 +47,7 @@",
+  ...[47, 48, 49].map((line) => ` ${contextLine(line).trimEnd()}`),
+  `-${contextLine(50).trimEnd()}`,
+  `+${contextLine(50, true).trimEnd()}`,
+  ...[51, 52, 53].map((line) => ` ${contextLine(line).trimEnd()}`),
+  "",
+].join("\n");
+const contextDiff = Layer.effect(
+  SourceControlApi.SourceControlApi,
+  Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    return SourceControlApi.SourceControlApi.of({
+      ...api,
+      pullRequestDiff: () =>
+        Effect.succeed({ patch: contextPatch, truncated: false, nextCursor: null }),
+      pullRequestDiffFileContents: () =>
+        Effect.succeed({ oldContents: contextOld, newContents: contextNew }),
+    });
+  }),
+);
+
+it.live(
+  "a diff link to lines outside the diff selects them and opens the folded lines around them, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const digest = yield* Effect.promise(() =>
+        crypto.subtle.digest("SHA-256", new TextEncoder().encode(CONTEXT_FILE)),
+      );
+      const hex = Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const container = yield* mountTabWith(
+        { revealUrl: `https://github.com/pingdotgg/t3code/pull/50688/files#diff-${hex}R5-R8` },
+        makeHost(contextDiff),
+      );
+      const selected = () =>
+        [
+          ...(fileItem(container, CONTEXT_FILE)
+            ?.querySelector("diffs-container")
+            ?.shadowRoot?.querySelectorAll("[data-code] [data-line][data-selected-line]") ?? []),
+        ].map((line) => Number(line.getAttribute("data-line")));
+      yield* Effect.promise(() => poll(() => selected()).toEqual([5, 6, 7, 8]));
+      // The range sits right under the file's sticky header, not at the file's top.
+      yield* Effect.promise(() => poll(() => belowHeader(container, CONTEXT_FILE, 5)).toBe(0));
+    }).pipe(
+      Effect.scoped,
       Effect.provide(
         sourceControlBrowserApp({
           storage: { local: { "t3code:client-settings:v1": `{"diffFilesCollapsed":false}` } },

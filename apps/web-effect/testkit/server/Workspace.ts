@@ -13,6 +13,8 @@ export interface WorkspaceOptions {
   readonly files?: Readonly<Record<string, string>>;
   /** What a path search finds for each query, ranked as the server's finder ranks it. */
   readonly searches?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** `searches` of one checkout, by its folder; they win over `searches` there. */
+  readonly searchesIn?: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>>;
   /** Each thread's worktree setup, by thread id; a thread without one has none running. */
   readonly worktreeSetups?: Readonly<Record<string, WorktreeSetupSnapshot>>;
   /** Folders on the server's machine, by absolute path; any other path is missing. */
@@ -27,8 +29,8 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
   const files: Record<string, string> = { ...options.files };
   // The server ranks with a native file finder the fake can't reproduce, so a story gives each
   // query's answer; a workspace without files finds nothing.
-  const searches = answer(ctx.host, WS_METHODS.projectsSearchEntries, ({ query }) => {
-    const given = options.searches?.[query];
+  const searches = answer(ctx.host, WS_METHODS.projectsSearchEntries, ({ cwd, query }) => {
+    const given = options.searchesIn?.[cwd]?.[query] ?? options.searches?.[query];
     if (given === undefined && Object.keys(files).length > 0) {
       ctx.miss(`a search for ${JSON.stringify(query)}, whose ranked answer the story never gave`);
     }
