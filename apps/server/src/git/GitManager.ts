@@ -64,6 +64,7 @@ import {
 } from "@t3tools/shared/projectSettings";
 import {
   mergeGitStatusParts,
+  parseGitRemoteRepository,
   resolveAutoFeatureBranchName,
   sanitizeBranchFragment,
   sanitizeFeatureBranchName,
@@ -2694,7 +2695,7 @@ export const make = Effect.gen(function* () {
       if (number !== undefined) {
         const provider = yield* branchChangeRequestProvider(cwd, input.remoteName);
         pr = toPullRequestInfo(
-          yield* provider.getChangeRequest({ cwd, reference: String(number) }),
+          yield* provider.getChangeRequest({ cwd, reference: checkedOutUrl ?? String(number) }),
         );
         if (pr.number !== Number(number) || (checkedOutUrl && pr.url !== checkedOutUrl))
           return false;
@@ -2714,13 +2715,16 @@ export const make = Effect.gen(function* () {
       const repository = resolveHeadRepositoryNameWithOwner(pr);
       if (!parsed || parsed.link.number !== pr.number || !repository) return null;
 
-      // The remote can change while the provider looks up the PR.
-      const remoteUrl = yield* readRemoteUrl(cwd, input.remoteName);
-      if (!remoteUrl) return null;
+      // Check the transport Git will use after URL rewrites, including SSH host aliases.
+      const { remoteUrl } = input;
+      if (!parseGitRemoteRepository(remoteUrl)) return null;
+      // Repository keys omit ports. An HTTP remote must name the same web service as the PR.
+      if (
+        /^https?:\/\//iu.test(remoteUrl) &&
+        URL.parse(remoteUrl)?.port !== URL.parse(pr.url)?.port
+      )
+        return null;
       let remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
-      if (remoteKey !== head.headRemoteUrlKey) return null;
-
-      // SSH can name a host alias. Keep the repository path from the push destination.
       const { link, definition } = parsed;
       const remote = isSshRemoteUrl(remoteUrl)
         ? sourceControlDefinitions.recognizeRemote(remoteUrl)
@@ -2736,8 +2740,6 @@ export const make = Effect.gen(function* () {
               .resolveHandle(request)
               .pipe(Effect.map((handle) => handle.context)),
         });
-        // A host lookup can outlive a remote change, even one that only switches transport.
-        if ((yield* readRemoteUrl(cwd, input.remoteName)) !== remoteUrl) return null;
         if (host !== null) {
           if (host !== requestedHost) return null;
           remoteKey = remoteKey.replace(/^[^/]+/u, () => link.host);

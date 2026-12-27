@@ -3960,18 +3960,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => false),
   );
 
+  const effectiveFetchUrl = Effect.fn("GitVcsDriver.effectiveFetchUrl")(
+    function* (cwd: string, remoteName: string) {
+      const result = yield* executeGit("GitVcsDriver.effectiveFetchUrl", cwd, [
+        "remote",
+        "get-url",
+        "--",
+        remoteName,
+      ]);
+      const url = result.stdout.slice(0, -1);
+      return result.stdoutTruncated || !result.stdout.endsWith("\n") || url.includes("\n")
+        ? null
+        : url;
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
   // A fetch reads only the remote's first url, while a push writes every push URL (pushurl, else
   // each url). A fetched ref is evidence of the push destination only when those are the same one.
   const pushesOnlyToFetchUrl = Effect.fn("GitVcsDriver.pushesOnlyToFetchUrl")(
-    function* (cwd: string, remoteName: string) {
+    function* (cwd: string, remoteName: string, expectedUrl?: string) {
       const [fetchUrl, pushUrls] = yield* Effect.all([
-        runGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.fetchUrl", cwd, [
-          "remote",
-          "get-url",
-          "--",
-          remoteName,
-        ]),
-        runGitStdout("GitVcsDriver.pushesOnlyToFetchUrl.pushUrls", cwd, [
+        effectiveFetchUrl(cwd, remoteName),
+        executeGit("GitVcsDriver.pushesOnlyToFetchUrl.pushUrls", cwd, [
           "remote",
           "get-url",
           "--push",
@@ -3982,7 +3993,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ]);
       // Preserve whitespace in URLs and reject ambiguous multiline fetch URLs.
       return (
-        fetchUrl.endsWith("\n") && !fetchUrl.slice(0, -1).includes("\n") && pushUrls === fetchUrl
+        fetchUrl !== null &&
+        (expectedUrl === undefined || fetchUrl === expectedUrl) &&
+        !pushUrls.stdoutTruncated &&
+        pushUrls.stdout === `${fetchUrl}\n`
       );
     },
     Effect.orElseSucceed(() => false),
@@ -6725,7 +6739,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ),
   );
 
-  const isPullRequestAlias = Effect.fn("isPullRequestAlias")(function* (
+  const resolvePullRequestAlias = Effect.fn("resolvePullRequestAlias")(function* (
     cwd: string,
     branch: string,
     upstream: {
@@ -6749,30 +6763,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       isPullRequestWorktreeLocalBranchName(branch) ||
       (prefix !== null && /^pr-\d+$/u.test(prefix));
     if (!checkout) {
-      if (!prefix) return false;
+      if (!prefix) return null;
       const url = yield* readConfigValue(cwd, `remote.${remoteName}.url`);
       if (!url || parseGitRemoteRepository(url)?.path.split("/")[0] !== prefix.toLowerCase())
-        return false;
+        return null;
       const defaultBranch = yield* resolvePrimaryDefaultBranchName(cwd);
       if (
         defaultBranch === null
           ? branchName !== "main" && branchName !== "master"
           : branchName !== defaultBranch
       )
-        return false;
+        return null;
     }
 
     const explicitRemote = yield* readConfigValue(cwd, `branch.${branch}.pushRemote`);
-    if (explicitRemote && explicitRemote !== remoteName) return false;
-    if (checkout && !willPush) return true;
+    if (explicitRemote && explicitRemote !== remoteName) return null;
+    if (checkout && !willPush) return { pushUrl: null };
 
     // An owner prefix alone can also name an ordinary branch. Only a successful lookup
     // with no matching PR lets us publish it under its own name.
-    const confirmed = confirmForkHead
-      ? yield* confirmForkHead(cwd, { branch, remoteName, upstreamRef, checkedOutUrl })
-      : null;
-    if (!checkout && confirmed === false) return false;
-    if (confirmed && (!willPush || (yield* pushesOnlyToFetchUrl(cwd, remoteName)))) return true;
+    const remoteUrl = yield* effectiveFetchUrl(cwd, remoteName);
+    if (confirmForkHead && remoteUrl) {
+      const confirmed = yield* confirmForkHead(cwd, {
+        branch,
+        remoteName,
+        remoteUrl,
+        upstreamRef,
+        checkedOutUrl,
+      });
+      if (!checkout && confirmed === false) return null;
+      // The host lookup can outlive a change to the remote or its URL rewrites.
+      if (confirmed && (!willPush || (yield* pushesOnlyToFetchUrl(cwd, remoteName, remoteUrl)))) {
+        return { pushUrl: remoteUrl };
+      }
+    }
     return yield* new GitCommandError({
       ...gitCommandContext({ operation: "GitVcsDriver.pushCurrentBranch", cwd, args: ["push"] }),
       detail: `Could not verify ${upstreamRef} as the fork PR head. Check the PR and its push URL, then retry. Nothing was pushed.`,
@@ -6869,14 +6893,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         pushRemote,
       };
     }
-    if (yield* isPullRequestAlias(cwd, branch, upstream, confirmForkHead, willPush)) {
+    const pullRequestAlias = yield* resolvePullRequestAlias(
+      cwd,
+      branch,
+      upstream,
+      confirmForkHead,
+      willPush,
+    );
+    if (pullRequestAlias) {
       return {
         remoteName: upstream.remoteName,
         branchName: upstream.branchName,
         publishes: false,
         upstream,
         pushRemote: null,
-        pullRequestAlias: true,
+        pullRequestAlias,
       };
     }
     const publishRemoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
@@ -7088,11 +7119,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     if (destination?.upstream) {
+      const { remoteName, branchName, pullRequestAlias } = destination;
+      const refspec = `${source}:refs/heads/${branchName}`;
+      let args = ["push", "--", remoteName, refspec];
+      let env: NodeJS.ProcessEnv | undefined;
+      if (pullRequestAlias?.pushUrl) {
+        // Pin this push to the verified URL even if the named remote changes before Git runs.
+        // Git rewrites a URL once. Expand a fresh name to avoid reapplying insteadOf to the
+        // resolved URL, and keep the original tracking ref up to date.
+        const id = `t3-fork-${yield* random.uuidV4()}`;
+        env = gitConfigEnv(
+          yield* HostProcess.Environment,
+          `url.${pullRequestAlias.pushUrl}.insteadOf`,
+          id,
+          hostPlatform,
+        );
+        args = [
+          "-c",
+          `remote.${id}.url=${id}`,
+          "-c",
+          `remote.${id}.pushurl=${id}`,
+          "-c",
+          `remote.${id}.fetch=+refs/heads/${branchName}:refs/remotes/${destination.upstream.upstreamRef}`,
+          "push",
+          "--",
+          id,
+          refspec,
+        ];
+      }
       yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushUpstream",
         cwd,
-        ["push", "--", destination.remoteName, `${source}:refs/heads/${destination.branchName}`],
-        { timeoutMs: null, pushes: true },
+        args,
+        { timeoutMs: null, pushes: true, env },
       ).pipe(
         Effect.mapError((error) =>
           destination.pullRequestAlias && error.detail === gitFailureDetail(null)

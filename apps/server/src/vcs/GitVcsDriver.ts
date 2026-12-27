@@ -261,6 +261,7 @@ export type ConfirmForkHead = (
   input: {
     readonly branch: string;
     readonly remoteName: string;
+    readonly remoteUrl: string;
     readonly upstreamRef: string;
     readonly checkedOutUrl: string | null;
   },

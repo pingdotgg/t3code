@@ -27,6 +27,7 @@ import {
   SourceControlProviderError as SourceControlProviderFailure,
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -1990,7 +1991,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["checkout", "-b", "t3code/pr-777/main"]);
       yield* runGit(repoDir, ["branch", "--set-upstream-to", "fork-seed/main"]);
       const forkUrl = "git@github.com-scale:contributor/codething-mvp.git";
-      yield* configureVisibleRemoteUrlWithLocalRewrite(repoDir, "fork-seed", forkUrl, forkDir);
+      yield* runGit(repoDir, ["remote", "set-url", "fork-seed", forkUrl]);
+      // Serve the bare repository over a fake SSH transport so Git sees the real fork URL.
+      const localSsh = Effect.provideService(HostProcess.Environment, {
+        ...(yield* HostProcess.Environment),
+        T3_TEST_FORK: forkDir,
+        GIT_SSH_VARIANT: "ssh",
+        GIT_SSH_COMMAND: `sh -c 'case "$*" in
+          *git-receive-pack*) exec git receive-pack "$T3_TEST_FORK" ;;
+          *) exec git upload-pack "$T3_TEST_FORK" ;;
+        esac' -`,
+      });
 
       const forkPr: FakeChangeRequest = {
         number: 777,
@@ -2027,14 +2038,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           resolveRemoteWebHost: ({ cwd, context }) =>
             Effect.sync(() => {
               if (redirectFork) {
-                runGitSyncForFakeCheckout(cwd, ["config", "remote.fork-seed.url", originDir]);
+                runGitSyncForFakeCheckout(cwd, ["config", `url.${originDir}.insteadOf`, forkUrl]);
               }
               return context.remoteUrl === forkUrl ? "github.com" : null;
             }),
         },
       });
 
-      const status = yield* manager.status({ cwd: repoDir });
+      const status = yield* manager.status({ cwd: repoDir }).pipe(localSsh);
       expect(status.refName).toBe("t3code/pr-777/main");
       expect(status.pr).toEqual({
         number: 777,
@@ -2055,14 +2066,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       // GitHub and GitCafe can check out the same fork head under different local names.
       for (const alias of ["pr-777/main", "contributor/main"]) {
         yield* runGit(repoDir, ["checkout", "--track", "-b", alias, "fork-seed/main"]);
-        const open = manager.createPullRequest({
-          cwd: repoDir,
-          projectId: ProjectId.make("project-1"),
-          headBranch: alias,
-          baseBranch: "main",
-          title: "Fork PR from main",
-          body: "Body",
-        });
+        const open = manager
+          .createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            headBranch: alias,
+            baseBranch: "main",
+            title: "Fork PR from main",
+            body: "Body",
+          })
+          .pipe(localSsh);
         if (alias === "pr-777/main") {
           yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Update the fork PR"]);
           // Redirect both fetch and push during host resolution. Neither may update origin.
@@ -2072,19 +2085,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           expect(yield* Effect.flip(open)).toMatchObject({ reason: "push-failed" });
           expect((yield* readOrigin).stdout).toBe(before.stdout);
           redirectFork = false;
-          yield* runGit(repoDir, ["remote", "set-url", "fork-seed", forkUrl]);
+          yield* runGit(repoDir, ["config", "--unset", `url.${originDir}.insteadOf`]);
+          yield* runGit(repoDir, ["config", `branch.${alias}.t3-pull-request`, forkPr.url]);
         }
         const result = yield* open;
         expect(
           (yield* runGit(repoDir, ["ls-remote", "origin", `refs/heads/${alias}`])).stdout,
         ).toBe("");
         expect(result).toMatchObject({ status: "opened_existing", number: 777 });
+        const head = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
         expect(
-          (yield* runGit(repoDir, ["ls-remote", "fork-seed", "refs/heads/main"])).stdout.split(
-            "\t",
-          )[0],
-        ).toBe((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim());
+          (yield* runGit(repoDir, ["ls-remote", forkDir, "refs/heads/main"])).stdout.split("\t")[0],
+        ).toBe(head);
+        expect((yield* runGit(repoDir, ["rev-parse", "fork-seed/main"])).stdout.trim()).toBe(head);
       }
+      expect(providerCalls).toContainEqual({
+        operation: "getChangeRequest",
+        reference: forkPr.url,
+      });
     }),
   );
 
