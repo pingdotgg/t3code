@@ -70,6 +70,8 @@ const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 1_000;
+// Checking a pre-lock owner starts a process each time.
+const LEGACY_OWNER_POLL_MS = 30_000;
 const DESKTOP_RELAUNCH_GRACE_MS = 30_000;
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
@@ -1465,7 +1467,7 @@ export async function serviceLauncherIsRunning(lockPath: string): Promise<boolea
 const servingLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_SERVING_LOCK_FILE);
 
-/** Whether a launcher has, or is about to start, a server for this home. An idle one does not. */
+/** Whether a launcher has, or is about to start, a server for this home. One idle behind another owner does not. */
 export const serviceLauncherIsServing = (baseDir: string): Promise<boolean> =>
   serviceLauncherIsRunning(servingLockPath(baseDir)).catch(() => false);
 
@@ -1482,13 +1484,13 @@ export async function waitForServiceLauncherExit(
 
 // Mirror acquireServerOwnership: the lock, then a live pre-lock server-runtime.json owner;
 // leave other failures for server startup to report.
-export async function stateDirOwned(baseDir: string): Promise<boolean> {
+async function stateDirOwner(baseDir: string): Promise<"lock" | "legacy" | undefined> {
   const stateDir = NodePath.join(baseDir, "userdata");
   const lock = await tryAcquireSqliteLock(NodePath.join(stateDir, "server-owner.sqlite")).catch(
     () => null,
   );
-  if (lock === null) return false;
-  if (lock === undefined) return true;
+  if (lock === null) return undefined;
+  if (lock === undefined) return "lock";
   lock.close();
   let record: unknown;
   try {
@@ -1496,20 +1498,20 @@ export async function stateDirOwned(baseDir: string): Promise<boolean> {
       await NodeFSP.readFile(NodePath.join(stateDir, "server-runtime.json"), "utf8"),
     );
   } catch {
-    return false;
+    return undefined;
   }
-  if (typeof record !== "object" || record === null || "ownerId" in record) return false;
+  if (typeof record !== "object" || record === null || "ownerId" in record) return undefined;
   const pid = "pid" in record ? record.pid : undefined;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
   try {
     process.kill(pid, 0);
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EPERM")) return false;
+    if (!(error instanceof Error && "code" in error && error.code === "EPERM")) return undefined;
   }
   const recordedAt = Date.parse(
     "startedAt" in record && typeof record.startedAt === "string" ? record.startedAt : "",
   );
-  if (!Number.isFinite(recordedAt)) return true;
+  if (!Number.isFinite(recordedAt)) return "legacy";
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const platform = process.platform;
   const { command, args, env } = legacyOwnerStartTimeCommand(pid, platform, process.env);
@@ -1521,8 +1523,11 @@ export async function stateDirOwned(baseDir: string): Promise<boolean> {
       (error, stdout) => resolve(error === null ? stdout : undefined),
     ),
   );
-  return legacyOwnerStartedBeforeRecord(output, recordedAt, platform);
+  return legacyOwnerStartedBeforeRecord(output, recordedAt, platform) ? "legacy" : undefined;
 }
+
+export const stateDirOwned = async (baseDir: string): Promise<boolean> =>
+  (await stateDirOwner(baseDir)) !== undefined;
 
 const stopMarkerPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_STOP_MARKER_FILE);
@@ -2241,11 +2246,12 @@ export class Launcher {
       "[service-launcher] Another T3 Code server owns this T3 home. This service starts again once it stops.\n",
     );
     this.#stateDirFreeSince = undefined;
-    // The interval also keeps Node alive: signal listeners alone do not.
-    this.#timer = setInterval(
-      () => this.#enqueue(() => this.#reclaimStateDir()),
-      this.#stateDirOwnerPollMs,
-    );
+    this.#scheduleReclaim(this.#stateDirOwnerPollMs);
+  }
+
+  // The timer also keeps Node alive: signal listeners alone do not.
+  #scheduleReclaim(delayMs: number): void {
+    this.#timer = setTimeout(() => this.#enqueue(() => this.#reclaimStateDir()), delayMs);
   }
 
   async #reclaimStateDir(): Promise<void> {
@@ -2254,23 +2260,24 @@ export class Launcher {
       return;
     }
     if (this.#timer === undefined || this.#child !== null) return;
-    const owned = await stateDirOwned(this.#baseDir);
+    const owner = await stateDirOwner(this.#baseDir);
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
-    if (owned) {
+    if (owner !== undefined) {
       this.#stateDirFreeSince = undefined;
       this.#releaseServing();
+      this.#scheduleReclaim(owner === "legacy" ? LEGACY_OWNER_POLL_MS : this.#stateDirOwnerPollMs);
       return;
     }
-    // Ask SSH launches to wait as soon as the home is free. A relaunching
-    // desktop can still take the owner lock during its usual grace period.
+    // Reserve the home at once so an SSH launch waits for this service instead of starting its own
+    // server. A relaunching desktop app ignores the reservation; leave it a gap to take the home.
     this.#stateDirFreeSince ??= performance.now();
     await this.#claimServing();
-    if (
-      this.#timer === undefined ||
-      performance.now() - this.#stateDirFreeSince < this.#desktopRelaunchGraceMs
-    )
+    if (this.#timer === undefined) return;
+    if (performance.now() - this.#stateDirFreeSince < this.#desktopRelaunchGraceMs) {
+      this.#scheduleReclaim(this.#stateDirOwnerPollMs);
       return;
+    }
     this.#clearTimer();
     this.#log("[service-launcher] The T3 home is free again. Starting the server.\n");
     const update = this.#state.update;
