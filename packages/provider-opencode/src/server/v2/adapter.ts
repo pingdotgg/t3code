@@ -2989,10 +2989,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const promptDropped = terminal.status !== "completed" && turn.unsent;
       // Background subagents have their own sessions, so only losing OpenCode's session ends them.
       const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
-      if (turn.stoppedJobs !== undefined && !endsBackground) {
-        yield* stopLateLaunches(state, turn.stoppedJobs);
-        if (state.active !== turn) return;
-      }
       // A bare /goal adds nothing to OpenCode's history unless an execution joined its turn.
       if (turn.goalShowStarts === state.starts && !turn.missedEvents) {
         turn.providerTurn = {
@@ -3080,6 +3076,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? {}
           : { tokenUsage: stepTokenUsage(lastStep, window, completedAt) }),
       });
+      // These requests can take seconds, so the turn's end is recorded first. The terminal waits:
+      // it says whether background work continues.
+      if (turn.stoppedJobs !== undefined && !endsBackground) {
+        yield* stopLateLaunches(state, turn.stoppedJobs);
+      }
       // Subagent turns are runless; their calls own settlement.
       if (state.subagent !== undefined) {
         const call = state.subagent.call;

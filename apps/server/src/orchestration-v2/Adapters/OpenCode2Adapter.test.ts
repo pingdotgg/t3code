@@ -1658,7 +1658,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const offered: Array<string | null> = [];
       const gate = makeProviderReplayGate(["settled"]);
-      const { thread, session } = yield* openResumed(
+      const { harness, thread, session } = yield* openResumed(
         [
           ...promptSeq(),
           execStart(),
@@ -1681,8 +1681,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const terminal = yield* turn.awaitTerminal();
       assert.equal(terminal.status, "interrupted");
       assert.isUndefined(terminal.childTurnsContinue);
-      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      const events = harness.events();
+      const recordedEnd = events.findIndex(
+        (e) =>
+          e.type === "provider_turn.updated" &&
+          e.providerTurn.runAttemptId !== null &&
+          e.providerTurn.status === "interrupted",
+      );
+      assert.isAtLeast(recordedEnd, 0);
+      // Slow cleanup must not extend the recorded turn.
+      assert.isFalse(
+        events
+          .slice(0, recordedEnd)
+          .some(
+            (e) =>
+              (e.type === "subagent.updated" && e.subagent.status === "interrupted") ||
+              (e.type === "turn_item.updated" &&
+                e.turnItem.type === "command_execution" &&
+                e.turnItem.status === "interrupted"),
+          ),
+      );
       assert.isTrue(yield* Effect.promise(() => gate.waitForReached("settled")));
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
       gate.release("settled");
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       assert.deepEqual(offered, []);
