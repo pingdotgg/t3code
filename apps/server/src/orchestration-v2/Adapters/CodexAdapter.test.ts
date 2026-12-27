@@ -1960,14 +1960,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       platform: "darwin",
       environment: {},
       added: { NO_PROXY: loopback },
-      restored: { name: "NO_PROXY", value: "" },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: false },
     },
     {
       name: "a proxy variable without a list",
       platform: "linux",
       environment: { https_proxy: "http://proxy:8080" },
       added: { NO_PROXY: loopback },
-      restored: { name: "NO_PROXY", value: "" },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: false },
     },
     {
       name: "a lowercase list that names one of the hosts",
@@ -1980,14 +1980,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       platform: "linux",
       environment: { HTTP_PROXY: "http://proxy:8080", NO_PROXY: "", no_proxy: "internal" },
       added: { NO_PROXY: loopback },
-      restored: { name: "NO_PROXY", value: "" },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: false },
     },
     {
       name: "a wildcard, which does not cover IP addresses",
       platform: "linux",
       environment: { HTTP_PROXY: "http://proxy:8080", NO_PROXY: "*" },
       added: { NO_PROXY: `*,${loopback}` },
-      restored: { name: "NO_PROXY", value: "*" },
+      restored: { name: "NO_PROXY", value: "*", ignoreCase: false },
     },
     { name: "no proxy on Linux", platform: "linux", environment: {} },
     {
@@ -2002,7 +2002,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       platform: "win32",
       environment: { HTTP_PROXY: "http://proxy:8080" },
       added: { NO_PROXY: loopback },
-      restored: { name: "NO_PROXY", value: "" },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: true },
     },
     {
       name: "the Windows system proxy, keeping its exceptions",
@@ -2010,7 +2010,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       environment: {},
       windowsExceptions: "*.corp.test; 10.*;<local>",
       added: { NO_PROXY: `corp.test,10.*,<local>,${loopback}` },
-      restored: { name: "NO_PROXY", value: "" },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: true },
     },
     { name: "no proxy on Windows", platform: "win32", environment: {} },
   ])("keeps local MCP requests out of the proxy: $name", (row) =>
@@ -2024,46 +2024,41 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     ),
   );
 
-  it.effect.each([
+  it.effect.each<{
+    policy: unknown;
+    ignoreCase?: boolean;
+    failures?: number;
+    expected: string | undefined;
+  }>([
     { policy: { inherit: "all" }, expected: "" },
     { policy: { inherit: "core" }, expected: undefined },
-    { policy: { set: { no_proxy: "internal" } }, expected: undefined },
+    { policy: { set: { NO_PROXY: "internal" } }, expected: undefined },
+    // Elsewhere the two spellings are two variables, and some tools read the uppercase one first.
+    { policy: { set: { no_proxy: "internal" } }, expected: "internal" },
+    { policy: { set: { no_proxy: "internal" } }, ignoreCase: true, expected: undefined },
+    { policy: {}, failures: 1, expected: "" },
+    { policy: { set: { NO_PROXY: "internal" } }, failures: 1, expected: undefined },
+    // Unread, the config may set the variable itself.
+    { policy: {}, failures: 2, expected: undefined },
   ])(
-    "gives shells back their proxy bypass unless the config decides it: $policy",
-    ({ policy, expected }) =>
+    "gives shells back their proxy bypass unless the config decides it: $policy $failures",
+    ({ policy, ignoreCase = false, failures = 0, expected }) =>
       Effect.gen(function* () {
-        let readable = true;
-        const { controller, harness } = yield* openCodexHarness({
-          shellProxyBypass: { name: "NO_PROXY", value: "" },
+        let failed = 0;
+        const { controller } = yield* openCodexHarness({
+          shellProxyBypass: { name: "NO_PROXY", value: "", ignoreCase },
           client: {
             onRequest: (method, _params, _ctrl, fallback) =>
               method !== "config/read"
                 ? fallback()
-                : readable
-                  ? Effect.succeed({ config: { shell_environment_policy: policy }, origins: {} })
-                  : Effect.fail(CodexError.CodexAppServerRequestError.internalError("unreadable")),
+                : failed++ < failures
+                  ? Effect.fail(CodexError.CodexAppServerRequestError.internalError("unreadable"))
+                  : Effect.succeed({ config: { shell_environment_policy: policy }, origins: {} }),
           },
         });
-        // A failed read goes by what the workspace's config said last, and by nothing without it.
-        readable = false;
-        yield* harness.ensureThread({
-          threadId: ThreadId.make("thread-unread"),
-          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-        });
-        yield* harness.ensureThread({
-          threadId: ThreadId.make("thread-elsewhere"),
-          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, cwd: "/never-read" },
-        });
-        const restored = controller
-          .requests()
-          .filter(({ method }) => method === "thread/start")
-          .map(
-            ({ params }) =>
-              (params as { readonly config: Record<string, unknown> }).config[
-                "shell_environment_policy.set.NO_PROXY"
-              ],
-          );
-        assert.deepEqual(restored, [expected, expected, undefined]);
+        const params = controller.requests().find(({ method }) => method === "thread/start")
+          ?.params as { readonly config: Record<string, unknown> };
+        assert.equal(params.config["shell_environment_policy.set.NO_PROXY"], expected);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

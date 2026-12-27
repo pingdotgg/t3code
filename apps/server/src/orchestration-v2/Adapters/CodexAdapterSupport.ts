@@ -146,6 +146,8 @@ export interface CodexAppServerClientOpenInput {
 export interface CodexShellProxyBypass {
   readonly name: string;
   readonly value: string;
+  /** Windows reads variable names without regard to case. */
+  readonly ignoreCase: boolean;
 }
 
 export interface CodexAppServerClientFactoryShape {

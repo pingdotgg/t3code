@@ -1921,8 +1921,8 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
-  /** Restored in the thread's shells, unless the config keeps the variable from them or sets it. */
-  readonly shellProxyBypass?: CodexShellProxyBypass | undefined;
+  /** Set in the thread's shells, unless the config keeps the variable from them or sets it. */
+  readonly shellProxyBypass?: Pick<CodexShellProxyBypass, "name" | "value"> | undefined;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
@@ -1930,6 +1930,28 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   all: [],
   defaultCompactLimit: false,
 };
+
+/** What a thread's shells get for the bypass variable the launch changed, if anything. */
+function codexShellProxyBypass(
+  policy: unknown,
+  launch: CodexShellProxyBypass | undefined,
+): CodexMcpServerNames["shellProxyBypass"] {
+  if (launch === undefined || (readCodexProtocolPath(policy, "inherit") ?? "all") !== "all") {
+    return undefined;
+  }
+  const set = Object.entries(readCodexProtocolPath(policy, "set") ?? {});
+  const otherSpelling = (name: string) => name.toLowerCase() === launch.name.toLowerCase();
+  if (set.some(([name]) => name === launch.name || (launch.ignoreCase && otherSpelling(name)))) {
+    return undefined;
+  }
+  // Go tools and uv read the uppercase spelling first, even when it is empty, so a list the
+  // config sets under the other spelling goes under this one too.
+  const other = set.find(([name]) => otherSpelling(name))?.[1];
+  return {
+    name: launch.name,
+    value: launch.value === "" && typeof other === "string" ? other : launch.value,
+  };
+}
 
 /** Names of the MCP servers in a `config/read` config. */
 function codexMcpServerNames(
@@ -1941,15 +1963,7 @@ function codexMcpServerNames(
   launchBypass: CodexShellProxyBypass | undefined,
 ): CodexMcpServerNames {
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
-  const shellPolicy = config.shell_environment_policy;
-  const shellProxyBypass =
-    launchBypass !== undefined &&
-    (readCodexProtocolPath(shellPolicy, "inherit") ?? "all") === "all" &&
-    !Object.keys(readCodexProtocolPath(shellPolicy, "set") ?? {}).some(
-      (name) => name.toLowerCase() === launchBypass.name.toLowerCase(),
-    )
-      ? launchBypass
-      : undefined;
+  const shellProxyBypass = codexShellProxyBypass(config.shell_environment_policy, launchBypass);
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
     return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, shellProxyBypass };
@@ -2505,7 +2519,7 @@ export const codexLoopbackProxyBypass = Effect.fn("CodexAdapter.codexLoopbackPro
       // A list where there was none stops Python from looking up the system proxy, and shell
       // tools read "*" only when it stands alone.
       ...(configured === "" || configured === "*"
-        ? { shellProxyBypass: { name, value: configured } }
+        ? { shellProxyBypass: { name, value: configured, ignoreCase: windows } }
         : {}),
     };
   },
@@ -2963,35 +2977,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
-        // A failed read restores the shells' bypass variable only where the workspace's config
-        // last left it alone: unread, its shell policy may set the variable itself.
-        const restoresShellProxyBypass = new Set<string>();
-        const unreadRestoringConfig: CodexMcpServerNames = {
-          ...NO_CODEX_MCP_SERVER_NAMES,
-          shellProxyBypass: client.shellProxyBypass,
-        };
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
             Effect.andThen(
-              client.request("config/read", {
-                ...(cwd == null ? {} : { cwd }),
-                includeLayers: false,
-              }),
+              client
+                .request("config/read", {
+                  ...(cwd == null ? {} : { cwd }),
+                  includeLayers: false,
+                })
+                .pipe(
+                  // Unread, the config cannot say what the shells get for the bypass variable
+                  // the launch changed, and either guess breaks a setup that works without it.
+                  Effect.retry({ times: client.shellProxyBypass === undefined ? 0 : 1 }),
+                ),
             ),
-            Effect.map((response) => {
-              const names = codexMcpServerNames(response.config, client.shellProxyBypass);
-              if (names.shellProxyBypass === undefined) restoresShellProxyBypass.delete(cwd ?? "");
-              else restoresShellProxyBypass.add(cwd ?? "");
-              return names;
-            }),
+            Effect.map((response) => codexMcpServerNames(response.config, client.shellProxyBypass)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
-                Effect.as(
-                  restoresShellProxyBypass.has(cwd ?? "")
-                    ? unreadRestoringConfig
-                    : NO_CODEX_MCP_SERVER_NAMES,
-                ),
+                Effect.as(NO_CODEX_MCP_SERVER_NAMES),
               ),
             ),
             withAppServerDeadline("config/read"),
@@ -3016,9 +3020,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           // Codex merges our entry into its own of that name, and one with both a command and a URL
           // fails the thread. Without its config, any name could clash.
           const clashes = (name: string) =>
-            codexServers === NO_CODEX_MCP_SERVER_NAMES ||
-            codexServers === unreadRestoringConfig ||
-            codexServers.all.includes(name);
+            codexServers === NO_CODEX_MCP_SERVER_NAMES || codexServers.all.includes(name);
           const servers = session?.tools?.servers.map((server) =>
             clashes(server.name) ? { ...server, eager: true } : server,
           );
