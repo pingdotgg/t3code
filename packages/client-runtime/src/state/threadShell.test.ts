@@ -939,6 +939,52 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("keeps a delegated task reachable after its parent moves to the task's environment", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const continuation = { ...v2ThreadShell, id: ThreadId.make("parent-continues") };
+    const parent: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      handoff: {
+        state: "departed",
+        handoffId: "handoff-1",
+        environmentId: remoteEnvironmentId,
+        label: "There",
+        threadId: continuation.id,
+      },
+    };
+    const task: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-task"),
+      creationSource: "mcp",
+      pinnedAt: v2Now,
+      // Asking for approval puts it among its parent's child inputs when it shows there.
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("cat-file"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [continuation, task],
+    });
+    const continuationRef = {
+      environmentId: remoteEnvironmentId,
+      threadId: continuation.id,
+    };
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    const listed = registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id);
+    const underContinuation = registry
+      .get(threads.childThreadInputsAtom(continuationRef))
+      .map((thread) => thread.id);
+    expect(listed).toContain(continuation.id);
+    expect([...listed, ...underContinuation]).toContain(task.id);
+    dispose();
+    registry.dispose();
+  });
+
   it.each([{ reason: "switched-off", state: { enabled: false } }])(
     "leaves $reason environments out of navigation until restored",
     ({ state }) => {
