@@ -3,7 +3,8 @@ import UIKit
 
 /// Downloads videos to save. iOS cuts a normal download off soon after the app leaves the screen. A
 /// background one goes on, but can be many times slower. So the normal one runs while the app is
-/// open, the background one joins when it leaves, and the first to finish wins.
+/// open, the background one joins when it leaves, and the first to finish wins. Control Center or a
+/// system prompt only looks like leaving, so the background one stops again after those.
 @MainActor
 public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate {
   public static let shared = T3MediaDownload()
@@ -14,7 +15,7 @@ public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate {
     let continuation: CheckedContinuation<(URL, URLResponse), Error>
     var inApp: URLSessionDownloadTask?
     var inBackground: URLSessionDownloadTask?
-    /// The app left the screen since `inApp` started.
+    /// The app went to the background since `inApp` started, so iOS may have cut that off.
     var left = false
 
     init(url: URL, continuation: CheckedContinuation<(URL, URLResponse), Error>) {
@@ -45,6 +46,9 @@ public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate {
       self, selector: #selector(appLeaves), name: UIApplication.willResignActiveNotification,
       object: nil)
     center.addObserver(
+      self, selector: #selector(appEnteredBackground),
+      name: UIApplication.didEnterBackgroundNotification, object: nil)
+    center.addObserver(
       self, selector: #selector(appReturned), name: UIApplication.didBecomeActiveNotification,
       object: nil)
   }
@@ -66,6 +70,7 @@ public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate {
       saves.append(save)
       startInApp(save)
       if UIApplication.shared.applicationState != .active { appLeaves() }
+      if UIApplication.shared.applicationState == .background { appEnteredBackground() }
     }
   }
 
@@ -77,7 +82,6 @@ public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate {
   @objc private func appLeaves() {
     guard !saves.isEmpty else { return }
     for save in saves {
-      save.left = true
       // Started before the app is gone: iOS can hold back a download that starts after that.
       if save.inBackground == nil { save.inBackground = start(save.url, in: backgroundSession) }
     }
@@ -93,9 +97,20 @@ public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate {
     }
   }
 
+  @objc private func appEnteredBackground() {
+    for save in saves { save.left = true }
+  }
+
   @objc private func appReturned() {
     endExtraTime()
-    for save in saves where save.inApp == nil { startInApp(save) }
+    for save in saves {
+      if save.inApp == nil {
+        startInApp(save)
+      } else if !save.left {
+        save.inBackground?.cancel()
+        save.inBackground = nil
+      }
+    }
   }
 
   private func startInApp(_ save: Save) {

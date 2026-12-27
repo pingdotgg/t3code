@@ -5,7 +5,7 @@ import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
 import { Platform } from "react-native";
 
-import { isAppActive, subscribeAppState } from "./appState";
+import { isAppActive, isAppForeground, subscribeAppState } from "./appState";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 
@@ -281,7 +281,8 @@ export async function openAttachmentInViewer(input: {
 /**
  * iOS cuts a normal download off soon after the app leaves the screen. A background one goes on, but
  * can be many times slower. So the normal one runs while the app is open, the background one joins
- * when it leaves, and the first to finish wins.
+ * when it leaves, and the first to finish wins. Control Center or a system prompt only looks like
+ * leaving, so the background one stops again after those.
  */
 async function downloadThroughSuspension(
   url: string,
@@ -293,8 +294,8 @@ async function downloadThroughSuspension(
   const signal = AbortSignal.any([userSignal, finished.signal]);
   const disposed = Promise.withResolvers<void>();
 
-  const inApp = () => File.downloadFileAsync(url, file, { signal });
-  const inBackground = async () => {
+  const inApp = (signal: AbortSignal) => File.downloadFileAsync(url, file, { signal });
+  const inBackground = async (signal: AbortSignal) => {
     const copy = new File(file.parentDirectory, uuidv4());
     const task = File.createDownloadTask(url, copy, {
       signal,
@@ -304,22 +305,28 @@ async function downloadThroughSuspension(
     // Lets iOS suspend the app again once nobody needs the file.
     void disposed.promise.then(() => task.acknowledgeBackgroundCompletionAsync()).catch(() => {});
     // It can finish before the cancel reaches iOS.
-    if (signal.aborted) return copy.delete();
+    if (signal.aborted) {
+      copy.delete();
+      signal.throwIfAborted();
+    }
     await copy.move(file);
   };
 
   let unsubscribe = () => {};
   try {
     await new Promise<unknown>((resolve, reject) => {
-      const running = new Set<() => Promise<unknown>>();
+      type Download = (signal: AbortSignal) => Promise<unknown>;
+      const running = new Map<Download, AbortController>();
       let left = false;
-      const start = (download: () => Promise<unknown>) => {
+      const start = (download: Download) => {
         if (running.has(download)) return;
-        running.add(download);
+        const attempt = new AbortController();
+        running.set(download, attempt);
         if (download === inApp) left = false;
-        download().then(resolve, (error) => {
-          running.delete(download);
+        download(AbortSignal.any([signal, attempt.signal])).then(resolve, (error) => {
           if (signal.aborted) return reject(error);
+          if (attempt.signal.aborted) return;
+          running.delete(download);
           // Away from the screen, the save goes on when the app returns.
           if (!isAppActive()) return;
           // iOS may report a download it cut off only after the app is back.
@@ -328,8 +335,13 @@ async function downloadThroughSuspension(
         });
       };
       const onAppState = () => {
-        left ||= !isAppActive();
-        start(isAppActive() ? inApp : inBackground);
+        left ||= !isAppForeground();
+        if (!isAppActive()) return start(inBackground);
+        if (!left && running.has(inApp)) {
+          running.get(inBackground)?.abort();
+          running.delete(inBackground);
+        }
+        start(inApp);
       };
       signal.addEventListener("abort", reject);
       unsubscribe = subscribeAppState(onAppState);

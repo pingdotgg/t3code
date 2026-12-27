@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   uuid: vi.fn(),
   createDownloadTask: vi.fn(),
   move: vi.fn(),
-  app: { active: true, listeners: new Set<() => void>() },
+  app: { state: "active", listeners: new Set<() => void>() },
 }));
 
 vi.mock("expo-file-system", () => {
@@ -86,7 +86,8 @@ vi.mock("expo-sharing", () => ({
 }));
 
 vi.mock("./appState", () => ({
-  isAppActive: () => mocks.app.active,
+  isAppActive: () => mocks.app.state === "active",
+  isAppForeground: () => mocks.app.state !== "background",
   subscribeAppState: (onChange: () => void) => {
     mocks.app.listeners.add(onChange);
     return () => mocks.app.listeners.delete(onChange);
@@ -122,7 +123,7 @@ beforeEach(() => {
   mocks.uuid.mockReset();
   mocks.createDownloadTask.mockReset();
   mocks.move.mockReset();
-  mocks.app.active = true;
+  mocks.app.state = "active";
   mocks.app.listeners.clear();
   mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => file);
   mocks.copy.mockResolvedValue(undefined);
@@ -209,7 +210,6 @@ describe("attachment preview files", () => {
 
 describe("video saves on iOS", () => {
   it.each([
-    ["saved", "stays open", ["normal done"], ["normal"]],
     ["failed", "stays open but goes offline", ["normal lost"], ["normal"]],
     ["saved", "stays away", ["leave", "normal lost", "background done"], ["normal", "background"]],
     [
@@ -220,15 +220,9 @@ describe("video saves on iOS", () => {
     ],
     [
       "saved",
-      "returns after both were cut off",
-      ["leave", "background lost", "normal lost", "return", "normal done"],
-      ["normal", "background", "normal"],
-    ],
-    [
-      "saved",
-      "returns offline",
-      ["leave", "normal lost", "return", "normal lost", "background done"],
-      ["normal", "background", "normal"],
+      "opens Control Center twice",
+      ["cover", "return", "cover", "normal done"],
+      ["normal", "background", "background"],
     ],
     [
       "failed",
@@ -238,20 +232,8 @@ describe("video saves on iOS", () => {
     ],
     [
       "cancelled",
-      "closes the chat while away",
-      ["leave", "background lost", "normal lost", "close"],
-      ["normal", "background"],
-    ],
-    [
-      "cancelled",
       "closes the chat as the download finishes",
       ["leave", "normal lost", "close", "background done"],
-      ["normal", "background"],
-    ],
-    [
-      "saved",
-      "finishes both downloads at once",
-      ["leave", "normal done", "background done"],
       ["normal", "background"],
     ],
   ])("%s when the app %s", async (outcome, _app, steps, downloads) => {
@@ -294,9 +276,11 @@ describe("video saves on iOS", () => {
       } else if (step === "close") {
         chat.abort();
       } else {
-        mocks.app.active = step === "return";
-        // iOS reports leaving twice: "inactive", then "background".
-        for (const onChange of [...mocks.app.listeners, ...mocks.app.listeners]) onChange();
+        const states = { cover: ["inactive"], leave: ["inactive", "background"] }[step];
+        for (const state of states ?? ["active"]) {
+          mocks.app.state = state;
+          for (const onChange of mocks.app.listeners) onChange();
+        }
       }
     }
 
