@@ -1016,6 +1016,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       let firstRun = false;
       let restarted = false;
       let quietFollowup = false;
+      let joined = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         makeThreadProjection(parentThreadId, {
@@ -1064,6 +1065,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
             forkedFrom: { type: "node", nodeId: taskId },
           },
           runs: [childRun()],
+          messages: joined
+            ? [
+                makeMessage({
+                  id: MessageId.make("message:mcp-next-steer"),
+                  threadId: childThreadId,
+                  runId: childRun().id,
+                  role: "user",
+                  text: "also lint",
+                  senderThreadId: parentThreadId,
+                }),
+              ]
+            : [],
           runtimeRequests:
             pendingRequest === null
               ? []
@@ -1152,6 +1165,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         const quietWait = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.isTrue(quietWait.timedOut);
         assert.notProperty(quietWait, "next");
+
+        // The parent's steer into it is owed the result, so the wake is promised again.
+        joined = true;
+        const joinedStatus = yield* service.taskStatus(scope, followupTaskId);
+        assert.equal(joinedStatus.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        const joinedWait = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.equal(joinedWait.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        joined = false;
         quietFollowup = false;
       }).pipe(
         Effect.provide(

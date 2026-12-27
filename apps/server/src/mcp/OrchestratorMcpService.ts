@@ -154,6 +154,7 @@ import {
   delegatedTaskResultRun,
   delegatedTaskRuns,
   isQuietFollowup,
+  parentJoinedFollowup,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -767,6 +768,18 @@ function delegatedTaskWork(
           task.cancelledRunId === undefined ? child.messages : [],
         );
   return { childRun, progress, followupRuns, taskResultRun };
+}
+
+/** A peer's follow-up wakes the parent only once the parent or the user wrote into its runs. */
+function followupWakesParent(
+  child: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  task: OrchestrationV2Subagent,
+): boolean {
+  const runIds = new Set(delegatedTaskRuns(child, task.id).map((run) => run.id));
+  return parentJoinedFollowup(
+    child.messages.filter((message) => message.runId !== null && runIds.has(message.runId)),
+    task.threadId,
+  );
 }
 
 function hasPendingChildRuns(
@@ -2624,7 +2637,7 @@ const make = Effect.gen(function* () {
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) ||
       task.completionDelivery?.state === "disposed" ||
-      isQuietFollowup(task, childControls.thread)
+      (isQuietFollowup(task, childControls.thread) && !followupWakesParent(childControls, task))
         ? result
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
     if (
@@ -4736,7 +4749,7 @@ const make = Effect.gen(function* () {
       const taskId =
         result.run?.delegatedTaskId ??
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
-      const ownedTask =
+      const timedOutTask =
         result.timedOut && status !== "waiting" && parent !== undefined && taskId !== undefined
           ? (yield* loadTasks(parent.thread.id, [taskId])).find(
               (task) =>
@@ -4745,10 +4758,20 @@ const make = Effect.gen(function* () {
                 task.threadId === parent.thread.id &&
                 task.childThreadId === input.threadId &&
                 task.completionDelivery?.state !== "disposed" &&
-                !isQuietFollowup(task, target.thread) &&
                 (result.run?.delegatedTaskId !== undefined || task.result === null),
             )
           : undefined;
+      const ownedTask =
+        timedOutTask !== undefined &&
+        isQuietFollowup(timedOutTask, target.thread) &&
+        !followupWakesParent(
+          yield* threadManagement
+            .getThreadRecords(input.threadId, ["runs", "messages"], { messageRoles: ["user"] })
+            .pipe(Effect.mapError(threadManagementFailure)),
+          timedOutTask,
+        )
+          ? undefined
+          : timedOutTask;
       // A child waiting on a question or approval needs an answer, not a wake.
       const childRequests = ownedTask
         ? (yield* threadManagement
