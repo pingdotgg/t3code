@@ -1195,6 +1195,11 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * When the stop `stopCount` names was asked for, in epoch milliseconds; work started there
+   * since is not its target.
+   */
+  stopOwedAt: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 

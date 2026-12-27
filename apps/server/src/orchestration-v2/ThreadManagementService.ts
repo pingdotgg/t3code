@@ -775,6 +775,9 @@ const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 
+/** Finished remote tasks stopped in one write, small enough not to hold up other threads' writes. */
+const FINISHED_REMOTE_STOP_BATCH = 50;
+
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -2710,40 +2713,33 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    // A coordinator can have thousands of these, so they share one write, after the work still
-    // running here. The newest goes first, being likeliest to have follow-up work there.
-    if (finishedRemoteTaskIds.length > 0) {
-      const stopFinished = (commandId: string, taskIds: ReadonlyArray<NodeId>) =>
-        (input.remoteDispatch ?? dispatch)({
+    // A coordinator can have thousands of these, so they share writes, after the work still
+    // running here. The newest go first, being likeliest to have follow-up work there.
+    yield* Effect.gen(function* () {
+      let owed = finishedRemoteTaskIds.toReversed();
+      for (let batch = 0; owed.length > 0; batch += 1) {
+        const { storedEvents } = yield* (input.remoteDispatch ?? dispatch)({
           type: "delegated_task.remote.stop",
-          commandId: CommandId.make(commandId),
+          commandId: CommandId.make(`${input.commandId}:stop-finished:${input.threadId}:${batch}`),
           parentThreadId: input.threadId,
-          taskIds,
+          taskIds: owed.slice(0, FINISHED_REMOTE_STOP_BATCH),
         });
-      yield* Effect.gen(function* () {
-        const { storedEvents } = yield* stopFinished(
-          `${input.commandId}:stop-finished:${input.threadId}`,
-          finishedRemoteTaskIds.toReversed(),
-        );
-        // A retry only replays that write, so a task that finished since the first try needs its own.
+        // A retry replays a batch as first sent, so what it covered comes from its events.
         const stopped = new Set(
           storedEvents.map(({ event }) =>
             event.type === "subagent.updated" ? event.payload.id : null,
           ),
         );
-        for (const taskId of finishedRemoteTaskIds) {
-          if (stopped.has(taskId)) continue;
-          yield* stopFinished(`${input.commandId}:stop:${taskId}`, [taskId]);
-        }
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Unable to stop finished remote tasks", {
-            parentThreadId: input.threadId,
-            error,
-          }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
-        ),
-      );
-    }
+        owed = owed.filter((taskId) => !stopped.has(taskId));
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Unable to stop finished remote tasks", {
+          parentThreadId: input.threadId,
+          error,
+        }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
+      ),
+    );
     if (failures[0] !== undefined) return yield* failures[0];
   });
 

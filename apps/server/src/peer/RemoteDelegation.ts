@@ -677,9 +677,19 @@ const make = Effect.gen(function* () {
     remote: OrchestrationV2RemoteTaskChild,
     key: string,
     reason?: string,
+    owedAt?: number,
   ) => {
     const runId = remote.runId;
-    if (runId === undefined) return stopThere(scope, remote, key, reason);
+    if (runId === undefined && owedAt === undefined) return stopThere(scope, remote, key, reason);
+    const stopRun = (id: RunId, requestId: string) =>
+      forwarding
+        .interruptThread(scope, remote.environmentId, {
+          threadId: remote.threadId,
+          runId: id,
+          ...(reason === undefined ? {} : { reason }),
+          clientRequestId: requestId,
+        })
+        .pipe(Effect.asVoid);
     return forwarding
       .readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
@@ -687,24 +697,26 @@ const make = Effect.gen(function* () {
         runLimit: 50,
       })
       .pipe(
-        Effect.map(
-          (read) =>
-            read.recentRuns.find((run) => run.runId === runId)?.status === "queued" ||
-            (read.thread.activeRunId !== runId &&
-              !read.recentRuns.some((run) => run.runId === runId)),
-        ),
-        Effect.flatMap((runScoped) =>
-          runScoped
-            ? forwarding
-                .interruptThread(scope, remote.environmentId, {
-                  threadId: remote.threadId,
-                  runId,
-                  ...(reason === undefined ? {} : { reason }),
-                  clientRequestId: `${key}:${remote.threadId}`,
-                })
-                .pipe(Effect.asVoid)
-            : stopThere(scope, remote, key, reason),
-        ),
+        Effect.flatMap(({ thread, recentRuns }) => {
+          const isNewer = (run: OrchestratorMcpThreadRun) =>
+            owedAt !== undefined && Date.parse(run.requestedAt) > owedAt;
+          if (recentRuns.some(isNewer)) {
+            // The stop waited its turn, so spare what was started there since. The newest run from
+            // before is named even if it ended: that also stops it where a restart continued it.
+            return Effect.forEach(
+              recentRuns
+                .filter((run) => !isNewer(run))
+                .filter((run, index) => index === 0 || !isTerminal(run.status)),
+              (run) => stopRun(run.runId, `${key}:${remote.threadId}:${run.runId}`),
+              { discard: true },
+            );
+          }
+          const own = recentRuns.find((run) => run.runId === runId);
+          return runId !== undefined &&
+            (own?.status === "queued" || (own === undefined && thread.activeRunId !== runId))
+            ? stopRun(runId, `${key}:${remote.threadId}`)
+            : stopThere(scope, remote, key, reason);
+        }),
       );
   };
 
@@ -1061,7 +1073,7 @@ const make = Effect.gen(function* () {
         const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
         // Named for its run too: a follow-up task shares the thread there and counts its own stops.
         const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
-        const stop = stopTaskThere(scope, remote, key).pipe(
+        const stop = stopTaskThere(scope, remote, key, undefined, remote.stopOwedAt).pipe(
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchIf(isModeRefusal, (error) =>

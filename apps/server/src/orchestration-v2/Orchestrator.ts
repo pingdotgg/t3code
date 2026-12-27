@@ -13353,6 +13353,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...remoteChild,
           stoppedThere: false,
           stopCount: (remoteChild.stopCount ?? 0) + 1,
+          stopOwedAt: DateTime.toEpochMillis(now),
         },
         updatedAt: now,
       },
