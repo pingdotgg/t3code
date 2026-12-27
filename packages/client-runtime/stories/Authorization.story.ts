@@ -604,6 +604,43 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
+  it.effect("a refusal on one route stops a renewal another route has under way", () => {
+    const refuse = [
+      Story.do("unlink the host at the relay", (state) =>
+        state.relay.unlinkHost(lanBox.environmentId),
+      ),
+      Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint, expectFailure: {} }),
+    ];
+    const startTunnel = (as: string) => [
+      Auth.setRelay(lanBox, { connectFault: { kind: "silent" } }),
+      Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
+      Auth.rememberCounts(lanBox),
+      Auth.startAttempt(lanBox, { as, kind: "dpop" }),
+      Story.settle(),
+    ];
+    return learnedLan("refusal-beats-concurrent-renewal")(
+      ...connectRelay(),
+      // The tunnel route already asked the host, whose answer comes after the refusal.
+      Story.HttpAuth.setTokenExchange(lanBox, { stall: true }),
+      ...startTunnel("asked"),
+      Story.advance("11 seconds"),
+      Story.HttpAuth.awaitRequest(lanBox, "token"),
+      ...refuse,
+      Story.HttpAuth.setTokenExchange(lanBox, null),
+      Auth.expectAttempt("asked", { sharedToken: { count: 1 } }),
+      Auth.expectDpopCache(lanBox, { relayAbsent: true }),
+
+      // The tunnel route is still waiting for the relay when the refusal arrives.
+      Story.Relay.linkHost(lanBox),
+      Auth.authorize(lanBox, { mode: "dpop" }),
+      ...startTunnel("waiting"),
+      ...refuse,
+      Story.advance("11 seconds"),
+      Auth.expectAttempt("waiting", { failed: { tag: "ConnectionTransientError" } }),
+      Auth.expectCounts(lanBox, { tokenExchangesDelta: 0 }),
+    );
+  });
+
   it.effect("waits out the outage when the host cannot renew, and never asks an older host", () =>
     learnedLan("learned-lan-outage-no-renewal")(
       ...connectRelay(),

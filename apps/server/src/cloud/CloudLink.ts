@@ -1851,6 +1851,11 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         proofKeyThumbprint: proof.clientProofKeyThumbprint,
         requireApproval: settings.requireConnectDeviceApproval,
       });
+      // A link that changed since the check above may have ended its sessions before this credential
+      // existed. Nobody has the credential yet, so not answering with it is enough.
+      if ((yield* readInstalledCloudUserId) !== linkedCloudUserId) {
+        return yield* new CloudLinkProofRejectedError({ request: "mint" });
+      }
       const responsePayload = {
         iss: `t3-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayIssuer),
