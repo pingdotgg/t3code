@@ -229,6 +229,10 @@ const chatThreadKey = (chat: Pick<QueuedNewChat, "environmentId" | "threadId">) 
   scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId });
 
 function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
+  const liveMessageIds = new Set(chats.map((chat) => chat.messageId));
+  for (const messageId of dispatchedToServer) {
+    if (!liveMessageIds.has(messageId)) dispatchedToServer.delete(messageId);
+  }
   // Keys first: setting the outbox can drain and deliver synchronously, publishing a newer list.
   appAtomRegistry.set(undeliveredThreadKeysAtom, new Set(chats.map(chatThreadKey)));
   appAtomRegistry.set(threadOutboxAtom, chats);
@@ -265,6 +269,7 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 const deliveryControllers = new Map<MessageId, AbortController>();
+const deliveryPromises = new Map<MessageId, Promise<void>>();
 const dispatchedToServer = new Set<MessageId>();
 const cancelling = new Set<MessageId>();
 
@@ -343,6 +348,8 @@ function scheduleRetry(chat: QueuedNewChat) {
 
 /** A refused chat stays listed as Unsent for Retry or Delete; the alert says why it stopped. */
 function fail(chat: QueuedNewChat, message: string) {
+  // A non-retryable refusal proves the server did not accept the launch.
+  dispatchedToServer.delete(chat.messageId);
   alert(mNow(msg("Could not start thread")), message);
   return settleChats((current) => current.messageId === chat.messageId, message);
 }
@@ -447,7 +454,8 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat, uploaded.references);
       return;
     }
-    dispatchedToServer.delete(chat.messageId);
+    // Keep `dispatchedToServer` across retryable/unknown failures until reconciliation or refusal:
+    // the server may already have created the thread before the reply was lost.
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } catch (error) {
     if (!signal.aborted) throw error;
@@ -457,7 +465,6 @@ async function deliver(chat: QueuedNewChat) {
       deliveryControllers.delete(chat.messageId);
     }
     inFlight.delete(chat.messageId);
-    dispatchedToServer.delete(chat.messageId);
   }
 }
 
@@ -519,7 +526,14 @@ async function pullRequestWorkspace(chat: QueuedNewChat, signal: AbortSignal) {
 
 function drain(sending: ReadonlyArray<QueuedNewChat>) {
   for (const chat of sending) {
-    if (!inFlight.has(chat.messageId) && !cancelling.has(chat.messageId)) void deliver(chat);
+    if (!inFlight.has(chat.messageId) && !cancelling.has(chat.messageId)) {
+      const promise = deliver(chat).finally(() => {
+        if (deliveryPromises.get(chat.messageId) === promise) {
+          deliveryPromises.delete(chat.messageId);
+        }
+      });
+      deliveryPromises.set(chat.messageId, promise);
+    }
   }
 }
 
@@ -680,6 +694,7 @@ export async function cancelLaunchingChat(
   if (target === null) return "not-local";
   cancelling.add(target.messageId);
   deliveryControllers.get(target.messageId)?.abort();
+  let removedFromOutbox = false;
   try {
     const removed = await runSerialized(async () => {
       const live = findLocalLaunchingChat(environmentId, threadId);
@@ -692,11 +707,20 @@ export async function cancelLaunchingChat(
       return live;
     });
     if (removed === null) return "not-local";
+    removedFromOutbox = true;
     releaseSavedModelPick(removed, removed.modelSelection);
     discardAttachmentFiles(removed.attachments);
     return "removed";
   } finally {
     cancelling.delete(target.messageId);
+    if (!removedFromOutbox && readOutbox().some((entry) => entry.messageId === target.messageId)) {
+      const settling = deliveryPromises.get(target.messageId) ?? Promise.resolve();
+      void settling.finally(() => {
+        if (!cancelling.has(target.messageId)) {
+          drain(appAtomRegistry.get(launchingChatsAtom));
+        }
+      });
+    }
   }
 }
 

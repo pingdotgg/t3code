@@ -157,28 +157,44 @@ function findLocalPendingCreation(
   return canDeleteLocally && queued ? queued : null;
 }
 
+function acquirePendingThreadCreationCancellation(
+  queued: ReadonlyArray<QueuedThreadMessage>,
+): () => void {
+  const creationMessageIds = queued
+    .filter((message) => message.creation !== undefined)
+    .map((message) => message.messageId);
+  for (const messageId of creationMessageIds) markPendingThreadCreationCancelling(messageId);
+  return () => {
+    for (const messageId of creationMessageIds) clearPendingThreadCreationCancelling(messageId);
+  };
+}
+
+async function withPendingThreadCreationCancellation<T>(
+  queued: ReadonlyArray<QueuedThreadMessage>,
+  run: () => Promise<T>,
+): Promise<T> {
+  const release = acquirePendingThreadCreationCancellation(queued);
+  try {
+    return await run();
+  } finally {
+    release();
+  }
+}
+
 async function removeLocalPendingCreation(
   thread: EnvironmentThreadShell,
   queued: ReadonlyArray<QueuedThreadMessage>,
 ): Promise<void> {
   const key = scopedThreadKey(thread.environmentId, thread.id);
-  const creationMessageIds = queued
-    .filter((message) => message.creation !== undefined)
-    .map((message) => message.messageId);
-  for (const messageId of creationMessageIds) markPendingThreadCreationCancelling(messageId);
-  try {
-    // Remove creation messages first so their delivery fiber interrupts before follow-ups.
-    const ordered = [
-      ...queued.filter((message) => message.creation !== undefined),
-      ...queued.filter((message) => message.creation === undefined),
-    ];
-    for (const message of ordered) {
-      await removeThreadOutboxMessage(message);
-    }
-    clearPendingThreadCreationOutcome(key);
-  } finally {
-    for (const messageId of creationMessageIds) clearPendingThreadCreationCancelling(messageId);
+  // Remove creation messages first so their delivery fiber interrupts before follow-ups.
+  const ordered = [
+    ...queued.filter((message) => message.creation !== undefined),
+    ...queued.filter((message) => message.creation === undefined),
+  ];
+  for (const message of ordered) {
+    await removeThreadOutboxMessage(message);
   }
+  clearPendingThreadCreationOutcome(key);
 }
 
 function deduplicateLiveThreads(
@@ -245,19 +261,23 @@ function useThreadActionExecutor(
     selectionHaptic();
     const succeeded = await (async () => {
       if (localQueued !== null) {
-        onStarted?.();
-        const result = await withThreadDismissal(
-          key,
-          async () => {
-            try {
-              await removeLocalPendingCreation(thread, localQueued);
-              return { ok: true as const };
-            } catch (error) {
-              return { ok: false as const, error };
-            }
-          },
-          (outcome) => outcome.ok,
-        );
+        // Acquire cancellation synchronously before awaiting row dismissal so delivery cannot
+        // dispatch `startTurn` while the dismissal animation runs.
+        const result = await withPendingThreadCreationCancellation(localQueued, async () => {
+          onStarted?.();
+          return await withThreadDismissal(
+            key,
+            async () => {
+              try {
+                await removeLocalPendingCreation(thread, localQueued);
+                return { ok: true as const };
+              } catch (error) {
+                return { ok: false as const, error };
+              }
+            },
+            (outcome) => outcome.ok,
+          );
+        });
         if (!result.ok) {
           Dialog.alert(
             actionFailureTitle(m, "delete"),
@@ -1787,6 +1807,7 @@ export function useThreadListActions(): {
           const permitted: Array<{
             readonly thread: EnvironmentThreadShell;
             readonly localQueued: ReadonlyArray<QueuedThreadMessage> | null;
+            readonly releaseCancellation?: () => void;
           }> = [];
           for (const thread of liveTargets) {
             const localQueued = findLocalPendingCreation(thread);
@@ -1794,19 +1815,31 @@ export function useThreadListActions(): {
               failures.push(m(msg("This connection cannot change threads.")));
               continue;
             }
-            permitted.push({ thread, localQueued });
+            permitted.push({
+              thread,
+              localQueued,
+              ...(localQueued === null
+                ? {}
+                : { releaseCancellation: acquirePendingThreadCreationCancellation(localQueued) }),
+            });
           }
           if (permitted.length > 0) selectionHaptic();
           const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
           if (permitted.length > 0) {
             await Promise.all(
-              permitted.map(async ({ thread, localQueued }) => {
+              permitted.map(async ({ thread, localQueued, releaseCancellation }) => {
                 const key = scopedThreadKey(thread.environmentId, thread.id);
                 if (localQueued !== null) {
-                  try {
-                    await removeLocalPendingCreation(thread, localQueued);
-                  } catch (error) {
-                    failures.push(errorText(error, m(ACTION_FAILURES.delete), m));
+                  const outcome = await (async () => {
+                    try {
+                      await removeLocalPendingCreation(thread, localQueued);
+                      return { ok: true as const };
+                    } catch (error) {
+                      return { ok: false as const, error };
+                    }
+                  })().finally(() => releaseCancellation?.());
+                  if (!outcome.ok) {
+                    failures.push(errorText(outcome.error, m(ACTION_FAILURES.delete), m));
                     return;
                   }
                   for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);

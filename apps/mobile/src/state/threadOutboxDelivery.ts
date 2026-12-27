@@ -53,11 +53,12 @@ import {
 import { appAtomRegistry } from "./atom-registry";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
-  clearPendingThreadCreationDispatched,
+  cancellingCreationMessageIdsAtom,
   clearPendingThreadCreationOutcome,
   isPendingThreadCreationCancelling,
   markPendingThreadCreationDispatched,
   pendingThreadCreationOutcomesAtom,
+  prunePendingThreadCreationDispatched,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
 import { orchestrationEnvironment } from "./orchestration";
@@ -703,6 +704,7 @@ const deliveryInputsAtom = Atom.make((get) => {
   }
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
+    cancellingCreationMessageIds: get(cancellingCreationMessageIdsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     shellStatuses: get(threadOutboxShellStatusesAtom),
     threads: get(environmentThreadShells.threadShellsAtom),
@@ -1339,6 +1341,7 @@ export function createThreadOutboxDelivery(): {
   ): ThreadDeliveryStep {
     const {
       editingQueuedMessageIds,
+      cancellingCreationMessageIds,
       shellStatuses,
       threads,
       projects,
@@ -1367,7 +1370,7 @@ export function createThreadOutboxDelivery(): {
         ),
       };
     }
-    if (editingQueuedMessageIds[messageId] || isPendingThreadCreationCancelling(messageId)) {
+    if (editingQueuedMessageIds[messageId] || cancellingCreationMessageIds[messageId]) {
       return { _tag: "Wait" };
     }
     const blockedRecovery = blockedRecoveries.get(messageId);
@@ -1644,9 +1647,9 @@ export function createThreadOutboxDelivery(): {
     for (const messageId of launchedCreations.keys()) {
       if (!queuedMessageIds.has(messageId)) {
         launchedCreations.delete(messageId);
-        clearPendingThreadCreationDispatched(messageId);
       }
     }
+    prunePendingThreadCreationDispatched(queuedMessageIds);
     for (const [messageId, release] of familyMounts) {
       if (!queuedMessageIds.has(messageId)) {
         release();
@@ -1702,9 +1705,8 @@ export function createThreadOutboxDelivery(): {
         if (fiber !== undefined) Effect.runFork(Fiber.interrupt(fiber));
       }
       threadFibers.clear();
-      for (const messageId of launchedCreations.keys()) {
-        clearPendingThreadCreationDispatched(messageId);
-      }
+      // Preserve module-level dispatched marks across teardown/HMR: an uninterruptible `startTurn`
+      // may still be in flight, and the next `onInputs()` prunes any mark whose message left the queue.
       launchedCreations.clear();
       retries.clear();
       appAtomRegistry.set(retryingQueuedMessageIdsAtom, {});

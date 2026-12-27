@@ -185,6 +185,7 @@ import { usePendingTaskListActions } from "../features/home/usePendingTaskListAc
 import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import {
+  cancellingCreationMessageIdsAtom,
   clearPendingThreadCreationCancelling,
   isPendingThreadCreationDispatched,
   markPendingThreadCreationCancelling,
@@ -277,6 +278,7 @@ beforeEach(() => {
   appAtomRegistry.set(state.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
+  appAtomRegistry.set(cancellingCreationMessageIdsAtom, {});
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   for (const command of [
     state.start,
@@ -531,6 +533,28 @@ describe("queued task launches", () => {
 
     expect(remaining()).toEqual([]);
     expect(state.start).not.toHaveBeenCalled();
+
+    // Clearing a failed cancellation wakes delivery so a retained creation resumes automatically.
+    const retained: QueuedThreadMessage = {
+      ...queuedTask(),
+      threadId: ThreadId.make("retained-thread"),
+      messageId: MessageId.make("retained-message"),
+      commandId: CommandId.make("retained-command"),
+    };
+    markPendingThreadCreationCancelling(retained.messageId);
+    await state.manager.enqueue(retained);
+    expect(state.start).not.toHaveBeenCalled();
+
+    const resumed = Promise.withResolvers<void>();
+    const unsubscribe = appAtomRegistry.subscribe(
+      state.manager.queuedMessagesByThreadKeyAtom,
+      () => {
+        if (remaining().length === 0) resumed.resolve();
+      },
+    );
+    clearPendingThreadCreationCancelling(retained.messageId);
+    await resumed.promise.finally(unsubscribe);
+    expect(state.start).toHaveBeenCalledOnce();
   });
 
   it("marks a launching creation dispatched while startTurn is on the wire", async () => {

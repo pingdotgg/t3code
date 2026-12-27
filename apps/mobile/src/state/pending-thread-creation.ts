@@ -96,7 +96,11 @@ export const pendingThreadCreationOutcomesAtom = Atom.make<
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:outcomes"));
 
 const dispatchedCreationMessageIds = new Set<MessageId>();
-const cancellingCreationMessageIds = new Set<MessageId>();
+
+/** Creation messages currently being deleted locally so delivery waits instead of dispatching `startTurn`. */
+export const cancellingCreationMessageIdsAtom = Atom.make<
+  Readonly<Partial<Record<MessageId, true>>>
+>({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:cancelling"));
 
 /** Tracks creation messages whose `startTurn` command has been dispatched to the server. */
 export function markPendingThreadCreationDispatched(messageId: MessageId): void {
@@ -107,21 +111,40 @@ export function clearPendingThreadCreationDispatched(messageId: MessageId): void
   dispatchedCreationMessageIds.delete(messageId);
 }
 
+export function prunePendingThreadCreationDispatched(
+  queuedMessageIds: ReadonlySet<MessageId>,
+): void {
+  for (const messageId of dispatchedCreationMessageIds) {
+    if (!queuedMessageIds.has(messageId)) {
+      dispatchedCreationMessageIds.delete(messageId);
+    }
+  }
+}
+
 export function isPendingThreadCreationDispatched(messageId: MessageId): boolean {
   return dispatchedCreationMessageIds.has(messageId);
 }
 
-/** Tracks creation messages currently being deleted locally so delivery cannot dispatch `startTurn`. */
 export function markPendingThreadCreationCancelling(messageId: MessageId): void {
-  cancellingCreationMessageIds.add(messageId);
+  const current = appAtomRegistry.get(cancellingCreationMessageIdsAtom);
+  if (current[messageId]) {
+    return;
+  }
+  appAtomRegistry.set(cancellingCreationMessageIdsAtom, { ...current, [messageId]: true });
 }
 
 export function clearPendingThreadCreationCancelling(messageId: MessageId): void {
-  cancellingCreationMessageIds.delete(messageId);
+  const current = appAtomRegistry.get(cancellingCreationMessageIdsAtom);
+  if (!current[messageId]) {
+    return;
+  }
+  const next = { ...current };
+  delete next[messageId];
+  appAtomRegistry.set(cancellingCreationMessageIdsAtom, next);
 }
 
 export function isPendingThreadCreationCancelling(messageId: MessageId): boolean {
-  return cancellingCreationMessageIds.has(messageId);
+  return appAtomRegistry.get(cancellingCreationMessageIdsAtom)[messageId] === true;
 }
 
 export function recordPendingThreadCreationOutcome(outcome: PendingThreadCreationOutcome): void {

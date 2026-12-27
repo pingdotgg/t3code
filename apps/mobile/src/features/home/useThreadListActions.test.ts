@@ -236,11 +236,13 @@ vi.mock("../../state/threads", () => ({
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   clearPendingThreadCreationDispatched,
+  isPendingThreadCreationCancelling,
   markPendingThreadCreationDispatched,
   pendingThreadCreationOutcomesAtom,
 } from "../../state/pending-thread-creation";
 import { threadOutboxManager, type QueuedThreadMessage } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
+import { registerThreadDismissal } from "./thread-dismissal";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
 import { useThreadListActions } from "./useThreadListActions";
 
@@ -939,6 +941,11 @@ describe("local launching thread deletion", () => {
 
     // Even without server operate scope, deleting a local-only launching thread succeeds locally.
     const thread = makeThread({ environmentId: otherEnvironmentId, id: threadId, title: "Stuck" });
+    const dismissal = Promise.withResolvers<void>();
+    const unregisterDismissal = registerThreadDismissal(key, () => ({
+      finished: dismissal.promise,
+      restore: () => {},
+    }));
     useThreadListActions().confirmDeleteThread(thread);
     const dialog = state.dialogs.at(-1);
     expect(dialog?.onConfirm).toBeTypeOf("function");
@@ -956,11 +963,16 @@ describe("local launching thread deletion", () => {
     });
     try {
       dialog!.onConfirm();
+      // Cancellation is acquired synchronously before awaiting row dismissal.
+      expect(isPendingThreadCreationCancelling(creation.messageId)).toBe(true);
+      dismissal.resolve();
       await draftCleared.promise;
     } finally {
+      unregisterDismissal();
       unsubscribe();
     }
 
+    expect(isPendingThreadCreationCancelling(creation.messageId)).toBe(false);
     expect(state.removedOutboxMessages).toEqual(["stuck-creation", "stuck-followup"]);
     expect(state.requests).toEqual([]);
     expect(state.alerts).toEqual([]);
