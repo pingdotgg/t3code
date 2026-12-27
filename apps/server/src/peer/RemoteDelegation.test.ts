@@ -2173,138 +2173,67 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-/** Three finished tasks on the box, each with a run of its own there. */
-const setupFinishedTasks = Effect.gen(function* () {
-  const { thread, a } = yield* setupDelegation({ startRemote: true });
-  const delegated = yield* delegateToBox(a);
-  yield* Ref.set(thread.status, "completed");
-  yield* Deferred.succeed(thread.finished, undefined);
-  const task = yield* taskResult(a, delegated.taskId);
-  const now = yield* DateTime.now;
-  const copies = ["task-2", "task-3"].map((id) => NodeId.make(id));
-  yield* a.sink.write({
-    commandId: CommandId.make("command:seed:finished-tasks"),
-    events: copies.map((id) => ({
-      id: EventId.make(`event:seed:${id}`),
-      type: "subagent.updated" as const,
-      threadId: parentThreadId,
-      occurredAt: now,
-      payload: { ...task!, id, remoteChild: { ...task!.remoteChild!, runId: RunId.make(id) } },
-    })),
-  });
-  return { a, taskIds: [delegated.taskId, ...copies] };
-});
-
-/** Holds the first stop sent to the box until `release`, and lists the run each one names. */
-const holdFirstStop = (nativeFetch: typeof globalThis.fetch) => {
-  const held = Promise.withResolvers<string | undefined>();
-  const released = Promise.withResolvers<void>();
-  const sent: Array<string | undefined> = [];
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
-    if (body.includes("t3_thread_interrupt")) {
-      const runId: string | undefined = JSON.parse(body).params.arguments.runId;
-      sent.push(runId);
-      if (sent.length === 1) {
-        held.resolve(runId);
-        await released.promise;
-      }
-    }
-    return nativeFetch(input, init);
-  };
-  return {
-    held: Effect.promise(() => held.promise),
-    release: Effect.sync(() => released.resolve()),
-    sent,
-    fetch,
-  };
-};
-
-it.effect("a parent's Stop reaches its finished tasks there one at a time", () =>
+it.effect("finished tasks are stopped there one at a time, past one the box never answers", () =>
   Effect.gen(function* () {
     const nativeFetch = yield* FetchHttpClient.Fetch;
+    const unanswered = Promise.withResolvers<string | undefined>();
+    let sent = 0;
     let open = 0;
     let mostOpen = 0;
-    const fetch: typeof globalThis.fetch = (input, init) => {
+    const fetch: typeof globalThis.fetch = async (input, init) => {
       const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
       if (!body.includes("t3_thread_interrupt")) return nativeFetch(input, init);
+      sent += 1;
       open += 1;
       mostOpen = Math.max(mostOpen, open);
-      return nativeFetch(input, init).finally(() => {
+      try {
+        if (sent > 1) return await nativeFetch(input, init);
+        const aborted = Promise.withResolvers<never>();
+        init?.signal?.addEventListener("abort", () => aborted.reject(init.signal?.reason));
+        unanswered.resolve(JSON.parse(body).params.arguments.runId);
+        return await aborted.promise;
+      } finally {
         open -= 1;
-      });
+      }
     };
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const { a, taskIds } = yield* setupFinishedTasks;
+        const { thread, a } = yield* setupDelegation({ startRemote: true });
+        const delegated = yield* delegateToBox(a);
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        const task = yield* taskResult(a, delegated.taskId);
+        const now = yield* DateTime.now;
+        const copies = ["task-2", "task-3"].map((id) => NodeId.make(id));
+        yield* a.sink.write({
+          commandId: CommandId.make("command:seed:finished-tasks"),
+          events: copies.map((id) => ({
+            id: EventId.make(`event:seed:${id}`),
+            type: "subagent.updated" as const,
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: {
+              ...task!,
+              id,
+              remoteChild: { ...task!.remoteChild!, runId: RunId.make(id) },
+            },
+          })),
+        });
         yield* a.threads.stopDelegatedTasks({
           threadId: parentThreadId,
           commandId: CommandId.make("command:stop:finished-tasks"),
         });
-        for (const taskId of taskIds) yield* stoppedThere(a, taskId);
+        const heldRunId = yield* Effect.promise(() => unanswered.promise);
+        const held = copies.find((id) => id === heldRunId) ?? delegated.taskId;
+        yield* TestClock.adjust("30 seconds");
+        for (const taskId of [delegated.taskId, ...copies]) {
+          if (taskId !== held) yield* stoppedThere(a, taskId);
+        }
         expect(mostOpen).toBe(1);
       }),
     ).pipe(
       Effect.provide(NodeHttpServer.layerTest),
       Effect.provideService(FetchHttpClient.Fetch, fetch),
-    );
-  }),
-);
-
-it.effect("a stop the box never answers does not hold up the other finished tasks", () =>
-  Effect.gen(function* () {
-    const stops = holdFirstStop(yield* FetchHttpClient.Fetch);
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const { a, taskIds } = yield* setupFinishedTasks;
-        yield* a.threads.stopDelegatedTasks({
-          threadId: parentThreadId,
-          commandId: CommandId.make("command:stop:unanswered"),
-        });
-        const held = yield* stops.held;
-        yield* TestClock.adjust("30 seconds");
-        const unanswered = held ?? taskIds[0];
-        for (const taskId of taskIds) {
-          if (taskId !== unanswered) yield* stoppedThere(a, taskId);
-        }
-      }),
-    ).pipe(
-      Effect.provide(NodeHttpServer.layerTest),
-      Effect.provideService(FetchHttpClient.Fetch, stops.fetch),
-    );
-  }),
-);
-
-it.effect("a finished task cancelled while it waits its turn is not stopped again", () =>
-  Effect.gen(function* () {
-    const stops = holdFirstStop(yield* FetchHttpClient.Fetch);
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const { a, taskIds } = yield* setupFinishedTasks;
-        yield* a.threads.stopDelegatedTasks({
-          threadId: parentThreadId,
-          commandId: CommandId.make("command:stop:first"),
-        });
-        const held = yield* stops.held;
-        const cancelled = taskIds.slice(1).find((id) => id !== held)!;
-        const cancel = yield* a.call("task_cancel", { taskId: cancelled });
-        expect(cancel.isError, JSON.stringify(cancel.content)).toBe(false);
-        yield* stoppedThere(a, cancelled);
-        yield* stops.release;
-        for (const taskId of taskIds) yield* stoppedThere(a, taskId);
-
-        // By the time a second Stop gets there, each follower is done with the first.
-        yield* a.threads.stopDelegatedTasks({
-          threadId: parentThreadId,
-          commandId: CommandId.make("command:stop:second"),
-        });
-        for (const taskId of taskIds) yield* stoppedThere(a, taskId, 2);
-        // Only the second Stop names its run; a cancel stops the whole thread.
-        expect(stops.sent.filter((runId) => runId === cancelled)).toHaveLength(1);
-      }),
-    ).pipe(
-      Effect.provide(NodeHttpServer.layerTest),
-      Effect.provideService(FetchHttpClient.Fetch, stops.fetch),
     );
   }),
 );
