@@ -1457,6 +1457,81 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   await expect.element(editor).toHaveFocus();
 });
 
+// regression: #67330
+it("reopening a thread that gained messages paints only the end it stays at", async () => {
+  await page.viewport(1400, 900);
+  const grown = threadWithHistory("reopen-alpha", 27);
+  const alpha = { ...grown, runs: grown.runs.slice(0, 24), items: grown.items.slice(0, 48) };
+  const beta = threadWithHistory("reopen-beta", 1);
+  using _environment = installFakeEnvironment([alpha, beta]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${alpha.id}`);
+  const paintedEnd = () => {
+    const list = document.querySelector<HTMLElement>(".messages-timeline-scroll");
+    if (!list) return null;
+    const view = list.getBoundingClientRect();
+    return (
+      [...list.querySelectorAll("p")]
+        .filter((line) => {
+          const box = line.getBoundingClientRect();
+          return (
+            box.bottom > view.top &&
+            box.top < view.bottom &&
+            line.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+          );
+        })
+        .map((line) => /^Answer \d+ for reopen-alpha/.exec(line.textContent)?.[0])
+        .findLast((answer) => answer !== undefined) ?? null
+    );
+  };
+  await vi.waitFor(() => expect(paintedEnd()).toBe("Answer 23 for reopen-alpha"));
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${beta.id}` });
+  await expect.element(page.getByText("Answer 0 for reopen-beta.")).toBeVisible();
+
+  let catchUp = () => {};
+  const held = new Promise<void>((resolve) => (catchUp = resolve));
+  const events = [
+    ...grown.runs.slice(24).map((payload) => ({ type: "run.created", payload })),
+    ...grown.items.slice(48).map((payload) => ({ type: "turn-item.updated", payload })),
+  ].map(({ type, payload }, index) => ({
+    kind: "event",
+    sequence: 1_000 + index,
+    event: {
+      id: EventId.make(`catch-up-${index}`),
+      type,
+      threadId: alpha.id,
+      occurredAt: grown.items[0]!.updatedAt,
+      payload,
+    },
+  }));
+  const subscribed = vi.fn();
+  using _catchUp = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => {
+    subscribed();
+    return Stream.fromEffect(Effect.promise(() => held)).pipe(
+      Stream.flatMap(() => Stream.fromIterable([...events, { kind: "synchronized" }])),
+      Stream.concat(Stream.never),
+    );
+  });
+
+  const painted = new Set<string>();
+  let frames = 0;
+  let frame = 0;
+  const record = () => {
+    if (subscribed.mock.calls.length > 0) frames++;
+    const end = paintedEnd();
+    if (end !== null) painted.add(end);
+    // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- samples what each frame shows; nothing waits on it
+    frame = requestAnimationFrame(record);
+  };
+  record();
+  using _recorder = { [Symbol.dispose]: () => cancelAnimationFrame(frame) };
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${alpha.id}` });
+  await vi.waitFor(() => expect(frames).toBeGreaterThan(5));
+  catchUp();
+  await vi.waitFor(() => expect([...painted]).toContain("Answer 26 for reopen-alpha"));
+
+  expect([...painted]).toEqual(["Answer 26 for reopen-alpha"]);
+});
+
 it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
   await page.viewport(1400, 900);
   const alpha = threadWithHistory("rename-alpha", 1);
