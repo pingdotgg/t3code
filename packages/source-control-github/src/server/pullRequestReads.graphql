@@ -96,9 +96,10 @@ fragment RepositoryMergeMethods on Repository {
   rebaseMergeAllowed
 }
 
-fragment PullRequestLinearHistory on Ref {
+fragment PullRequestRefUpdateRule on Ref {
   refUpdateRule {
     requiresLinearHistory
+    requiredStatusCheckContexts
   }
 }
 
@@ -185,7 +186,7 @@ fragment PullRequestCoreFieldsBase on PullRequest {
   }
 }
 
-fragment PullRequestCoreFields on PullRequest {
+fragment PullRequestOverviewFields on PullRequest {
   ...PullRequestCoreFieldsBase
   # Merge queue checks run on a commit of the queue's own, so a pull request the queue drops
   # can keep a green head. Only this event says it left without merging.
@@ -204,8 +205,6 @@ fragment PullRequestCoreFields on PullRequest {
     state
     position
   }
-  mergeStateStatus
-  viewerCanUpdateBranch
   reviewRequests(first: $requestedReviewers) {
     nodes {
       requestedReviewer {
@@ -215,19 +214,19 @@ fragment PullRequestCoreFields on PullRequest {
       }
     }
   }
+}
+
+fragment PullRequestCoreFields on PullRequest {
+  ...PullRequestOverviewFields
+  mergeStateStatus
+  viewerCanUpdateBranch
   commits(last: 1) {
     nodes {
       commit {
         statusCheckRollup {
           state
           contexts(first: 100) @include(if: $detailedChecks) {
-            nodes {
-              ...CheckContext
-            }
-            pageInfo {
-              hasNextPage
-              endCursor
-            }
+            ...CheckContextPage
           }
         }
       }
@@ -254,6 +253,15 @@ query PullRequestCore(
     viewerPermission
     pullRequest(number: $number) {
       ...PullRequestCoreFields
+      potentialMergeCommit @include(if: $branchRules) {
+        oid
+        statusCheckRollup {
+          state
+          contexts(first: 100) @include(if: $detailedChecks) {
+            ...CheckContextPage
+          }
+        }
+      }
       stack @include(if: $branchRules) {
         baseRefName
       }
@@ -264,8 +272,59 @@ query PullRequestCore(
         rules(first: 100) @include(if: $branchRules) {
           ...PullRequestMergeRules
         }
-        ...PullRequestLinearHistory @include(if: $branchRules)
+        ...PullRequestRefUpdateRule @include(if: $branchRules)
       }
+    }
+  }
+}
+
+# GitHub resolves a document's fields one after another. These two and PullRequestCheckContexts
+# split PullRequestCore so its slow groups, the merge state and the checks, load side by side.
+query PullRequestOverview(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $headRef: String!
+  $requestedReviewers: Int!
+  $mergeQueue: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    autoMergeAllowed
+    viewerPermission
+    # A stacked pull request lands on the stack's base, which is nearly always this branch.
+    defaultBranchRef {
+      name
+      rules(first: 100) {
+        ...PullRequestMergeRules
+      }
+      ...PullRequestRefUpdateRule
+    }
+    pullRequest(number: $number) {
+      ...PullRequestOverviewFields
+      stack {
+        baseRefName
+      }
+      baseRef {
+        compare(headRef: $headRef) {
+          behindBy
+        }
+        rules(first: 100) {
+          ...PullRequestMergeRules
+        }
+        ...PullRequestRefUpdateRule
+      }
+    }
+  }
+}
+
+query PullRequestMergeState($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      baseRefName
+      headRefOid
+      mergeStateStatus
+      viewerCanUpdateBranch
     }
   }
 }
@@ -343,6 +402,11 @@ fragment PullRequestMergeRules on RepositoryRuleConnection {
       ... on PullRequestParameters {
         allowedMergeMethods
       }
+      ... on RequiredStatusChecksParameters {
+        requiredStatusChecks {
+          context
+        }
+      }
     }
   }
   pageInfo {
@@ -355,7 +419,7 @@ query PullRequestBaseMergeRules($owner: String!, $name: String!, $ref: String!, 
   repository(owner: $owner, name: $name) {
     ...RepositoryMergeMethods
     ref(qualifiedName: $ref) {
-      ...PullRequestLinearHistory
+      ...PullRequestRefUpdateRule
       rules(first: 100, after: $after) {
         ...PullRequestMergeRules
       }
@@ -370,24 +434,92 @@ query PullRequestCheckContexts(
   $number: Int!
   $required: Boolean!
   $after: String
+  $mergeAfter: String
+  $mergeChecks: Boolean!
+  $workflowRuns: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      headRefOid
-      commits(last: 1) {
-        nodes {
-          commit {
-            statusCheckRollup {
-              contexts(first: 100, after: $after) {
-                nodes {
-                  ...CheckContext
-                }
-                pageInfo {
-                  hasNextPage
-                  endCursor
-                }
+      ...HeadChecks
+    }
+  }
+}
+
+# The standalone refresh has no parallel overview carrying the base branch's rules.
+query PullRequestChecks(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $required: Boolean!
+  $after: String
+  $mergeAfter: String
+  $mergeChecks: Boolean!
+  $workflowRuns: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...HeadChecks
+      baseRef {
+        ...PullRequestRefUpdateRule
+        rules(first: 100) {
+          ...PullRequestMergeRules
+        }
+      }
+    }
+  }
+}
+
+fragment CheckContextPage on StatusCheckRollupContextConnection {
+  nodes {
+    ...CheckContext
+  }
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+}
+
+fragment HeadChecks on PullRequest {
+  potentialMergeCommit @include(if: $mergeChecks) {
+    oid
+    statusCheckRollup {
+      state
+      contexts(first: 100, after: $mergeAfter) {
+        ...CheckContextPage
+      }
+    }
+  }
+  state
+  baseRefName
+  headRefOid
+  headRefName
+  headRepositoryOwner {
+    login
+  }
+  isCrossRepository
+  commits(last: 1) {
+    nodes {
+      commit {
+        # A run has no check runs until its jobs start, so the rollup can lack it. 15368 is GitHub
+        # Actions on github.com; unfiltered, other apps' suites can triple the time of this read.
+        checkSuites(first: 100, filterBy: { appId: 15368 }) @include(if: $workflowRuns) {
+          totalCount
+          nodes {
+            status
+            conclusion
+            workflowRun {
+              id
+              url
+              workflow {
+                name
               }
             }
+          }
+        }
+        statusCheckRollup {
+          state
+          contexts(first: 100, after: $after) {
+            ...CheckContextPage
           }
         }
       }
@@ -403,6 +535,7 @@ query PullRequestCheckContextsLegacy(
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      baseRefName
       headRefOid
       commits(last: 1) {
         nodes {
@@ -635,27 +768,31 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
     }
   }
   node(id: $subjectId) {
-    id
-    ... on IssueComment {
-      pullRequest {
-        id
-      }
+    ...PullRequestSubjectFields
+  }
+}
+
+fragment PullRequestSubjectFields on Node {
+  id
+  ... on IssueComment {
+    pullRequest {
+      id
     }
-    # Aliased apart: an issue comment's pull request is nullable, the other three are not.
-    ... on PullRequestReviewComment {
-      reviewCommentPullRequest: pullRequest {
-        id
-      }
+  }
+  # Aliased apart: an issue comment's pull request is nullable, the other three are not.
+  ... on PullRequestReviewComment {
+    reviewCommentPullRequest: pullRequest {
+      id
     }
-    ... on PullRequestReview {
-      reviewPullRequest: pullRequest {
-        id
-      }
+  }
+  ... on PullRequestReview {
+    reviewPullRequest: pullRequest {
+      id
     }
-    ... on PullRequestReviewThread {
-      threadPullRequest: pullRequest {
-        id
-      }
+  }
+  ... on PullRequestReviewThread {
+    threadPullRequest: pullRequest {
+      id
     }
   }
 }
@@ -664,15 +801,32 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
 # pinned to a commit needs no second read.
 query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    autoMergeAllowed
-    viewerPermission
+    ...ViewerPermissionsFields
+  }
+}
+
+# `ViewerPermissions` and `PullRequestSubject` in one request, for a write to a review thread.
+query SubjectPermissions($owner: String!, $name: String!, $number: Int!, $subjectId: ID!) {
+  repository(owner: $owner, name: $name) {
+    ...ViewerPermissionsFields
     pullRequest(number: $number) {
-      headRefOid
-      viewerCanUpdate
-      viewerDidAuthor
-      headRepository {
-        viewerPermission
-      }
+      id
+    }
+  }
+  node(id: $subjectId) {
+    ...PullRequestSubjectFields
+  }
+}
+
+fragment ViewerPermissionsFields on Repository {
+  autoMergeAllowed
+  viewerPermission
+  pullRequest(number: $number) {
+    headRefOid
+    viewerCanUpdate
+    viewerDidAuthor
+    headRepository {
+      viewerPermission
     }
   }
 }
@@ -942,13 +1096,13 @@ query PullRequestActionState(
         baseRefName
       }
       baseRef {
-        compare(headRef: $headRef) {
+        compare(headRef: $headRef) @skip(if: $branchRules) {
           behindBy
         }
         rules(first: 100) @include(if: $branchRules) {
           ...PullRequestMergeRules
         }
-        ...PullRequestLinearHistory @include(if: $branchRules)
+        ...PullRequestRefUpdateRule @include(if: $branchRules)
       }
     }
   }

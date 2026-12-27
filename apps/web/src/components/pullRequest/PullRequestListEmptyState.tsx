@@ -55,7 +55,7 @@ export function PullRequestListEmptyState({
   query,
   filtered,
   searching,
-  searchErrors,
+  listErrors,
   hasProjects,
   canLoadMore,
   loadingMore,
@@ -67,7 +67,7 @@ export function PullRequestListEmptyState({
   query: string;
   filtered: boolean;
   searching: boolean;
-  searchErrors: ReadonlyArray<{ readonly message: string }>;
+  listErrors: ReadonlyArray<{ readonly message: string }>;
   hasProjects: boolean;
   canLoadMore: boolean;
   loadingMore: boolean;
@@ -78,6 +78,11 @@ export function PullRequestListEmptyState({
 }) {
   const gt = useGT();
   const shownQuery = shortQuery(query);
+  const loadMoreButton = canLoadMore ? (
+    <Button size="sm" variant="outline" disabled={loadingMore} onClick={onLoadMore}>
+      {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
+    </Button>
+  ) : null;
   if (!hasProjects) {
     return (
       <Empty>
@@ -109,15 +114,26 @@ export function PullRequestListEmptyState({
     );
   }
 
+  const listError = listErrors[0];
+  const otherErrorCount = listErrors.length - 1;
+  const errorDetail =
+    listError === undefined || otherErrorCount === 0
+      ? listError?.message
+      : gt`${{ error: listError.message }} ${plural(
+          { count: otherErrorCount },
+          {
+            one: part`${{ count: otherErrorCount }} more project could not be searched.`,
+            other: part`${{ count: otherErrorCount }} more projects could not be searched.`,
+          },
+        )}`;
+
   if (query.length > 0) {
-    const searchError = searchErrors[0];
-    const otherErrorCount = searchErrors.length - 1;
     return (
       <Empty>
         <BranchMark joined={false} />
         <EmptyHeader>
           <EmptyTitle>
-            {searchError ? (
+            {listError ? (
               <T>
                 Could not finish searching for “<Var>{shownQuery}</Var>”
               </T>
@@ -128,25 +144,25 @@ export function PullRequestListEmptyState({
             )}
           </EmptyTitle>
           <EmptyDescription>
-            {searchError === undefined ? (
-              <T>
-                The hosts were searched for it. Try fewer words, or search by number, author or
-                branch.
-              </T>
-            ) : otherErrorCount === 0 ? (
-              searchError.message
+            {listError === undefined ? (
+              canLoadMore ? (
+                <T>
+                  Nothing loaded so far matches it. Load more pull requests to search older ones, or
+                  try fewer words.
+                </T>
+              ) : (
+                <T>
+                  The hosts were searched for it. Try fewer words, or search by number, author or
+                  branch.
+                </T>
+              )
             ) : (
-              gt`${{ error: searchError.message }} ${plural(
-                { count: otherErrorCount },
-                {
-                  one: part`${{ count: otherErrorCount }} more project could not be searched.`,
-                  other: part`${{ count: otherErrorCount }} more projects could not be searched.`,
-                },
-              )}`
+              errorDetail
             )}
           </EmptyDescription>
         </EmptyHeader>
         <div className="flex flex-wrap justify-center gap-2">
+          {loadMoreButton}
           <Button size="sm" variant="outline" onClick={onClearQuery}>
             <SearchIcon className="size-3.5" />
             <T>Clear search</T>
@@ -164,19 +180,22 @@ export function PullRequestListEmptyState({
     <Empty>
       <BranchMark joined={false} />
       <EmptyHeader>
-        <EmptyTitle>{filtered ? gt`Nothing under these filters` : gt`No pull requests`}</EmptyTitle>
+        <EmptyTitle>
+          {listError
+            ? gt`Could not load pull requests`
+            : filtered
+              ? gt`Nothing under these filters`
+              : gt`No pull requests`}
+        </EmptyTitle>
         <EmptyDescription>
-          {filtered
-            ? gt`Widen the state, involvement or project filter to see more.`
-            : gt`Pull requests from every project in this workspace appear here.`}
+          {errorDetail ??
+            (filtered
+              ? gt`Widen the state, involvement or project filter to see more.`
+              : gt`Pull requests from every project in this workspace appear here.`)}
         </EmptyDescription>
       </EmptyHeader>
       <div className="flex flex-wrap justify-center gap-2">
-        {canLoadMore ? (
-          <Button size="sm" variant="outline" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
-          </Button>
-        ) : null}
+        {loadMoreButton}
         <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
           <RefreshIcon size="sm" refreshing={refreshing} />
           {refreshing ? gt`Checking...` : gt`Check again`}
