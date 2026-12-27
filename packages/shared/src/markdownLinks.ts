@@ -1139,22 +1139,19 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
 export function markdownLinkDestinationScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
-  // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
-  const angleTail = markdownLinkTailScanner(markdown);
-  const bareTail = markdownLinkTailScanner(markdown);
+  const tail = markdownLinkTailScanner(markdown);
   return (start: number) => {
     if (markdown[start] !== "(") return null;
     const hrefStart = whitespaceEnd(start + 1);
     if (markdown[hrefStart] === "<") {
       const hrefEnd = angleEnd(hrefStart + 1);
-      if (hrefEnd > hrefStart + 1 && markdown[hrefEnd] === ">") {
-        const end = angleTail(hrefEnd + 1);
-        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
-      }
+      if (markdown[hrefEnd] !== ">") return null;
+      const end = tail(hrefEnd + 1);
+      return end === null ? null : { hrefStart: hrefStart + 1, hrefEnd, end };
     }
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
     if (hrefEnd === null) return null;
-    const end = bareTail(hrefEnd);
+    const end = tail(hrefEnd);
     return end === null ? null : { hrefStart, hrefEnd, end };
   };
 }
@@ -1193,14 +1190,7 @@ const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (
-    href: string,
-    from: number,
-    to: number,
-    start: number,
-    image: boolean,
-    nested: boolean,
-  ) => void,
+  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
 ) {
@@ -1259,7 +1249,7 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image, openers.length > 0);
+      visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
 }
@@ -1314,41 +1304,60 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   let urlScanned = 0;
   let urlRunBoundary = -1;
   let urlRunMatches = false;
+  const closedImages: Array<{ start: number; to: number }> = [];
+  let closedImageIndex = 0;
   const matchesBareUrl = (from: number, end: number) =>
     (from === 0 && PRECEDING_BARE_URL_START.test(markdown.slice(0, end))) ||
     PRECEDING_BARE_URL.test(markdown.slice(from, end));
-  const hasPrecedingBareUrl = (start: number): boolean => {
-    if (start <= urlScanned) return urlRunMatches;
-    let sep = start - 1;
+  const scanUrlTo = (end: number): boolean => {
+    if (end <= urlScanned) return urlRunMatches;
+    let sep = end - 1;
     while (sep >= urlScanned && !/[\s<]/.test(markdown[sep]!)) sep--;
     if (sep >= urlScanned) {
       urlRunBoundary = sep;
-      urlRunMatches = sep + 1 < start && matchesBareUrl(sep, start);
+      urlRunMatches = sep + 1 < end && matchesBareUrl(sep, end);
     } else if (!urlRunMatches) {
       const from = Math.max(
         urlRunBoundary === -1 ? 0 : urlRunBoundary,
         urlScanned - PRECEDING_BARE_URL_OVERLAP,
       );
-      urlRunMatches = matchesBareUrl(from, start);
+      urlRunMatches = matchesBareUrl(from, end);
     }
-    urlScanned = start;
+    urlScanned = end;
     return urlRunMatches;
   };
-  visitLinkTails(markdown, (href, from, to, start, image, nested) => {
-    const forms =
-      (!image || !nested) &&
-      !hasPrecedingBareUrl(start) &&
-      !(image
-        ? /[<|]/.test(markdown.slice(start + 2, from - 1))
-        : MAYBE_BROKEN_LINK_LABEL.test(markdown.slice(start + 1, from - 1)));
-    // Images in a link's label show as text, so they are not links of their own.
-    if ((hrefs.at(-1)?.offset ?? -Infinity) > start && (image || forms)) {
-      while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
+  const hasPrecedingBareUrl = (start: number): boolean => {
+    while (closedImageIndex < closedImages.length && closedImages[closedImageIndex]!.to <= start) {
+      const { start: imageStart, to: imageTo } = closedImages[closedImageIndex++]!;
+      if (imageTo <= urlScanned) continue;
+      if (!scanUrlTo(imageStart)) {
+        urlScanned = imageTo;
+        urlRunBoundary = imageTo - 1;
+        urlRunMatches = false;
+      }
     }
-    if (forms) {
-      urlScanned = to;
-      urlRunBoundary = to - 1;
-      urlRunMatches = false;
+    return scanUrlTo(start);
+  };
+  visitLinkTails(markdown, (href, from, to, start, image) => {
+    if (image) {
+      while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
+      if (!/[<|]/.test(markdown.slice(start + 2, from - 1))) {
+        while (closedImages.length > closedImageIndex && closedImages.at(-1)!.start >= start) {
+          closedImages.pop();
+        }
+        closedImages.push({ start, to });
+      }
+    } else {
+      const forms =
+        !hasPrecedingBareUrl(start) &&
+        !MAYBE_BROKEN_LINK_LABEL.test(markdown.slice(start + 1, from - 1));
+      // Images in a link's label show as text, so they are not links of their own.
+      if (forms) {
+        while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
+        urlScanned = to;
+        urlRunBoundary = to - 1;
+        urlRunMatches = false;
+      }
     }
     if (href) hrefs.push({ href, offset: from });
   });
