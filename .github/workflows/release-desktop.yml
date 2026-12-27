@@ -150,6 +150,31 @@ jobs:
           echo "::error::untrusted_bundle cannot be combined with launch_check or cli_archive, which run the bundle."
           exit 1
 
+      # Both the CLI archive and the desktop installer must be signed before publication.
+      - name: Require signing for stable and nightly releases
+        if: >-
+          (inputs.release_channel == 'stable' || inputs.release_channel == 'nightly') &&
+          (inputs.platform == 'mac' || inputs.platform == 'win')
+        shell: bash
+        env:
+          SIGNING_CONFIGURED: >-
+            ${{ (inputs.platform == 'mac' &&
+              secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' &&
+              secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_ID != '' &&
+              secrets.APPLE_API_ISSUER != '' && vars.APPLE_TEAM_ID != '' &&
+              secrets.MACOS_PROVISIONING_PROFILE != '') ||
+              (inputs.platform == 'win' &&
+              secrets.AZURE_TENANT_ID != '' && secrets.AZURE_CLIENT_ID != '' &&
+              secrets.AZURE_CLIENT_SECRET != '' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT != '' &&
+              secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME != '' &&
+              secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME != '' &&
+              secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME != '') }}
+        run: |
+          if [[ "$SIGNING_CONFIGURED" != "true" ]]; then
+            echo "::error::Missing signing configuration for ${{ inputs.platform }}. See docs/operations/03_release.md."
+            exit 1
+          fi
+
       # This repository is public, so Git needs no credentials. checkout's
       # credential cleanup runs submodule foreach even with submodules disabled,
       # which fails on the orphaned gitlinks in our vendored .repos tree.
