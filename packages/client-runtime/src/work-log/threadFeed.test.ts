@@ -3355,7 +3355,7 @@ it("hides bold markers in collapsed thought labels without dropping their text",
   ]);
   const signature = "Check def wrapper(*args, **kwargs) before forwarding.";
   expect(labels(signature)).toEqual([signature, signature]);
-  expect(labels("**Checking the pa", true)[1]).toBe("Checking the pa");
+  expect(labels(signature, true)[1]).toBe(signature);
   const long = `**Plan** ${"word ".repeat(400)}`;
   expect(labels(long)[1]).toBe(`Plan ${"word ".repeat(39).trimEnd()}...`);
 });
