@@ -31,6 +31,7 @@ import {
 import { isForkComposerCommand } from "@t3tools/shared/composerTrigger";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
 import {
@@ -307,7 +308,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const projects = useProjects();
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const foregroundColor = useUniwindTheme()["--color-foreground"];
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
@@ -730,13 +731,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
   useEffect(() => () => disposeSettingsSheetPresentation(), []);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!takeComposerFocusRequest(composerDraftKey)) return;
-      const frame = requestAnimationFrame(() => inputRef.current?.focus());
-      return () => cancelAnimationFrame(frame);
-    }, [composerDraftKey, inputRef]),
-  );
+  useFocusEffect(() => {
+    if (!takeComposerFocusRequest(composerDraftKey)) return;
+    const focus = () => inputRef.current?.focus();
+    requestAnimationFrame(focus);
+    // Android clears focus inside a screen that is still transitioning in, so ask again after.
+    const stop = () => {
+      offTransitionEnd();
+      offBlur();
+    };
+    const offTransitionEnd = navigation.addListener("transitionEnd", () => {
+      stop();
+      focus();
+    });
+    const offBlur = navigation.addListener("blur", stop);
+  });
 
   const onPressPreview = (source: FilePreviewSource) => {
     wasExpandedBeforePreviewRef.current = isFocused;
