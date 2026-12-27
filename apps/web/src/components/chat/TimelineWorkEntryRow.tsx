@@ -406,10 +406,6 @@ export function ViewedImagesTimelineRow({
   );
 }
 
-function isLabelClipped(label: HTMLSpanElement | null) {
-  return label !== null && label.scrollWidth > label.clientWidth;
-}
-
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
@@ -473,23 +469,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   useLayoutEffect(() => {
     const label = labelRef.current;
     if (!label || !shouldMeasureLabel || !previewText) return;
-    let active = true;
-    const stop = observeResize(label, () => {
-      const cutOff = isLabelClipped(label);
-      if (opensFileName) {
-        setLabelCutOff(cutOff);
-      } else {
-        // The chevron resizes the label. Leave the observer flush without joining a pending transition.
-        queueMicrotask(() => {
-          if (active) setLabelCutOff(cutOff);
-        });
-      }
-    });
-    return () => {
-      active = false;
-      stop();
-    };
-  }, [shouldMeasureLabel, opensFileName, previewText]);
+    // The observer's first delivery is the initial measurement; reading here would force a layout.
+    return observeResize(label, () => setLabelCutOff(label.scrollWidth > label.clientWidth));
+  }, [shouldMeasureLabel, previewText]);
   const labelUncut = expanded && (labelOnly || (opensFileName && labelCutOff));
   // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
   const threadNames =
@@ -739,14 +721,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       onOpenThread={ctx.onOpenThread}
     />
   );
-  const handleRowToggle = () => {
-    // Input can arrive after the text or available width changes but before the observer reports it.
-    if (!expanded && labelOnly && !isLabelClipped(labelRef.current)) {
-      setLabelCutOff(false);
-      return;
-    }
-    toggleExpanded();
-  };
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,
@@ -756,7 +730,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
-            handleRowToggle();
+            toggleExpanded();
           }
         },
       }
@@ -782,7 +756,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 event.stopPropagation();
                 return;
               }
-              handleRowToggle();
+              toggleExpanded();
             }
           : undefined
       }
