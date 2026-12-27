@@ -85,7 +85,10 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
           (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,
         ) ||
-        session.waitingSteerNeedsOwnTurn?.(message.text) === true
+        session.waitingSteerNeedsOwnTurn?.({
+          text: message.text,
+          records: message.context?.records ?? [],
+        }) === true
       )
         break;
       const text = promptPartText(

@@ -464,7 +464,10 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
         `page: ${record.pageTitle?.trim() || record.pageUrl}`,
         `url: ${record.pageUrl}`,
       ];
-      if (record.comment.trim()) lines.push(`comment: ${record.comment.trim()}`);
+      // Later lines are indented so the comment ends where the next field starts.
+      if (record.comment.trim()) {
+        lines.push(`comment: ${record.comment.trim().replaceAll("\n", "\n  ")}`);
+      }
       if (record.targetSummary) lines.push(`targets: ${record.targetSummary}`);
       if (record.styleChanges.length > 0) {
         lines.push(
@@ -485,11 +488,10 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
         `section: ${record.sectionTitle}`,
       ];
       if (record.text.trim()) {
-        const text = record.text.trim();
-        // Someone else's words, imported from a pull request, name no skill for this user.
+        // Only the user's own words go under `comment:`, where a skill they name can run.
         lines.push(
-          "comment:",
-          indent(isUserAuthoredReviewComment(record) ? text : separateSkillSigils(text)),
+          isUserAuthoredReviewComment(record) ? "comment:" : "from pull request:",
+          indent(record.text.trim()),
         );
       }
       if (record.diff.trim()) {
@@ -594,6 +596,15 @@ export function projectComposerContextForProvider(input: {
   return `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;
 }
 
+/** The words the user wrote on a diff or a preview annotation, as opposed to what they attached. */
+export function composerContextAuthoredComment(record: ComposerContextRecord): string | undefined {
+  if ("payload" in record) return undefined;
+  if (record.kind === "preview-annotation") return record.comment;
+  return record.kind === "review-comment" && isUserAuthoredReviewComment(record)
+    ? record.text
+    : undefined;
+}
+
 const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;
 const PROVIDER_MARKER = /\[([A-Z][^[\]:;\n]*): ((?:&lt;|[^[\];\n])*); ref=([^[\]\s]+)\]/g;
 const ESCAPED_ENVELOPE_TAG = new RegExp(
@@ -604,8 +615,6 @@ const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CO
 
 const UNINDENTED_LINE = /\n(?! {2})/g;
 const ENTRY_OPEN = `<${CONTEXT_ENTRY_TAG} kind="`;
-const PREVIEW_FIELD_AFTER_COMMENT =
-  /targets: |requested visual changes:\n|screenshot: ref=|element \d+:\n/y;
 const MARKER_LABEL_END = /[;\]\n]/g;
 const MARKER_REF = /; ref=[^[\]\s]+\]/y;
 const MARKER_HEAD = /\[[A-Z][^[:]*: /;
@@ -620,7 +629,7 @@ export function projectedComposerContextDataFinder(text: string): (start: number
   let scanned = 0;
   // The next unindented envelope line, at its newline; -1 outside an envelope.
   let line = -1;
-  let kind: "review" | "preview" | "other" = "other";
+  let hasComment = false;
   let authored = false;
   let labelEnd = 0;
   let labelFrom = Infinity;
@@ -639,20 +648,13 @@ export function projectedComposerContextDataFinder(text: string): (start: number
       }
       if (text.startsWith(ENTRY_OPEN, at)) {
         const entry = at + ENTRY_OPEN.length;
-        kind = text.startsWith('review-comment"', entry)
-          ? "review"
-          : text.startsWith('preview-annotation"', entry)
-            ? "preview"
-            : "other";
+        hasComment =
+          text.startsWith('review-comment"', entry) ||
+          text.startsWith('preview-annotation"', entry);
         authored = false;
-      } else if (kind === "review") {
-        authored = text.startsWith("comment:\n", at);
-      } else if (kind === "preview") {
-        PREVIEW_FIELD_AFTER_COMMENT.lastIndex = at;
-        // A preview comment is not indented, so it runs until the next field.
-        authored = authored
-          ? !PREVIEW_FIELD_AFTER_COMMENT.test(text)
-          : text.startsWith("comment: ", at);
+      } else {
+        // Its later lines are indented, so the comment ends at the next field.
+        authored = hasComment && text.startsWith("comment:", at);
       }
       UNINDENTED_LINE.lastIndex = at;
       line = UNINDENTED_LINE.exec(text)?.index ?? Infinity;

@@ -108,7 +108,7 @@ describe("planClaudeSkillDispatch", () => {
     });
 
     const reviewComment = (
-      extra: { sectionId?: string; diff?: string } = {},
+      extra: { sectionId?: string; diff?: string; text?: string } = {},
     ): ComposerContextRecord => ({
       version: 1,
       contextId: "ctx_r" as ComposerContextId,
@@ -137,35 +137,50 @@ describe("planClaudeSkillDispatch", () => {
       expect(steerInvokesClaudeSkill(prompt, SKILLS)).toBe(true);
     });
 
-    it("sends no command for a comment imported from a pull request", () => {
-      const prompt = projectComposerContextForProvider({
-        text: reviewChip,
-        records: [reviewComment({ sectionId: "pull-request:1", diff: "" })],
+    it("sends no command for a comment imported from a pull request and keeps its code", () => {
+      const imported = reviewComment({
+        sectionId: "pull-request:1",
+        diff: "",
+        text: "use `${base}/v1` and $review it",
       });
+      const prompt = projectComposerContextForProvider({ text: reviewChip, records: [imported] });
+      expect(prompt).toContain("from pull request:\n  use `${base}/v1` and $review it");
       expect(planClaudeSkillDispatch(prompt, SKILLS)).toBeUndefined();
+      expect(waitingSteerNamesClaudeSkill({ text: reviewChip, records: [imported] })).toBe(false);
     });
 
+    const annotation = (comment: string): ComposerContextRecord => ({
+      version: 1,
+      contextId: "ctx_p" as ComposerContextId,
+      kind: "preview-annotation",
+      label: comment.slice(0, 48),
+      annotationId: "a1",
+      pageUrl: "http://localhost:3000/",
+      pageTitle: "use $review",
+      comment,
+      targetSummary: "button $review",
+      styleChanges: [],
+    });
+    const annotationChip = (comment: string) =>
+      `[${comment.slice(0, 48)}](t3-context://v1/preview-annotation/ctx_p)`;
+
     it("runs a skill the user asked for in a preview annotation comment", () => {
+      const comment = "Check the layout\ntargets: header and footer\nPlease $implement both";
       const prompt = projectComposerContextForProvider({
         text: "[Note](t3-context://v1/preview-annotation/ctx_p)",
-        records: [
-          {
-            version: 1,
-            contextId: "ctx_p" as ComposerContextId,
-            kind: "preview-annotation",
-            label: "Note",
-            annotationId: "a1",
-            pageUrl: "http://localhost:3000/",
-            pageTitle: "use $review",
-            comment: "tidy this\n$implement this layout",
-            targetSummary: "button $review",
-            styleChanges: [],
-          },
-        ],
+        records: [annotation(comment)],
       });
       expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText).toMatch(
-        /^\/implement this layout\ntargets: button \$review\n/,
+        /^\/implement both\ntargets: button \$review\n/,
       );
+    });
+
+    it("keeps a waiting steer in its own turn when its comment names a skill", () => {
+      const comment = "Please $implement this";
+      const records = [annotation(comment), reviewComment()];
+      expect(waitingSteerNamesClaudeSkill({ text: annotationChip(comment), records })).toBe(true);
+      expect(waitingSteerNamesClaudeSkill({ text: reviewChip, records })).toBe(true);
+      expect(waitingSteerNamesClaudeSkill({ text: "no chip", records })).toBe(false);
     });
 
     it("ignores a skill named in appended attachment details", () => {
@@ -175,9 +190,10 @@ describe("planClaudeSkillDispatch", () => {
     });
 
     it("lets a waiting steer join when only its chip label names a skill", () => {
-      expect(waitingSteerNamesClaudeSkill(`explain ${chip}`)).toBe(false);
-      expect(waitingSteerNamesClaudeSkill(`$review ${chip}`)).toBe(true);
-      expect(waitingSteerNamesClaudeSkill(`${chip} $unknown`)).toBe(true);
+      const waiting = (text: string) => waitingSteerNamesClaudeSkill({ text, records: [terminal] });
+      expect(waiting(`explain ${chip}`)).toBe(false);
+      expect(waiting(`$review ${chip}`)).toBe(true);
+      expect(waiting(`${chip} $unknown`)).toBe(true);
     });
   });
 });

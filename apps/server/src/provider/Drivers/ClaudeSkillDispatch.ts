@@ -1,6 +1,8 @@
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import {
+  composerContextAuthoredComment,
   projectedComposerContextDataFinder,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
@@ -18,12 +20,24 @@ export function hasClaudeSkillMention(text: string): boolean {
 
 /**
  * For a stored message waiting on a turn that has not started: installed skills are not known
- * yet, so any `$name` the user typed counts. A chip's label is attached data, not a request.
+ * yet, so any `$name` the user wrote counts, in the message or in a comment on a diff or a
+ * preview annotation. A chip's label is attached data, not a request.
  */
-export function waitingSteerNamesClaudeSkill(text: string): boolean {
+export function waitingSteerNamesClaudeSkill(message: {
+  readonly text: string;
+  readonly records: ReadonlyArray<ComposerContextRecord>;
+}): boolean {
   return (
-    hasClaudeSkillMention(text) &&
-    hasClaudeSkillMention(replaceComposerContextReferences(text, () => "[]"))
+    message.records.some((record) => {
+      const comment = composerContextAuthoredComment(record);
+      return (
+        comment !== undefined &&
+        hasClaudeSkillMention(comment) &&
+        message.text.includes(record.contextId)
+      );
+    }) ||
+    (hasClaudeSkillMention(message.text) &&
+      hasClaudeSkillMention(replaceComposerContextReferences(message.text, () => "[]")))
   );
 }
 

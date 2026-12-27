@@ -16,6 +16,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2HistoricalMessage,
@@ -1093,9 +1094,12 @@ export interface ProviderAdapterSessionRuntime {
   readonly supportsRestartSteerReceipts?: () => boolean;
   /**
    * True when a steer waiting for a turn that has not started cannot join its first prompt.
-   * `text` is the stored message, before projection. Must not do I/O.
+   * Gets the stored message, before projection, and its context records. Must not do I/O.
    */
-  readonly waitingSteerNeedsOwnTurn?: (text: string) => boolean;
+  readonly waitingSteerNeedsOwnTurn?: (message: {
+    readonly text: string;
+    readonly records: ReadonlyArray<ComposerContextRecord>;
+  }) => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
   readonly reportsSteerAcceptance?: boolean;
   readonly steerTurn: (
