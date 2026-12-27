@@ -6,6 +6,7 @@ import {
   type ProviderConsumeResetCreditResult,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   UsageLimitSourceConfig,
@@ -14,7 +15,7 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import { hubRoutes, instanceHubs, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -421,9 +422,47 @@ export const make = Effect.gen(function* () {
   } satisfies UsageLimitSources["Service"];
 });
 
-export const layer = Layer.effect(UsageLimitSources, make).pipe(
+export class Current extends Context.Reference<UsageLimitSources["Service"]["current"]>(
+  "t3/usage/UsageLimitSources/Current",
+  { defaultValue: () => Effect.succeed([]) },
+) {}
+
+export const layer = Layer.effect(
+  Current,
+  Effect.map(UsageLimitSources, (sources) => sources.current),
+).pipe(
+  Layer.provideMerge(Layer.effect(UsageLimitSources, make)),
   Layer.provide(SecretResolverLayer.layer),
 );
+
+export function codexHubPoolExhausted(
+  provider: ServerProvider | undefined,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  model: string,
+  now: number,
+) {
+  if (provider?.driver !== "codex" || provider.usageLimits?.unavailable?.reason !== "unsupported")
+    return false;
+  const hubs = instanceHubs(provider, sources);
+  const [hub] = hubs;
+  if (!hub || hubs.length !== 1 || hub.error || hub.unreadProviders?.length) return false;
+  const checkedAt = Date.parse(hub.checkedAt);
+  // A failed probe can retain old bars. Only this poll's readings for known routes can
+  // move generation to another account.
+  const accounts = hub.accounts.filter(hubRoutes(hubs, provider.driver, model));
+  return (
+    accounts.every(({ driver, models, usageLimits }) => {
+      const readAt = Date.parse(usageLimits.checkedAt);
+      return (
+        driver === provider.driver &&
+        models?.includes(model) &&
+        readAt >= checkedAt &&
+        readAt <= now &&
+        !usageLimits.windows.some((window) => window.overageAllowed)
+      );
+    }) && hubPoolResetAt(hubs, provider.driver, model, now) !== null
+  );
+}
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */
 export function hubPoolResetAt(

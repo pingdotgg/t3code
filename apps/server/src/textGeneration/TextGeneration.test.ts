@@ -2,10 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import {
+  DEFAULT_TEXT_GENERATION_MODEL,
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+} from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -28,6 +32,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TextGeneration from "./TextGeneration.ts";
@@ -98,6 +103,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "exhausted Codex hub",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -106,7 +112,10 @@ const PREFLIGHT_PRIMARY_STATES = [
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
-    const primary = ProviderInstanceId.make("codex");
+    const behindHub = primaryState === "exhausted Codex hub";
+    const primary = ProviderInstanceId.make(behindHub ? "codex_work" : "codex");
+    const endpoint = "http://hub.test";
+    const checkedAt = "1970-01-01T00:00:00Z";
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
     const selection = {
@@ -120,8 +129,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
-    const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
-      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+    const ids = behindHub
+      ? [primary, ProviderInstanceId.make("codex"), fallback]
+      : [primary, fallback];
+    const instances: ProviderInstance[] = ids.map((instanceId) => {
+      const driver = ProviderDriverKind.make(instanceId === fallback ? "claudeAgent" : "codex");
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -130,10 +142,16 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         status: "ready",
         auth: { status: "authenticated" },
         version: null,
-        checkedAt: "1970-01-01T00:00:00Z",
+        checkedAt,
         models: [],
         slashCommands: [],
         skills: [],
+        ...(behindHub && driver === "codex"
+          ? {
+              auth: { status: "authenticated", endpoint },
+              usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+            }
+          : {}),
         ...(primaryState === "pending" && instanceId === primary
           ? { installed: false, status: "warning", auth: { status: "unknown" } }
           : {}),
@@ -160,7 +178,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState === "exhausted" && instanceId === primary
           ? {
               usageLimits: {
-                checkedAt: "1970-01-01T00:00:00Z",
+                checkedAt,
                 windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
               },
             }
@@ -196,6 +214,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           }
         : {}),
     });
+    let secondUsed = 100;
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -211,28 +230,63 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
             Layer.provide(NodeCrypto.layer),
           ),
           layerEmptySourceControlRegistry,
+          Layer.succeed(
+            UsageLimitSources.Current,
+            Effect.sync(() => [
+              {
+                id: UsageLimitSourceId.make("hub"),
+                kind: "cliproxy" as const,
+                label: "Hub",
+                origin: endpoint,
+                checkedAt,
+                accounts: [100, secondUsed].map((usedPercent, index) => ({
+                  id: String(index),
+                  driver: ProviderDriverKind.make("codex"),
+                  models: [selection.model, DEFAULT_TEXT_GENERATION_MODEL],
+                  usageLimits: {
+                    checkedAt,
+                    windows: [
+                      {
+                        id: "primary",
+                        kind: "session" as const,
+                        label: "Session",
+                        usedPercent,
+                        resetsAt: "1970-01-01T01:00:00Z",
+                      },
+                    ],
+                  },
+                })),
+              },
+            ]),
+          ),
           ProviderInstallationGate.layer,
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
-    const generated = yield* service
-      .generateThreadTitle({
-        cwd: "/tmp",
-        message: "hello",
-        linkedContext: "",
-        modelSelection:
-          primaryState === "disabled, thread default model cannot generate text"
-            ? threadDefault
-            : selection,
-        projectId,
-      })
-      .pipe(Effect.exit);
+    const generate = service.generateThreadTitle({
+      cwd: "/tmp",
+      message: "hello",
+      linkedContext: "",
+      modelSelection:
+        primaryState === "disabled, thread default model cannot generate text"
+          ? threadDefault
+          : selection,
+      projectId,
+    });
+    if (behindHub) yield* TestClock.adjust("7 minutes");
+    const generated = yield* Effect.exit(generate);
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    if (behindHub) {
+      secondUsed = 35;
+      yield* generate;
+      expect(calls).toEqual([threadDefault, selection]);
+      return;
+    }
     expect(calls).toEqual([
       primaryState === "ready" || primaryState === "pending"
         ? selection

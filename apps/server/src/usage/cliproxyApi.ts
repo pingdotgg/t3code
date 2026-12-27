@@ -64,8 +64,22 @@ const CodexWindow = Schema.Struct({
 });
 const CodexUsage = Schema.Struct({
   plan_type: Schema.optional(Schema.String),
+  credits: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        has_credits: Schema.Boolean,
+        unlimited: Schema.Boolean,
+        balance: Schema.optional(
+          Schema.NullOr(Schema.Union([Schema.Finite, Schema.FiniteFromString])),
+        ),
+      }),
+    ),
+  ),
+  spend_control: Schema.optional(Schema.NullOr(Schema.Struct({ reached: Schema.Boolean }))),
   rate_limit: Schema.NullOr(
     Schema.Struct({
+      allowed: Schema.optional(Schema.Boolean),
+      limit_reached: Schema.optional(Schema.Boolean),
       primary_window: Schema.optional(Schema.NullOr(CodexWindow)),
       secondary_window: Schema.optional(Schema.NullOr(CodexWindow)),
     }),
@@ -321,18 +335,29 @@ const CODEX_HUB: HubProvider = {
     const next = available?.[0];
     const planType =
       usage.plan_type ?? account.id_token?.plan_type ?? account.id_token?.chatgpt_plan_type;
+    const limits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        planType: planType ?? null,
+        primary: toWindow(usage.rate_limit?.primary_window),
+        secondary: toWindow(usage.rate_limit?.secondary_window),
+      },
+    });
+    // A full included allowance can still serve requests. Reset credits are separate.
+    const balance = usage.credits?.balance;
+    const canContinue =
+      usage.rate_limit?.allowed === true ||
+      usage.rate_limit?.limit_reached === false ||
+      (!usage.spend_control?.reached &&
+        (usage.credits?.unlimited || (balance == null ? usage.credits?.has_credits : balance > 0)));
     return {
       ...listedIdentity(account),
       plan: codexPlanLabel(planType),
       usageLimits: {
-        ...codexRateLimitsToLimits({
-          checkedAt,
-          snapshot: {
-            planType: planType ?? null,
-            primary: toWindow(usage.rate_limit?.primary_window),
-            secondary: toWindow(usage.rate_limit?.secondary_window),
-          },
-        }),
+        ...limits,
+        windows: limits.windows.map((window) =>
+          canContinue && window.usedPercent >= 100 ? { ...window, overageAllowed: true } : window,
+        ),
         ...(available
           ? {
               resetCredits: {
