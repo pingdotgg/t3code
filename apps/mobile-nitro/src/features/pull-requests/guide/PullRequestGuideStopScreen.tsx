@@ -41,10 +41,10 @@ const ATTENTION_LABELS = {
 /** apps/mobile's PullRequestGuideStopScreen: one stop of the review guide's tour. */
 export function PullRequestGuideStopScreen() {
   const m = useMessages();
-  const repositoryLabel = useRepositoryLabel();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestGuideStop"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const state = useReviewGuide(params);
   const pr = AsyncResult.getOrElse(
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),

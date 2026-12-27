@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueListEntry } from "@t3tools/contracts/issue";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
@@ -18,10 +19,16 @@ import {
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 /** The issue panel while its detail loads, showing what the list row already knows. */
-export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
+export function IssueDetailGhost({
+  environmentId,
+  seed,
+}: {
+  environmentId: EnvironmentId;
+  seed?: IssueListEntry | null;
+}) {
   const gt = useGT();
   const messages = useMessages();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const tracker = seed ? issueTrackerPresentation(seed.tracker) : null;
   return (
     <div

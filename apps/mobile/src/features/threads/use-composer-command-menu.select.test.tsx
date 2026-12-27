@@ -40,11 +40,12 @@ vi.mock("../../state/use-composer-drafts", async () => {
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
 vi.mock("../../state/projects", async () => {
   const { Atom: ReactivityAtom } = await import("effect/reactivity");
+  const repositoryLabelAtom = ReactivityAtom.make(
+    () => (_host: string, repository: string) => repository,
+  );
   return {
     environmentProjects: {
-      repositoryLabelAtom: ReactivityAtom.make(
-        () => (_host: string, repository: string) => repository,
-      ),
+      repositoryLabelAtom: () => repositoryLabelAtom,
     },
     projectEnvironment: { readFile: vi.fn() },
   };

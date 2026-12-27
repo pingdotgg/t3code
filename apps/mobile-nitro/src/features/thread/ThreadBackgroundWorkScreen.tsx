@@ -419,6 +419,7 @@ function WorkRow(props: {
 }
 
 const WatchRow = memo(function WatchRow(props: {
+  readonly environmentId: EnvironmentId;
   readonly link: ThreadPullRequestLink;
   readonly showRepository: boolean;
   readonly onOpen: (link: ThreadPullRequestLink) => void;
@@ -426,7 +427,7 @@ const WatchRow = memo(function WatchRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { link } = props;
-  const repository = useRepositoryLabel()(link.host, link.repository);
+  const repository = useRepositoryLabel(props.environmentId)(link.host, link.repository);
   const pr = link.snapshot;
   const status = pr === null ? null : pullRequestStatus(pr);
   const open = pr?.state === "open";
@@ -483,6 +484,7 @@ const WatchRow = memo(function WatchRow(props: {
 });
 
 function WatchedPullRequests(props: {
+  readonly environmentId: EnvironmentId;
   readonly watches: Sections["watches"];
   readonly showRepository: boolean;
   readonly divided: boolean;
@@ -537,6 +539,7 @@ function WatchedPullRequests(props: {
           ) : (
             <WatchRow
               key={item.taskId}
+              environmentId={props.environmentId}
               link={link}
               showRepository={props.showRepository}
               onOpen={props.onOpen}
@@ -684,6 +687,7 @@ export function ThreadBackgroundWorkScreen() {
         {watches.length > 0 ? (
           <WatchedPullRequests
             key="watches"
+            environmentId={environmentId}
             watches={watches}
             showRepository={showRepository}
             divided={agents.length + work.length > 0}

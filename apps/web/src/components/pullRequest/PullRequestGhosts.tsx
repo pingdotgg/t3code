@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { textDirection } from "~/textDirection";
@@ -99,6 +100,7 @@ export function PullRequestListGhost({
 }
 
 export function PullRequestDetailGhost({
+  environmentId = null,
   seed: entry,
   host,
   summary,
@@ -112,6 +114,7 @@ export function PullRequestDetailGhost({
   onCheckoutError,
   threadRef = null,
 }: {
+  environmentId?: EnvironmentId | null;
   seed?: PullRequestListEntry | null;
   host?: string | undefined;
   summary?: PullRequestSummary | null;
@@ -129,7 +132,7 @@ export function PullRequestDetailGhost({
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const resolve = useMessages();
   const openLink = useOpenLink(threadRef);
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const tabs = requestedTabs ?? resolveFilterOptions(DEFAULT_DETAIL_TABS, resolve);
   const seed = summary
     ? {

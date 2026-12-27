@@ -27,9 +27,9 @@ function focusOnMount(input: TextInputRef | null) {
 export function IssueEditScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const repositoryLabel = useRepositoryLabel();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["IssueEdit"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const target = issueTarget(params);
   const detailResult = useAtomValue(issues.detail(target));
   const detail = AsyncResult.getOrElse(detailResult, () => null);

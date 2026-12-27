@@ -60,7 +60,7 @@ export function PullRequestLinkPreview({
   fallback?: ReactNode;
 }) {
   const messages = useMessages();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(target.environmentId);
   const [open, setOpen] = useState(false);
   const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
   const [resolvingClick, setResolvingClick] = useState(false);

@@ -47,7 +47,7 @@ function IssueRowImpl({
   onIntent?: (entry: IssueRowTarget | null) => void;
 }) {
   const locale = useFormattingLocale();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(entry.environmentId);
   const tracker = issueTrackerPresentation(entry.tracker);
   return (
     <div

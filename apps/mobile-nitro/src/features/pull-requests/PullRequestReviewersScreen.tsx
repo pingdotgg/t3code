@@ -68,8 +68,8 @@ const NO_CANDIDATES = Atom.make(
 export function PullRequestReviewersScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const repositoryLabel = useRepositoryLabel();
   const params = useRoute().params as DetailRoutes["PullRequestReviewers"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);

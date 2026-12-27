@@ -816,7 +816,7 @@ function MenuPopover(props: {
     query: trigger.kind === "pull-request" ? trigger.query : null,
     resolve: m,
   });
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(environmentId);
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(

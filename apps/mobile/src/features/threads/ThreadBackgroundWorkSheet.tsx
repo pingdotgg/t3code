@@ -296,6 +296,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 link ? (
                   <WatchRow
                     key={item.taskId}
+                    environmentId={target.environmentId}
                     link={link}
                     showRepository={showRepository}
                     onOpen={openPr}
@@ -360,10 +361,12 @@ function BackgroundCommand({
 }
 
 function WatchRow({
+  environmentId,
   link,
   showRepository,
   onOpen,
 }: {
+  environmentId: EnvironmentId;
   link: ThreadPullRequestLink;
   showRepository: boolean;
   onOpen: (url: string) => Promise<boolean>;
@@ -384,7 +387,7 @@ function WatchRow({
       : null;
   const reviewLabel =
     pr?.reviewDecision === "changes-requested" ? review?.accessibleLabel : review?.label;
-  const repository = useRepositoryLabel()(link.host, link.repository);
+  const repository = useRepositoryLabel(environmentId)(link.host, link.repository);
   const title = pr?.title ?? `${repository} #${link.number}`;
   return (
     <Pressable

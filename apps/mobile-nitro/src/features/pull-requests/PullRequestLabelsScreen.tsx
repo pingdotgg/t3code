@@ -97,8 +97,8 @@ export function SelectionRow(props: {
 export function PullRequestLabelsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const repositoryLabel = useRepositoryLabel();
   const params = useRoute().params as DetailRoutes["PullRequestLabels"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
