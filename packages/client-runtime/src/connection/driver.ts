@@ -1,6 +1,8 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
@@ -81,6 +83,8 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 // farther direct route has answered, a LAN still silent gets only this long,
 // even the one used last: a better-route check moves back to it if it answers.
 const NEARBY_ROUTE_GRACE_MS = 100;
+
+const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -416,9 +420,17 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // Addresses where a ticket connected right after a DPoP upgrade with headers did not, such
-  // as behind a proxy that drops them. Later connects there skip the upgrade that fails.
-  const ticketOrigins = new Set<string>();
+  // Addresses that took a DPoP token for a ticket right after an upgrade with it did not open,
+  // such as behind a proxy that drops headers. Later connects skip that upgrade for a while. The
+  // reason can pass, so each address expires.
+  const ticketAddresses = new Map<string, bigint>();
+  const needsTicket = Effect.fnUntraced(function* (address: string) {
+    const since = ticketAddresses.get(address);
+    if (since === undefined) return false;
+    if ((yield* Clock.monotonicTimeNanos) - since < TICKET_ADDRESS_TTL_NANOS) return true;
+    ticketAddresses.delete(address);
+    return false;
+  });
 
   const dpopToken = ({ httpAuthorization }: PreparedConnection) =>
     httpAuthorization?._tag === "Dpop" ? httpAuthorization.accessToken : undefined;
@@ -476,7 +488,7 @@ export const make = Effect.gen(function* () {
         const address = routeHttpBaseUrl(route);
         const first = yield* resolver.prepare(
           routed,
-          address !== null && ticketOrigins.has(address) ? { socketTicket: true } : undefined,
+          address !== null && (yield* needsTicket(address)) ? { socketTicket: true } : undefined,
         );
         const sentHeaders = first.socketHeaders !== undefined;
         const directBearerToken =
@@ -492,22 +504,25 @@ export const make = Effect.gen(function* () {
         // The upgrade carries a DPoP credential no request showed the host accepts.
         // When it never opens, the ticket request finds out why: it renews a refused
         // token, names a revoked one, and connects through whatever dropped the headers.
+        const firstScope = yield* Scope.fork(yield* Scope.Scope);
         const retryWithTicket = Effect.fnUntraced(function* (
           failed: RpcSession.RpcSession,
           transportError: ConnectionAttemptError,
         ) {
           if (yield* failed.socketOpened) return yield* transportError;
+          yield* Scope.close(firstScope, Exit.void);
           yield* reportProgress({ stage: "preparing" });
-          const ticketed = yield* open(yield* resolver.prepare(routed, { socketTicket: true }));
-          yield* ticketed.session.ready;
+          const ticketed = yield* resolver.prepare(routed, { socketTicket: true });
           // A token that had to be replaced was the reason, not the headers.
-          if (address !== null && dpopToken(ticketed.prepared) === dpopToken(first)) {
-            ticketOrigins.add(address);
+          if (address !== null && dpopToken(ticketed) === dpopToken(first)) {
+            ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
           }
-          return ticketed;
+          const opened = yield* open(ticketed);
+          yield* opened.session.ready;
+          return opened;
         });
         const { prepared, session } = yield* Effect.gen(function* () {
-          const opened = yield* open(first);
+          const opened = yield* open(first).pipe(Scope.provide(firstScope));
           return yield* opened.session.ready.pipe(
             Effect.as(opened),
             Effect.catchIf(
