@@ -151,34 +151,67 @@ export function ProgressTaskRows({
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const content = (
+  const [lanesExpanded, setLanesExpanded] = useState(true);
+  const lanes = task.lanes.length;
+  const headerAction = (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      {lanes > 0 && (
+        <Pressable
+          accessibilityTitle={
+            lanesExpanded
+              ? m(msg`Collapse lanes for ${{ build: task.label }}`)
+              : m(msg`Expand lanes for ${{ build: task.label }}`)
+          }
+          onPress={() => setLanesExpanded((open) => !open)}
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 3,
+            paddingHorizontal: 6,
+            paddingVertical: 4,
+          }}
+        >
+          <Text fontSize={11} color={theme.muted}>
+            {m(
+              msg`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`,
+            )}
+          </Text>
+          <Icon
+            name={lanesExpanded ? "chevron.up" : "chevron.down"}
+            size={11}
+            color={theme.muted}
+          />
+        </Pressable>
+      )}
+      {onOpen ? (
+        <Pressable
+          accessibilityTitle={task.threadId ? m(msg("Open thread")) : m(msg("System monitor"))}
+          onPress={onOpen}
+          layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon name="arrow.up.right" size={13} color={theme.muted} />
+        </Pressable>
+      ) : (
+        action
+      )}
+    </View>
+  );
+  return (
     <View
       layout={{ paddingHorizontal: 12, paddingVertical: 10, gap: 7 }}
       style={{ background: theme.subtle, cornerRadius: 20 }}
     >
-      <ProgressRow
-        row={task}
-        action={onOpen ? <Icon name="arrow.up.right" size={13} color={theme.muted} /> : action}
-      />
-      {task.lanes.map((lane, index) => (
-        <View key={lane.id} layout={{ gap: 6 }}>
-          {index > 0 && (
-            <View layout={{ height: 0.5 }} style={{ background: theme.borderSubtle }} />
-          )}
-          <ProgressRow row={lane} lane />
-        </View>
-      ))}
+      <ProgressRow row={task} action={headerAction} />
+      {lanesExpanded &&
+        task.lanes.map((lane, index) => (
+          <View key={lane.id} layout={{ gap: 6 }}>
+            {index > 0 && (
+              <View layout={{ height: 0.5 }} style={{ background: theme.borderSubtle }} />
+            )}
+            <ProgressRow row={lane} lane />
+          </View>
+        ))}
     </View>
-  );
-  return onOpen ? (
-    <Pressable
-      accessibilityTitle={task.threadId ? m(msg("Open thread")) : m(msg("System monitor"))}
-      onPress={onOpen}
-    >
-      {content}
-    </Pressable>
-  ) : (
-    content
   );
 }
 

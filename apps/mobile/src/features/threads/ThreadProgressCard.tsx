@@ -107,39 +107,65 @@ export function ProgressTaskRows({
   onOpen?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const content = (
-    <View className="gap-1.5 rounded-[20px] bg-subtle px-3 py-2.5">
-      <ProgressRow
-        row={task}
-        action={
-          onOpen ? (
-            <SymbolView
-              name="arrow.up.right"
-              size={13}
-              tintColorClassName="accent-foreground-muted"
-            />
-          ) : (
-            action
-          )
-        }
-      />
-      {task.lanes.map((lane, index) => (
-        <View key={lane.id} className={index ? "border-t border-border-subtle pt-1.5" : undefined}>
-          <ProgressRow row={lane} lane />
-        </View>
-      ))}
+  const [lanesExpanded, setLanesExpanded] = useState(true);
+  const lanes = task.lanes.length;
+  const headerAction = (
+    <View className="flex-row items-center gap-1">
+      {lanes > 0 && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: lanesExpanded }}
+          accessibilityLabel={
+            lanesExpanded
+              ? gt`Collapse lanes for ${{ build: task.label }}`
+              : gt`Expand lanes for ${{ build: task.label }}`
+          }
+          hitSlop={6}
+          onPress={() => setLanesExpanded((open) => !open)}
+          className="flex-row items-center gap-0.5 rounded-md px-1.5 py-1"
+        >
+          <Text className="text-2xs text-foreground-muted tabular-nums">
+            {gt`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`}
+          </Text>
+          <SymbolView
+            name={lanesExpanded ? "chevron.up" : "chevron.down"}
+            size={11}
+            tintColorClassName="accent-foreground-muted"
+          />
+        </Pressable>
+      )}
+      {onOpen ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={task.threadId ? gt`Open thread` : gt`System monitor`}
+          hitSlop={6}
+          onPress={onOpen}
+          className="size-7 items-center justify-center"
+        >
+          <SymbolView
+            name="arrow.up.right"
+            size={13}
+            tintColorClassName="accent-foreground-muted"
+          />
+        </Pressable>
+      ) : (
+        action
+      )}
     </View>
   );
-  return onOpen ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityHint={task.threadId ? gt`Open thread` : gt`System monitor`}
-      onPress={onOpen}
-    >
-      {content}
-    </Pressable>
-  ) : (
-    content
+  return (
+    <View className="gap-1.5 rounded-[20px] bg-subtle px-3 py-2.5">
+      <ProgressRow row={task} action={headerAction} />
+      {lanesExpanded &&
+        task.lanes.map((lane, index) => (
+          <View
+            key={lane.id}
+            className={index ? "border-t border-border-subtle pt-1.5" : undefined}
+          >
+            <ProgressRow row={lane} lane />
+          </View>
+        ))}
+    </View>
   );
 }
 

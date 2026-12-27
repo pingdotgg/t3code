@@ -10,7 +10,13 @@ import {
 } from "@t3tools/shared/progressReporter";
 import { Link } from "@tanstack/react-router";
 import { part, plural, useGT, useMessages } from "gt-react";
-import { ArrowUpRightIcon, ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -273,7 +279,16 @@ export function ProgressOverview({
   const gt = useGT();
   const overview = progressOverview(tasks, useMessages(), threadId);
   const [expanded, setExpanded] = useState(false);
+  const [collapsedBuilds, setCollapsedBuilds] = useState<ReadonlySet<string>>(() => new Set());
   if (!overview.tasks.length) return null;
+  const toggleBuildLanes = (taskId: string) => {
+    setCollapsedBuilds((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  };
   return (
     <section
       aria-label={gt`Active progress`}
@@ -294,38 +309,66 @@ export function ProgressOverview({
       )}
       {(!threadId || expanded) && (
         <div className={cn("space-y-2", threadId && "max-h-[40dvh] overflow-y-auto")}>
-          {overview.tasks.map((task) => (
-            <div
-              key={task.id}
-              className="rounded-2xl border border-border/60 bg-card px-3.5 py-2.5"
-            >
-              <ProgressRow
-                row={task}
-                action={
-                  onDismiss && overview.tasks.length > 1 ? (
-                    <DismissProgress onClick={() => onDismiss(task.id)} />
-                  ) : !threadId && task.threadId ? (
-                    <Link
-                      to="/$environmentId/$threadId"
-                      params={{ environmentId, threadId: task.threadId }}
-                      onClick={onJump}
-                      aria-label={gt`Open thread for ${{ build: task.label }}`}
-                      className="-ms-1 shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      <ArrowUpRightIcon className="size-4" />
-                    </Link>
-                  ) : null
-                }
-              />
-              {task.lanes.length > 0 && (
-                <div className="mt-1 divide-y divide-foreground/5">
-                  {task.lanes.map((lane) => (
-                    <ProgressRow key={lane.id} row={lane} lane />
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
+          {overview.tasks.map((task) => {
+            const lanes = task.lanes.length;
+            const lanesExpanded = !collapsedBuilds.has(task.id);
+            return (
+              <div
+                key={task.id}
+                className="rounded-2xl border border-border/60 bg-card px-3.5 py-2.5"
+              >
+                <ProgressRow
+                  row={task}
+                  action={
+                    <div className="flex items-center gap-1">
+                      {lanes > 0 && (
+                        <button
+                          type="button"
+                          aria-expanded={lanesExpanded}
+                          aria-label={
+                            lanesExpanded
+                              ? gt`Collapse lanes for ${{ build: task.label }}`
+                              : gt`Expand lanes for ${{ build: task.label }}`
+                          }
+                          onClick={() => toggleBuildLanes(task.id)}
+                          className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-normal text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+                        >
+                          <span>
+                            {gt`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`}
+                          </span>
+                          {lanesExpanded ? (
+                            <ChevronDownIcon className="size-3" />
+                          ) : (
+                            <ChevronRightIcon className="size-3" />
+                          )}
+                        </button>
+                      )}
+                      {onDismiss && overview.tasks.length > 1 ? (
+                        <DismissProgress onClick={() => onDismiss(task.id)} />
+                      ) : !threadId && task.threadId ? (
+                        <Link
+                          to="/$environmentId/$threadId"
+                          params={{ environmentId, threadId: task.threadId }}
+                          onClick={onJump}
+                          aria-label={gt`Open thread for ${{ build: task.label }}`}
+                          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <ArrowUpRightIcon className="size-4" />
+                        </Link>
+                      ) : null}
+                    </div>
+                  }
+                />
+                {lanes > 0 && lanesExpanded && (
+                  <div className="mt-1 divide-y divide-foreground/5">
+                    {task.lanes.map((lane) => (
+                      <ProgressRow key={lane.id} row={lane} lane />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </section>
