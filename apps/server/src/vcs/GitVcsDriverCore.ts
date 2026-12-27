@@ -7060,7 +7060,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
     "pullCurrentBranch",
-  )(function* (cwd) {
+  )(function* (cwd, pullOptions) {
+    const alreadyFetched = pullOptions?.alreadyFetched === true;
     const [refName, currentUpstreamRef] = yield* Effect.all(
       [
         readCurrentBranch("GitVcsDriver.pullCurrentBranch.branch", cwd),
@@ -7105,7 +7106,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // The upstream-only retry leaves other remote-tracking refs stale, so a claimed status
     // fetch must still run after it.
     let fetchedUpstreamOnly = false;
-    if (remote) {
+    if (remote && !alreadyFetched) {
       const gitCommonDir = yield* resolveGitCommonDir(cwd);
       const pending = statusFetches.get(`${gitCommonDir}\0${remote}`);
       // The status wait can finish while its fetch still owns reference locks.
@@ -7144,13 +7145,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowNonZeroExit: true,
     };
     let args = ["pull", "--ff-only"];
+    if (alreadyFetched) {
+      const trackingRef = yield* runGitStdout("GitVcsDriver.pullCurrentBranch.trackingRef", cwd, [
+        "rev-parse",
+        "--symbolic-full-name",
+        "@{upstream}",
+      ]).pipe(Effect.map(trimAsciiWhitespace));
+      // Still `git pull`, not `git merge`: only pull follows `submodule.recurse`.
+      args = ["-c", "fetch.recurseSubmodules=false", "pull", "--ff-only", "--", ".", trackingRef];
+    }
     let result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.pullCurrentBranch.pull",
       cwd,
       args,
       options,
     );
-    if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
+    if (!alreadyFetched && result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
       const [remote, mergeRefs, currentBranch, currentSha] = yield* Effect.all([
         readConfigValue(cwd, `branch.${refName}.remote`),
         runGitStdout(
@@ -11752,7 +11762,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
 
   const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
-    const args = ["fetch", "--quiet", "--", input.remoteName];
+    const fetchHeadArgs = input.keepFetchHead ? ["--no-write-fetch-head"] : [];
+    const args = ["fetch", "--quiet", ...fetchHeadArgs, "--", input.remoteName];
     const options = {
       env: yield* upstreamRefreshEnvironment,
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
@@ -11828,6 +11839,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "fetch",
       "--quiet",
       "--no-tags",
+      ...fetchHeadArgs,
       "--",
       input.remoteName,
       `+refs/heads/${branch}:refs/remotes/${input.remoteName}/${branch}`,
@@ -12674,8 +12686,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));
     }),
-    pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
-      return yield* withListRefsInvalidation(cwd, withPullLock(cwd, pullCurrentBranch(cwd)));
+    pullCurrentBranch: Effect.fnUntraced(function* (cwd, options) {
+      return yield* withListRefsInvalidation(
+        cwd,
+        withPullLock(cwd, pullCurrentBranch(cwd, options)),
+      );
     }),
     readRangeContext,
     getReviewBranchCommits,
@@ -12724,7 +12739,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.flatMap((fetched) =>
             fetched
               ? Effect.void
-              : fetchRemote({ cwd: input.cwd, remoteName: input.remoteName }).pipe(Effect.asVoid),
+              : fetchRemote({
+                  cwd: input.cwd,
+                  remoteName: input.remoteName,
+                  ...(input.keepFetchHead ? { keepFetchHead: true } : {}),
+                }).pipe(Effect.asVoid),
           ),
         ),
       );

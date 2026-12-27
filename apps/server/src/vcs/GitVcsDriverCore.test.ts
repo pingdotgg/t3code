@@ -1978,9 +1978,13 @@ describe("pullCurrentBranch", () => {
 
       // Concurrent `git pull`s in one checkout share FETCH_HEAD and fail with
       // "Cannot fast-forward to multiple branches".
-      const results = yield* Effect.forEach(subfolders, driver.pullCurrentBranch, {
-        concurrency: "unbounded",
-      });
+      const results = yield* Effect.forEach(
+        subfolders,
+        (folder) => driver.pullCurrentBranch(folder),
+        {
+          concurrency: "unbounded",
+        },
+      );
 
       assert.deepEqual(results.map((result) => result.status).toSorted(), [
         "pulled",

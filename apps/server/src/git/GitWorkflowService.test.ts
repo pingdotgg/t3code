@@ -119,7 +119,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           TestClock.withLive,
         );
         yield* Deferred.succeed(remoteAnswers, undefined);
-        yield* Fiber.join(pull);
+        assert.deepEqual(yield* Fiber.join(pull), {
+          status: "pulled",
+          refName: "main",
+          upstreamRef: "origin/main",
+        });
         assert.equal(turnStart, "started");
       }).pipe(
         Effect.ensuring(Deferred.succeed(remoteAnswers, undefined)),

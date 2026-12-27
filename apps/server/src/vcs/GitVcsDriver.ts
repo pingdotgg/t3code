@@ -336,6 +336,13 @@ export interface GitFetchRemoteInput {
   cwd: string;
   remoteName: string;
   refName?: string;
+  /** Leaves FETCH_HEAD alone, so the fetch can overlap a pull in the same checkout. */
+  keepFetchHead?: boolean;
+}
+
+export interface GitPullCurrentBranchOptions {
+  /** Fast-forwards to the tracking ref as it is, without contacting the upstream's remote. */
+  readonly alreadyFetched?: boolean;
 }
 
 export interface GitRemoteExistsInput {
@@ -554,7 +561,10 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-    readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly pullCurrentBranch: (
+      cwd: string,
+      options?: GitPullCurrentBranchOptions,
+    ) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,

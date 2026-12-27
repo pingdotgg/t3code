@@ -286,10 +286,26 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     return handle;
   });
 
-  const withPullCheckoutLease = <A, E>(operation: string, cwd: string, pull: Effect.Effect<A, E>) =>
-    ensureGitCommand(operation, cwd).pipe(
-      Effect.flatMap(({ repository }) => withCheckoutLease(repository.rootPath, pull)),
-    );
+  const autoPullSkipReason = Effect.fn("GitWorkflowService.autoPullSkipReason")(function* (
+    cwd: string,
+    expectedBranch: string,
+  ) {
+    const local = yield* git.statusDetailsLocal(cwd, {
+      includeNumstat: false,
+      fullStatCheck: true,
+    });
+    if (
+      !local.isRepo ||
+      local.branch !== expectedBranch ||
+      !local.hasUpstream ||
+      local.aheadCount > 0 ||
+      local.behindCount <= 0
+    )
+      return "checkout-changed" as const;
+    if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+    if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+    return null;
+  });
 
   const detectGitRepositoryForStatus = Effect.fn("GitWorkflowService.detectGitRepositoryForStatus")(
     function* (operation: string, cwd: string) {
@@ -470,33 +486,30 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         );
     }),
     pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(function (cwd) {
-      return withPullCheckoutLease(
-        "GitWorkflowService.pullCurrentBranch",
-        cwd,
-        git.pullCurrentBranch(cwd),
+      return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
+        Effect.flatMap(({ repository }) =>
+          withCheckoutLease(repository.rootPath, git.pullCurrentBranch(cwd)),
+        ),
       );
     }),
     autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
-      function (cwd, expectedBranch) {
-        return withPullCheckoutLease(
+      function* (cwd, expectedBranch) {
+        const { repository } = yield* ensureGitCommand(
           "GitWorkflowService.autoPullDefaultBranch",
           cwd,
+        );
+        const skipReason = yield* autoPullSkipReason(cwd, expectedBranch);
+        if (skipReason !== null) return skipReason;
+        // Turn starts wait for the lease, so the remote must answer before it is taken.
+        const remoteName = yield* git.readConfigValue(cwd, `branch.${expectedBranch}.remote`);
+        if (remoteName !== null) yield* git.fetchRemote({ cwd, remoteName, keepFetchHead: true });
+        return yield* withCheckoutLease(
+          repository.rootPath,
           Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd, {
-              includeNumstat: false,
-              fullStatCheck: true,
-            });
-            if (
-              !local.isRepo ||
-              local.branch !== expectedBranch ||
-              !local.hasUpstream ||
-              local.aheadCount > 0 ||
-              local.behindCount <= 0
-            )
-              return "checkout-changed" as const;
-            if (!local.isDefaultBranch) return "not-on-default-branch" as const;
-            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-            return yield* git.pullCurrentBranch(cwd);
+            // The checkout can change during the fetch.
+            const changedReason = yield* autoPullSkipReason(cwd, expectedBranch);
+            if (changedReason !== null) return changedReason;
+            return yield* git.pullCurrentBranch(cwd, { alreadyFetched: true });
           }),
         );
       },
