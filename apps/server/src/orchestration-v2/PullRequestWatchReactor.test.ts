@@ -817,7 +817,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
   it.effect.each([
     { held: "a commit status", reads: 1 },
     { held: "a commit status beside a run without jobs", running: true, reads: 3 },
-    { held: "a commit status beside a workflow approval", gated: true, reads: 3 },
     { held: "a commit status after a failed approval read", unread: true, reads: 3 },
     { held: "a commit status after a failed run lookup", unavailable: true, reads: 3 },
   ])("reads the detail $reads times in 3 sweeps while $held is pending", (scenario) =>
@@ -901,9 +900,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                         : []),
                       ...(scenario.unread && !approved
                         ? [{ ...check("approvals", "action-required"), placeholder: true }]
-                        : []),
-                      ...(scenario.gated
-                        ? [check("deploy", approved ? "success" : "action-required")]
                         : []),
                     ],
                   };

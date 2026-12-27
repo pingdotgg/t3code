@@ -424,7 +424,9 @@ export const make = Effect.gen(function* () {
           .pipe(
             Effect.catchIf(
               (error) => !isRateLimited(error),
-              () => Effect.succeed(null),
+              // A refusal repeats on every read, so only a failure that can pass asks for a retry.
+              (error) =>
+                Effect.succeed(gitHubProviderFailure(error).reason === "failed" ? null : []),
             ),
           );
 

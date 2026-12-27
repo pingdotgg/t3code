@@ -298,6 +298,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly unresolvedThreadsBlockMerge?: boolean;
   readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
+  /** The host failed to list unfinished workflow runs, so `checks` can miss one; a new read may succeed. */
   readonly unfinishedRunsUnavailable?: true;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
 }
