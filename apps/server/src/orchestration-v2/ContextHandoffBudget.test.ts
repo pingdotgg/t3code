@@ -335,6 +335,7 @@ describe("handoff budget", () => {
       candidates
         .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
         .map((m) => m.itemId);
+
     it("reserves the first and last user instructions across agent and scheduled messages", () => {
       const prompt = {
         type: "user_message" as const,
@@ -378,6 +379,23 @@ describe("handoff budget", () => {
         TurnItemId.make("u3"),
       ]);
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("reserves the first and last prompts of a thread with only automated ones", () => {
+      const automated = (run: number, text: string) => ({
+        ...user(run, text),
+        automatedPrompt: true,
+      });
+      const first = automated(1, "Review the export.");
+      const last = automated(2, "Check the tests too.");
+      const candidates = [
+        first,
+        last,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-202", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.includeMembers(selected.messages, [first, last]);
     });
 
     it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
