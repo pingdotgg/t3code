@@ -447,6 +447,19 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
   return { files, rawByPath, binaryPaths };
 }
 
+/** The entry `git status` lists for an untracked path, which can be a directory above it. */
+function untrackedRootOf(filePath: string, roots: ReadonlySet<string>): string | undefined {
+  if (roots.has(filePath)) return filePath;
+  // Diffs name a nested repository without the trailing slash status gives it.
+  let directory = `${filePath}/`;
+  while (!roots.has(directory)) {
+    const slash = directory.lastIndexOf("/", directory.length - 2);
+    if (slash < 0) return undefined;
+    directory = directory.slice(0, slash + 1);
+  }
+  return directory;
+}
+
 // The patch of each file. Git prints a type change, such as a file that became a symlink, as a
 // deletion and a creation under the same header line.
 function splitReviewPatch(patch: string): string[] {
@@ -5776,27 +5789,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       aheadOfDefaultCount = baseAheadCount;
     }
 
-    const branchChanges = changes?.branchChanges;
-    const untrackedInsertions = new Map<string, number>();
-    if (changes && untrackedRoots.length > 0) {
-      const roots = new Set(untrackedRoots);
-      for (const file of changes.untrackedFiles) {
-        // Numstat reports a nested repository as a gitlink without porcelain's trailing slash.
-        let root = roots.has(`${file.path}/`) ? `${file.path}/` : file.path;
-        // Porcelain can collapse an entire untracked subtree into one selectable directory.
-        while (!roots.has(root)) {
-          const slash = root.lastIndexOf("/", root.length - 2);
-          if (slash < 0) break;
-          root = root.slice(0, slash + 1);
-        }
-        if (roots.has(root)) {
-          untrackedInsertions.set(root, (untrackedInsertions.get(root) ?? 0) + file.additions);
-        }
-      }
-    }
     for (const filePath of changedFilesWithoutNumstat) {
       if (fileStatMap.has(filePath)) continue;
-      const count = untrackedInsertions.get(filePath) ?? 0;
+      const count = changes?.untrackedInsertions.get(filePath) ?? 0;
       insertions += count;
       files.push({ path: filePath, insertions: count, deletions: 0 });
     }
@@ -5816,7 +5811,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         insertions,
         deletions,
       },
-      ...(branchChanges ? { branchChanges } : {}),
+      ...(changes ? { branchChanges: changes.branchChanges } : {}),
       hasUpstream: upstreamRef !== null,
       aheadCount,
       behindCount,
@@ -8093,7 +8088,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       options.untrackedRoots.length === 0 &&
       (mergeBase === "HEAD" || mergeBase === options.headOid)
     ) {
-      return { branchChanges: { baseRef, ...options.workingTreeTotals }, untrackedFiles: [] };
+      return {
+        branchChanges: { baseRef, ...options.workingTreeTotals },
+        untrackedInsertions: new Map<string, number>(),
+      };
     }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
@@ -8185,7 +8183,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     untrackedTotalsFailures.delete(cwd);
     const pollStatConfig = options?.relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
-    const readNumstat = (ref: string, onlyUntracked = false) =>
+    const readNumstat = (
+      ref: string,
+      args: ReadonlyArray<string> = roots.length > 0 ? ["-M", "--raw"] : ["-M"],
+      paths: ReadonlyArray<string> = [],
+    ) =>
       executeGit(
         "GitVcsDriver.readBranchChangeTotals",
         cwd,
@@ -8194,12 +8196,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...gitConfigArgs,
           ...pollStatConfig,
           "diff-index",
-          onlyUntracked ? "--no-renames" : "-M",
+          ...args,
           "--numstat",
           "-z",
           ref,
           "--",
-          ...(onlyUntracked ? pathspecs : []),
+          ...paths,
         ],
         {
           allowNonZeroExit: true,
@@ -8246,27 +8248,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     let insertions = 0;
     let deletions = 0;
-    const files = parseReviewNumstatWithMeta(result.stdout).files;
-    for (const file of files) {
+    const changed = parseReviewNumstatWithMeta(result.stdout);
+    for (const file of changed.files) {
       insertions += file.additions;
       deletions += file.deletions;
     }
     if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
-    // A branch diff may include committed edits or pair a new file with a deletion.
-    // Reuse its temporary index but compare those paths to HEAD in that case.
-    let untrackedFiles = files;
-    if (
-      roots.length > 0 &&
-      ((mergeBase !== "HEAD" && mergeBase !== options?.headOid) ||
-        files.some((file) => file.previousPath !== null))
-    ) {
-      const worktree = yield* readNumstat(options?.headOid ?? "HEAD", true).pipe(
-        Effect.orElseSucceed(() => undefined),
+    const untrackedInsertions = new Map<string, number>();
+    if (roots.length > 0) {
+      const rootSet = new Set(roots);
+      let files = changed.files;
+      // An added file counts the same against HEAD. Only a rename target or a path the merge base
+      // still has needs its own read.
+      const differsFromHead = Array.from(changed.rawByPath).some(
+        ([filePath, { status }]) =>
+          status !== "A" && status !== "D" && untrackedRootOf(filePath, rootSet) !== undefined,
       );
-      untrackedFiles =
-        worktree?.exitCode === 0 ? parseReviewNumstatWithMeta(worktree.stdout).files : [];
+      if (differsFromHead) {
+        const againstHead = yield* readNumstat(
+          options?.headOid ?? "HEAD",
+          ["--no-renames"],
+          pathspecs,
+        ).pipe(Effect.orElseSucceed(() => null));
+        if (againstHead?.exitCode === 0) {
+          files = parseReviewNumstatWithMeta(againstHead.stdout).files;
+        }
+      }
+      for (const file of files) {
+        const root = untrackedRootOf(file.path, rootSet);
+        if (root === undefined) continue;
+        untrackedInsertions.set(root, (untrackedInsertions.get(root) ?? 0) + file.additions);
+      }
     }
-    return { branchChanges: { baseRef, insertions, deletions }, untrackedFiles };
+    return { branchChanges: { baseRef, insertions, deletions }, untrackedInsertions };
   }, Effect.scoped);
 
   const reviewCommitError = (cwd: string, detail: string) =>
