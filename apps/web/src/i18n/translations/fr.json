@@ -13223,7 +13223,7 @@
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " fil en cours"], "other": [["count"], " fils en cours"] }]],
   "1918e6dc3446e269": "Le capitaine s’est arrêté sans répondre.",
   "588c9d0044da704d": ["Nouveau capitaine dans ", ["project"]],
-  "fb6daf899ea820dc": ["Nouveau capitaine dans ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
+  "fb6daf899ea820dc": ["Nouveau capitaine dans ", { "t": "bdi", "i": 1, "c": { "i": 2, "v": "v" } }],
   "da5b223535826dea": ["Confier à ", ["captain"]],
   "665b9889b01ecdbf": "Retirer au capitaine",
   "762e967bf3eafeb4": "Ne plus être capitaine",

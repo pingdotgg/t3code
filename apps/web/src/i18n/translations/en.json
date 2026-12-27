@@ -12630,7 +12630,7 @@
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " thread working"], "other": [["count"], " threads working"] }]],
   "1918e6dc3446e269": "The captain stopped without answering.",
   "588c9d0044da704d": ["New captain in ", ["project"]],
-  "fb6daf899ea820dc": ["New captain in", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
+  "fb6daf899ea820dc": ["New captain in", " ", { "t": "bdi", "i": 1, "c": { "i": 2, "v": "v" } }],
   "da5b223535826dea": ["Move to ", ["captain"]],
   "665b9889b01ecdbf": "Remove from captain",
   "762e967bf3eafeb4": "Stop being captain",

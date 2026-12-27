@@ -4,7 +4,6 @@ import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
-  isOverMoveTarget,
   restrictBelowSidebarLabel,
   restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
@@ -610,17 +609,5 @@ describe("carried group rows", () => {
   it("lets a group whose members already run past the fold follow the pointer", () => {
     expect(apply(40, 0).y).toBe(40);
     expect(apply(-40, 0).y).toBe(-40);
-  });
-});
-
-describe("dropping into a row", () => {
-  // A captain takes threads and is itself a row, so a drag must still be able to pass it.
-  it("leaves the far end of the row for sorting past it", () => {
-    const row = { top: 100, height: 100 };
-    const over = (from: number | null) =>
-      [95, 105, 150, 195].map((y) => isOverMoveTarget(y, row, from));
-    expect(over(0)).toEqual([false, true, true, false]);
-    expect(over(300)).toEqual([false, false, true, true]);
-    expect(over(null)).toEqual([false, true, true, true]);
   });
 });

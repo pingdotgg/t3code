@@ -3960,7 +3960,6 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      // A refused start and a resume without a prompt told the captain nothing.
       const recordTold = markMovesTold(projectionStore, providerMessage, untoldMoves).pipe(
         Effect.flatMap((events) =>
           events.length === 0 ? Effect.void : eventSink.write({ events }),
@@ -3992,14 +3991,7 @@ export const layer: Layer.Layer<
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
-        session:
-          untoldMoves.length === 0
-            ? deliverySession
-            : {
-                ...deliverySession,
-                startTurn: (input) =>
-                  deliverySession.startTurn(input).pipe(Effect.tap(() => recordTold)),
-              },
+        session: deliverySession,
         run: runningRun,
         rootNode: runningRootNode,
         checkpointScope,
@@ -4054,9 +4046,14 @@ export const layer: Layer.Layer<
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
-        ...(prompt.steers.length === 0
+        ...(prompt.steers.length === 0 && untoldMoves.length === 0
           ? {}
-          : { onPromptAccepted: settleJoinedSteers(run, prompt.steers) }),
+          : {
+              onPromptAccepted: Effect.andThen(
+                prompt.steers.length === 0 ? Effect.void : settleJoinedSteers(run, prompt.steers),
+                recordTold,
+              ),
+            }),
         message: {
           messageId: message.id,
           text: prompt.promptText,

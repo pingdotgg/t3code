@@ -24,7 +24,7 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 
 ## Captains (Labs)
 
-A captain is a thread that runs other threads for you. You talk to the captain, and it starts, checks and corrects the rest. It never does the work itself: even a small request, such as looking something up or changing one line, goes to a thread. Its chat holds only what you write and what it decides to tell you.
+A captain is a thread that runs other threads for you. You talk to the captain, and it starts, checks and corrects the rest. It leaves the work itself to them: even a small request, such as looking something up or changing one line, goes to a thread. Its chat holds only what you write and what it decides to tell you.
 
 1. Turn on **Settings → Labs → Captain mode**.
 2. Open a new thread and type `/captain`, alone or followed by what you want done. To turn an existing thread into a captain, type `/captain` there between turns, or right-click it (long-press on a phone) and choose **Make captain**. It keeps its history and waits for your next message.
@@ -32,7 +32,7 @@ A captain is a thread that runs other threads for you. You talk to the captain, 
 
 In the sidebar, a captain's card has one line in its own words about where the work stands, such as "Fixes pushed, waiting on CI". It keeps that line up to date as things change. Below it are how many of its threads are working and how long they have been at it. On a phone, the line is under the captain's title in the thread list. Stopping the captain clears it.
 
-When a thread needs something only you can give, it shows up above the message box in the captain's chat: a question with its choices, an approval, a secret or a sign-in. Your answer goes straight to the thread, so you never have to open it. The captain answers the questions it can settle itself. When it needs a decision of its own from you, that shows up in the same place while it keeps working. Pick an answer, or just write back: writing anything else closes its question.
+When a thread needs something only you can give, it shows up above the message box in the captain's chat: a question with its choices, an approval, a secret or a sign-in. Your answer goes straight to the thread, so you never have to open it. A sign-in shows what to do instead, and you finish it outside T3 Code. The captain answers the questions it can settle itself. When it needs a decision of its own from you, that shows up in the same place while it keeps working. Pick an answer, or just write back: writing anything else closes its question.
 
 Its threads show only in the captain's thread details (**Agents** on a phone), with the ones that need you first and the model each one runs on. Open one to read along, or click its pull request to review it. To change what a thread does, tell the captain: **Ask the captain** in an open thread takes you to its chat.
 

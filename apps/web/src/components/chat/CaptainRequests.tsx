@@ -58,9 +58,9 @@ const NO_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 type QuestionRequest = Extract<CaptainRequest, { readonly kind: "question" }>;
 
 /** Moves the keyboard to the card once the request just picked is drawn. */
-export const focusCaptainRequest = () =>
+export const focusCaptainRequest = (view: Document) =>
   void requestAnimationFrame(() =>
-    document
+    view
       .querySelector<HTMLElement>(
         "[data-captain-requests] :is([aria-pressed], input, textarea, footer button)",
       )
@@ -171,22 +171,23 @@ function QuestionBody({
           {active.allowCustomAnswer === false ? (
             <span className="flex-1" />
           ) : (
-            <Input
-              size="sm"
-              className="flex-1"
-              value={progress.customAnswer}
-              disabled={responding || !canRespond}
-              placeholder={
-                active.options.length > 0 ? gt`Or type another answer` : gt`Type your answer`
-              }
-              aria-label={gt`Your own answer`}
-              onChange={(event) =>
-                update(
-                  active.id,
-                  setPendingUserInputCustomAnswer(active, answers[active.id], event.target.value),
-                )
-              }
-            />
+            <div className="flex-1">
+              <Input
+                size="sm"
+                value={progress.customAnswer}
+                disabled={responding || !canRespond}
+                placeholder={
+                  active.options.length > 0 ? gt`Or type another answer` : gt`Type your answer`
+                }
+                aria-label={gt`Your own answer`}
+                onChange={(event) =>
+                  update(
+                    active.id,
+                    setPendingUserInputCustomAnswer(active, answers[active.id], event.target.value),
+                  )
+                }
+              />
+            </div>
           )}
           {/* One click on a single choice already answers; the rest need a way to say they are done. */}
           {active.multiSelect ||

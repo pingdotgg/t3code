@@ -13164,7 +13164,7 @@
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " hilo en curso"], "other": [["count"], " hilos en curso"] }]],
   "1918e6dc3446e269": "El capitán se detuvo sin responder.",
   "588c9d0044da704d": ["Nuevo capitán en ", ["project"]],
-  "fb6daf899ea820dc": ["Nuevo capitán en ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
+  "fb6daf899ea820dc": ["Nuevo capitán en ", { "t": "bdi", "i": 1, "c": { "i": 2, "v": "v" } }],
   "da5b223535826dea": ["Mover a ", ["captain"]],
   "665b9889b01ecdbf": "Quitar del capitán",
   "762e967bf3eafeb4": "Dejar de ser capitán",

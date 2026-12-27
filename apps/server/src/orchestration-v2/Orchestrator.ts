@@ -2263,6 +2263,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // A goal starts turn after turn, while a captain ends its turn and waits for its threads.
+  const refuseCaptainGoal = (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    thread: Pick<OrchestrationV2AppThread, "captain">,
+    goal: NonNullable<ReturnType<typeof parseGoalCommand>>,
+  ) =>
+    thread.captain != null && (goal.type === "set" || goal.type === "resume")
+      ? Effect.fail(
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "A captain does not run goals. Tell it what you want in a normal message instead.",
+          }),
+        )
+      : Effect.void;
+
   const mapDispatchError =
     (command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, OrchestratorDispatchError, R> =>
@@ -9696,31 +9713,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
         ? null
         : parsedGoalCommand;
-    // A goal starts turn after turn, while a captain ends its turn and waits for its threads.
-    if (
+    if (goalCommand !== null) yield* refuseCaptainGoal(command, projection.thread, goalCommand);
+    // A captain is always on the line: the user's words join its turn unless they asked for a queue.
+    const deliveryIntent =
+      goalCommand === null &&
       projection.thread.captain != null &&
-      (goalCommand?.type === "set" || goalCommand?.type === "resume")
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "A captain does not run goals. Tell it what you want in a normal message instead.",
-      });
-    }
+      command.createdBy === "user" &&
+      command.explicitQueue !== true &&
+      command.dispatchMode.type === "queue_after_active"
+        ? ("auto" as const)
+        : command.deliveryIntent;
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null
-        ? resolveMessageDispatch(
-            projection,
-            // A captain is always on the line: the user's words join its turn unless they asked for
-            // a queue.
-            projection.thread.captain != null &&
-              command.createdBy === "user" &&
-              command.explicitQueue !== true &&
-              command.dispatchMode.type === "queue_after_active"
-              ? { ...command, deliveryIntent: "auto" }
-              : command,
-          )
+        ? resolveMessageDispatch(projection, {
+            ...command,
+            ...(deliveryIntent === undefined ? {} : { deliveryIntent }),
+          })
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
     if (dispatchMode.type === "steer_active" && askingProviderThreadId !== undefined) {
       const targetRunId = dispatchMode.targetRunId;
@@ -9767,7 +9776,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The thread lock keeps this answer true for the whole dispatch, so a steer reads it once.
     let runWithoutStop: RunId | undefined;
     if (
-      (command.deliveryIntent === "auto" ||
+      (deliveryIntent === "auto" ||
         (command.deliveryIntent === "steer" &&
           command.dispatchMode.type !== "steer_active" &&
           sentByUserFromClient)) &&
@@ -16147,6 +16156,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? withQueuedContextLinks(command, queuedMessage)
       : command.text;
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
+    const goalCommand = parseGoalCommand({
+      text: command.text,
+      attachments: command.attachments ?? queuedMessage.attachments,
+    });
+    if (
+      goalCommand !== null &&
+      (yield* goalDriverFor(command, modelSelection.instanceId)) !== undefined
+    ) {
+      yield* refuseCaptainGoal(command, projection.thread, goalCommand);
+    }
     yield* ensureGoalCommandSupported(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },

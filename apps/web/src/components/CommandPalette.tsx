@@ -1581,9 +1581,9 @@ function OpenCommandPaletteDialog(props: {
         title: (
           <T>
             New captain in{" "}
-            <span className="font-semibold">
+            <bdi className="font-semibold">
               <Var>{activeProjectTitle}</Var>
-            </span>
+            </bdi>
           </T>
         ),
         searchTitle: gt`New captain in ${{ project: activeProjectTitle }}`,

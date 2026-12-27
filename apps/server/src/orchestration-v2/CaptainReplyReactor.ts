@@ -50,8 +50,18 @@ const make = Effect.gen(function* () {
         });
         return;
       }
+      // What a run cut short was asked is still to be answered in the one that goes on for it.
+      const runIds = [runId];
+      let source = event.payload.restartContinuationOfRunId;
+      while (source !== undefined && !runIds.includes(source)) {
+        runIds.push(source);
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+          runIds: [source],
+        });
+        source = runs[0]?.restartContinuationOfRunId;
+      }
       const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
-        turnItemRunIds: [runId],
+        turnItemRunIds: runIds,
         turnItemTypes: ["user_message", "dynamic_tool"],
       });
       if (!hasUnansweredUserMessage(turnItems)) return;

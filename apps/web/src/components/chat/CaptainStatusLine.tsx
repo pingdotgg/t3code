@@ -27,13 +27,9 @@ export function CaptainStatusLine(props: {
             {[0, 1, 2].map((dot) => (
               <span
                 key={dot}
-                className="size-1.5 rounded-full bg-muted-foreground/60 motion-safe:animate-pulse"
-                style={{
-                  animationDelay: `${dot * 160}ms`,
-                  // A captain can work for hours: few repaints, and none while nobody looks.
-                  animationTimingFunction: "steps(6)",
-                  animationPlayState: "var(--visible-animation-state, paused)",
-                }}
+                // A captain can work for hours: few repaints, and none while nobody looks.
+                className="size-1.5 rounded-full bg-muted-foreground/60 [animation-play-state:var(--visible-animation-state,paused)]! [animation-timing-function:steps(6)]! motion-safe:animate-pulse"
+                style={{ animationDelay: `${dot * 160}ms` }}
               />
             ))}
           </span>

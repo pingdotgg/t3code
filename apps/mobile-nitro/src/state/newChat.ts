@@ -524,7 +524,7 @@ export async function startNewChat(input: {
     ...(workspaceMode === "worktree" && draft.repositories !== null
       ? { repositories: draft.repositories }
       : {}),
-    ...(captain && config?.settings.captainModeEnabled === true ? { captain: true } : {}),
+    ...(captain && config?.settings.captainModeEnabled !== false ? { captain: true } : {}),
     createdAt: new Date().toISOString(),
   }).catch((error: unknown) => {
     chips.restore();

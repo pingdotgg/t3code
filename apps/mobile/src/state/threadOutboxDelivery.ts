@@ -559,6 +559,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
           ? { interactionMode: queuedMessage.interactionMode }
           : {}),
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
+        ...(queuedMessage.creation?.captain ? { captain: true } : {}),
         ...(queuedMessage.creation
           ? {
               workspaceSelection: {

@@ -13989,7 +13989,7 @@
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " wątek w toku"], "few": [["count"], " wątki w toku"], "many": [["count"], " wątków w toku"], "other": [["count"], " wątku w toku"] }]],
   "1918e6dc3446e269": "Kapitan zatrzymał się bez odpowiedzi.",
   "588c9d0044da704d": ["Nowy kapitan w ", ["project"]],
-  "fb6daf899ea820dc": ["Nowy kapitan w ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
+  "fb6daf899ea820dc": ["Nowy kapitan w ", { "t": "bdi", "i": 1, "c": { "i": 2, "v": "v" } }],
   "da5b223535826dea": ["Przekaż do ", ["captain"]],
   "665b9889b01ecdbf": "Zabierz kapitanowi",
   "762e967bf3eafeb4": "Przestań być kapitanem",

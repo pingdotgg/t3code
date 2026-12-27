@@ -78,6 +78,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { focusCaptainRequest } from "./CaptainRequests";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { THREAD_DETAILS_PANEL_ROW_CLASS } from "./threadDetailsPanelStyles";
@@ -270,6 +271,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
+  const view = useOwnerWindow();
   const { environmentId, threadId } = threadRef;
   useOpenThreadFamily(threadRef, true);
   const familyRead = threadFamilyRead(
@@ -349,7 +351,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
 
   const showRequest = (request: CaptainRequest) => {
     pickCaptainRequest(appAtomRegistry, threadRef, request.key);
-    focusCaptainRequest();
+    focusCaptainRequest(view.document);
   };
 
   return (

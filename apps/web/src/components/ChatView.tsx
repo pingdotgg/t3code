@@ -3115,15 +3115,17 @@ export default function ChatView(props: ChatViewProps) {
   const askCaptainStable = useStableCallback(() => {
     if (runningCaptain === null || activeThread === undefined) return;
     const captainRef = scopeThreadRef(runningCaptain.environmentId, runningCaptain.id);
+    const besideCaptain =
+      parentPanel !== undefined &&
+      scopedThreadKey(parentPanel.hostRef) === scopedThreadKey(captainRef);
     if (threadNeedsYou) {
       pickCaptainRequest(
         appAtomRegistry,
         captainRef,
         threadKey({ environmentId, threadId: activeThread.id }),
       );
-      if (parentPanel === undefined)
-        onOpenRelatedThreadStable(runningCaptain.id, runningCaptain.environmentId);
-      else focusCaptainRequest();
+      if (besideCaptain) focusCaptainRequest(view.document);
+      else onOpenRelatedThreadStable(runningCaptain.id, runningCaptain.environmentId);
       return;
     }
     useComposerDraftStore
@@ -3133,7 +3135,7 @@ export default function ChatView(props: ChatViewProps) {
         [threadContextRecord(scopeThreadRef(environmentId, activeThread.id), activeThread.title)],
         { insertAtCaret: false },
       );
-    if (parentPanel !== undefined) parentPanel.focusComposer();
+    if (besideCaptain) parentPanel.focusComposer();
     else onOpenRelatedThreadStable(runningCaptain.id, runningCaptain.environmentId);
   });
   // A fork names its source where it branched off, and a launch in its first message.
