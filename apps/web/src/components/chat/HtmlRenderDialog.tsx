@@ -77,6 +77,7 @@ export function HtmlRenderDialog(props: {
                   onContentHeight={(height) => setContentHeight(height)}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                   onCite={props.onCite}
+                  trustedKeys={props.htmlRender.trustedKeys}
                   onAskInSideChat={props.onAskInSideChat}
                   onSelectionHandled={props.onClose}
                   onUnhandledEscape={props.onClose}

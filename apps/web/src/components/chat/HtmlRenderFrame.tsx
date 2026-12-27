@@ -116,6 +116,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             onAskInSideChat={props.onAskInSideChat}
             onCite={props.onCite}
+            trustedKeys={props.htmlRender.trustedKeys}
             className="block size-full"
             containScroll
             awaitingHeight={knownHeight === undefined}

@@ -329,6 +329,7 @@ describe("HtmlRender", () => {
         attachmentId: expect.any(String),
         title: "Revenue",
         height: 2_000,
+        trustedKeys: true,
       });
       const stored = resolveAttachmentPathById({
         attachmentsDir: config.attachmentsDir,

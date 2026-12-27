@@ -11,7 +11,7 @@ import {
   HTML_RENDER_MEASURE_WIDTHS,
   htmlRenderTheme,
   htmlRenderThemeFragment,
-  injectHtmlRenderBootstrap,
+  placeHtmlRenderBootstrap,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import {
@@ -701,18 +701,24 @@ const make = Effect.gen(function* () {
     "path" in input ? readPageFile(input.path) : Effect.succeed(input.html);
 
   // The bootstrap goes in first so its head scan never runs over inlined image data.
-  const inline = (html: string, localImages: boolean) =>
-    inlineLocalImages(injectHtmlRenderBootstrap(html), localImages).pipe(
+  const inline = (html: string, localImages: boolean) => {
+    const placed = placeHtmlRenderBootstrap(html);
+    return inlineLocalImages(placed.html, localImages).pipe(
+      Effect.map((inlined) => ({ ...inlined, trustedKeys: placed.runsFirst })),
       Effect.provideContext(services),
     );
+  };
 
-  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string, localImages: boolean) {
+  const place = Effect.fn("HtmlRender.place")(function* (html: string, localImages: boolean) {
     yield* rejectViewportHeight(html);
     const inlined = yield* inline(html, localImages);
     if (inlined.missing.length > 0) {
       return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
     }
-    return inlined.html;
+    return inlined;
+  });
+  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string, localImages: boolean) {
+    return (yield* place(html, localImages)).html;
   });
 
   const publish = Effect.fn("HtmlRender.publish")(function* (
@@ -724,7 +730,7 @@ const make = Effect.gen(function* () {
     },
   ) {
     const source = yield* readSource(input);
-    const html = yield* prepare(source, input.localImages);
+    const { html, trustedKeys } = yield* place(source, input.localImages);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
     const attachmentId = createAttachmentId(input.threadId, "html");
     const filePath =
@@ -741,6 +747,7 @@ const make = Effect.gen(function* () {
       attachmentId,
       title: input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
       height: clampHtmlRenderHeight(input.height),
+      ...(trustedKeys ? { trustedKeys } : {}),
     };
     return yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),

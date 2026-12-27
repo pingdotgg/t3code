@@ -11,6 +11,7 @@ import {
   SIZE_CHANGED_METHOD,
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
+  KEY_PORT_METHOD,
   OPEN_IMAGE_METHOD,
   SELECTION_METHOD,
   THEME_FRAGMENT_KEY,
@@ -43,6 +44,8 @@ export interface HtmlRenderReference {
   readonly title: string;
   readonly height: number;
   readonly heights?: ReadonlyArray<readonly [width: number, height: number]>;
+  /** The page's first script is T3's, so the key port the page offers first is not the page's own. */
+  readonly trustedKeys?: true;
 }
 
 export const HTML_RENDER_MEASURE_WIDTHS = [320, 375, 430, 520, 640, 728, 860, 1000, 1144] as const;
@@ -73,7 +76,7 @@ function readMeasuredHeights(value: unknown) {
 
 export function readHtmlRenderReference(value: unknown): HtmlRenderReference | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { attachmentId, title, height, heights } = value as Record<string, unknown>;
+  const { attachmentId, title, height, heights, trustedKeys } = value as Record<string, unknown>;
   if (
     typeof attachmentId !== "string" ||
     attachmentId.length === 0 ||
@@ -90,6 +93,7 @@ export function readHtmlRenderReference(value: unknown): HtmlRenderReference | u
     title: title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
     height: clampHtmlRenderHeight(height),
     ...(measured === undefined ? {} : { heights: measured }),
+    ...(trustedKeys === true ? { trustedKeys } : {}),
   };
 }
 
@@ -98,6 +102,7 @@ export function htmlRenderReferencesEqual(left: HtmlRenderReference, right: Html
     left.attachmentId === right.attachmentId &&
     left.title === right.title &&
     left.height === right.height &&
+    left.trustedKeys === right.trustedKeys &&
     (left.heights ?? []).length === (right.heights ?? []).length &&
     (left.heights ?? []).every(
       ([width, height], index) =>
@@ -505,6 +510,12 @@ export function readHtmlRenderKeyDown(data: unknown):
   };
 }
 
+/** The page handing over the port its first script reports trusted Command key presses on. */
+export function readHtmlRenderKeyPort(event: MessageEvent): MessagePort | undefined {
+  const { jsonrpc, method } = (event.data ?? {}) as Record<string, unknown>;
+  return jsonrpc === "2.0" && method === KEY_PORT_METHOD ? event.ports[0] : undefined;
+}
+
 export interface HtmlRenderShortcut {
   readonly key: string;
   readonly metaKey: boolean;
@@ -614,26 +625,44 @@ const blankNonMarkup = (html: string) => {
   return parts.join("");
 };
 
-export function injectHtmlRenderBootstrap(html: string): string {
+// Whitespace, a comment, a doctype, or an `<html>` or `<head>` tag whose every attribute is one
+// the parser reads the same way. None of them runs a script or lets one start inside a value.
+const INERT_LEAD =
+  /[\t\n\f\r ]+|<!--(?:-?>|[\s\S]*?--!?>)|<!doctype[^>]*>|<(?:html|head)(?:[\t\n\f\r ]+[^\s"'<>/=`]+(?:=(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*[\t\n\f\r ]*>/iy;
+
+function onlyInertBefore(html: string, end: number): boolean {
+  let at = html.startsWith("\uFEFF") ? 1 : 0;
+  while (at < end) {
+    INERT_LEAD.lastIndex = at;
+    const match = INERT_LEAD.exec(html);
+    if (!match) return false;
+    at += match[0].length;
+  }
+  return at === end;
+}
+
+/** `runsFirst`: nothing of the page's can run before the bootstrap script. */
+export function placeHtmlRenderBootstrap(html: string): {
+  readonly html: string;
+  readonly runsFirst: boolean;
+} {
   const scan = blankNonMarkup(html);
   const markup = bootstrapMarkup(scan);
+  const place = (at: number, inHead: boolean) => ({
+    html: `${html.slice(0, at)}${inHead ? markup : `<head>${markup}</head>`}${html.slice(at)}`,
+    runsFirst: onlyInertBefore(html, at),
+  });
   const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (headOpen) {
-    const at = headOpen.index + headOpen[0].length;
-    return html.slice(0, at) + markup + html.slice(at);
-  }
+  if (headOpen) return place(headOpen.index + headOpen[0].length, true);
   const htmlOpen = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (htmlOpen) {
-    const at = htmlOpen.index + htmlOpen[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
+  if (htmlOpen) return place(htmlOpen.index + htmlOpen[0].length, false);
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  if (doctype) {
-    const at = doctype[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
-  return `<!doctype html><head>${markup}</head>${html}`;
+  if (doctype) return place(doctype[0].length, false);
+  return { html: `<!doctype html><head>${markup}</head>${html}`, runsFirst: true };
 }
+
+export const injectHtmlRenderBootstrap = (html: string): string =>
+  placeHtmlRenderBootstrap(html).html;
 
 export interface FilePreviewScroll {
   readonly x: number;

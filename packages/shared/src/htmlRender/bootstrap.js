@@ -1,3 +1,4 @@
+import { reportCommandKeys } from "./keyPort.js";
 import { listenForImages } from "./openImage.js";
 import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
@@ -146,5 +147,6 @@ if (sheet) {
     reportSize();
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();
+    reportCommandKeys();
   }
 }

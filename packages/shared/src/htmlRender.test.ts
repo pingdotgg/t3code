@@ -4,6 +4,7 @@ import {
   htmlRenderFrameHeight,
   htmlRenderFitHeight,
   injectHtmlRenderBootstrap,
+  placeHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
 } from "./htmlRender.ts";
@@ -85,6 +86,27 @@ describe("injectHtmlRenderBootstrap", () => {
       expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     },
   );
+});
+
+describe("placeHtmlRenderBootstrap", () => {
+  it.each([
+    [
+      '<!doctype html><html lang="en"><head data-report="Sales"><script>page()</script></head>',
+      true,
+    ],
+    ["<!-- note --><!doctype html>\n<html>\n<body><script>page()</script></body></html>", true],
+    ["<p>Report</p><script>page()</script>", true],
+    ["<!doctype html><script>page()</script><html><head></head></html>", false],
+    ['<!doctype html><html a"><script>page()</script>"><head></head></html>', false],
+    ['<!doctype html><html><head a"><script>page()</script>"></head></html>', false],
+    ["<!doctype html><html><body onload=page()><head></head></body></html>", false],
+  ])("says for %s whether a page script can run before the bootstrap: %s", (html, runsFirst) => {
+    const placed = placeHtmlRenderBootstrap(html);
+    expect(placed.runsFirst).toBe(runsFirst);
+    if (runsFirst) {
+      expect(placed.html.indexOf("<script>")).toBeLessThan(placed.html.indexOf("page()"));
+    }
+  });
 });
 
 describe("readHtmlRenderLinkRequest", () => {

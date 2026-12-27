@@ -31,6 +31,7 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderSelection,
   readHtmlRenderKeyDown,
+  readHtmlRenderKeyPort,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
 import {
@@ -370,6 +371,8 @@ export function HtmlRenderDocument(props: {
   readonly onSelectionHandled?: () => void;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
+  /** The page's first script is T3's, so the key port it offers first carries real key presses. */
+  readonly trustedKeys?: boolean | undefined;
   readonly src: string;
   readonly title: string;
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
@@ -398,6 +401,10 @@ export function HtmlRenderDocument(props: {
     chord: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>;
     held: KeybindingShortcut;
   } | null>(null);
+  // macOS sends no key-up for a key released while Command is held, so a Command chord for Cite is
+  // confirmed by the key press the page's first script saw, not by the wait for that key-up.
+  const keyPort = useRef<MessagePort | null>(null);
+  const trustedKey = useRef<ReturnType<typeof readHtmlRenderKeyDown>>(undefined);
   const selectionAction = (action: ((text: string) => boolean) | undefined) =>
     action &&
     (() => {
@@ -482,6 +489,19 @@ export function HtmlRenderDocument(props: {
       );
     },
   );
+  const confirmCite = useEffectEvent(() => {
+    const key = trustedKey.current;
+    if (
+      !mac ||
+      !key ||
+      key.code !== pendingCite.current?.chord.code ||
+      resolveShortcutCommand(key, keybindings) !== "chat.citeSelection"
+    )
+      return;
+    pendingCite.current = null;
+    trustedKey.current = undefined;
+    citeButtonRef.current?.click();
+  });
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
@@ -526,6 +546,17 @@ export function HtmlRenderDocument(props: {
       });
       return;
     }
+    const port = props.trustedKeys && keyPort.current === null && readHtmlRenderKeyPort(event);
+    if (port) {
+      // Only the first: a page can offer ports of its own once its scripts run.
+      keyPort.current = port;
+      port.addEventListener("message", ({ data }) => {
+        trustedKey.current = readHtmlRenderKeyDown(data);
+        confirmCite();
+      });
+      port.start();
+      return;
+    }
     const active = frame.ownerDocument.activeElement;
     if (props.onCite || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
@@ -561,6 +592,7 @@ export function HtmlRenderDocument(props: {
         if (resolveShortcutCommand(key, keybindings) === "chat.citeSelection") {
           pendingCite.current = { chord: key, held: { ...key, modKey: false } };
           menuRef.current?.focus({ preventScroll: true });
+          confirmCite();
           return;
         }
         frame.dispatchEvent(
@@ -650,28 +682,10 @@ export function HtmlRenderDocument(props: {
             // Both physical keys can release the same modifier before the trigger key.
             const modifier = normalizeModifierKey(event.key);
             if (modifier && pending.chord[modifier]) {
-              // macOS sends no key-up for a key released while Command is held, so the last Command's
-              // release ends the chord there. The desktop app saw which key it was; a page did not.
-              const takeChord =
-                mac && modifier === "metaKey" && !event.metaKey
-                  ? window.desktopBridge?.takeCommandChord
-                  : undefined;
-              if (!takeChord) {
-                pendingCite.current = {
-                  ...pending,
-                  held: { ...pending.held, [modifier]: event[modifier] },
-                };
-                return;
-              }
-              pendingCite.current = null;
-              void takeChord().then((chord) => {
-                if (
-                  chord &&
-                  resolveShortcutCommand({ ...chord, metaKey: true }, keybindings) ===
-                    "chat.citeSelection"
-                )
-                  citeButtonRef.current?.click();
-              });
+              pendingCite.current = {
+                ...pending,
+                held: { ...pending.held, [modifier]: event[modifier] },
+              };
               return;
             }
             pendingCite.current = null;

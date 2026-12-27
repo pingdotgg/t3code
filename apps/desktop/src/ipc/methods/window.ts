@@ -1,7 +1,6 @@
 import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts/editor";
 import {
   DesktopAppBrandingSchema,
-  DesktopCommandChordSchema,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
@@ -45,7 +44,6 @@ import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import * as MacCommandChord from "../../window/MacCommandChord.ts";
 import * as WslImagePaste from "../../window/WslImagePaste.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
@@ -506,13 +504,6 @@ export const takeWslImagePaste = DesktopIpc.makeIpcMethod({
     const png = yield* Effect.promise(() => WslImagePaste.takeWslImagePaste(focused));
     return focused === Electron.webContents.getFocusedWebContents() ? png : null;
   }),
-});
-
-export const takeCommandChord = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.TAKE_COMMAND_CHORD_CHANNEL,
-  payload: Schema.Void,
-  result: Schema.NullOr(DesktopCommandChordSchema),
-  handler: () => Effect.sync(MacCommandChord.takeMacCommandChord),
 });
 
 export const writeClipboardPng = DesktopIpc.makeIpcMethod({
