@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
   isMovedThreadId,
   linkOriginIsFenced,
@@ -370,13 +371,13 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     // The project's own identity reads blank while its cache is cold.
-    const key =
+    const identity =
       here === undefined
-        ? undefined
-        : (yield* repositoryIdentities
+        ? null
+        : yield* repositoryIdentities
             .resolve(here.workspaceRoot)
-            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
+            .pipe(Effect.orElseSucceed(() => null));
+    if (identity === null) {
       return {
         projectId: null,
         projectSelectionRequired: true,
@@ -395,7 +396,7 @@ const make = Effect.gen(function* () {
       for (const row of page.projects) rowsById.set(row.id, row);
       cursor = page.nextCursor;
     }
-    const matches = projectsWithRepository([...rowsById.values()], key).map(
+    const matches = projectsWithRepository([...rowsById.values()], identity).map(
       ({ id, title, workspaceRoot }): ThreadHandoffProjectChoice => ({ id, title, workspaceRoot }),
     );
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
@@ -404,7 +405,7 @@ const make = Effect.gen(function* () {
       projectSelectionRequired: true,
       reason:
         matches.length === 0
-          ? `No project there has this repository (${key}). Add it there first.`
+          ? `No project there has this repository (${repositoryGroupingKeyOf(identity)}). Add it there first.`
           : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
       ...(matches.length > 1 ? { projectChoices: matches } : {}),
     } as const;
