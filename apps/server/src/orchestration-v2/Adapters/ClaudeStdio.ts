@@ -168,7 +168,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     unit: string | undefined;
     cliMarker?: string | undefined;
     /** macOS: the file by which the CLI's cleanup finds jobs that hide their environment. */
-    heldFile: () => string | undefined;
+    heldFile?: () => string | undefined;
     spawn: LaunchedChild.Spawn | undefined;
     pid: () => number | undefined;
     track?: (pid: number) => void | (() => void);
@@ -230,7 +230,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         env: environment,
       });
       const connect = (push: Parameters<typeof connectStdio>[1]) => {
-        const heldFile = input.heldFile();
+        const heldFile = input.heldFile?.();
         const child =
           platform === "win32"
             ? SpawnWorker.spawnPiped(command.command, command.args, {
