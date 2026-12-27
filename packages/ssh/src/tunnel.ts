@@ -916,10 +916,15 @@ wait_for_new_server() {
   wait_ready "@@T3_READY_TIMEOUT_MS@@" && return 0
   server_migrating && wait_ready "@@T3_MIGRATION_GRACE_MS@@"
 }
-# An older client replacing a same-or-newer server would run below the database's migrations.
+# Pairing and other desktops also write the runner. Check a published archive
+# server's live version even when the runner matches, and never downgrade it.
 keeps_running_server() {
-  [ "$T3_ARCHIVE_MODE" = "1" ] &&
+  if [ "$T3_ARCHIVE_MODE" = "1" ] &&
+    { [ "$DEFAULT_RUNTIME_PID" = "$REMOTE_PID" ] || [ "$RUNNER_CHANGED" -eq 1 ]; }; then
     "$RUNNER_FILE" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
+  else
+    [ "$RUNNER_CHANGED" -eq 0 ]
+  fi
 }
 @@T3_MANAGED_SERVER_RUNNING_SCRIPT@@
 # The server publishes its runtime record only after it answers, so one that
@@ -1122,7 +1127,7 @@ return 1
 # adopted server may be one this desktop started under another key. Ownership
 # then moves here, leaving one managed record, so updates keep replacing it.
 # Another desktop's server stays external. Only this first adoption runs
-# before the replace decision, which the previous key's runner settles.
+# before the replace decision, so compare against the previous key's runner.
 if adopt_default_server && [ -n "$ADOPTED_PID" ] && [ -n "$LAUNCHER_ID" ]; then
   for SIBLING_DIR in "$DEFAULT_SERVER_HOME"/ssh-launch/*; do
     [ "$SIBLING_DIR" != "$STATE_DIR" ] && [ "$(cat "$SIBLING_DIR/managed" 2>/dev/null || true)" = "managed" ] || continue
@@ -1156,9 +1161,7 @@ if [ "$REMOTE_MANAGED" = "external" ]; then
     REMOTE_MANAGED=""
   fi
 elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
-  # Reconnect owns the local tunnel, not the lifetime of an already running
-  # server. A changed runner is the update path and replaces an older server.
-  if [ "$RUNNER_CHANGED" -eq 1 ] && [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! keeps_running_server; then
+  if [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! keeps_running_server; then
     kill "$REMOTE_PID" 2>/dev/null || true
     wait_for_pid_exit "$REMOTE_PID"
     REMOTE_PID=""

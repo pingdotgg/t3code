@@ -1365,6 +1365,12 @@ const canBind = (port) =>
       if (await canBind(port)) return process.stdout.write(String(port));
     }
   } else if (helper === "wait-ready") {
+    const deadline = Date.now() + Number(b);
+    let ready = false;
+    while (!(ready = await probe(Number(a))) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    // A migration is reported only once the server is up and has written its runtime record.
     const timeout = path.join(process.env.HOME, "migration-timeouts");
     if (fs.existsSync(timeout)) {
       const log = path.join(process.env.HOME, ".t3/ssh-launch/test-state/server.log");
@@ -1375,11 +1381,7 @@ const canBind = (port) =>
       process.exitCode = 2;
       return;
     }
-    const deadline = Date.now() + Number(b);
-    while (Date.now() < deadline) {
-      if (await probe(Number(a))) return;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    if (ready) return;
   } else if (helper === "runtime-port") {
     try {
       const runtime = JSON.parse(fs.readFileSync(a, "utf8"));
@@ -1479,24 +1481,53 @@ const canBind = (port) =>
           }),
         ),
       );
-      const tryConnect = (archiveVersion: string) =>
+      const tryConnect = (archiveVersion: string, launcherId = "") =>
         Effect.gen(function* () {
           const launch = `${root}/launch-${archiveVersion}.sh`;
           yield* fs.writeFileString(launch, SshTunnel.buildRemoteLaunchScript({ archiveVersion }));
-          return yield* runScript(home, [launch, "test-state"]);
+          return yield* runScript(home, [launch, "test-state", launcherId]);
         });
-      const connect = (archiveVersion: string) =>
+      const connect = (archiveVersion: string, launcherId = "") =>
         Effect.gen(function* () {
-          const result = yield* tryConnect(archiveVersion);
+          const result = yield* tryConnect(archiveVersion, launcherId);
           assert.equal(result.exitCode, 0, result.stderr);
+          assert.equal(JSON.parse(result.stdout).serverKind, "managed");
           const pid = yield* readManagedPid;
           launchedPids.add(pid);
           return pid;
         });
       const timeoutDuringMigration = (waits: number) =>
         fs.writeFileString(`${home}/migration-timeouts`, String(waits));
-      return { tryConnect, connect, readManagedPid, readServerVersion, timeoutDuringMigration };
+      return {
+        readLauncher: fs.readFileString(`${stateDir}/launcher`),
+        tryConnect,
+        connect,
+        readManagedPid,
+        readServerVersion,
+        timeoutDuringMigration,
+        unpublish: fs.remove(`${home}/.t3/userdata/server-runtime.json`),
+      };
     });
+
+  it.live.skipIf(windowsHost)(
+    "the owner upgrades once after another desktop connects with a newer runner",
+    () =>
+      Effect.gen(function* () {
+        const owner = "a".repeat(32);
+        const launch = yield* prepareLaunch(["0.1.5", "0.1.6"]);
+        const olderPid = yield* launch.connect("0.1.5", owner);
+        const borrowed = yield* launch.tryConnect("0.1.6", "b".repeat(32));
+        assert.equal(borrowed.exitCode, 0, borrowed.stderr);
+        assert.equal(JSON.parse(borrowed.stdout).serverKind, "external");
+        assert.equal(yield* launch.readLauncher, `${owner}\n`);
+        assert.equal(yield* launch.readManagedPid, olderPid);
+        assert.isTrue(isAlive(olderPid));
+        const newerPid = yield* launch.connect("0.1.6", owner);
+        assert.equal(yield* launch.readServerVersion, "0.1.6");
+        assert.isFalse(isAlive(olderPid));
+        assert.equal(yield* launch.connect("0.1.6", owner), newerPid);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
   it.live.skipIf(windowsHost)(
     "a reconnect from an older client keeps a newer managed server running",
@@ -1541,6 +1572,7 @@ const canBind = (port) =>
 
         const pid = yield* launch.readManagedPid;
         assert.isTrue(isAlive(pid));
+        yield* launch.unpublish;
         assert.equal(yield* launch.connect("0.1.6"), pid);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
