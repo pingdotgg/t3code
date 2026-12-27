@@ -36,6 +36,7 @@ const environment = (
 ): ToolsEnvironment => ({
   environmentId: EnvironmentId.make(id),
   label: id,
+  name: id,
   machine: "server",
   online: true,
   settings: { ...DEFAULT_SERVER_SETTINGS, ...settings },

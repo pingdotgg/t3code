@@ -12,10 +12,17 @@ import { msg, part, plural, type M, type Msg } from "gt-i18n";
  */
 export interface MatrixEnvironment {
   readonly environmentId: EnvironmentId;
+  /** The name alone, which is also what a linked machine reports. */
+  readonly name: string;
+  /** The name, with an address when another environment shares it. */
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
   readonly online: boolean;
 }
+
+/** A cut-off label would hide the address, its only part that differs. */
+export const labelAddsAddress = ({ name, label }: Pick<MatrixEnvironment, "name" | "label">) =>
+  label !== name;
 
 export type MatrixState =
   /** `text` replaces the usual word for it. */

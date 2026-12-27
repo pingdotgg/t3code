@@ -17,7 +17,10 @@ import {
   createCloudLinkStateAtom,
   requireRelayClient,
 } from "@t3tools/client-runtime/cloud-link";
-import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
+import {
+  environmentWriteFailure,
+  labelAddsAddress,
+} from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
@@ -98,6 +101,7 @@ export function AccessSettingsSection(props: {
   useEffect(() => {
     if (focused) refreshLinks();
   }, [focused]);
+  const wrap = props.environments.some(labelAddsAddress);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const settings = all.filter(({ environment }) =>
     props.environments.some(({ environmentId }) => environmentId === environment.environmentId),
@@ -134,7 +138,7 @@ export function AccessSettingsSection(props: {
         <MatrixListRow
           key={problem.environmentId}
           leading={<Icon name="exclamationmark.triangle" size={22} color={theme.icon} />}
-          oneLine
+          oneLine={!wrap}
           title={m(msg("Tunnel not working"))}
           note={{ tone: "muted", text: problem.label }}
           chevron
@@ -146,7 +150,7 @@ export function AccessSettingsSection(props: {
           <MatrixListRow
             key={environmentId}
             leading={<Icon name="exclamationmark.triangle" size={22} color={theme.icon} />}
-            oneLine
+            oneLine={!wrap}
             title={m(msg("Couldn't check T3 Connect"))}
             note={{
               tone: "muted",

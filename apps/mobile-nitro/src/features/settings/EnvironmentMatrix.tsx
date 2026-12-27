@@ -1,5 +1,6 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
+  labelAddsAddress,
   type MatrixAside,
   type MatrixEnvironment,
   matrixColumnLabels,
@@ -77,6 +78,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   const { rows, environments } = props;
   const column =
     rows.length === 0 ? null : matrixColumnWidth(width, environments.length, size("body") / 16);
+  const wrap = environments.some(labelAddsAddress);
   const labelled = column !== null && props.labelledColumns !== false;
   return (
     <View layout={{ gap: 8 }}>
@@ -115,7 +117,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               title={row.name}
               aside={props.aside?.(row) ?? null}
               note={note}
-              oneLine
+              oneLine={!wrap}
+              wrapValue={wrap}
               {...(count === undefined ? {} : { value: m(count) })}
               {...(only === undefined
                 ? {}
@@ -167,7 +170,12 @@ function ColumnHeader(props: {
           }}
         >
           <Icon name={MACHINE_SYMBOLS[environment.machine]} size={20} color={theme.iconMuted} />
-          <Text fontSize={size("micro")} color={theme.muted} numberOfLines={2} textAlign="center">
+          <Text
+            fontSize={size("micro")}
+            color={theme.muted}
+            numberOfLines={labelAddsAddress(environment) ? 0 : 2}
+            textAlign="center"
+          >
             {labels[index]!}
           </Text>
         </View>
@@ -292,6 +300,7 @@ export function MatrixListRow(props: {
   /** Cuts the title and the note off after one line, where the row's page has them in full. */
   readonly oneLine?: boolean;
   readonly value?: string;
+  readonly wrapValue?: boolean;
   readonly valueIcon?: ReactNode;
   /** Drawn as text. The whole row performs it, unless a menu takes the rest. */
   readonly action?: string;
@@ -410,7 +419,7 @@ export function MatrixListRow(props: {
         <Text
           fontSize={size("footnote")}
           color={theme.muted}
-          numberOfLines={1}
+          numberOfLines={props.wrapValue === true ? 0 : 1}
           layout={{ maxWidth: "45%", flexShrink: 1 }}
         >
           {props.value}

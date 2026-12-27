@@ -1,4 +1,5 @@
 import {
+  labelAddsAddress,
   type MatrixAside,
   type MatrixEnvironment,
   matrixColumnLabels,
@@ -73,6 +74,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
           environments.length,
           (fontScale * fontSize) / MOBILE_TYPOGRAPHY.body.fontSize,
         );
+  const wrap = environments.some(labelAddsAddress);
   const labelled = column !== null && props.labelledColumns !== false;
   return (
     <View className="gap-2" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
@@ -114,7 +116,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                 title={row.name}
                 aside={aside}
                 note={note === null ? null : { ...note, text: m(note.text) }}
-                oneLine
+                oneLine={!wrap}
+                wrapValue={wrap}
                 {...(count === undefined ? {} : { value: m(count) })}
                 {...(only === undefined
                   ? {}
@@ -175,7 +178,7 @@ function ColumnHeader(props: {
           />
           <Text
             textRole="micro"
-            numberOfLines={2}
+            numberOfLines={labelAddsAddress(environment) ? undefined : 2}
             className="px-0.5 text-center text-foreground-muted"
           >
             {labels[index]}
@@ -317,6 +320,7 @@ export function MatrixListRow(props: {
   /** Keeps the end of both, for IDs that only differ there. */
   readonly cutMiddle?: boolean;
   readonly value?: string;
+  readonly wrapValue?: boolean;
   /** The row's action, drawn as text: the whole row performs it. */
   readonly action?: string;
   readonly actionTone?: "danger";
@@ -395,7 +399,7 @@ export function MatrixListRow(props: {
       {value === undefined ? null : (
         <Text
           textRole="footnote"
-          numberOfLines={1}
+          numberOfLines={props.wrapValue ? undefined : 1}
           className="max-w-[45%] shrink text-foreground-muted"
         >
           {value}

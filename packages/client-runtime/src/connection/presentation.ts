@@ -263,16 +263,45 @@ export function environmentDisplayLabel(
   return secondary ? `${primary} · ${secondary}` : primary;
 }
 
+type Presentations = ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
+
+// Every environment of a settings list asks about the same map, so it is walked once.
+const addressesCache = new WeakMap<Presentations, ReadonlyMap<EnvironmentId, string>>();
+
+function duplicateNameAddresses(presentations: Presentations): ReadonlyMap<EnvironmentId, string> {
+  const cached = addressesCache.get(presentations);
+  if (cached !== undefined) return cached;
+  const byName = new Map<string, EnvironmentLabelTarget[]>();
+  for (const [environmentId, { entry }] of presentations) {
+    const { label } = entry.target;
+    const target = { environmentId, label, displayUrl: connectionCatalogDisplayUrl(entry) };
+    const same = byName.get(label);
+    if (same === undefined) byName.set(label, [target]);
+    else same.push(target);
+  }
+  const addresses = new Map<EnvironmentId, string>();
+  for (const same of byName.values()) {
+    if (same.length === 1) continue;
+    for (const target of same) {
+      addresses.set(target.environmentId, environmentDisplayLabels(target, same).secondary);
+    }
+  }
+  addressesCache.set(presentations, addresses);
+  return addresses;
+}
+
+/** What tells an environment from another saved one with the same name: its address, or its ID. */
+export const environmentDistinctAddress = (
+  presentations: Presentations,
+  environmentId: EnvironmentId,
+): string | undefined => duplicateNameAddresses(presentations).get(environmentId);
+
 /** An environment's name, with what tells it apart when another saved environment shares it. */
 export function environmentPresentationLabel(
-  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+  presentations: Presentations,
   environmentId: EnvironmentId,
 ): string {
-  const targets = [...presentations].map(([id, { entry }]) => ({
-    environmentId: id,
-    label: entry.target.label,
-    displayUrl: connectionCatalogDisplayUrl(entry),
-  }));
-  const target = targets.find((candidate) => candidate.environmentId === environmentId);
-  return target === undefined ? environmentId : environmentDisplayLabel(target, targets);
+  const name = presentations.get(environmentId)?.entry.target.label ?? environmentId;
+  const address = environmentDistinctAddress(presentations, environmentId);
+  return address === undefined ? name : `${name} · ${address}`;
 }

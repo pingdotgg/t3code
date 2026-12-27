@@ -18,7 +18,10 @@ import {
   createCloudLinkStateAtom,
   requireRelayClient,
 } from "@t3tools/client-runtime/cloud-link";
-import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
+import {
+  environmentWriteFailure,
+  labelAddsAddress,
+} from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
@@ -97,6 +100,7 @@ export function AccessSettingsSection(props: {
   const messages = useMessages();
   const all = useAtomValue(settingsAtom);
   useFocusEffect(refreshLinks);
+  const wrap = props.environments.some(labelAddsAddress);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const settings = all.filter(({ environment }) =>
     props.environments.some(({ environmentId }) => environmentId === environment.environmentId),
@@ -134,7 +138,7 @@ export function AccessSettingsSection(props: {
           icon="exclamationmark.triangle"
           label={gt`Tunnel not working`}
           description={label}
-          oneLine
+          oneLine={!wrap}
           onPress={() =>
             Dialog.alert(gt`Tunnel not working`, message, [
               { text: gt`Close`, style: "cancel" },
@@ -150,7 +154,7 @@ export function AccessSettingsSection(props: {
             icon="exclamationmark.triangle"
             label={gt`Couldn't check T3 Connect`}
             description={linkFailure.retrying ? gt`Checking…` : label}
-            oneLine
+            oneLine={!wrap}
             disabled={linkFailure.retrying}
             onPress={() =>
               Dialog.alert(

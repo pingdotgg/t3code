@@ -136,6 +136,7 @@ export function createToolsEnvironmentsAtom(input: {
       return {
         environmentId,
         label: environmentPresentationLabel(presentations, environmentId),
+        name: presentation.entry.target.label,
         machine: resolveEnvironmentMachineKind(presentation.serverConfig),
         online,
         settings,

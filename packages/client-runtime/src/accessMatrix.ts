@@ -56,8 +56,6 @@ const MCP_CLIENT_SUBJECT = "mcp-client";
 const LINKED_MACHINE_PREFIX = "T3 Code · ";
 
 export interface AccessEnvironment extends MatrixEnvironment {
-  /** The name alone, which is what a linked machine reports; `label` may add an address to it. */
-  readonly name: string;
   /** "denied": this client may not see who has access. "pending" also while offline. */
   readonly read: "ready" | "pending" | "failed" | "denied";
   readonly failure: { readonly error: unknown } | null;

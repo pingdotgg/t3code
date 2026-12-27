@@ -33,6 +33,7 @@ const environment = (
   return {
     environmentId: EnvironmentId.make(id),
     label: id,
+    name: id,
     machine: "server",
     online: true,
     canManage: true,

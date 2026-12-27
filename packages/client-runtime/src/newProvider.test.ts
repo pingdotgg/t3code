@@ -49,6 +49,7 @@ const environment = (
 ): ProvidersEnvironment => ({
   environmentId: EnvironmentId.make(id),
   label: id,
+  name: id,
   machine: "server",
   online,
   canManage: true,

@@ -11,6 +11,7 @@ import {
   otherClientsTargets,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
+import { labelAddsAddress } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
@@ -225,7 +226,7 @@ function RevokeOthers(props: {
           tone: "muted",
           text: busy ? m(msg("Signing out…")) : m(otherClientsScope(targets)),
         }}
-        oneLine
+        oneLine={!targets.some(labelAddsAddress)}
         disabled={busy}
         onPress={() => void confirmRevokeOthers(targets, setBusy)}
       />
