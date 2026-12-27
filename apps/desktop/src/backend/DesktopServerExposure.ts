@@ -109,10 +109,20 @@ const resolveLanAdvertisedHost = (
         (address) =>
           !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
       )
-      .map((address) => ({ name, address: address.address })),
+      .map((address) => ({
+        name,
+        address: address.address,
+        pointToPoint: address.netmask === "255.255.255.255",
+      })),
   );
+  // A /32 address has no neighbours on its link: a VPN tunnel under a name no list knows, such as
+  // Windows' `ProtonVPN`. A cloud NIC can carry one too, so it stays ahead of every bridge.
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
   const preferred =
+    lanAddresses.find(
+      ({ name, pointToPoint }) =>
+        !pointToPoint && !isHostOnlyInterface(name) && !name.startsWith("br-"),
+    ) ??
     lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
     lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];

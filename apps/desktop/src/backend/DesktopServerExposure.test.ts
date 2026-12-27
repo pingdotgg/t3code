@@ -329,6 +329,26 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
+  it.effect("advertises a /32 NIC ahead of an isolated br-* bridge", () =>
+    withHarness(
+      {
+        ens4: [
+          { address: "10.2.0.2", netmask: "255.255.255.255", family: "IPv4", internal: false },
+        ],
+        "br-test": [
+          { address: "10.99.0.1", netmask: "255.255.255.0", family: "IPv4", internal: false },
+        ],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "10.2.0.2");
+      }),
+    ),
+  );
+
   it.effect("skips RFC 2544 198.18.0.0/15 TUN adapters when advertising the LAN host", () =>
     withHarness(
       {

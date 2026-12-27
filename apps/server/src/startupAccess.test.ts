@@ -102,6 +102,30 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
   ).toBe("http://192.168.10.20:3773");
 });
 
+it("pairs over the LAN address ahead of a /32 VPN tunnel, but keeps a /32 NIC ahead of bridges", () => {
+  const tunnel = (address: string): NodeOS.NetworkInterfaceInfo => ({
+    ...ipv4(address),
+    netmask: "255.255.255.255",
+  });
+  const cases: ReadonlyArray<[Record<string, NodeOS.NetworkInterfaceInfo[]>, string]> = [
+    [{ ProtonVPN: [tunnel("10.2.0.2")], Ethernet: [ipv4("192.168.178.22")] }, "192.168.178.22"],
+    [{ ens4: [tunnel("10.2.0.2")], "br-test": [ipv4("10.99.0.1")] }, "10.2.0.2"],
+    [{ ens4: [tunnel("10.2.0.2")], docker0: [ipv4("172.17.0.1")] }, "10.2.0.2"],
+    [{ ProtonVPN: [tunnel("10.2.0.2")], Tailscale: [ipv4("100.111.91.102")] }, "10.2.0.2"],
+  ];
+  for (const [interfaces, expected] of cases) {
+    for (const privateNetworkOnly of [false, true]) {
+      expect(
+        resolveHeadlessConnectionString("0.0.0.0", 3773, {
+          interfaces,
+          privateNetworkOnly,
+          platform: "win32",
+        }),
+      ).toBe(`http://${expected}:3773`);
+    }
+  }
+});
+
 it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exists", () => {
   const interfaces = {
     Mihomo: [ipv4("198.18.0.1")],

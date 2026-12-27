@@ -150,6 +150,8 @@ const loopbackAddressFor = (host: string | undefined): string =>
 export const resolveLocalOrigin = (host: string | undefined, port: number): string =>
   `http://${formatHostForUrl(host && !isWildcardHost(host) ? normalizeHost(host) : loopbackAddressFor(host))}:${port}`;
 
+const POINT_TO_POINT_NETMASK = "255.255.255.255";
+
 const resolveHeadlessConnectionHost = (
   host: string | undefined,
   interfaces: NetworkInterfacesMap,
@@ -169,9 +171,12 @@ const resolveHeadlessConnectionHost = (
   const isLastResort = (name: string) => privateNetworkOnly && name.startsWith("br-");
   const interfaceEntries = Object.entries(interfaces)
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
-    .flatMap(([name, entries]) =>
-      privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
-    );
+    .flatMap(([name, entries]) => {
+      const virtual = isVirtualInterface(name, platform);
+      if (privateNetworkOnly && virtual) return [];
+      const ordinary = !virtual && !name.startsWith("br-");
+      return (entries ?? []).map((entry) => ({ ...entry, ordinary }));
+    });
   const eligibleIpv4Entries = interfaceEntries.filter(
     (entry) =>
       !entry.internal &&
@@ -193,7 +198,20 @@ const resolveHeadlessConnectionHost = (
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
   if (externalIpv4) {
-    return externalIpv4.address;
+    // A private /32 has no neighbours on its link: a VPN tunnel that Windows can list ahead of
+    // Ethernet. A cloud NIC can carry one too, so only an ordinary interface's subnet replaces it.
+    const lanIpv4 =
+      externalIpv4.netmask === POINT_TO_POINT_NETMASK &&
+      isPrivateNetworkAddress(externalIpv4.address) &&
+      !isSharedAddressSpaceHost(externalIpv4.address)
+        ? externalIpv4Entries.find(
+            (entry) =>
+              entry.ordinary &&
+              entry.netmask !== POINT_TO_POINT_NETMASK &&
+              !isSharedAddressSpaceHost(entry.address),
+          )
+        : undefined;
+    return (lanIpv4 ?? externalIpv4).address;
   }
   if (privateNetworkOnly) {
     return loopbackAddressFor(host);
