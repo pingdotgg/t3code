@@ -3741,6 +3741,8 @@ export const OrchestrationV2Command = Schema.Union([
         senderThreadId: Schema.optional(ThreadId),
         linkedSender: Schema.optional(OrchestrationV2LinkedSender),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+        useProviderFallback: Schema.optional(Schema.Literal(true)),
+        fallbackDeviceId: Schema.optional(TrimmedNonEmptyString),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
     ),

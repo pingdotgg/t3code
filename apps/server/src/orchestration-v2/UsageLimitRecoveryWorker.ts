@@ -1,10 +1,15 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { routineSpan } from "@t3tools/shared/observability";
-import { hasFreshQuotaRecovery, modelQuotaStatus } from "@t3tools/shared/providerFallback";
+import {
+  effectiveProviderFallbackPolicy,
+  hasFreshQuotaRecovery,
+  modelQuotaStatus,
+} from "@t3tools/shared/providerFallback";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
@@ -49,6 +54,7 @@ const makeSweep = Effect.gen(function* () {
   const fallbackOption = yield* Effect.serviceOption(
     ProviderFallbackService.ProviderFallbackService,
   );
+  const database = yield* Effect.serviceOption(SqlClient.SqlClient);
   const due = DueHint.make();
   // Prevents re-triggering automatic takeover or reset credit redemption on the same run.
   const attemptedRuns = new Set<string>();
@@ -77,7 +83,27 @@ const makeSweep = Effect.gen(function* () {
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
     const policy = preferences.providerFallback;
-    const fallbackEnabled = policy.enabled && Option.isSome(fallbackOption);
+    // An issue automation opts its own root thread into fallback. Its selected device
+    // can have different providers, thresholds and reset credits from the host default.
+    const automations = new Map<string, string | null>();
+    const optedOut = new Set<string>();
+    if (Option.isSome(database) && Option.isSome(fallbackOption)) {
+      const rows = yield* database.value<{
+        threadId: string;
+        deviceId: string | null;
+        enabled: number;
+      }>`
+        SELECT json_extract(snapshot,'$.threadId') AS threadId,
+               json_extract(rule,'$.modelPolicy.deviceId') AS deviceId,
+               json_extract(rule,'$.modelPolicy.useProviderFallbackTiers') AS enabled
+        FROM issue_autofix_runs WHERE next_check IS NOT NULL AND status!='queued'`;
+      for (const row of rows) {
+        if (row.enabled) automations.set(row.threadId, row.deviceId);
+        else optedOut.add(row.threadId);
+      }
+    }
+    const fallbackEnabled =
+      Option.isSome(fallbackOption) && (policy.enabled || automations.size > 0);
 
     const providers = Option.isSome(providerRegistryOption)
       ? yield* providerRegistryOption.value.getProviders.pipe(
@@ -97,6 +123,8 @@ const makeSweep = Effect.gen(function* () {
     });
     let acted = false;
     for (const thread of candidates) {
+      const deviceId = automations.get(thread.id);
+      const threadPolicy = effectiveProviderFallbackPolicy(preferences, deviceId);
       // 1. Quota-reset-based early recovery: resume immediately when fresh quota shows recovery.
       const autoResumeEnabled =
         preferences.autoResumeLimitedThreads ||
@@ -112,7 +140,7 @@ const makeSweep = Effect.gen(function* () {
       const quota = threadProvider
         ? modelQuotaStatus(threadProvider, thread.latestRunModel, nowMs, usageSources)
         : null;
-      const minReturnPercent = policy.enabled ? policy.minimumTargetPercent : 1;
+      const minReturnPercent = threadPolicy.enabled ? threadPolicy.minimumTargetPercent : 1;
       const snoozed =
         thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs;
 
@@ -157,7 +185,9 @@ const makeSweep = Effect.gen(function* () {
       const eligibleForAutoFallback =
         fallbackEnabled &&
         thread.latestRunId !== null &&
-        (thread.isSubagent === true || policy.includeMainThreads);
+        threadPolicy.enabled &&
+        !optedOut.has(thread.id) &&
+        (deviceId !== undefined || thread.isSubagent === true || threadPolicy.includeMainThreads);
       if (eligibleForAutoFallback && Option.isSome(fallbackOption) && thread.latestRunId) {
         const attemptKey = `fallback-limit:${thread.id}:${thread.latestRunId}`;
         if (!attemptedRuns.has(attemptKey)) {
@@ -190,6 +220,7 @@ const makeSweep = Effect.gen(function* () {
             .resolveAutoTakeover({
               currentSelection,
               projectId: thread.projectId ?? null,
+              deviceId: deviceId ?? null,
               confirmedLimit: true,
               excludeSelections,
               allowAutoRedeem: true,
@@ -269,17 +300,31 @@ const makeSweep = Effect.gen(function* () {
     }
 
     // 4. Proactive low-quota takeover for active subagents (or main threads when opted in).
-    if (fallbackEnabled && policy.switchBelowPercent > 0 && Option.isSome(fallbackOption)) {
+    if (
+      fallbackEnabled &&
+      (policy.switchBelowPercent > 0 || automations.size > 0) &&
+      Option.isSome(fallbackOption)
+    ) {
       const activeCandidates = yield* projections
-        .getActiveFallbackCandidates({ includeMainThreads: policy.includeMainThreads })
+        .getActiveFallbackCandidates({
+          includeMainThreads: policy.includeMainThreads || automations.size > 0,
+        })
         .pipe(Effect.orElseSucceed(() => [] as const));
       for (const active of activeCandidates) {
+        const deviceId = automations.get(active.id);
+        const activePolicy = effectiveProviderFallbackPolicy(preferences, deviceId);
+        if (
+          optedOut.has(active.id) ||
+          !activePolicy.enabled ||
+          (!active.isSubagent && !activePolicy.includeMainThreads && deviceId === undefined)
+        )
+          continue;
         const provider = providersById.get(active.modelSelection.instanceId);
         const quota = modelQuotaStatus(provider, active.modelSelection.model, nowMs, usageSources);
         if (
           !quota.reliable ||
           quota.remainingPercent === null ||
-          quota.remainingPercent >= policy.switchBelowPercent
+          quota.remainingPercent >= activePolicy.switchBelowPercent
         ) {
           continue;
         }
@@ -290,6 +335,7 @@ const makeSweep = Effect.gen(function* () {
           .resolveAutoTakeover({
             currentSelection: active.modelSelection,
             projectId: active.projectId,
+            deviceId: deviceId ?? null,
             confirmedLimit: false,
             allowAutoRedeem: true,
           })

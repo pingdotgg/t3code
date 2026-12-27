@@ -1333,7 +1333,10 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
       canTriage: toCanTriage(repository.viewerPermission),
       ...toPullRequestViewerFields(pr),
       ...("mergeStateStatus" in pr
-        ? { canMergeNow: IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus) }
+        ? {
+            canMergeNow: IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus),
+            cleanMergeState: pr.mergeStateStatus === "CLEAN",
+          }
         : { mergeOnlyUpdate: true }),
       mergeCapabilities: toRepositoryMergeCapabilities(repository),
       autoMergeAllowed: repository.autoMergeAllowed,
@@ -2091,6 +2094,7 @@ export interface GitHubViewerAccess {
   readonly mergeOnlyUpdate?: boolean;
   /** Detail-only readiness; omitted by the lightweight action permission read. */
   readonly canMergeNow?: boolean;
+  readonly cleanMergeState?: boolean;
   readonly approvalAdvisory?: boolean;
   readonly headSha?: string | undefined;
 }

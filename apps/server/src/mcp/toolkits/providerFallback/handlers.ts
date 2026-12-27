@@ -50,7 +50,8 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
-import { assertSameLink, callerLinkOrigin } from "../../linkOrigin.ts";
+import { assertLocalPrivilegedCaller } from "../../localPrivilegedCaller.ts";
+import { assertSameLink } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -85,25 +86,6 @@ const assertSameEnvironment = Effect.gen(function* () {
     });
   }
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
-});
-
-// Enforces local full-access without linked-environment elevation (including full-access peer links).
-const assertLocalPrivilegedCaller = Effect.fn(
-  "ProviderFallbackToolkit.assertLocalPrivilegedCaller",
-)(function* (caller: Caller, action: string) {
-  const settings = yield* Settings.ServerSettingsService;
-  const environment = yield* ServerEnvironment.ServerEnvironment;
-  if (
-    callerLinkOrigin(caller) !== undefined ||
-    (caller.scope.runtimeModeCeiling ?? "full-access") !== "full-access" ||
-    (settings.managedPolicy?.limits?.maxRuntimeMode ?? "full-access") !== "full-access" ||
-    (yield* environment.getEnvironmentId) !== caller.scope.environmentId
-  ) {
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: `${action} requires a local full-access caller on this environment.`,
-    });
-  }
 });
 
 const settingsWriteFailure = (error: ServerSettingsError): OrchestratorMcpFailure =>

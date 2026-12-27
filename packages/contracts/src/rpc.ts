@@ -1,3 +1,4 @@
+import { issueAutoFixOperations, IssueAutoFixError } from "./issueAutoFix.ts";
 import {
   Swarm,
   SwarmSummary,
@@ -774,6 +775,16 @@ export const WS_METHODS = {
   swarmGet: "swarm.get",
   swarmPropose: "swarm.propose",
   swarmControl: "swarm.control",
+  issueAutoFixListRules: "issueAutoFix.listRules",
+  issueAutoFixUpsertRule: "issueAutoFix.upsertRule",
+  issueAutoFixDeleteRule: "issueAutoFix.deleteRule",
+  issueAutoFixSetRuleEnabled: "issueAutoFix.setRuleEnabled",
+  issueAutoFixListRuns: "issueAutoFix.listRuns",
+  issueAutoFixTestMatch: "issueAutoFix.testMatch",
+  issueAutoFixTriggerRuleNow: "issueAutoFix.triggerRuleNow",
+  issueAutoFixEnqueueIssues: "issueAutoFix.enqueueIssues",
+  issueAutoFixCancelRun: "issueAutoFix.cancelRun",
+  issueAutoFixRetryRun: "issueAutoFix.retryRun",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
@@ -2884,6 +2895,59 @@ const WsSwarmControlRpc = Rpc.make(WS_METHODS.swarmControl, {
   success: Swarm,
   error: Schema.Union([SwarmError, EnvironmentAuthorizationError]),
 });
+const issueAutoFixRpcError = Schema.Union([IssueAutoFixError, EnvironmentAuthorizationError]);
+const issueAutoFixRpcs = [
+  Rpc.make(WS_METHODS.issueAutoFixListRules, {
+    payload: issueAutoFixOperations.listRules[0],
+    success: issueAutoFixOperations.listRules[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixUpsertRule, {
+    payload: issueAutoFixOperations.upsertRule[0],
+    success: issueAutoFixOperations.upsertRule[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixDeleteRule, {
+    payload: issueAutoFixOperations.deleteRule[0],
+    success: issueAutoFixOperations.deleteRule[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixSetRuleEnabled, {
+    payload: issueAutoFixOperations.setRuleEnabled[0],
+    success: issueAutoFixOperations.setRuleEnabled[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixListRuns, {
+    payload: issueAutoFixOperations.listRuns[0],
+    success: issueAutoFixOperations.listRuns[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixTestMatch, {
+    payload: issueAutoFixOperations.testMatch[0],
+    success: issueAutoFixOperations.testMatch[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixTriggerRuleNow, {
+    payload: issueAutoFixOperations.triggerRuleNow[0],
+    success: issueAutoFixOperations.triggerRuleNow[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixEnqueueIssues, {
+    payload: issueAutoFixOperations.enqueueIssues[0],
+    success: issueAutoFixOperations.enqueueIssues[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixCancelRun, {
+    payload: issueAutoFixOperations.cancelRun[0],
+    success: issueAutoFixOperations.cancelRun[1],
+    error: issueAutoFixRpcError,
+  }),
+  Rpc.make(WS_METHODS.issueAutoFixRetryRun, {
+    payload: issueAutoFixOperations.retryRun[0],
+    success: issueAutoFixOperations.retryRun[1],
+    error: issueAutoFixRpcError,
+  }),
+] as const;
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3121,6 +3185,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSwarmGetRpc,
   WsSwarmProposeRpc,
   WsSwarmControlRpc,
+  ...issueAutoFixRpcs,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,

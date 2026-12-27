@@ -104,6 +104,8 @@ export type ThreadLaunchWorkspaceStrategy =
     };
 
 export interface ThreadLaunchInitialMessage {
+  readonly useProviderFallback?: true;
+  readonly fallbackDeviceId?: string;
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
@@ -1711,6 +1713,12 @@ const make = Effect.gen(function* () {
                   .message({ threadId: candidateThreadId, ordinal: 1 })
                   .pipe(Effect.mapError(mapError(input, "dispatch-message", candidateThreadId)))),
               text: input.initialMessage.text,
+              ...(input.initialMessage.useProviderFallback
+                ? {
+                    useProviderFallback: true as const,
+                    fallbackDeviceId: input.initialMessage.fallbackDeviceId,
+                  }
+                : {}),
               ...(input.initialMessage.scheduledTaskId === undefined
                 ? {}
                 : { scheduledTaskId: input.initialMessage.scheduledTaskId }),

@@ -195,6 +195,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as Swarms from "./swarm/SwarmService.ts";
+import * as IssueAutoFixService from "./issueAutoFix/IssueAutoFixService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -3506,6 +3507,7 @@ const layerWsRpc = (
         const threadViewers = yield* ThreadViewers.ThreadViewers;
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const swarms = yield* Swarms.SwarmService;
+        const autoFix = yield* IssueAutoFixService.IssueAutoFixService;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const workflows = yield* Workflows.Workflows;
@@ -4115,6 +4117,16 @@ const layerWsRpc = (
           [WS_METHODS.swarmGet]: swarms.get,
           [WS_METHODS.swarmPropose]: swarms.propose,
           [WS_METHODS.swarmControl]: swarms.control,
+          [WS_METHODS.issueAutoFixListRules]: (input) => autoFix.listRules(input),
+          [WS_METHODS.issueAutoFixUpsertRule]: (input) => autoFix.upsertRule(input),
+          [WS_METHODS.issueAutoFixDeleteRule]: (input) => autoFix.deleteRule(input),
+          [WS_METHODS.issueAutoFixSetRuleEnabled]: (input) => autoFix.setRuleEnabled(input),
+          [WS_METHODS.issueAutoFixListRuns]: (input) => autoFix.listRuns(input),
+          [WS_METHODS.issueAutoFixTestMatch]: (input) => autoFix.testMatch(input),
+          [WS_METHODS.issueAutoFixTriggerRuleNow]: (input) => autoFix.triggerRuleNow(input),
+          [WS_METHODS.issueAutoFixEnqueueIssues]: (input) => autoFix.enqueueIssues(input),
+          [WS_METHODS.issueAutoFixCancelRun]: (input) => autoFix.cancelRun(input),
+          [WS_METHODS.issueAutoFixRetryRun]: (input) => autoFix.retryRun(input),
           [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
             scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
           [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
@@ -5360,6 +5372,7 @@ export const layer = Layer.unwrap(
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
     const pullRequests = yield* PullRequestService.PullRequestService;
+    const issueAutoFix = yield* IssueAutoFixService.IssueAutoFixService;
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
@@ -5404,7 +5417,12 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(ServerSelfUpdate.RefusedUpdates, refusedUpdates)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-              Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(IssueService.IssueService, issues),
+                  Layer.succeed(IssueAutoFixService.IssueAutoFixService, issueAutoFix),
+                ),
+              ),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),

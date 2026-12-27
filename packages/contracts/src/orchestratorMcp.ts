@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 
+import { IssueAutoFixListRunsInput } from "./issueAutoFix.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
@@ -1609,3 +1610,21 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
     message: Schema.String,
   },
 ) {}
+
+export {
+  IssueAutoFixListRulesInput as OrchestratorMcpIssueAutoFixListInput,
+  IssueAutoFixRulesResult as OrchestratorMcpIssueAutoFixListResult,
+  IssueAutoFixUpsertRuleInput as OrchestratorMcpIssueAutoFixUpsertInput,
+  IssueAutoFixRule as OrchestratorMcpIssueAutoFixUpsertResult,
+  IssueAutoFixRuleInput as OrchestratorMcpIssueAutoFixDeleteInput,
+  IssueAutoFixDeleteResult as OrchestratorMcpIssueAutoFixDeleteResult,
+  IssueAutoFixTestMatchInput as OrchestratorMcpIssueAutoFixTestMatchInput,
+  IssueAutoFixMatchesResult as OrchestratorMcpIssueAutoFixTestMatchResult,
+  IssueAutoFixEnqueueIssuesInput as OrchestratorMcpIssueAutoFixEnqueueInput,
+  IssueAutoFixRunsResult as OrchestratorMcpIssueAutoFixRunsResult,
+} from "./issueAutoFix.ts";
+export const OrchestratorMcpIssueAutoFixRunsInput = Schema.Struct({
+  ...IssueAutoFixListRunsInput.fields,
+  action: Schema.optionalKey(Schema.Literals(["list", "cancel", "retry"])),
+  runId: Schema.optionalKey(TrimmedNonEmptyString),
+});

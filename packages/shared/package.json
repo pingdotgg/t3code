@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./issueAutoFix": "./src/issueAutoFix.ts",
     "./transportRace": "./src/transportRace.ts",
     "./dataDirPointer": "./src/dataDirPointer.ts",
     "./progressReporter": "./src/progressReporter.ts",
@@ -248,6 +249,7 @@
     "micromark-util-decode-string": "catalog:",
     "micromark-util-subtokenize": "catalog:",
     "property-information": "^7.2.0",
+    "re2js": "^2.13.1",
     "rehype-raw": "catalog:",
     "rehype-sanitize": "catalog:",
     "remark-breaks": "catalog:",

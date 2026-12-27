@@ -97,6 +97,7 @@ const UNAVAILABLE_REQUIREMENT = {
  */
 export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequestViewerPermissions {
   return {
+    ...(access.cleanMergeState === undefined ? {} : { cleanMergeState: access.cleanMergeState }),
     ...(access.canWrite ? { stackRebase: true } : {}),
     actions: [
       ...(access.canDeleteBranch === true ? (["delete-branch"] as const) : []),

@@ -545,6 +545,7 @@ const migrationEntries = [
   [190, "TailscalePairingWindow", () => import("./Migrations/190_TailscalePairingWindow.ts")],
   [191, "ScheduledTaskWatchGate", () => import("./Migrations/191_ScheduledTaskWatchGate.ts")],
   [192, "Swarms", () => import("./Migrations/192_Swarms.ts")],
+  [193, "IssueAutoFix", () => import("./Migrations/193_IssueAutoFix.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

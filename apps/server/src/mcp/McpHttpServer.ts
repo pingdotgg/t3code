@@ -123,6 +123,8 @@ import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
+import { IssueAutoFixToolkit } from "./toolkits/issueAutoFix/tools.ts";
+import * as IssueAutoFixHandlers from "./toolkits/issueAutoFix/handlers.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
@@ -1684,6 +1686,11 @@ const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
 
+export const layerIssueAutoFixToolkit = servedToolkitRegistration(
+  IssueAutoFixToolkit,
+  IssueAutoFixHandlers.layer,
+);
+
 export const layerProviderFallbackToolkit = servedToolkitRegistration(
   ProviderFallbackToolkit,
   ProviderFallbackHandlers.layer,
@@ -1787,6 +1794,7 @@ export const layerTools = Layer.mergeAll(
   layerProjectRegistration,
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
+  layerIssueAutoFixToolkit,
   layerProviderFallbackToolkit,
   layerThemeToolkit,
   layerHomeWidgetToolkit,

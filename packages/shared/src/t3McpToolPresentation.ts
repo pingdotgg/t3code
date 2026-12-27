@@ -465,6 +465,31 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  swarm_propose: tool(["Propose", "Proposing", "Proposed", "a swarm plan"], "delegate"),
+  t3_issue_autofix_list: tool(
+    ["List", "Listing", "Listed", "issue auto-fix rules"],
+    "schedule-list",
+  ),
+  t3_issue_autofix_upsert: tool(
+    ["Save", "Saving", "Saved", "an issue auto-fix rule"],
+    "schedule-update",
+  ),
+  t3_issue_autofix_delete: tool(
+    ["Delete", "Deleting", "Deleted", "an issue auto-fix rule"],
+    "schedule-delete",
+  ),
+  t3_issue_autofix_test_match: tool(
+    ["Test", "Testing", "Tested", "an issue auto-fix rule"],
+    "list-issues",
+  ),
+  t3_issue_autofix_enqueue: tool(
+    ["Queue", "Queuing", "Queued", "issues for auto-fix"],
+    "schedule-run",
+  ),
+  t3_issue_autofix_runs: tool(
+    ["Manage", "Managing", "Managed", "issue auto-fix runs"],
+    "task-status",
+  ),
   t3_provider_fallback_read: tool(
     ["Read", "Reading", "Read", "provider fallback settings"],
     "provider-fallback-read",

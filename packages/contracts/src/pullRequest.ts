@@ -333,6 +333,7 @@ export type PullRequestCapabilities = typeof PullRequestCapabilities.Type;
 
 /** Unreported host permissions are granted. */
 export const PullRequestViewerPermissions = Schema.Struct({
+  cleanMergeState: Schema.optionalKey(Schema.Boolean),
   stackRebase: Schema.optional(Schema.Boolean),
   actions: ForwardCompatibleArray(PullRequestAction),
   comment: Schema.Boolean,
