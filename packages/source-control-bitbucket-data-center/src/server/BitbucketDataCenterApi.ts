@@ -136,9 +136,13 @@ export class BitbucketDataCenterApi extends Context.Service<
       Pick<BitbucketPage<A>, "items" | "viewer"> & { readonly truncated: boolean },
       BitbucketDataCenterError
     >;
-    /** The repository a remote names on the configured server, or null when it is elsewhere. */
+    /**
+     * The repository a remote names on the configured server, or null when it is elsewhere.
+     * `probe` is for a remote that may belong to another service: it gives up on a stalled server early.
+     */
     readonly repositoryOfRemote: (
       remoteUrl: string,
+      options?: { readonly probe: boolean },
     ) => Effect.Effect<RepositoryAddress | null, BitbucketDataCenterError>;
     readonly recognizeRemote: (
       remoteUrl: string,
@@ -504,7 +508,7 @@ export const make = Effect.gen(function* () {
 
   const repositoryOfRemote: BitbucketDataCenterApi["Service"]["repositoryOfRemote"] = Effect.fn(
     "BitbucketDataCenterApi.repositoryOfRemote",
-  )(function* (written) {
+  )(function* (written, options) {
     const remoteUrl = written.trim();
     const configured = yield* baseUrl;
     if (configured === null) return null;
@@ -523,22 +527,20 @@ export const make = Effect.gen(function* () {
     const onWebHost = remote.hostname === base.hostname.toLowerCase();
     // Without a port in the remote, `~/.ssh/config` may set it.
     if (onWebHost && remote.port === null) return repository;
-    const readEndpoint = Effect.gen(function* () {
-      const server = yield* requireServer("readSshEndpoint");
-      const read = Cache.get(sshEndpoints, server);
-      if (onWebHost || (yield* Cache.has(sshEndpoints, server))) return yield* read;
-      // Keep one cold request alive so a slow answer can identify the host on the next lookup.
-      const pending = yield* Effect.forkIn(read, scope, { startImmediately: true });
-      return yield* Fiber.join(pending);
-    });
+    const readEndpoint = requireServer("readSshEndpoint").pipe(
+      Effect.flatMap((server) => Cache.get(sshEndpoints, server)),
+    );
     // The web host is the configured server's own, so an unreadable port does not disown it.
     const endpoint = yield* onWebHost
       ? readEndpoint.pipe(Effect.orElseSucceed(() => null))
-      : // Probing an unrelated host must not hold up discovery past its normal budget.
-        readEndpoint.pipe(
-          Effect.timeout(API_PROBE_TIMEOUT),
-          Effect.catchTags({ TimeoutError: (cause) => timedOut("readSshEndpoint", cause) }),
-        );
+      : options?.probe === true
+        ? // Forked so that a late answer still fills the cache for the next lookup.
+          Effect.forkIn(readEndpoint, scope, { startImmediately: true }).pipe(
+            Effect.flatMap(Fiber.join),
+            Effect.timeout(API_PROBE_TIMEOUT),
+            Effect.catchTags({ TimeoutError: (cause) => timedOut("readSshEndpoint", cause) }),
+          )
+        : readEndpoint;
     if (endpoint === null) return onWebHost ? repository : null;
     return (onWebHost || endpoint.hostname === remote.hostname) &&
       (remote.port === null || remote.port === (endpoint.port ?? "22"))
@@ -573,7 +575,7 @@ export const make = Effect.gen(function* () {
     repositoryOfRemote,
     recognizeRemote: Effect.fn("BitbucketDataCenterApi.recognizeRemote")(function* (remoteUrl) {
       const configured = yield* baseUrl;
-      return configured !== null && (yield* repositoryOfRemote(remoteUrl)) !== null
+      return configured !== null && (yield* repositoryOfRemote(remoteUrl, { probe: true })) !== null
         ? { kind: definition.kind, name: definition.label, baseUrl: configured }
         : null;
     }),
