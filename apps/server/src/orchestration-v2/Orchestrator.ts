@@ -199,6 +199,7 @@ import {
   unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
+import { needsParentNotice } from "./delegatedTaskRequest.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
@@ -3109,6 +3110,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (["completed", "failed", "cancelled", "interrupted"].includes(task.status)) return true;
     // The linked task's follower withdraws its wake when the request closes there.
     if (childThreadId === null) return task.remoteChild === undefined;
+    if (task.completionDelivery?.state === "disposed") return true;
     const child = yield* projectionStore
       .getThreadRecords(childThreadId, ["runtimeRequests"], { runtimeRequestStatuses: ["pending"] })
       .pipe(
@@ -3118,8 +3120,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     return !child.runtimeRequests.some(
       (request) =>
-        request.kind === "user_input" &&
-        request.status === "pending" &&
+        needsParentNotice(request) &&
         messageId === `message:delegated-task-question:${threadId}:${request.id}`,
     );
   });
