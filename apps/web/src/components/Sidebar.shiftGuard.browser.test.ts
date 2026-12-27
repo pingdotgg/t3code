@@ -84,4 +84,18 @@ describe("sidebar shift guard", () => {
     await userEvent.click(list.button("B"));
     expect(list.pressed).toEqual(["A", "B"]);
   });
+
+  // regression: #66758 a group that took a while to fill in dropped clicks on its settled rows
+  it("accepts a press on rows the user's own action added long ago", async () => {
+    await using screen = await render(null);
+    using list = mountList(screen.container, ["A"]);
+    using clock = manualClock();
+
+    await userEvent.click(list.button("A"));
+    clock.advance(600);
+    list.add("B");
+    list.guard.update(true);
+    await userEvent.click(list.button("B"));
+    expect(list.pressed).toEqual(["A", "B"]);
+  });
 });

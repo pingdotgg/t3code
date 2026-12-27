@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useLayoutEffect, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 
 import { MAX_FADED_ROWS_PER_UPDATE } from "../Sidebar.motion";
@@ -7,7 +7,7 @@ type ListItem = ReactElement;
 
 const SHORTEST_ROW_HEIGHT_PX = 36;
 const ROWS_PER_SLICE = 20;
-const NONE_HELD: ReadonlySet<ListItem["key"]> = new Set();
+const NO_ROWS: ReadonlyMap<ListItem["key"], number> = new Map();
 
 const windowfulOfRows = () => Math.ceil(window.innerHeight / SHORTEST_ROW_HEIGHT_PX);
 
@@ -28,48 +28,88 @@ export function SidebarListItems({
   mountAll: boolean;
   onFillingChange: (filling: boolean) => void;
 }) {
-  const [list, setList] = useState({ items, collapsedGroups, held: NONE_HELD });
-  let { held } = list;
-  if (mountAll) held = NONE_HELD;
-  else if (
-    list.collapsedGroups !== collapsedGroups &&
-    items.length - list.items.length + held.size > MAX_FADED_ROWS_PER_UPDATE
-  ) {
-    const mounted = new Set(list.items.map((item) => item.key));
-    for (const key of held) mounted.delete(key);
-    const added = items.flatMap((item) => (mounted.has(item.key) ? [] : [item.key]));
-    held = new Set(added.slice(windowfulOfRows()));
+  // `late` numbers the rows that mount in slices; `mounted` of them have.
+  const [list, setList] = useState({ items, collapsedGroups, late: NO_ROWS, mounted: 0 });
+  let { late, mounted } = list;
+  if (mountAll) late = NO_ROWS;
+  else if (list.collapsedGroups !== collapsedGroups) {
+    const shown = new Set(
+      list.items.flatMap(({ key }) => ((late.get(key) ?? -1) >= mounted ? [] : [key])),
+    );
+    const added = items.flatMap(({ key }, index) => (shown.has(key) ? [] : [{ key, index }]));
+    // One spacer stands in for the missing rows, so they have to be one run.
+    const oneRun = added.length > 0 && added.at(-1)!.index - added[0]!.index < added.length;
+    late =
+      oneRun && added.length > MAX_FADED_ROWS_PER_UPDATE
+        ? new Map(added.slice(windowfulOfRows()).map(({ key }, order) => [key, order]))
+        : NO_ROWS;
+    mounted = 0;
   }
-  if (list.items !== items || list.collapsedGroups !== collapsedGroups || list.held !== held) {
-    setList({ items, collapsedGroups, held });
+  if (list.items !== items || list.collapsedGroups !== collapsedGroups || list.late !== late) {
+    setList({ items, collapsedGroups, late, mounted });
   }
 
-  const filling = held.size > 0;
+  const isMissing = (item: ListItem) => (late.get(item.key) ?? -1) >= mounted;
+  const firstMissing = late.size > mounted ? items.findIndex(isMissing) : -1;
+  const filling = firstMissing !== -1;
+  const present = filling ? items.filter((item) => !isMissing(item)) : items;
+  const missingCount = items.length - present.length;
+
+  const spacerRef = useRef<HTMLLIElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sizes the spacer from the rendered rows, so the list keeps its scroll range
+  useLayoutEffect(() => {
+    const spacer = spacerRef.current;
+    if (!spacer) return;
+    let first: Element = spacer;
+    let rows = 0;
+    for (; rows < ROWS_PER_SLICE && first.previousElementSibling; rows++) {
+      first = first.previousElementSibling;
+    }
+    const rowPitch = (spacer.offsetTop - (first as HTMLElement).offsetTop) / Math.max(rows, 1);
+    spacer.style.height = `${rowPitch * missingCount}px`;
+  }, [missingCount]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list's DOM motion, before its own layout pass, whether rows are still missing
   useLayoutEffect(() => onFillingChange(filling), [filling, onFillingChange]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the keys that move focus between rows, which find their target among the mounted ones
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the scrolling and keys that can reach a missing row
   useLayoutEffect(() => {
     if (!filling) return;
-    const mountRest = (event: KeyboardEvent) => {
+    const mountRest = () => flushSync(() => setList((current) => ({ ...current, late: NO_ROWS })));
+    const onKeyDown = (event: KeyboardEvent) => {
       const inList = event.target instanceof Element && event.target.closest("[data-sidebar-row]");
-      if (!inList && event.key !== "Tab") return;
-      flushSync(() => setList((current) => ({ ...current, held: NONE_HELD })));
+      if (inList || event.key === "Tab") mountRest();
+    };
+    const spacer = spacerRef.current;
+    const scroller = spacer?.closest('[data-slot="scroll-area-viewport"]');
+    // Scroll events run before the frame paints, so the spacer is never seen.
+    const onScroll = () => {
+      if (spacer!.getBoundingClientRect().top < scroller!.getBoundingClientRect().bottom) {
+        mountRest();
+      }
     };
     // The window's capture phase runs before the list's own key handler.
-    window.addEventListener("keydown", mountRest, { capture: true });
-    return () => window.removeEventListener("keydown", mountRest, { capture: true });
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      scroller?.removeEventListener("scroll", onScroll);
+    };
   }, [filling]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the next slice only after the browser has the previous one
+  // A transition would wait for every async transition still running in the app, such as a checkout.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the next slice in a later task, so input can run in between
   useEffect(() => {
-    if (held.size === 0) return;
-    startTransition(() =>
+    if (!filling) return;
+    const timer = setTimeout(() =>
       setList((current) =>
-        current.held === held
-          ? { ...current, held: new Set([...held].slice(ROWS_PER_SLICE)) }
-          : current,
+        current.late === late ? { ...current, mounted: mounted + ROWS_PER_SLICE } : current,
       ),
     );
-  }, [held]);
+    return () => clearTimeout(timer);
+  }, [filling, late, mounted]);
 
-  return filling ? items.filter((item) => !held.has(item.key)) : items;
+  if (!filling) return items;
+  return [
+    ...present.slice(0, firstMissing),
+    <li key="missing-rows" ref={spacerRef} aria-hidden className="list-none" />,
+    ...present.slice(firstMissing),
+  ];
 }

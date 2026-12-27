@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { startTransition, useState } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { installSidebarTree } from "../../lib/sidebarTree";
 import { createSidebarRowVisibility } from "../Sidebar.rowVisibility";
@@ -50,7 +50,7 @@ it("fills in the rows of an expanded group in order, and mounts other rows at on
   expect(onFillingChange).not.toHaveBeenCalled();
 });
 
-it("moves focus to the last row when End is pressed while a group fills in", async () => {
+describe("while an expanded group fills in", () => {
   function Harness() {
     const [expanded, setExpanded] = useState(false);
     return (
@@ -58,35 +58,73 @@ it("moves focus to the last row when End is pressed while a group fills in", asy
         <button type="button" onClick={() => setExpanded(true)}>
           Expand
         </button>
-        <ul
-          ref={(list) => {
-            if (list) return installSidebarTree(list);
-          }}
+        <div
+          data-slot="scroll-area-viewport"
+          style={{ height: 200, overflow: "auto", overflowAnchor: "none" }}
         >
-          <SidebarListItems
-            items={rows(expanded ? 300 : 5)}
-            collapsedGroups={expanded ? EXPANDED : COLLAPSED}
-            mountAll={false}
-            onFillingChange={() => {}}
-          />
-        </ul>
+          <ul
+            style={{ position: "relative", margin: 0 }}
+            ref={(list) => {
+              if (list) return installSidebarTree(list);
+            }}
+          >
+            <SidebarListItems
+              items={rows(expanded ? 300 : 5)}
+              collapsedGroups={expanded ? EXPANDED : COLLAPSED}
+              mountAll={false}
+              onFillingChange={() => {}}
+            />
+          </ul>
+        </div>
       </>
     );
   }
-  await using screen = await render(<Harness />);
-  const row = (index: number) =>
-    screen.container.querySelector<HTMLElement>(`[data-sidebar-row='${index}']`);
-  row(0)!.focus();
+  const row = (container: HTMLElement, index: number) =>
+    container.querySelector<HTMLElement>(`[data-sidebar-row='${index}']`);
+  const expand = async (container: HTMLElement) => {
+    container.querySelector("button")!.click();
+    // React commits the click in a microtask, and the slices need later tasks.
+    await Promise.resolve();
+    expect(mountedRows(container).length).toBeGreaterThan(5);
+    expect(row(container, 299)).toBeNull();
+  };
 
-  screen.container.querySelector("button")!.click();
-  // React commits the click in a microtask, and the slices need later tasks.
-  await Promise.resolve();
-  expect(mountedRows(screen.container).length).toBeGreaterThan(5);
-  expect(row(299)).toBeNull();
-  row(0)!.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  it("moves focus to the last row when End is pressed", async () => {
+    await using screen = await render(<Harness />);
+    row(screen.container, 0)!.focus();
+    await expand(screen.container);
 
-  expect(document.activeElement).toBe(row(299));
-  expect(mountedRows(screen.container)).toHaveLength(300);
+    row(screen.container, 0)!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+    );
+
+    expect(document.activeElement).toBe(row(screen.container, 299));
+  });
+
+  it("scrolls as far as asked and mounts the rows there", async () => {
+    await using screen = await render(<Harness />);
+    const viewport = screen.container.querySelector<HTMLElement>("[data-slot]")!;
+    await expand(screen.container);
+
+    viewport.scrollTop = 8000;
+    viewport.dispatchEvent(new Event("scroll"));
+
+    expect(viewport.scrollTop).toBe(8000);
+    expect(mountedRows(screen.container)).toHaveLength(300);
+    expect(viewport.scrollHeight).toBe(300 * 40);
+  });
+
+  it("does not wait for an unrelated async transition", async () => {
+    await using screen = await render(<Harness />);
+    const checkout = Promise.withResolvers<void>();
+    startTransition(() => checkout.promise);
+    try {
+      await expand(screen.container);
+      await vi.waitFor(() => expect(mountedRows(screen.container)).toHaveLength(300));
+    } finally {
+      checkout.resolve();
+    }
+  });
 });
 
 // regression: #66758 a scroll jump painted one frame of empty rows

@@ -2102,7 +2102,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const filled = listFillingRef.current && !filling;
     listFillingRef.current = filling;
     if (!filled) return;
-    shiftGuardRef.current?.update();
+    // The rows are there because the user expanded a group.
+    shiftGuardRef.current?.update(true);
     listMotionRef.current?.update(false);
   };
 
