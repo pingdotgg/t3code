@@ -14527,6 +14527,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             normalizeProjectPathForComparison(row.worktree_path) === worktreeKey),
       );
       const rows = yield* readShellRows(targetThreadRows);
+      // SQLite uses a partial index only when the query repeats the index's own predicate.
       const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
         SELECT MAX(sequence) AS snapshot_sequence
         FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
