@@ -491,11 +491,11 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     for (const version of (yield* olderManagedVersions).slice(1)) {
       // A second link to a release is another server's launch path. Windows would delete the release
       // even while that server runs it.
-      const links = yield* fileSystem.stat(managedPathFor(version)).pipe(
-        Effect.map(({ nlink }) => Option.getOrElse(nlink, () => 1n)),
-        Effect.orElseSucceed(() => 1n),
-      );
-      if (platform === "win32" && links > 1n) continue;
+      if (platform === "win32") {
+        const release = yield* fileSystem.stat(managedPathFor(version)).pipe(Effect.option);
+        const links = Option.flatMap(release, ({ nlink }) => nlink);
+        if (Option.isSome(links) && links.value > 1n) continue;
+      }
       // Windows cannot delete a connector running from its versioned path; retry next prune.
       yield* fileSystem.remove(path.join(managedRoot, version), { recursive: true }).pipe(
         Effect.tap(() => Effect.logInfo("Removed an older managed relay client", { version })),

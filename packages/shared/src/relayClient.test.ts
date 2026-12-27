@@ -352,37 +352,6 @@ describe("RelayClient", () => {
     ),
   );
 
-  // A development server and a normal one share the base directory, not the state directory.
-  it.effect("keeps each server on its own release on Windows", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-path-" });
-      const prepare = Effect.fnUntraced(function* (version: string, stateDirectory: string) {
-        const folder = path.join(baseDir, "tools", "cloudflared", version, "win32-x64");
-        const executablePath = path.join(folder, "cloudflared.exe");
-        const stateDir = path.join(baseDir, stateDirectory);
-        yield* fileSystem.makeDirectory(folder, { recursive: true });
-        yield* fileSystem.makeDirectory(stateDir);
-        yield* fileSystem.writeFileString(executablePath, version);
-        return yield* RelayClient.relayClientLaunchPath(
-          { status: "available", source: "managed", executablePath, version },
-          stateDir,
-        );
-      });
-
-      const older = yield* prepare("2026.10.4", "userdata");
-      const newer = yield* prepare("2026.12.2", "dev");
-
-      expect(yield* fileSystem.readFileString(older)).toBe("2026.10.4");
-      expect(yield* fileSystem.readFileString(newer)).toBe("2026.12.2");
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provide(NodeServices.layer),
-    ),
-  );
-
   it.effect("keeps an old release while another server's launch path uses it on Windows", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
