@@ -387,6 +387,8 @@ interface ThreadState {
     };
   }>;
   instructions: string | undefined;
+  /** What this thread's native subagents are told, and the sessions that have it. */
+  subagentInstructions: { readonly value: string; readonly sessions: Set<string> } | undefined;
   readonly deliveredAppNotes: DeliveredAppNotes;
 }
 
@@ -1163,6 +1165,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: undefined,
       userMcp: [],
       instructions: undefined,
+      subagentInstructions: undefined,
       deliveredAppNotes: new Map(),
     });
 
@@ -2624,6 +2627,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     };
 
+    const writeSubagentInstructions = Effect.fnUntraced(function* (
+      sessionId: string,
+      root: ThreadState,
+    ) {
+      const instructions = root.subagentInstructions;
+      if (instructions === undefined || instructions.sessions.has(sessionId)) return;
+      instructions.sessions.add(sessionId);
+      // Forked: the event stream must not wait for this, and a child can be gone by now.
+      yield* client.session.instructions.entry
+        .put({
+          sessionID: Session.ID.make(sessionId),
+          key: INSTRUCTIONS_KEY,
+          value: instructions.value,
+        })
+        .pipe(
+          Effect.catch((cause) => {
+            instructions.sessions.delete(sessionId);
+            return Effect.logWarning(
+              "Could not give an OpenCode subagent T3 Code's instructions.",
+              cause,
+            );
+          }),
+          Effect.forkIn(sessionScope, { startImmediately: true }),
+        );
+    });
+
     const attachChild = Effect.fnUntraced(function* (call: SubagentCall, childId: string) {
       if (call.child !== undefined) return;
       const info = announced.get(childId);
@@ -2710,7 +2739,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       threads.set(childId, child);
       childOwners.set(childId, rootOf(call.state));
       call.child = child;
-      yield* emit({ type: "app_thread.created", driver, appThread });
+      // A nested call's own turn has no run; the outermost call's run is the one that shows it.
+      const runId = callsAbove(childId).at(-1)?.turn.input.runId ?? null;
+      yield* emit({
+        type: "app_thread.created",
+        driver,
+        appThread,
+        ...(runId === null ? {} : { runId }),
+      });
       yield* emitProviderThread(child);
       yield* emitSubagent(call);
       // Reused child sessions may retain old mode rules; refresh policy as soon as the call identifies them.
@@ -2720,6 +2756,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.ignore({ log: true }),
         );
       }
+      // A resumed or missed child was never announced, or has an earlier turn's instructions.
+      yield* writeSubagentInstructions(childId, rootOf(call.state));
     });
 
     const settleCall: (
@@ -4417,6 +4455,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.set(event.data.sessionID, owner);
           announced.set(event.data.sessionID, event.data);
           holderOf(event.data.parentID)?.wakes.at(-1)?.children.add(event.data.sessionID);
+          // Not left to attachChild, which a held wake delays. OpenCode usually builds step 1
+          // first, so this reaches step 2 onward.
+          yield* writeSubagentInstructions(event.data.sessionID, owner);
         }
         return;
       }
@@ -5656,18 +5697,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return images;
     });
 
+    type McpTarget = { readonly name: string; readonly directory: string };
+
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
-    const removeMcp = (mcp: {
-      readonly name: string;
-      readonly directory: string;
-      readonly start?: { readonly fiber: Fiber.Fiber<unknown> };
-    }) =>
-      Effect.suspend(() => (mcp.start ? Fiber.interrupt(mcp.start.fiber) : Effect.void)).pipe(
-        Effect.andThen(() =>
-          client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
-        ),
+    const deleteMcp = (mcp: McpTarget, limit: Duration.Input) =>
+      client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }).pipe(
         Effect.catchTags({ McpServerNotFoundError: () => Effect.void }),
-        Effect.timeout("5 seconds"),
+        Effect.timeout(limit),
         Effect.as(true),
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not remove an MCP server from OpenCode.", {
@@ -5678,9 +5714,71 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // User servers an unloaded thread failed to remove, retried at shutdown.
-    const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
+    /**
+     * The add or removal on its way to OpenCode for each server. OpenCode changes a directory's
+     * servers one at a time and still runs an add whose request was cut, but answers 404 at once to
+     * a removal sent meanwhile and registers the server afterwards. So a change is never cut, and
+     * the next one for that server is sent once it is answered.
+     */
+    const mcpWrites = new Map<
+      string,
+      { readonly fiber: Fiber.Fiber<unknown, unknown>; removal?: Fiber.Fiber<boolean> }
+    >();
+    const mcpWriteKey = (mcp: McpTarget) => `${mcp.directory}\0${mcp.name}`;
+    // Longer than OpenCode holds a change back, so one it never answers does not block the next.
+    const MCP_WRITE_TIMEOUT = "1 minute";
 
+    const writeMcp = Effect.fnUntraced(function* <A, E>(
+      mcp: McpTarget,
+      request: Effect.Effect<A, E>,
+    ) {
+      const key = mcpWriteKey(mcp);
+      const previous = mcpWrites.get(key);
+      const fiber = yield* Effect.suspend(() =>
+        previous === undefined ? Effect.void : Fiber.await(previous.fiber),
+      ).pipe(Effect.andThen(request), Effect.forkIn(sessionScope, { startImmediately: true }));
+      const write = { fiber };
+      mcpWrites.set(key, write);
+      fiber.addObserver(() => {
+        if (mcpWrites.get(key) === write) mcpWrites.delete(key);
+      });
+      return fiber;
+    });
+
+    const addMcp = (mcp: McpTarget, config: Mcp.LocalConfig | Mcp.RemoteConfig) =>
+      writeMcp(
+        mcp,
+        client.mcp
+          .add({ server: mcp.name, location: { directory: mcp.directory }, config })
+          .pipe(Effect.timeout(MCP_WRITE_TIMEOUT)),
+      ).pipe(Effect.flatMap(Fiber.join));
+
+    /** False when OpenCode refused or has not answered in time; the removal then goes on by itself. */
+    const removeMcp = Effect.fn("OpenCode2Adapter.removeMcp")(function* (
+      mcp: McpTarget & { readonly start?: { readonly fiber: Fiber.Fiber<unknown> } },
+    ) {
+      if (mcp.start) yield* Fiber.interrupt(mcp.start.fiber);
+      let removal = mcpWrites.get(mcpWriteKey(mcp))?.removal;
+      if (removal === undefined) {
+        removal = yield* writeMcp(mcp, deleteMcp(mcp, MCP_WRITE_TIMEOUT));
+        const write = mcpWrites.get(mcpWriteKey(mcp));
+        if (write?.fiber === removal) write.removal = removal;
+      }
+      return yield* Fiber.join(removal).pipe(
+        Effect.timeoutOrElse({
+          duration: "5 seconds",
+          orElse: () =>
+            Effect.logWarning("OpenCode is still removing an MCP server.", {
+              server: mcp.name,
+            }).pipe(Effect.as(false)),
+        }),
+      );
+    });
+
+    // User servers an unloaded thread failed to remove, retried at shutdown.
+    const strandedUserMcp: Array<McpTarget> = [];
+
+    // The session's fibers have ended by now, so these removals are sent directly.
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
         [
@@ -5690,7 +5788,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ]),
           ...strandedUserMcp,
         ],
-        removeMcp,
+        (mcp) => deleteMcp(mcp, "5 seconds"),
         { concurrency: 8, discard: true },
       ),
     );
@@ -5759,7 +5857,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   });
             const target = { server: mcp.name, location: { directory } };
             const reconnecting = yield* Deferred.make<void>();
-            const fiber = yield* client.mcp.add({ ...target, config }).pipe(
+            const fiber = yield* addMcp(mcp, config).pipe(
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
@@ -5831,15 +5929,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       let settle = mcp.connected === undefined;
       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
       // Re-adding an unchanged config keeps its existing connection, or its failure.
-      yield* client.mcp.add({
-        ...target,
-        config: new Mcp.RemoteConfig({
+      yield* addMcp(
+        mcp,
+        new Mcp.RemoteConfig({
           type: "remote",
           url: endpoint,
           headers: { Authorization: mcp.credential },
           oauth: false,
         }),
-      });
+      );
       if (mcp.connected) return true;
       // An add or connect cut short leaves the server pending for good on OpenCode 2.4.0.
       let status = yield* readStatus.pipe(
@@ -5925,14 +6023,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               environment: connection.environment,
             }),
       );
-      const instructions = [
-        buildRuntimeInstructions({
-          agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
-          harness: "OpenCode",
-          model: turnInput.modelSelection.model,
-          reasoningEffort: variant,
-          runtimePolicy: turnInput.runtimePolicy,
-        }),
+      const runtime = {
+        agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
+        harness: "OpenCode",
+        runtimePolicy: turnInput.runtimePolicy,
+      };
+      const guidance = [
         t3OrchestrationSystemPrompt(
           mcpAvailable,
           mcpSession?.capabilities?.has("device") === true,
@@ -5941,9 +6037,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,
-      ]
-        .filter((part) => part !== undefined && part.length > 0)
-        .join("\n\n");
+      ];
+      const withGuidance = (runtimeInstructions: string) =>
+        [runtimeInstructions, ...guidance]
+          .filter((part) => part !== undefined && part.length > 0)
+          .join("\n\n");
+      // A subagent can run another model or variant than its thread, so its copy names neither.
+      const forSubagents = withGuidance(buildRuntimeInstructions(runtime));
+      if (forSubagents !== state.subagentInstructions?.value) {
+        state.subagentInstructions = { value: forSubagents, sessions: new Set() };
+      }
+      const instructions = withGuidance(
+        buildRuntimeInstructions({
+          ...runtime,
+          model: turnInput.modelSelection.model,
+          reasoningEffort: variant,
+        }),
+      );
       if (instructions !== state.instructions) {
         yield* client.session.instructions.entry.put({
           sessionID: Session.ID.make(sessionId),
@@ -7151,14 +7261,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
-        strandedUserMcp.push(
-          ...(yield* Effect.filter(
-            state.userMcp,
-            (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-            { concurrency: 8 },
-          )),
+        // Together: OpenCode can hold back every removal in a directory, and an unload is cut short.
+        const [, stranded] = yield* Effect.all(
+          [
+            state.mcp === undefined ? Effect.void : removeMcp(state.mcp),
+            Effect.filter(
+              state.userMcp,
+              (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
+              { concurrency: 8 },
+            ),
+          ],
+          { concurrency: 2 },
         );
+        strandedUserMcp.push(...stranded);
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
