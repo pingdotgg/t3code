@@ -31,6 +31,7 @@ import {
   getPendingThreadOrder,
   threadDropBusyAtom,
 } from "../../state/threadOrder.ts";
+import { cancelLaunchingChat, hasLocalLaunchingChat } from "../../state/threadOutbox.ts";
 import {
   environmentThreadShells,
   showLatestThreadRows,
@@ -67,6 +68,10 @@ const ACTION_FAILURES: Record<ListAction, string> = {
 
 function failureText(cause: Cause.Cause<unknown>, fallback: string): string {
   const error = Cause.squash(cause);
+  return error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : fallback;
+}
+
+function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : fallback;
 }
 
@@ -132,13 +137,31 @@ async function executeAction(
   } = {},
 ): Promise<boolean> {
   const title = m(ACTION_FAILURE_TITLES[action]);
-  if (!checkPermission(thread, title, action === "settle" || action === "unsettle")) return false;
+  const isLocalLaunching =
+    action === "delete" && hasLocalLaunchingChat(thread.environmentId, thread.id);
+  if (
+    !isLocalLaunching &&
+    !checkPermission(thread, title, action === "settle" || action === "unsettle")
+  )
+    return false;
   const key = threadKey(thread);
   // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
   if (pendingActions.get(key) === action) return false;
   pendingActions.set(key, action);
   impactHaptic();
   const succeeded = await (async () => {
+    if (action === "delete") {
+      try {
+        if ((await cancelLaunchingChat(thread.environmentId, thread.id)) === "removed") {
+          for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+          return true;
+        }
+      } catch (error) {
+        alert(title, errorText(error, m(ACTION_FAILURES.delete)));
+        return false;
+      }
+      if (!checkPermission(thread, title)) return false;
+    }
     if ((action === "settle" || action === "unsettle") && !configLoaded(thread)) {
       alert(
         title,
@@ -345,7 +368,11 @@ export function archiveThread(thread: Thread) {
 
 export async function confirmDeleteThread(thread: Thread) {
   const live = liveThread(thread);
-  if (!checkPermission(live, m(ACTION_FAILURE_TITLES.delete))) return false;
+  if (
+    !hasLocalLaunchingChat(live.environmentId, live.id) &&
+    !checkPermission(live, m(ACTION_FAILURE_TITLES.delete))
+  )
+    return false;
   const confirmed = await confirm({
     title: m(msg("Delete thread?")),
     message: m(
@@ -354,7 +381,7 @@ export async function confirmDeleteThread(thread: Thread) {
     confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
   });
-  return confirmed && executeAction("delete", live);
+  return confirmed && executeAction("delete", liveThread(live));
 }
 
 export async function settleThread(input: Thread) {
@@ -1547,7 +1574,11 @@ export async function confirmDeleteThreads(
   if (bulkDeleteInFlight) return new Set();
   const targets = deduplicateLiveThreads(inputThreads);
   if (targets.length === 0) return new Set();
-  if (!targets.every((thread) => hasPermission(thread))) {
+  if (
+    !targets.every(
+      (thread) => hasLocalLaunchingChat(thread.environmentId, thread.id) || hasPermission(thread),
+    )
+  ) {
     alert(m(ACTION_FAILURE_TITLES.delete), m(msg("This connection cannot change threads.")));
     return new Set();
   }
@@ -1590,7 +1621,7 @@ export async function confirmDeleteThreads(
     const failures: string[] = [];
     const permitted: Thread[] = [];
     for (const thread of liveTargets) {
-      if (!hasPermission(thread)) {
+      if (!hasLocalLaunchingChat(thread.environmentId, thread.id) && !hasPermission(thread)) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
       }
@@ -1601,6 +1632,20 @@ export async function confirmDeleteThreads(
     await Promise.all(
       permitted.map(async (thread) => {
         const key = threadKey(thread);
+        try {
+          if ((await cancelLaunchingChat(thread.environmentId, thread.id)) === "removed") {
+            for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+            deletedKeys.add(key);
+            return;
+          }
+        } catch (error) {
+          failures.push(errorText(error, m(ACTION_FAILURES.delete)));
+          return;
+        }
+        if (!hasPermission(thread)) {
+          failures.push(m(msg("This connection cannot change threads.")));
+          return;
+        }
         const result = await runAtomCommand(
           appAtomRegistry,
           threadEnvironment.delete,

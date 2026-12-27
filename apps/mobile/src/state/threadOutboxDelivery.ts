@@ -53,7 +53,10 @@ import {
 import { appAtomRegistry } from "./atom-registry";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
+  clearPendingThreadCreationDispatched,
   clearPendingThreadCreationOutcome,
+  isPendingThreadCreationCancelling,
+  markPendingThreadCreationDispatched,
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
@@ -1259,7 +1262,9 @@ export function createThreadOutboxDelivery(): {
         startFromOrigin: false,
       };
     }
+    if (isPendingThreadCreationCancelling(persistedMessage.messageId)) return;
     launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
+    markPendingThreadCreationDispatched(persistedMessage.messageId);
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: buildProjectThreadStartTurnInput(
@@ -1362,7 +1367,7 @@ export function createThreadOutboxDelivery(): {
         ),
       };
     }
-    if (editingQueuedMessageIds[messageId]) {
+    if (editingQueuedMessageIds[messageId] || isPendingThreadCreationCancelling(messageId)) {
       return { _tag: "Wait" };
     }
     const blockedRecovery = blockedRecoveries.get(messageId);
@@ -1637,7 +1642,10 @@ export function createThreadOutboxDelivery(): {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
     }
     for (const messageId of launchedCreations.keys()) {
-      if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);
+      if (!queuedMessageIds.has(messageId)) {
+        launchedCreations.delete(messageId);
+        clearPendingThreadCreationDispatched(messageId);
+      }
     }
     for (const [messageId, release] of familyMounts) {
       if (!queuedMessageIds.has(messageId)) {
@@ -1694,6 +1702,10 @@ export function createThreadOutboxDelivery(): {
         if (fiber !== undefined) Effect.runFork(Fiber.interrupt(fiber));
       }
       threadFibers.clear();
+      for (const messageId of launchedCreations.keys()) {
+        clearPendingThreadCreationDispatched(messageId);
+      }
+      launchedCreations.clear();
       retries.clear();
       appAtomRegistry.set(retryingQueuedMessageIdsAtom, {});
       for (const blocked of blockedRecoveries.values()) blocked.unsubscribe();

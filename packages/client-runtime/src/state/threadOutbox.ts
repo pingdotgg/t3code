@@ -48,6 +48,25 @@ export function resolveThreadOutboxDeliveryAction(input: {
   return input.environmentConnected ? "send" : "wait";
 }
 
+/**
+ * Whether deleting a launching thread should cancel and remove its local outbox creation instead
+ * of sending `thread.delete` to the server. False once the server shell exists, creation delivery
+ * was acknowledged, or `startTurn` has already been dispatched.
+ */
+export function canDeletePendingThreadCreationLocally(input: {
+  readonly serverShellExists: boolean;
+  readonly creationDelivered: boolean;
+  readonly hasQueuedCreation: boolean;
+  readonly creationDispatchedToServer: boolean;
+}): boolean {
+  return (
+    !input.serverShellExists &&
+    !input.creationDelivered &&
+    input.hasQueuedCreation &&
+    !input.creationDispatchedToServer
+  );
+}
+
 function errorMessage(error: unknown): string | null {
   if (error instanceof Error) {
     return error.message;

@@ -1,7 +1,14 @@
 import { makeThreadShellFixture } from "../../test-fixtures";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts/threadTitle";
 import * as Cause from "effect/Cause";
@@ -35,6 +42,9 @@ const state = vi.hoisted(() => ({
   afterRequest: undefined as (() => void) | undefined,
   unsettleValue: undefined as unknown,
   heldActions: new Map<string, Promise<void>>(),
+  removedOutboxMessages: [] as string[],
+  onOutboxRemoved: undefined as (() => void) | undefined,
+  outboxRemoveError: null as Error | null,
 }));
 
 vi.mock("gt-react-native", async (importOriginal) => {
@@ -126,6 +136,8 @@ vi.mock("../../state/atom-registry", async () => {
         typeof atom === "string"
           ? stub.set(atom, value as boolean)
           : registry.set(atom as Parameters<typeof registry.set>[0], value),
+      subscribe: (atom: unknown, listener: (value: unknown) => void) =>
+        registry.subscribe(atom as Parameters<typeof registry.subscribe>[0], listener),
     },
   };
 });
@@ -133,6 +145,25 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
 }));
 vi.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
+vi.mock("../../state/thread-outbox-removal", () => ({
+  removeThreadOutboxMessage: async (message: {
+    readonly environmentId: string;
+    readonly threadId: string;
+    readonly messageId: string;
+  }) => {
+    if (state.outboxRemoveError) throw state.outboxRemoveError;
+    state.removedOutboxMessages.push(message.messageId);
+    const key = `${message.environmentId}:${message.threadId}`;
+    const current = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+    const remaining = (current[key] ?? []).filter((entry) => entry.messageId !== message.messageId);
+    const next = { ...current };
+    if (remaining.length === 0) delete next[key];
+    else next[key] = remaining;
+    appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, next);
+    state.onOutboxRemoved?.();
+    return true;
+  },
+}));
 vi.mock("../../state/thread-order", () => ({
   threadDropBusyAtom: "thread-drop-busy",
   getPendingThreadOrder: () => state.pendingOrder,
@@ -203,6 +234,12 @@ vi.mock("../../state/threads", () => ({
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  clearPendingThreadCreationDispatched,
+  markPendingThreadCreationDispatched,
+  pendingThreadCreationOutcomesAtom,
+} from "../../state/pending-thread-creation";
+import { threadOutboxManager, type QueuedThreadMessage } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
 import { useThreadListActions } from "./useThreadListActions";
@@ -254,6 +291,11 @@ beforeEach(() => {
   state.afterRequest = undefined;
   state.unsettleValue = undefined;
   state.heldActions = new Map();
+  state.removedOutboxMessages = [];
+  state.onOutboxRemoved = undefined;
+  state.outboxRemoveError = null;
+  appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
+  appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
 });
 
 afterEach(() => {
@@ -850,5 +892,149 @@ describe("bulk thread actions", () => {
 
     actions.confirmDeleteThreads([first]);
     expect(state.dialogs).toHaveLength(2);
+  });
+});
+
+describe("local launching thread deletion", () => {
+  function makeQueuedCreation(overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage {
+    return {
+      environmentId: primaryEnvironmentId,
+      threadId: ThreadId.make("launching-thread"),
+      messageId: MessageId.make("launching-msg"),
+      commandId: CommandId.make("launching-cmd"),
+      text: "Fix login",
+      attachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+      createdAt: "2026-06-01T00:00:00.000Z",
+      creation: {
+        projectId: ProjectId.make("project"),
+        workspaceMode: "local",
+        branch: null,
+        worktreePath: null,
+      },
+      ...overrides,
+    };
+  }
+
+  it("removes an undispatched local launching thread from the outbox without calling server delete", async () => {
+    const threadId = ThreadId.make("stuck-launch");
+    const creation = makeQueuedCreation({
+      environmentId: otherEnvironmentId,
+      threadId,
+      messageId: MessageId.make("stuck-creation"),
+    });
+    const followUp: QueuedThreadMessage = {
+      ...makeQueuedCreation({
+        environmentId: otherEnvironmentId,
+        threadId,
+        messageId: MessageId.make("stuck-followup"),
+      }),
+      creation: undefined,
+    };
+    const key = `${otherEnvironmentId}:${threadId}`;
+    appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {
+      [key]: [creation, followUp],
+    });
+    appAtomRegistry.set(composerDraftsAtom, { [key]: { text: "extra", attachments: [] } });
+
+    // Even without server operate scope, deleting a local-only launching thread succeeds locally.
+    const thread = makeThread({ environmentId: otherEnvironmentId, id: threadId, title: "Stuck" });
+    useThreadListActions().confirmDeleteThread(thread);
+    const dialog = state.dialogs.at(-1);
+    expect(dialog?.onConfirm).toBeTypeOf("function");
+
+    const draftCleared = Promise.withResolvers<void>();
+    const unsubscribe = (
+      appAtomRegistry as unknown as {
+        subscribe: (
+          atom: unknown,
+          listener: (drafts: Record<string, unknown>) => void,
+        ) => () => void;
+      }
+    ).subscribe(composerDraftsAtom, (drafts) => {
+      if (drafts[key] === undefined) draftCleared.resolve();
+    });
+    try {
+      dialog!.onConfirm();
+      await draftCleared.promise;
+    } finally {
+      unsubscribe();
+    }
+
+    expect(state.removedOutboxMessages).toEqual(["stuck-creation", "stuck-followup"]);
+    expect(state.requests).toEqual([]);
+    expect(state.alerts).toEqual([]);
+    expect(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).toEqual({});
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
+  });
+
+  it("falls through to server delete if the thread lands on the server or dispatches before confirm", async () => {
+    const threadId = ThreadId.make("raced-launch");
+    const creation = makeQueuedCreation({
+      threadId,
+      messageId: MessageId.make("raced-creation"),
+    });
+    const key = `${primaryEnvironmentId}:${threadId}`;
+    appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, { [key]: [creation] });
+
+    const thread = makeThread({ id: threadId, title: "Raced" });
+    useThreadListActions().confirmDeleteThread(thread);
+    const dialog = state.dialogs.at(-1);
+    expect(dialog?.onConfirm).toBeTypeOf("function");
+
+    // Simulate startTurn dispatching before the user taps Delete.
+    markPendingThreadCreationDispatched(creation.messageId);
+    try {
+      const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
+      dialog!.onConfirm();
+      await deleted;
+
+      expect(state.removedOutboxMessages).toEqual([]);
+      expect(state.requests).toEqual([
+        expect.objectContaining({ action: "delete", input: { threadId } }),
+      ]);
+    } finally {
+      clearPendingThreadCreationDispatched(creation.messageId);
+    }
+  });
+
+  it("handles bulk delete mixing a local launching thread and a server thread", async () => {
+    const actions = useThreadListActions();
+    const localThreadId = ThreadId.make("bulk-local");
+    const serverThreadId = ThreadId.make("bulk-server");
+    const creation = makeQueuedCreation({
+      environmentId: otherEnvironmentId,
+      threadId: localThreadId,
+      messageId: MessageId.make("bulk-local-msg"),
+    });
+    const localKey = `${otherEnvironmentId}:${localThreadId}`;
+    appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {
+      [localKey]: [creation],
+    });
+    const serverThread = makeThread({ id: serverThreadId, title: "Server" });
+    state.shells = [serverThread];
+    const localThread = makeThread({
+      environmentId: otherEnvironmentId,
+      id: localThreadId,
+      title: "Local",
+    });
+
+    let resolveSettled: ((keys: ReadonlySet<string>) => void) | undefined;
+    const settled = new Promise<ReadonlySet<string>>((resolve) => {
+      resolveSettled = resolve;
+    });
+    actions.confirmDeleteThreads([localThread, serverThread], undefined, (keys) =>
+      resolveSettled?.(keys),
+    );
+    state.dialogs.at(-1)!.onConfirm();
+    const deletedKeys = await settled;
+
+    expect(state.removedOutboxMessages).toEqual(["bulk-local-msg"]);
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      `delete:${serverThreadId}`,
+    ]);
+    expect([...deletedKeys].toSorted()).toEqual(
+      [localKey, `${primaryEnvironmentId}:${serverThreadId}`].toSorted(),
+    );
   });
 });

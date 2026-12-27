@@ -5,6 +5,7 @@ import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups"
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { provideAtomRuntime, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  canDeletePendingThreadCreationLocally,
   pendingThreadCreationShell,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
@@ -263,6 +264,9 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
 
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
+const deliveryControllers = new Map<MessageId, AbortController>();
+const dispatchedToServer = new Set<MessageId>();
+const cancelling = new Set<MessageId>();
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -348,7 +352,17 @@ function fail(chat: QueuedNewChat, message: string) {
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
 async function deliver(chat: QueuedNewChat) {
-  const signal = removalSignal(chat.environmentId);
+  if (cancelling.has(chat.messageId)) return;
+  const envSignal = removalSignal(chat.environmentId);
+  const controller = new AbortController();
+  const onEnvAbort = () => controller.abort();
+  if (envSignal.aborted) {
+    controller.abort();
+  } else {
+    envSignal.addEventListener("abort", onEnvAbort, { once: true });
+  }
+  const { signal } = controller;
+  deliveryControllers.set(chat.messageId, controller);
   inFlight.add(chat.messageId);
   try {
     const delivered = appAtomRegistry
@@ -366,8 +380,9 @@ async function deliver(chat: QueuedNewChat) {
       return;
     }
     const workspace = await pullRequestWorkspace(chat, signal);
-    if (workspace === null || signal.aborted) return;
+    if (workspace === null || signal.aborted || cancelling.has(chat.messageId)) return;
     const isWorktree = workspace.workspaceMode === "worktree";
+    dispatchedToServer.add(chat.messageId);
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,
@@ -432,11 +447,17 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat, uploaded.references);
       return;
     }
+    dispatchedToServer.delete(chat.messageId);
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } catch (error) {
     if (!signal.aborted) throw error;
   } finally {
+    envSignal.removeEventListener("abort", onEnvAbort);
+    if (deliveryControllers.get(chat.messageId) === controller) {
+      deliveryControllers.delete(chat.messageId);
+    }
     inFlight.delete(chat.messageId);
+    dispatchedToServer.delete(chat.messageId);
   }
 }
 
@@ -498,7 +519,7 @@ async function pullRequestWorkspace(chat: QueuedNewChat, signal: AbortSignal) {
 
 function drain(sending: ReadonlyArray<QueuedNewChat>) {
   for (const chat of sending) {
-    if (!inFlight.has(chat.messageId)) void deliver(chat);
+    if (!inFlight.has(chat.messageId) && !cancelling.has(chat.messageId)) void deliver(chat);
   }
 }
 
@@ -618,6 +639,65 @@ export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
 export function holdQueuedChat(messageId: MessageId): () => void {
   toggle(heldAtom, messageId, true);
   return () => toggle(heldAtom, messageId, false);
+}
+
+function findLocalLaunchingChat(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): QueuedNewChat | null {
+  const key = scopedThreadKey({ environmentId, threadId });
+  const chat = readOutbox().find(
+    (entry) => entry.environmentId === environmentId && entry.threadId === threadId,
+  );
+  const canDeleteLocally = canDeletePendingThreadCreationLocally({
+    serverShellExists: appAtomRegistry
+      .get(environmentThreadShells.threadShellsAtom)
+      .some((shell) => shell.environmentId === environmentId && shell.id === threadId),
+    creationDelivered: appAtomRegistry
+      .get(deliveredChatsAtom)
+      .some((delivered) => chatThreadKey(delivered) === key),
+    hasQueuedCreation: chat !== undefined,
+    creationDispatchedToServer: chat !== undefined && dispatchedToServer.has(chat.messageId),
+  });
+  return canDeleteLocally && chat !== undefined ? chat : null;
+}
+
+/** Whether `(environmentId, threadId)` is a local outbox launch not yet dispatched to the server. */
+export function hasLocalLaunchingChat(environmentId: EnvironmentId, threadId: ThreadId): boolean {
+  return findLocalLaunchingChat(environmentId, threadId) !== null;
+}
+
+/**
+ * Cancels and removes a local outbox launch that has not yet been dispatched to the server,
+ * aborting any in-flight attachment upload or PR checkout. Returns `"not-local"` once dispatched
+ * or present on the server so callers fall through to server deletion.
+ */
+export async function cancelLaunchingChat(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): Promise<"removed" | "not-local"> {
+  const target = findLocalLaunchingChat(environmentId, threadId);
+  if (target === null) return "not-local";
+  cancelling.add(target.messageId);
+  deliveryControllers.get(target.messageId)?.abort();
+  try {
+    const removed = await runSerialized(async () => {
+      const live = findLocalLaunchingChat(environmentId, threadId);
+      if (live === null) return null;
+      const next = readOutbox().filter((entry) => entry.messageId !== live.messageId);
+      await writeOutbox(next);
+      attempts.delete(live.messageId);
+      toggle(retryingAtom, live.messageId, false);
+      publishOutbox(next);
+      return live;
+    });
+    if (removed === null) return "not-local";
+    releaseSavedModelPick(removed, removed.modelSelection);
+    discardAttachmentFiles(removed.attachments);
+    return "removed";
+  } finally {
+    cancelling.delete(target.messageId);
+  }
 }
 
 /** Drops an unsent chat and its attachment files; false when it is being sent. */

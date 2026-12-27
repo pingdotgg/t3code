@@ -3,6 +3,7 @@ import type { LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t3tools/client-runtime/state/thread-outbox";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
 import { mSource } from "gt-react-native";
@@ -93,6 +94,35 @@ export function resolvePendingThreadCreation(input: {
 export const pendingThreadCreationOutcomesAtom = Atom.make<
   Readonly<Record<string, PendingThreadCreationOutcome>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:outcomes"));
+
+const dispatchedCreationMessageIds = new Set<MessageId>();
+const cancellingCreationMessageIds = new Set<MessageId>();
+
+/** Tracks creation messages whose `startTurn` command has been dispatched to the server. */
+export function markPendingThreadCreationDispatched(messageId: MessageId): void {
+  dispatchedCreationMessageIds.add(messageId);
+}
+
+export function clearPendingThreadCreationDispatched(messageId: MessageId): void {
+  dispatchedCreationMessageIds.delete(messageId);
+}
+
+export function isPendingThreadCreationDispatched(messageId: MessageId): boolean {
+  return dispatchedCreationMessageIds.has(messageId);
+}
+
+/** Tracks creation messages currently being deleted locally so delivery cannot dispatch `startTurn`. */
+export function markPendingThreadCreationCancelling(messageId: MessageId): void {
+  cancellingCreationMessageIds.add(messageId);
+}
+
+export function clearPendingThreadCreationCancelling(messageId: MessageId): void {
+  cancellingCreationMessageIds.delete(messageId);
+}
+
+export function isPendingThreadCreationCancelling(messageId: MessageId): boolean {
+  return cancellingCreationMessageIds.has(messageId);
+}
 
 export function recordPendingThreadCreationOutcome(outcome: PendingThreadCreationOutcome): void {
   const key = scopedThreadKey(outcome.message.environmentId, outcome.message.threadId);
