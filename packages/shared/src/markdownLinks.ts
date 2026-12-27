@@ -1193,7 +1193,14 @@ const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    from: number,
+    to: number,
+    start: number,
+    image: boolean,
+    nested: boolean,
+  ) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
 ) {
@@ -1252,7 +1259,7 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image, openers.length > 0);
     }
   }
 }
@@ -1311,7 +1318,7 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
     (from === 0 && PRECEDING_BARE_URL_START.test(markdown.slice(0, end))) ||
     PRECEDING_BARE_URL.test(markdown.slice(from, end));
   const hasPrecedingBareUrl = (start: number): boolean => {
-    if (start <= urlScanned) return false;
+    if (start <= urlScanned) return urlRunMatches;
     let sep = start - 1;
     while (sep >= urlScanned && !/[\s<]/.test(markdown[sep]!)) sep--;
     if (sep >= urlScanned) {
@@ -1327,20 +1334,21 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
     urlScanned = start;
     return urlRunMatches;
   };
-  visitLinkTails(markdown, (href, from, to, start, image) => {
+  visitLinkTails(markdown, (href, from, to, start, image, nested) => {
+    const forms =
+      (!image || !nested) &&
+      !hasPrecedingBareUrl(start) &&
+      !(image
+        ? /[<|]/.test(markdown.slice(start + 2, from - 1))
+        : MAYBE_BROKEN_LINK_LABEL.test(markdown.slice(start + 1, from - 1)));
     // Images in a link's label show as text, so they are not links of their own.
-    if (
-      (hrefs.at(-1)?.offset ?? -Infinity) > start &&
-      (image ||
-        (!hasPrecedingBareUrl(start) &&
-          !MAYBE_BROKEN_LINK_LABEL.test(markdown.slice(start + 1, from - 1))))
-    ) {
+    if ((hrefs.at(-1)?.offset ?? -Infinity) > start && (image || forms)) {
       while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
-      if (!image) {
-        urlScanned = to;
-        urlRunBoundary = to - 1;
-        urlRunMatches = false;
-      }
+    }
+    if (forms) {
+      urlScanned = to;
+      urlRunBoundary = to - 1;
+      urlRunMatches = false;
     }
     if (href) hrefs.push({ href, offset: from });
   });
