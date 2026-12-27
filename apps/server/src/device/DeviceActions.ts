@@ -484,15 +484,12 @@ const quiet = <A, E>(effect: Effect.Effect<A, E>) =>
 const isOperationError = Schema.is(DeviceOperationError);
 /** The command timed out, did not start, or lost its SSH connection. */
 const NOT_RUN_EXIT_CODES = new Set<number | undefined>([124, 127, 255]);
+const isNotRunError = (error: unknown): error is DeviceOperationError =>
+  isOperationError(error) && NOT_RUN_EXIT_CODES.has(error.exitCode);
 
 /** Like `quiet`, but still fails when the host did not run the command. */
 const quietIfRun = <A, E>(effect: Effect.Effect<A, E>) =>
-  effect.pipe(
-    Effect.catchIf(
-      (error) => !isOperationError(error) || !NOT_RUN_EXIT_CODES.has(error.exitCode),
-      () => Effect.undefined,
-    ),
-  );
+  effect.pipe(Effect.catchIf(isNotRunError, Effect.fail, () => Effect.undefined));
 
 const readIos = Effect.fn("DeviceActions.readIos")(function* (
   ready: DeviceHostReady,
