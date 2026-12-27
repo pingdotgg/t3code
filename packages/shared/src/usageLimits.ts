@@ -936,7 +936,10 @@ export function nextPoolRefill(pool: LimitPoolWindow, now: number) {
     const restoresPercent = Math.round(
       compensatedSum(refills.map((reset) => reset.restoresExact).sort((a, b) => a - b)),
     );
-    if (restoresPercent > 0) return { member: refills[0]!.member, at, restoresPercent };
+    if (restoresPercent > 0) {
+      const { member } = refills.find((reset) => reset.restoresPercent > 0) ?? refills[0]!;
+      return { member, at, restoresPercent };
+    }
   }
   return null;
 }
