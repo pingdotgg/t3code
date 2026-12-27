@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import {
   UsageProviderKind,
   type UsageModelFilter,
@@ -60,6 +61,29 @@ export function toggleUsageProvider(
   if (next.has(provider)) next.delete(provider);
   else next.add(provider);
   return next;
+}
+
+/** A single account can show one total in its heading unless the choices differ by bar. */
+export function accountResetCount(credits: ServerProviderResetCredits | undefined): number {
+  return credits?.options?.some((option) => option.displayWindowId !== undefined)
+    ? 0
+    : (credits?.availableCount ?? 0);
+}
+
+export function resetCreditsForWindow(
+  credits: ServerProviderResetCredits | undefined,
+  windowId: string,
+): ServerProviderResetCredits | undefined {
+  if (!credits?.options) return credits;
+  const options = credits.options.filter(
+    (option) => option.displayWindowId === undefined || option.displayWindowId === windowId,
+  );
+  if (options.length === credits.options.length) return credits;
+  if (options.length === 0) return undefined;
+  return {
+    options,
+    availableCount: options.reduce((total, option) => total + option.availableCount, 0),
+  };
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */

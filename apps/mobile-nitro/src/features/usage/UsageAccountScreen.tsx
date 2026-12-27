@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import { resetCreditFailureText, resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -188,6 +188,7 @@ export function UsageAccountScreen() {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const credits = window && resetCreditsForWindow(account?.limits.resetCredits, window.id);
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 
@@ -285,7 +286,7 @@ export function UsageAccountScreen() {
               </Text>
             )}
           </Card>
-          {account.redeem && account.limits.resetCredits ? (
+          {account.redeem && credits ? (
             <Card>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                 {m(msg("Reset credits"))}
@@ -294,7 +295,7 @@ export function UsageAccountScreen() {
                 key={account.key}
                 environmentId={account.redeem.environmentId}
                 input={account.redeem.input}
-                credits={account.limits.resetCredits}
+                credits={credits}
                 now={now}
               />
             </Card>

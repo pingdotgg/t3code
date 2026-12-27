@@ -3,6 +3,7 @@ import type {
   ServerProviderResetCreditOption,
   ServerProviderResetCredits,
 } from "@t3tools/contracts/providerUsageLimits";
+import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -107,9 +108,18 @@ const isFutureTimestamp = (value: string, nowMs: number) => {
 // Claude Code's own grouping: a grant that gives back weekly usage is a Fable reset, else its
 // declared type, else what it clears.
 const RESET_KINDS = {
-  session: { label: "5-hour reset", description: "Refills your 5-hour limit." },
-  weekly: { label: "Weekly reset", description: "Refills your weekly limit." },
+  session: {
+    displayWindowId: "five_hour",
+    label: "5-hour reset",
+    description: "Refills your 5-hour limit.",
+  },
+  weekly: {
+    displayWindowId: "seven_day",
+    label: "Weekly reset",
+    description: "Refills your weekly limit.",
+  },
   fable: {
+    displayWindowId: claudeScopedWindowId("Fable"),
     label: "Fable reset",
     description:
       "Refills your Fable allowance and gives back what Fable used on your weekly limit. It doesn't reset your whole week.",

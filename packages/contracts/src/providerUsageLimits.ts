@@ -30,6 +30,8 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: TrimmedNonEmptyString,
+  /** The usage bar that offers this reset. Account-wide resets omit it. */
+  displayWindowId: Schema.optional(ServerProviderUsageWindow.fields.id),
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
 });

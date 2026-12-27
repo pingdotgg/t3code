@@ -1,6 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { accountResetCount, resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -175,9 +176,8 @@ function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: 
   );
 }
 
-function CreditCount(props: { readonly account: LimitAccount }) {
+function CreditCount({ credits }: { readonly credits: number }) {
   const theme = useTheme();
-  const credits = props.account.limits.resetCredits?.availableCount ?? 0;
   if (!credits) return null;
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -216,6 +216,7 @@ function PoolWindowRow(props: {
     });
 
   const single = pool.columns.length === 1 ? pool.members[0] : undefined;
+  const credits = single?.account.limits.resetCredits;
   const resetDetail = refill ?? (single && resetLabels(single.window, now, m)?.full);
   const summary = (
     <View layout={{ gap: 6 }}>
@@ -231,6 +232,11 @@ function PoolWindowRow(props: {
             ? m(msg`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`)
             : m(msg`${{ remaining: pool.remainingPercent }}% left`)}
         </Text>
+        {single && !accountResetCount(credits) ? (
+          <CreditCount
+            credits={resetCreditsForWindow(credits, single.window.id)?.availableCount ?? 0}
+          />
+        ) : null}
         {single ? <Icon name="chevron.right" size={12} color={theme.tertiary} /> : null}
       </View>
       {props.description ? (
@@ -400,7 +406,11 @@ function PoolWindowRow(props: {
                   </Text>
                 </View>
               ) : null}
-              <CreditCount account={account} />
+              <CreditCount
+                credits={
+                  resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0
+                }
+              />
             </Pressable>
           );
         })}
@@ -439,7 +449,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
         ) : null}
       </View>
       {single?.email ? <AccountChip email={single.email} /> : null}
-      {single ? <CreditCount account={single} /> : null}
+      {single ? <CreditCount credits={accountResetCount(single.limits.resetCredits)} /> : null}
     </View>
   );
   const rows = displayLimitWindows(pool).map((window) => ({
