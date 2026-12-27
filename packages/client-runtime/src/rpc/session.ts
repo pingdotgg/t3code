@@ -90,7 +90,6 @@ function withIdleOnlyClientPings(
   options: {
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
-    readonly onSilent: () => void;
     readonly onPingTimeout: () => void;
     readonly pingCohort: PingCohort;
   },
@@ -102,7 +101,6 @@ function withIdleOnlyClientPings(
   }
   const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
   const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
-  const silentNanos = minBigInt(timeoutNanos, Duration.toNanosUnsafe(PING_TIMEOUT));
   // A delayed first tick still needs time for a reply, but a longer idle interval
   // must not extend the silence deadline by another full interval after sleep.
   const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
@@ -222,9 +220,10 @@ function withIdleOnlyClientPings(
           const coalesced = coalescedPingRequested;
           coalescedPingRequested = false;
           if (firstPingSentNanos !== undefined) {
-            const replyDueAt = firstPingSentNanos + probeReplyWindowNanos;
-            const timeoutAt = maxBigInt(lastInboundNanos + timeoutNanos, replyDueAt);
-            const silentAt = maxBigInt(lastInboundNanos + silentNanos, replyDueAt);
+            const timeoutAt = maxBigInt(
+              lastInboundNanos + timeoutNanos,
+              firstPingSentNanos + probeReplyWindowNanos,
+            );
             if (now >= timeoutAt) {
               closed = true;
               readyBatch = undefined;
@@ -242,7 +241,6 @@ function withIdleOnlyClientPings(
               yield* Fiber.interrupt(pumpFiber);
               return;
             }
-            if (now >= silentAt) options.onSilent();
             const lastPingAt = lastPingSentNanos ?? firstPingSentNanos;
             const nextPingAt = lastPingAt + intervalNanos;
             const due = now >= nextPingAt;
@@ -250,8 +248,7 @@ function withIdleOnlyClientPings(
               yield* sendPing(now, due);
               continue;
             }
-            const limitAt = now < silentAt ? silentAt : timeoutAt;
-            yield* sleepForPing(minBigInt(limitAt, nextPingAt) - now);
+            yield* sleepForPing(minBigInt(timeoutAt, nextPingAt) - now);
             continue;
           }
 
@@ -311,8 +308,6 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
-  /** Resolves while the socket is silent for `PING_TIMEOUT` but a longer `pingTimeout` keeps it. */
-  readonly awaitSilence?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -580,13 +575,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
-    const silent = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
-        silent.closeUnsafe();
       });
       return socket;
     };
@@ -601,7 +594,6 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout,
-          onSilent: () => silent.openUnsafe(),
           onPingTimeout: () => {
             pingTimedOut = true;
           },
@@ -1130,7 +1122,6 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
-      awaitSilence: silent.await,
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

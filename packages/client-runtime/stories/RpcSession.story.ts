@@ -21,7 +21,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
-const { Connection, Rpc } = Story;
+const { Rpc } = Story;
 
 const T0 = "2026-04-10T00:00:00.000Z";
 const T1 = "2026-04-10T00:05:00.000Z";
@@ -373,25 +373,13 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Rpc.expectPings(hostB, 3),
         Rpc.expectPings(hostC, 2),
 
-        // Host A's replies are late. Host B is gone. Host C answers, but not on this socket.
-        Connection.setEndpoint(hostA, { suppressPong: true, socketOpenDelay: "4 seconds" }),
-        Connection.setEndpoint(hostB, { httpSilent: true, socketSilent: true }),
-        Connection.setEndpoint(hostC, { suppressPong: true }),
-        Connection.watchPhases(hostC),
-        Story.advance("14900 millis"),
-        Story.Client.expectConnected(hostC, { generation: 1 }),
-        Story.advance("300 millis"),
-        Story.Host.configure(hostA, "a late Pong on the first socket", (h) => {
-          h.sockets[0]!.sendPong();
+        Story.Host.configure(hostB, "suppress automatic Pong", (h) => {
+          h.endpointBehavior(h.httpBaseUrl).suppressPong = true;
         }),
-        Story.advance("800 millis"),
-        Story.Client.expectConnected(hostC, { generation: 2 }),
-        Connection.expectWatchedPhases(hostC, { all: "connected" }),
-        Story.advance("3999 millis"),
-        Story.Client.expectConnected(hostA, { generation: 1 }),
-        Story.Client.expectConnected(hostB, { generation: 1 }),
+        Story.advance("19999 millis"),
+        Story.Client.awaitPhase(hostB, "connected"),
         Story.advance("1 millis"),
-        Story.Client.awaitPhase(hostB, "connecting"),
+        Story.Client.awaitPhase(hostB, "backoff"),
       );
     },
   );
