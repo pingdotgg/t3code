@@ -58,7 +58,8 @@ import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 
-import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { composerTargetKey, type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { shouldRefocusComposerOnWindowFocus } from "../ChatView.logic";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
@@ -424,6 +425,7 @@ export function PullRequestDetailPanel({
   onClose,
   context = "page",
   composerDraftTarget,
+  onComposerFocusRequest,
   onBack,
   onSelectPullRequest,
   onGuideShown,
@@ -453,6 +455,7 @@ export function PullRequestDetailPanel({
   onClose?: () => void;
   context?: "page" | "thread";
   composerDraftTarget?: ScopedThreadRef | DraftId;
+  onComposerFocusRequest?: () => void;
   onBack?: (() => void) | undefined;
   onGuideShown?: (() => void) | undefined;
   /** A clicked link into this pull request, waiting to be shown. */
@@ -1114,6 +1117,15 @@ export function PullRequestDetailPanel({
   };
 
   const attachTarget = composerDraftTarget ?? null;
+  // Activity can arrive after the user switched drafts or started typing elsewhere.
+  const canFocusAfterFetch = useStableCallback((target: ScopedThreadRef | DraftId) => {
+    const doc = view.document;
+    return (
+      attachTarget !== null &&
+      composerTargetKey(attachTarget) === composerTargetKey(target) &&
+      shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
+    );
+  });
   const canPrepareWorktree = prepareThread.isAllowed && canOperateThread;
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
@@ -1152,6 +1164,7 @@ export function PullRequestDetailPanel({
     if (!detail || handoff !== null) return;
     if (attachTarget !== null) {
       writeHandoffToComposer(attachTarget, task);
+      onComposerFocusRequest?.();
       toastManager.add({
         type: "success",
         title: resolve(msg("Added to the composer")),
@@ -1235,6 +1248,7 @@ export function PullRequestDetailPanel({
     if (attachTarget !== null && task !== null) {
       releaseClaim();
       writeHandoffToComposer(attachTarget, task);
+      if (!preclaimed || canFocusAfterFetch(attachTarget)) onComposerFocusRequest?.();
       toastManager.add({
         type: "success",
         title: resolve(msg("Added to the composer")),

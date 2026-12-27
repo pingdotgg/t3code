@@ -4112,6 +4112,7 @@ export default function ChatView(props: ChatViewProps) {
       pullRequest={{
         capabilityKnown: pullRequestsCapabilityKnown,
         supported: supportsPullRequests,
+        onComposerFocusRequest: scheduleComposerFocusStable,
         projectId: activeThread.projectId,
         pullRequests: visiblePullRequests,
         linkedPullRequest: linkedThreadPullRequest,

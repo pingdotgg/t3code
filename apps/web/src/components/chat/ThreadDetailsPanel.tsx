@@ -285,6 +285,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                       threadRef={activeThreadRef}
                       project={project}
                       composerTarget={props.composerDraftTarget}
+                      onComposerFocusRequest={props.onComposerFocusRequest}
                     />
                     <ThreadDetailsThreadIssueRows threadRef={activeThreadRef} />
                   </>

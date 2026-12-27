@@ -101,6 +101,7 @@ export function ThreadDetailsPrRow({
   onActed,
   onStopWatching,
   composerTarget,
+  onComposerFocusRequest,
 }: {
   environmentId: EnvironmentId;
   pr: ThreadPr;
@@ -114,6 +115,7 @@ export function ThreadDetailsPrRow({
   onStopWatching?: (() => void) | undefined;
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
+  onComposerFocusRequest?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
@@ -222,6 +224,7 @@ export function ThreadDetailsPrRow({
       return;
     }
     writeHandoffToComposer(composerTarget, task);
+    onComposerFocusRequest?.();
     toastManager.add({
       type: "success",
       title: gt`Added to the composer`,

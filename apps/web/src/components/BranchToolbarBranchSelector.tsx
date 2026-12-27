@@ -1053,6 +1053,7 @@ export function BranchToolbarBranchSelector({
             branchSourceControlProvider={branchStatusQuery.data?.sourceControlProvider}
             onActed={() => branchStatusQuery.refresh()}
             composerTarget={composerTarget}
+            onComposerFocusRequest={onComposerFocusRequest}
           />
         ) : null}
         {displayMode === "panel" ? <ThreadDetailsThreadIssueRows threadRef={threadRef} /> : null}

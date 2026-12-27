@@ -41,6 +41,7 @@ function ThreadDetailsPrLinkRow({
   onActed,
   onStopWatching,
   composerTarget,
+  onComposerFocusRequest,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
@@ -49,6 +50,7 @@ function ThreadDetailsPrLinkRow({
   onActed?: (() => void) | undefined;
   onStopWatching?: (() => void) | undefined;
   composerTarget?: ComposerThreadTarget | undefined;
+  onComposerFocusRequest?: (() => void) | undefined;
 }) {
   const m = useMessages();
   const projects = useProjects();
@@ -74,6 +76,7 @@ function ThreadDetailsPrLinkRow({
       onOpen={onOpen}
       onStopWatching={onStopWatching}
       composerTarget={composerTarget}
+      onComposerFocusRequest={onComposerFocusRequest}
       {...(onActed ? { onActed } : {})}
     />
   );
@@ -140,6 +143,7 @@ function ThreadDetailsPrRows({
               onActed={row.onActed}
               onStopWatching={stopWatching(link)}
               composerTarget={row.composerTarget}
+              onComposerFocusRequest={row.onComposerFocusRequest}
             />
           ))}
         </div>
@@ -156,6 +160,7 @@ export function ThreadDetailsThreadPrRows({
   branchSourceControlProvider,
   onActed,
   composerTarget,
+  onComposerFocusRequest,
 }: {
   threadRef: ScopedThreadRef;
   project: EnvironmentProject | null;
@@ -163,6 +168,7 @@ export function ThreadDetailsThreadPrRows({
   branchSourceControlProvider?: VcsStatusResult["sourceControlProvider"];
   onActed?: () => void;
   composerTarget?: ComposerThreadTarget | undefined;
+  onComposerFocusRequest?: (() => void) | undefined;
 }) {
   const thread = useQuietThreadShell(threadRef);
   const displayed = useThreadDisplayedPullRequest(
@@ -203,6 +209,7 @@ export function ThreadDetailsThreadPrRows({
       label={`#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`}
       onOpen={(event) => openPrLink(event, url)}
       composerTarget={composerTarget}
+      onComposerFocusRequest={onComposerFocusRequest}
       {...(onActed ? { onActed } : {})}
     />
   );
