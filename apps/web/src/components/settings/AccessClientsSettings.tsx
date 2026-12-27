@@ -124,9 +124,7 @@ function useAccessClients(environmentId: EnvironmentId | null) {
       ? environment
       : { ...environment, label: settingsScopeEnvironmentLabel(presentation, known) };
   });
-  const linkExpiries = accessLinkExpiries(inScope);
-  const expiryNowMs = useNowAfterDeadlines(linkExpiries);
-  const nowMs = Math.max(minuteMs, expiryNowMs);
+  const nowMs = Math.max(minuteMs, useNowAfterDeadlines(accessLinkExpiries(inScope)));
   return {
     environments,
     deviceKey,

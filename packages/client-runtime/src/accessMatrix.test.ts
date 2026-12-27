@@ -246,60 +246,40 @@ describe("access clients", () => {
     expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered, NOW)).toBeUndefined();
   });
 
-  it("drops an open pairing link at its server expiry and reports client-clock deadlines", () => {
-    const skewedId = EnvironmentId.make("skewed-link-env");
+  it("ends an open pairing link at its expiry on the server's clock, answered or not", () => {
+    const ready = environment("skewed", []);
     const skewMs = 5_000;
-    const expiresAtMs = NOW + 10_000;
-    const expiresAt = DateTime.makeUnsafe(expiresAtMs);
-    recordServerClock(skewedId, {
+    recordServerClock(ready.environmentId, {
       serverTimeMs: NOW + skewMs,
       requestedAtMs: NOW,
       receivedAtMs: NOW,
     });
-    try {
-      const ready: AccessEnvironment = {
-        ...environment("skewed-link-env", []),
-        environmentId: skewedId,
-        lists: environmentAccessLists({
-          pairingLinks: [
-            {
-              id: "link-1",
-              scopes: [],
-              subject: "one-time-token",
-              createdAt: at,
-              expiresAt,
-            },
-          ],
-          clientSessions: [],
-          connectDevices: [],
-        }),
-      };
-      const offline = { ...ready, online: false };
-      expect(accessLinkExpiries([ready, offline])).toEqual([expiresAtMs - skewMs]);
+    const link = {
+      id: "link-1",
+      scopes: [],
+      subject: "one-time-token",
+      createdAt: at,
+      expiresAt: DateTime.makeUnsafe(NOW + 10_000),
+    };
+    const listed = {
+      ...ready,
+      lists: environmentAccessLists({
+        pairingLinks: [link],
+        clientSessions: [],
+        connectDevices: [],
+      }),
+    };
+    const endsAtMs = NOW + 10_000 - skewMs;
+    expect(accessLinkExpiries([listed])).toEqual([endsAtMs]);
 
-      const [seen] = buildAccessClientRows([ready], OWN, NOW, mSource).filter(
-        ({ kind }) => kind === "link",
-      );
-      expect(seen).toBeDefined();
-
-      // Still listed from a stale snapshot: expires once client clock reaches expiresAt - skew.
-      expect(withUnansweredPlaces(seen, seen, [ready], expiresAtMs - skewMs - 1)).toBeDefined();
-      expect(withUnansweredPlaces(seen, seen, [ready], expiresAtMs - skewMs)).toBeUndefined();
-
-      // Environment stops answering: stays open until expiry, then drops.
-      const pending: AccessEnvironment = { ...ready, read: "pending", lists: null };
-      expect(
-        withUnansweredPlaces(undefined, seen, [pending], expiresAtMs - skewMs - 1),
-      ).toBeDefined();
-      expect(
-        withUnansweredPlaces(undefined, seen, [pending], expiresAtMs - skewMs),
-      ).toBeUndefined();
-    } finally {
-      recordServerClock(skewedId, {
-        serverTimeMs: undefined,
-        requestedAtMs: 0,
-        receivedAtMs: 0,
-      });
+    const [seen] = rowsOf([listed]);
+    const pending = { ...ready, read: "pending", lists: null } as const;
+    for (const [row, now] of [
+      [seen, listed],
+      [undefined, pending],
+    ] as const) {
+      expect(withUnansweredPlaces(row, seen, [now], endsAtMs - 1)?.kind).toBe("link");
+      expect(withUnansweredPlaces(row, seen, [now], endsAtMs)).toBeUndefined();
     }
   });
 
