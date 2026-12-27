@@ -3438,6 +3438,9 @@ it.layer(
       expect(process.resizeCalls).toEqual([]);
 
       yield* report(100, 24);
+      // TUIs debounce resizes, so the changed size has to outlast that.
+      yield* TestClock.adjust("150 millis");
+      expect(process.resizeCalls).toEqual([{ cols: 99, rows: 24 }]);
       yield* TestClock.adjust("1 second");
       expect(process.resizeCalls).toEqual([
         { cols: 99, rows: 24 },

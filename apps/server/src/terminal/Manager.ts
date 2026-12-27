@@ -141,7 +141,8 @@ const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
-const REDRAW_NUDGE_RESTORE_DELAY = Duration.millis(50);
+// OpenCode debounces resizes for 100 ms, so an earlier restore would leave it nothing to redraw.
+const REDRAW_NUDGE_RESTORE_DELAY = Duration.millis(200);
 const REDRAW_NUDGE_COOLDOWN_MS = 1_000;
 const FULL_SCREEN_CLEAR_SEQUENCE = /\u001b(?:\[2J|c)/u;
 // The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
