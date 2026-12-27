@@ -994,6 +994,27 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("does not load a skill named only in handed-off history", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sent: Array<CopilotMessageOptions> = [];
+          const { copilot, thread } = yield* open({
+            onSend: (session, message) => {
+              sent.push(message);
+              session.reply(message, "ok");
+            },
+          });
+          yield* thread.turn("hello");
+          copilot.session.skills = { deploy: "DEPLOY INSTRUCTIONS", review: "REVIEW INSTRUCTIONS" };
+          const userText = "$review this";
+          const text = `Earlier conversation:\nUser: $deploy the release\n\nUser message:\n${userText}`;
+          yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
+          assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
+          assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
+        }),
+      ),
+    );
+
     it.effect("registers saved models before a session runs on them", () =>
       Effect.scoped(
         Effect.gen(function* () {

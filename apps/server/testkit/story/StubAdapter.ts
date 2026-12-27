@@ -24,6 +24,7 @@ import type { Calls } from "./Calls.ts";
 import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
 export interface StoryProviderConfig {
+  readonly enabled?: boolean;
   readonly driver?: string;
   readonly capabilities?: Partial<
     Omit<OrchestrationV2ProviderCapabilities, "turns" | "threads" | "sessions">
