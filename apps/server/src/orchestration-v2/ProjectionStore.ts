@@ -14321,11 +14321,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ordinal: 0,
                 status: latestRunStatus,
               };
+        const unfinishedTurnItems = pendingTurnItems.filter((item) => item.owedDelivery !== true);
+        // Results queued behind a usage limit stay queued until the thread runs again, so it no
+        // longer waits on the delegates that sent them.
+        const limitHoldsDeliveries =
+          row.active_run_id === null &&
+          latestRunStatus === "failed" &&
+          terminalFailureItem?.type === "error" &&
+          terminalFailureItem.failure.class === "usage_limit";
         const pendingBackgroundTasks = [
           ...derivePendingBackgroundWork({
             latestRun: latestRunForBackground,
             providerThreads,
-            turnItems: pendingTurnItems,
+            turnItems: limitHoldsDeliveries ? unfinishedTurnItems : pendingTurnItems,
             activeProviderThreadId: thread.activeProviderThreadId,
             hasActiveRun: row.active_run_id !== null,
             pullRequests: thread.pullRequests,
@@ -14334,7 +14342,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const runningSubagentCount = deriveRunningSubagentCount({
           latestRun: latestRunForBackground,
           providerThreads,
-          turnItems: pendingTurnItems.filter((item) => item.owedDelivery !== true),
+          turnItems: unfinishedTurnItems,
           activeProviderThreadId: thread.activeProviderThreadId,
         });
         return {

@@ -631,6 +631,8 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(first)),
         Story.emit(Provider.turnFailed(second, usageLimit)),
         Story.runs(parent, ["failed", "queued"]),
+        // Both ended: the parent waits on its limit, not on them.
+        Story.shell(parent, (shell) => assert.deepEqual(shell.pendingBackgroundTasks ?? [], [])),
 
         Story.advance("61 minutes"),
         ...(release === "resume at reset"
@@ -678,27 +680,98 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect("[#41583] a usage-limited delegated thread still takes its child's result", () => {
-    const outer = Thread.ref("limited-nested-outer");
-    const parent = Thread.ref("limited-nested-parent");
-    const child = Thread.ref("limited-nested-child");
-    return noContinueStory(
-      Story.runningTurn(outer, "Delegate the parent"),
-      Story.when(
-        Thread.delegate(outer, "Delegate the work", { as: parent, completionWake: "always" }),
-      ),
-      Story.turnStarts(parent),
-      Story.emit(Provider.turnCompleted(outer)),
-      Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
-      Story.turnStarts(child),
-      Story.emit(Provider.turnFailed(parent, usageLimit)),
-      Story.emit(Provider.turnCompleted(child)),
-      // Its own parent would otherwise wait for a reset nothing resumes it at.
-      Story.turnStarts(parent),
-      Story.emit(Provider.turnFailed(parent, usageLimit)),
-      Story.turnStarts(outer, /Usage limit reached/),
-    );
-  });
+  it.effect(
+    "[#41583] a result waits out the backoff of a resume the usage limit refused again",
+    () => {
+      const parent = Thread.ref("refused-resume-parent");
+      const child = Thread.ref("refused-resume-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnFailed(parent, usageLimit)),
+        recover(parent, true),
+        Story.advance("61 minutes"),
+        recover(parent, false),
+        Story.turnStarts(parent, /Continue where you left off/),
+        // Refused with no new reset: recovery retries after a backoff the next sweep arms.
+        Story.emit(
+          Provider.turnFailed(parent, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+          }),
+        ),
+        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.runs(parent, ["failed", "failed", "queued"]),
+      );
+    },
+  );
+
+  it.effect.each(["no resume is armed", "its resume runs", "its resume is called off"] as const)(
+    "[#41583] a usage-limited delegated thread reports to its own parent when %s",
+    (ending) => {
+      const outer = Thread.ref("limited-nested-outer");
+      const parent = Thread.ref("limited-nested-parent");
+      const child = Thread.ref("limited-nested-child");
+      return noContinueStory(
+        Story.runningTurn(outer, "Delegate the parent"),
+        Story.when(
+          Thread.delegate(outer, "Delegate the work", { as: parent, completionWake: "always" }),
+        ),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnCompleted(outer)),
+        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnFailed(parent, usageLimit)),
+        ...(ending === "no resume is armed" ? [] : [recover(parent, true)]),
+        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        ...(ending === "no resume is armed"
+          ? []
+          : [Story.runs(parent, ["failed", "queued"]), Story.runs(outer, ["completed"])]),
+        ...(ending === "its resume runs"
+          ? [
+              Story.advance("61 minutes"),
+              recover(parent, false),
+              Story.turnStarts(parent, /Continue where you left off/),
+              Story.emit(Provider.turnCompleted(parent)),
+              Story.turnStarts(parent, /CHILD_DONE/),
+              Story.emit(Provider.assistantMessage(parent, "PARENT_DONE")),
+              Story.emit(Provider.turnCompleted(parent)),
+              Story.turnStarts(outer, /PARENT_DONE/),
+            ]
+          : [
+              ...(ending === "its resume is called off"
+                ? [
+                    Story.when({
+                      _tag: "CommandBuilder" as const,
+                      label: "cancel auto-resume",
+                      threadId: parent,
+                      build: Effect.fn("Story.cancelAutoResume")(function* (ctx, threadId) {
+                        const { thread } = yield* projectionOf(ctx.orchestrator, threadId);
+                        assert.isDefined(thread.limitRecovery);
+                        assert.isNotNull(thread.limitRecovery);
+                        const { runId, resetAt } = thread.limitRecovery;
+                        return {
+                          type: "thread.metadata.update" as const,
+                          commandId: ctx.nextCommandId("cancel-auto-resume"),
+                          threadId,
+                          limitRecovery: { runId, resetAt, autoResume: false },
+                        };
+                      }),
+                    }),
+                  ]
+                : []),
+              // Nothing resumes it, so the result runs into the limit and the failure goes up.
+              Story.turnStarts(parent, /CHILD_DONE/),
+              Story.emit(Provider.turnFailed(parent, usageLimit)),
+              Story.turnStarts(outer, /Usage limit reached/),
+            ]),
+      );
+    },
+  );
 
   it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
     const parent = Thread.ref("terminal-retry-parent");

@@ -1409,26 +1409,35 @@ function usageLimitHoldsQueue(
 }
 
 /**
- * How the thread's latest run, stopped on this provider's usage limit, treats a delegated result.
- * A turn for the result would fail on the same limit and replace the run Resume at reset targets,
- * so it waits for an armed resume or a reset still ahead, and is free once that reset has passed.
- * Null without such a run, or when nothing says when the limit ends.
+ * A turn for a delegated result would fail on the latest run's usage limit and replace the run
+ * Resume at reset targets. It waits for an armed resume, or on a thread no parent waits for until
+ * the limit ends. Null when the run is not limited or nothing says when the limit ends.
  */
 function usageLimitOnDelegatedResult(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
+  limited: OrchestrationV2Run | null,
   providerInstanceId: ModelSelection["instanceId"],
   now: DateTime.Utc,
-): "waits" | "reset" | null {
-  const limited = latestExecutedRun(projection.runs);
-  if (limited?.status !== "failed" || limited.providerInstanceId !== providerInstanceId) {
+): "waits" | "free" | null {
+  if (
+    limited?.status !== "failed" ||
+    limited.providerInstanceId !== providerInstanceId ||
+    latestRootProviderFailure(limited, projection.turnItems)?.class !== "usage_limit"
+  ) {
     return null;
   }
-  const failure = latestRootProviderFailure(limited, projection.turnItems);
-  if (failure?.class !== "usage_limit") return null;
+  // A refused continuation keeps the arm of the run it continued until the next sweep.
   const recovery = projection.thread.limitRecovery;
-  if (recovery?.autoResume === true && recovery.runId === limited.id) return "waits";
-  if (failure.resetAt == null) return null;
-  return Date.parse(failure.resetAt) > DateTime.toEpochMillis(now) ? "waits" : "reset";
+  if (
+    recovery?.autoResume === true &&
+    usageLimitContinuationChain(limited, projection.runs).some((run) => run.id === recovery.runId)
+  ) {
+    return "waits";
+  }
+  if (isDelegatedAppThread(projection.thread)) return "free";
+  const resetAt = usageLimitRecoveryResetAt(limited, projection.runs, projection.turnItems);
+  if (resetAt === null) return null;
+  return Date.parse(resetAt) > DateTime.toEpochMillis(now) ? "waits" : "free";
 }
 
 function pullRequestSnapshotEndsWatch(
@@ -2700,6 +2709,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return { thread, parentRun, runs, messages, subagents };
     });
 
+  // Threads with a delegated result queued behind a usage limit. Not stored: the queue start that
+  // startup recovery runs for each thread finds them again.
+  const resultsWaitingOnLimit = new Set<ThreadId>();
+
   // Per thread and parent run: tasks out of retries because the provider would not cancel its
   // background work, and whether that work was seen running. Not stored: startup recovery offers
   // reserved wakes again.
@@ -3310,18 +3323,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection,
           queuedRun.providerInstanceId,
           options?.userStarted === true ? undefined : startedAt,
-        ) &&
-        // A result that waited out the limit starts by itself: nothing else runs an idle parent.
-        !(
-          options?.userStarted !== true &&
-          queuedMessage?.delegatedCompletion !== undefined &&
-          !isDelegatedAppThread(projection.thread) &&
-          usageLimitOnDelegatedResult(projection, queuedRun.providerInstanceId, startedAt) ===
-            "reset"
         )
       ) {
-        return;
+        const resultOnLimit =
+          options?.userStarted === true || queuedMessage?.delegatedCompletion === undefined
+            ? null
+            : usageLimitOnDelegatedResult(
+                projection,
+                latestExecutedRun(projection.runs),
+                queuedRun.providerInstanceId,
+                startedAt,
+              );
+        if (resultOnLimit === "waits") resultsWaitingOnLimit.add(threadId);
+        // A result free of the limit starts by itself: nothing else runs an idle thread.
+        if (resultOnLimit !== "free") return;
       }
+      resultsWaitingOnLimit.delete(threadId);
       // Waits without a hold: lowering the thread's mode starts the queue again.
       if (isRuntimeModeAbove(projection.thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
         return;
@@ -4262,20 +4279,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   /**
-   * A result that joined a queued wake offers nothing new. A wake that waited out a usage limit
-   * has nothing else to start it after the reset. The result is stored, so a failed start is logged.
+   * Starts a result that waited on a usage limit once something that can free it happened: a
+   * result joining it after the reset, or its resume being called off. Nothing else runs an idle
+   * thread. The triggering change is stored, so a failed start is logged.
    */
-  const startJoinedDelegatedWake = (threadId: ThreadId) =>
-    startNextQueuedRun(threadId).pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.interrupt
-          : Effect.logWarning("Failed to start the queue after a delegated result joined it", {
-              threadId,
-              cause,
-            }),
-      ),
-    );
+  const startResultFreedFromLimit = (threadId: ThreadId) =>
+    resultsWaitingOnLimit.has(threadId)
+      ? startNextQueuedRun(threadId).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Failed to start a delegated result after its usage limit", {
+                  threadId,
+                  cause,
+                }),
+          ),
+        )
+      : Effect.void;
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -10056,16 +10076,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
-    // A delegated thread still takes the result: waiting would keep its own parent waiting too.
     const limitedRun =
       delegatedCompletion !== undefined &&
       latestRun !== null &&
       pendingMergeBackTransfers.length === 0 && // cannot be queued
-      !isDelegatedAppThread(projection.thread) &&
-      usageLimitOnDelegatedResult(projection, modelSelection.instanceId, yield* DateTime.now) ===
-        "waits"
+      usageLimitOnDelegatedResult(
+        projection,
+        latestRun,
+        modelSelection.instanceId,
+        yield* DateTime.now,
+      ) === "waits"
         ? latestRun
         : undefined;
+    if (limitedRun !== undefined) resultsWaitingOnLimit.add(command.threadId);
     const queueBehindRun =
       activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
     const startsOrQueuesRun =
@@ -19072,7 +19095,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
       }
       if (completionPlan.message !== undefined) {
-        yield* startJoinedDelegatedWake(parentThreadId);
+        yield* startResultFreedFromLimit(parentThreadId);
       }
     },
   );
@@ -20807,7 +20830,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           event.type === "message.updated" && event.payload.delegatedCompletion !== undefined,
       )
     ) {
-      yield* startJoinedDelegatedWake(command.parentThreadId);
+      yield* startResultFreedFromLimit(command.parentThreadId);
+    }
+    if (
+      command.type === "thread.metadata.update" &&
+      command.limitRecovery !== undefined &&
+      command.limitRecovery?.autoResume !== true
+    ) {
+      yield* startResultFreedFromLimit(command.threadId);
     }
 
     if (
