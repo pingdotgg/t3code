@@ -174,6 +174,7 @@ interface WorkflowRunFields {
 
 /** Check runs use status/conclusion; commit statuses use a single state. */
 interface CheckFields {
+  readonly id?: string | undefined;
   readonly name?: string | null | undefined;
   readonly context?: string | null | undefined;
   readonly status?: string | null | undefined;
@@ -784,14 +785,15 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
     }
     const started = realTimestamp(check.startedAt);
     const completed = realTimestamp(check.completedAt);
-    // A rerun can keep its name and link, and a new commit status replaces the old one.
-    const attemptId = started && completed ? `${started}/${completed}` : trimmed(check.createdAt);
+    // Apps can reuse timestamps across runs, and two statuses can arrive in the same second.
+    const id = trimmed(check.id);
+    const timing = started && completed ? `${started}/${completed}` : trimmed(check.createdAt);
     return [
       {
         check: {
           name,
           status,
-          ...(attemptId && { attemptId }),
+          ...(id && timing && { attemptId: `${id}/${timing}` }),
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),

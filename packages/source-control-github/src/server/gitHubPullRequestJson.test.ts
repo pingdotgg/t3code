@@ -305,6 +305,7 @@ describe("pull request detail decoding", () => {
   const check = (fields: Record<string, unknown>) =>
     fields["__typename"] === "StatusContext"
       ? {
+          id: "status-1",
           context: "",
           state: "PENDING",
           targetUrl: null,
@@ -314,6 +315,7 @@ describe("pull request detail decoding", () => {
         }
       : {
           __typename: "CheckRun",
+          id: "run-1",
           name: "",
           status: "COMPLETED",
           conclusion: null,
@@ -516,13 +518,18 @@ describe("pull request detail decoding", () => {
       detailOf([check(fields)]).checks[0]?.attemptId;
     const app = { name: "Review", status: "COMPLETED", conclusion: "SUCCESS" };
     const startedAt = "2026-10-08T04:06:10Z";
-    const first = attempt({ ...app, startedAt, completedAt: "2026-10-08T04:07:10Z" });
+    const run = { ...app, startedAt, completedAt: "2026-10-08T04:07:10Z" };
+    const first = attempt(run);
     expect(first).toBeDefined();
+    expect(attempt({ ...run, id: "run-2" })).not.toBe(first);
+    expect(attempt({ ...run, id: "" })).toBeUndefined();
     expect(attempt({ ...app, startedAt, completedAt: "2026-10-08T04:09:10Z" })).not.toBe(first);
     expect(attempt({ ...app, startedAt, completedAt: "0001-01-01T00:00:00Z" })).toBeUndefined();
     const status = { __typename: "StatusContext" as const, context: "deploy", state: "SUCCESS" };
-    const posted = attempt({ ...status, createdAt: "2026-10-08T04:06:10Z" });
+    const posted = attempt(status);
     expect(posted).toBeDefined();
+    expect(attempt({ ...status, id: "status-2" })).not.toBe(posted);
+    expect(attempt({ ...status, id: "" })).toBeUndefined();
     expect(attempt({ ...status, createdAt: "2026-10-08T04:08:10Z" })).not.toBe(posted);
   });
 
