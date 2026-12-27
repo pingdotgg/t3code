@@ -128,47 +128,6 @@ function detectComposerPullRequestTrigger(token: string, cursor: number) {
   };
 }
 
-const MAX_AT_TRIGGER_QUERY_CHARS = 80;
-const MAX_AT_TRIGGER_QUERY_SPACES = 5;
-const COMPLETED_FILE_MENTION_FIRST_TOKEN = /^(?:["']|.*[\\/]|.+\.[A-Za-z0-9]{1,8}$)/;
-
-function detectMultiWordAtTrigger(
-  text: string,
-  cursor: number,
-  wsCheck: (char: string) => boolean,
-): ComposerTrigger | null {
-  let lineStart = cursor;
-  while (lineStart > 0 && text[lineStart - 1] !== "\n" && text[lineStart - 1] !== "\r") {
-    lineStart -= 1;
-  }
-  const lineSlice = text.slice(lineStart, cursor);
-  const atOffset = lineSlice.lastIndexOf("@");
-  if (atOffset < 0) return null;
-  const atIndex = lineStart + atOffset;
-  if (atIndex > 0 && !wsCheck(text[atIndex - 1] ?? "")) return null;
-  const query = text.slice(atIndex + 1, cursor);
-  if (query.length === 0 || query.length > MAX_AT_TRIGGER_QUERY_CHARS) return null;
-  if (wsCheck(query[0] ?? "")) return null;
-  if (/\s{2,}/.test(query)) return null;
-  if (/[.!?;,]\s/.test(query)) return null;
-  if (/\]\(/.test(query)) return null;
-  const firstSpaceIdx = query.search(/\s/);
-  if (firstSpaceIdx >= 0) {
-    const firstToken = query.slice(0, firstSpaceIdx);
-    if (COMPLETED_FILE_MENTION_FIRST_TOKEN.test(firstToken) || isLineReferenceQuery(firstToken)) {
-      return null;
-    }
-  }
-  const spaceGroups = query.match(/\s+/g);
-  if (spaceGroups && spaceGroups.length > MAX_AT_TRIGGER_QUERY_SPACES) return null;
-  return {
-    kind: "path",
-    query,
-    rangeStart: atIndex,
-    rangeEnd: cursor,
-  };
-}
-
 // Skill chips also start right after full-width punctuation, as in `请用，$review`.
 const SKILL_TRIGGER_PATTERN = new RegExp(
   String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
@@ -258,9 +217,7 @@ export function detectComposerTrigger(
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  // A word that is an @ mention, even a line reference, never widens into a multi-word search.
-  if (PATH_TRIGGER_PATTERN.test(token)) return detectComposerPathTrigger(token, tokenStart, cursor);
-  return detectMultiWordAtTrigger(text, cursor, wsCheck);
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */
