@@ -1572,17 +1572,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ),
     );
   }, [expandingGroup]);
+  // A spacer is shorter than the rows it stands for, so a jump to the end of the list stops
+  // short of where it ends once they mount. A viewport at the end stays there on each commit.
+  const expandingScrollEndRef = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the viewport's scroll position at the end of the list while an expanding group's rows mount
+  useLayoutEffect(() => {
+    const viewport = threadListRef.current?.closest('[data-slot="scroll-area-viewport"]');
+    if (!viewport) return;
+    const end = viewport.scrollHeight - viewport.clientHeight;
+    const previousEnd = expandingScrollEndRef.current;
+    expandingScrollEndRef.current = expandingGroup === null ? null : end;
+    if (previousEnd !== null && previousEnd > 0 && end > previousEnd) {
+      if (viewport.scrollTop >= previousEnd - 1) viewport.scrollTop = end;
+    }
+  }, [expandingGroup]);
   // A key can move focus to a row that has not mounted, and a scroll can reach one. Either
   // mounts the rest at once, as the click did before rows were held back.
   const finishGroupExpansion = () => flushSync(() => setExpandingGroup(null));
+  const firstWaitingRowsRef = useRef<HTMLLIElement | null>(null);
   const expandingGroupId = expandingGroup?.id ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches the scroll position only while a group's rows are still mounting
   useEffect(() => {
-    const list = threadListRef.current;
-    const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
-    if (expandingGroupId === null || !list || !viewport) return;
+    const viewport = threadListRef.current?.closest('[data-slot="scroll-area-viewport"]');
+    if (expandingGroupId === null || !viewport) return;
     const onScroll = () => {
-      const waiting = list.querySelector("[data-group-rows-waiting]");
+      const waiting = firstWaitingRowsRef.current;
       if (
         waiting !== null &&
         waiting.getBoundingClientRect().top < viewport.getBoundingClientRect().bottom
@@ -4280,12 +4294,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     // Rows of the expanding group still to mount, as a spacer for each run of them.
                     let expandingRows: { group: string; left: number } | null = null;
                     let waitingRows = 0;
+                    let waitingRuns = 0;
                     const flushWaitingRows = () => {
                       if (waitingRows === 0) return;
                       items.push(
                         <li
                           key={`group-rows-waiting:${items.length}`}
-                          data-group-rows-waiting=""
+                          ref={waitingRuns++ === 0 ? firstWaitingRowsRef : undefined}
                           aria-hidden
                           className="list-none"
                           style={{ height: `${waitingRows * GROUP_ROW_MIN_HEIGHT_REM}rem` }}

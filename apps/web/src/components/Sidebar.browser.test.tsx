@@ -1784,6 +1784,23 @@ describe("sidebar thread group collapse", () => {
     expect(added.length).toBeGreaterThan(2);
     expect(Math.max(...added)).toBeLessThan(first.length);
 
+    // A jump to the end while rows are still waiting ends at the end of the whole group. The
+    // space held for waiting rows is shorter than they are, so the jump is clamped short of it.
+    await userEvent.click(heading());
+    await vi.waitFor(() => expect(rows()).toEqual([openKey]));
+    const viewport = heading().closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    // The test page lets the sidebar grow to its content and leaves scroll anchoring on. The
+    // app's sidebar scrolls and turns anchoring off, which is when the jump stops short.
+    viewport.style.height = "400px";
+    viewport.style.overflowAnchor = "none";
+    heading().click();
+    await Promise.resolve();
+    expect(rows().length).toBeLessThan(order.length);
+    viewport.scrollTop = viewport.scrollHeight;
+    await vi.waitFor(() => expect(rows()).toEqual(order));
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+    expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+
     // A key pressed while rows are still waiting acts on the whole group, as it does when
     // every row mounts with the click.
     await userEvent.click(heading());
