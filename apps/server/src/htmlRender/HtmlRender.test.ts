@@ -577,6 +577,27 @@ describe("HtmlRender", () => {
     }),
   );
 
+  it.live("reports storage access that the reader's sandboxed frame blocks", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const preview = yield* htmlRender.preview({
+          localImages: true,
+          html: [
+            '<script>localStorage.getItem("theme");</script>',
+            "<script>document.cookie;</script>",
+          ].join(""),
+        });
+
+        const texts = preview.consoleMessages.map((message) => message.text).join("\n");
+        expect(texts).toContain("Failed to read the 'localStorage' property");
+        expect(texts).toContain("Failed to read the 'cookie' property");
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }),
+  );
+
   it.live("keeps the page off this machine's local network", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
