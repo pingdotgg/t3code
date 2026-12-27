@@ -386,7 +386,7 @@ export function WorkspaceBrowserPreview(props: {
   // for relative requests after expiry, even when the HTML itself is unchanged.
   const standaloneHtml = !pdf && resource._tag === "media-file";
   const latestRevision =
-    standaloneHtml && fileRevision !== undefined
+    !pdf && fileRevision !== undefined
       ? withRefreshRevision(fileRevision, props.refreshRevision ?? 0)
       : (fileRevision ?? assetRevision);
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.

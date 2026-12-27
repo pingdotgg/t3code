@@ -1496,6 +1496,37 @@ it("keeps a standalone HTML file mounted when its exact-file grant renews", asyn
   expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,renewed/);
 });
 
+it.each(["draft", "thread"] as const)(
+  "reloads unchanged %s workspace HTML on explicit refresh before grant renewal",
+  async (source) => {
+    const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+    const preview = (refreshRevision: number) => (
+      <WorkspaceBrowserPreview
+        environmentId={EnvironmentId.make("test")}
+        threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+        draft={source === "draft"}
+        workspaceRoot="/repo"
+        absolutePath="/repo/report.html"
+        title="Report"
+        workspaceMutationId="same"
+        refreshRevision={refreshRevision}
+      />
+    );
+    const grant = {
+      _tag: "Success" as const,
+      fileRevision: "unchanged",
+      expiresAt: Date.now() + 60 * 60_000,
+    };
+    assetUrlState.mockReturnValue({ ...grant, url: "data:text/html,original" });
+    await using screen = await render(preview(0));
+    assetUrlState.mockReturnValue({ ...grant, url: "data:text/html,refreshed" });
+    await screen.rerender(preview(0));
+    expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,original/);
+    await screen.rerender(preview(1));
+    expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,refreshed/);
+  },
+);
+
 it("keeps an unchanged workspace HTML page loaded across commands and renews its grant", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   const preview = (mutation: string) => (
