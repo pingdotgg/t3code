@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isSearchReset } from "@t3tools/client-runtime/state/search-reset";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import {
@@ -377,11 +378,10 @@ function areProjectPathSearchTargetsEqual(
   );
 }
 
-// Clearing ends a search immediately, even if the next keystroke cancels the debounce for the blank value.
-function useSearchReset(cleared: boolean, isDebouncing: boolean) {
-  const [wasCleared, setWasCleared] = useState(cleared);
-  const reset = cleared || (wasCleared && isDebouncing);
-  if (reset !== wasCleared) setWasCleared(reset);
+function useSearchReset(isCleared: boolean, isDebouncing: boolean) {
+  const [wasReset, setWasReset] = useState(isCleared);
+  const reset = isSearchReset({ isCleared, wasReset, isDebouncing });
+  if (reset !== wasReset) setWasReset(reset);
   return reset;
 }
 
@@ -455,7 +455,7 @@ export function useProjectPathSearch(
       : null;
   const shownData = kept?.data ?? result.data;
   // Kept entries answer the earlier query, so stale picks stay rejectable by their target.
-  const shownTarget = reset ? normalizedTarget : (kept?.target ?? debouncedTarget);
+  const shownTarget = kept?.target ?? debouncedTarget;
 
   return {
     entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,

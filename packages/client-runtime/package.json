@@ -227,6 +227,7 @@
     "./state/thread-subagents": "./src/state/threadSubagents.ts",
     "./state/thread-undo": "./src/state/threadUndo.ts",
     "./state/thread-settled": "./src/state/threadSettled.ts",
+    "./state/search-reset": "./src/state/searchReset.ts",
     "./state/thread-search": "./src/state/threadSearch.ts",
     "./state/thread-alert-kinds": "./src/state/threadAlertKinds.ts",
     "./state/thread-visits": "./src/state/threadVisits.ts",
