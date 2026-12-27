@@ -3599,8 +3599,8 @@
   "f7d8ba2f9ab16c15": "Copiar relatório",
   "3ec5fb24a1d31358": "Limpar",
   "22a794ad59e5820b": "Correção automática",
-  "5e4b21cca5fe342b": "Project defaults",
-  "7c4c0b8fe1ec7d1c": "Saved rule",
+  "5e4b21cca5fe342b": "Padrões do projeto",
+  "7c4c0b8fe1ec7d1c": "Regra salva",
   "2175b734b4bd7172": "Relatório",
   "8250168b4848d840": "É necessário acesso à câmera",
   "48a6fa34da982072": "Permita o acesso ao microfone nos ajustes para gravar vídeos com som.",
@@ -5532,8 +5532,8 @@
     ],
     " foi encontrada."
   ],
-  "4eb7caf95e20a964": "Host cache cleaner",
-  "410319982e260b13": "Build cache scanner",
+  "4eb7caf95e20a964": "Limpeza de caches do host",
+  "410319982e260b13": "Análise de caches de build",
   "4af602f201c5d500": "recursos adaptados",
   "eef2e73fa6620cea": "fixado pelo fork de markdown",
   "5da8957fc626070a": [
@@ -6261,19 +6261,19 @@
     ]
   ],
   "c2f751897201c423": "Limpar worktrees seguros",
-  "9ae79459e4433708": "Registered projects",
-  "e41ff14bbe0d11fa": "Selected disk",
-  "65dff2b27c64dfbc": "Scan caches",
-  "6f8e88af990f5c45": "No matching caches found.",
-  "ae51229185d4513f": "Delete permanently",
-  "883ab1486e41c929": "Cleaning…",
-  "85a00fc6b5735c38": "Scan host caches",
-  "1b844d13f63aa244": "Select safe",
-  "b149fb469599d6d0": "Clear selection",
-  "80eea8bf570080ab": "Review",
-  "52ee652d9d5dec9f": "Safe",
-  "b1caecc856ebd2fd": "Move files to Trash",
-  "f6e328d01343a436": "Delete files permanently",
+  "9ae79459e4433708": "Projetos cadastrados",
+  "e41ff14bbe0d11fa": "Disco selecionado",
+  "65dff2b27c64dfbc": "Analisar caches",
+  "6f8e88af990f5c45": "Nenhum cache correspondente encontrado.",
+  "ae51229185d4513f": "Excluir permanentemente",
+  "883ab1486e41c929": "Limpando…",
+  "85a00fc6b5735c38": "Analisar caches do host",
+  "1b844d13f63aa244": "Selecionar itens seguros",
+  "b149fb469599d6d0": "Limpar seleção",
+  "80eea8bf570080ab": "Revisar",
+  "52ee652d9d5dec9f": "Seguro",
+  "b1caecc856ebd2fd": "Mover arquivos para a Lixeira",
+  "f6e328d01343a436": "Excluir arquivos permanentemente",
   "c2c58c0234355f79": "Subagente",
   "19706e06b349f9c3": "As etapas anteriores não são mostradas.",
   "31534e5a9b2104e4": "Nenhuma transcrição ainda.",
@@ -6356,7 +6356,7 @@
     " O texto termina com:"
   ],
   "1da0581ed9634ac7": "Esta conexão não pode responder a aprovações.",
-  "a788123e424cc5d5": "Copy ending",
+  "a788123e424cc5d5": "Copiar final do texto",
   "a42873ec14e92426": [
     [
       "count",
@@ -6901,8 +6901,8 @@
   "46f608cd8fa95054": "Worktree pronto, falha no script de configuração",
   "817181fac980f349": "Cancelar configuração",
   "4566e8a4ab1dd088": "Trabalhar localmente",
-  "a1bf6d612ebc74ab": "Run command",
-  "0218a54b58e3e94e": "Edit files",
+  "a1bf6d612ebc74ab": "Executar comando",
+  "0218a54b58e3e94e": "Editar arquivos",
   "730db67b8fa5c1ac": [
     [
       "label"
@@ -7834,45 +7834,45 @@
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
   "74407e829d39b869": "Python",
-  "d48ea33b0bcabaf8": "Build & dependency caches (npkill · flutterkill)",
+  "d48ea33b0bcabaf8": "Caches de build e dependências (npkill · flutterkill)",
   "9775810a912ece0a": [
     [
       "days"
     ],
-    "d ago"
+    " d atrás"
   ],
-  "449d7c48b8113f6a": "Today",
+  "449d7c48b8113f6a": "Hoje",
   "9bfb06fb47f757bb": [
-    "and ",
+    "e ",
     [
       "count"
     ],
-    " more"
+    " a mais"
   ],
   "4d81a88a68e936d8": [
-    "Permanently delete ",
+    "Excluir permanentemente ",
     [
       "size"
     ],
-    " on ",
+    " em ",
     [
       "host"
     ],
-    "? This cannot be undone."
+    "? Esta ação não pode ser desfeita."
   ],
   "b5f190d56205e4dc": [
-    "Move ",
+    "Mover ",
     [
       "size"
     ],
-    " to Trash on ",
+    " para a Lixeira em ",
     [
       "host"
     ],
-    "? Empty Trash on that machine to free space."
+    "? Esvazie a Lixeira nessa máquina para liberar espaço."
   ],
   "9f60f965b6d733e7": [
-    "Clean selected (",
+    "Limpar seleção (",
     [
       "count"
     ],
@@ -8402,62 +8402,62 @@
     ]
   ],
   "9438f05ee269d191": "Recusado",
-  "6b81716d79ea8919": "Host dev caches, Xcode & Docker",
-  "cc61c0e08d01bcfe": "All",
+  "6b81716d79ea8919": "Caches de desenvolvimento do host, Xcode e Docker",
+  "cc61c0e08d01bcfe": "Todos",
   "a1fdbf665cdd2259": "Xcode",
-  "8c17dca2ebf5a65a": "Simulators",
+  "8c17dca2ebf5a65a": "Simuladores",
   "d44eac39ba0cb745": "Node",
-  "7c89b3f59b44ee24": "Languages",
-  "6d0d0a9df2f73f14": "AI CLIs",
+  "7c89b3f59b44ee24": "Linguagens",
+  "6d0d0a9df2f73f14": "CLIs de IA",
   "80dc3a632b9bf98a": "Docker",
   "41b3a386382104f1": [
-    "Last used ",
+    "Último uso em ",
     [
       "date"
     ]
   ],
   "775f3c3dd76ddc8c": [
-    "Modified ",
+    "Modificado em ",
     [
       "date"
     ]
   ],
   "3bbbe83cbbfe8c8d": [
-    "At least ",
+    "Pelo menos ",
     [
       "size"
     ]
   ],
-  "cbeebf9cfaa1e4b5": "Could not clean one item.",
+  "cbeebf9cfaa1e4b5": "Não foi possível limpar um item.",
   "420581ff163f8a81": [
-    "Could not clean ",
+    "Não foi possível limpar ",
     [
       "count"
     ],
-    " items."
+    " itens."
   ],
-  "5b23bf7d550f9fef": "Cleaned one item.",
+  "5b23bf7d550f9fef": "Um item foi limpo.",
   "e6bb730d4c9cee34": [
-    "Cleaned ",
+    "Foram limpos ",
     [
       "count"
     ],
-    " items."
+    " itens."
   ],
   "d7dbd22b542a4fa0": [
-    "Clean ",
+    "Limpar ",
     [
       "size"
     ],
-    " on ",
+    " em ",
     [
       "host"
     ],
     "?"
   ],
-  "4241afb00d776941": "Selected files will be deleted permanently.",
-  "6ef413583cb2d069": "Files go to Trash. Empty Trash on the host to free space.",
-  "f8073557ffeca4f8": "Docker prune and simctl permanently delete managed items, even when files go to Trash.",
+  "4241afb00d776941": "Os arquivos selecionados serão excluídos permanentemente.",
+  "6ef413583cb2d069": "Os arquivos vão para a Lixeira. Esvazie a Lixeira do host para liberar espaço.",
+  "f8073557ffeca4f8": "Docker prune e simctl excluem permanentemente os itens que gerenciam, mesmo quando os arquivos vão para a Lixeira.",
   "d507ee6caf81d7fd": "Fechado",
   "fd0bab34a6f7af7a": [
     "Prefixos: ",
@@ -8508,7 +8508,7 @@
   "2be6991168ebf1bc": "Mesclagem automática desativada",
   "f2c6ecaea83c56eb": "Excluir worktree após a mesclagem",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "Iniciar correção automática (",
     [
       "count"
     ],
@@ -14568,26 +14568,26 @@
     ],
     " recuperáveis"
   ],
-  "a13d0828dd9c33ac": "Partial results. Some items could not be scanned.",
+  "a13d0828dd9c33ac": "Resultados parciais. Não foi possível analisar alguns itens.",
   "99ee1e8820fab1ec": [
-    "Reclaimed ",
+    "Espaço liberado: ",
     [
       "size"
     ]
   ],
   "55c44d4bc7d0e236": [
-    "Moved ",
+    "Foram movidos ",
     [
       "size"
     ],
-    " to Trash"
+    " para a Lixeira"
   ],
   "95437eff286a2843": [
-    "Could not clean ",
+    "Não foi possível limpar ",
     [
       "count"
     ],
-    " items. ",
+    " itens. ",
     [
       "reason"
     ]
@@ -19243,8 +19243,8 @@
   ],
   "e9425ec49c42b470": "Raciocínio",
   "547f96861c267f10": "Leu o arquivo",
-  "7763028168f20f4f": "MCP request",
-  "77dfbefcf82a7a2e": "Permission request",
+  "7763028168f20f4f": "Solicitação MCP",
+  "77dfbefcf82a7a2e": "Pedido de permissão",
   "7e2c9d593ebbeb07": [
     [
       "path"
@@ -19526,64 +19526,64 @@
   "099eef32a2cf82a1": "Modelo de imagem",
   "26916b8f5cd2d44b": "Modelo de e-mail",
   "06b52c7c27f85367": "Modelo do Slack",
-  "d129dfc48b8d5045": "Missing packages will download again on the next install.",
-  "163d778831999bac": "Xcode restores debugging symbols when you reconnect a matching device.",
-  "e59457b01db9a4eb": "Xcode DerivedData",
-  "2e37b5c637d1802e": "Close Xcode first. It rebuilds project indexes and build products on demand.",
-  "8f2133b6403b34d6": "Xcode caches",
-  "fe5c70e663cd4b57": "Xcode recreates temporary files when you reopen it.",
-  "db5d4c2afe2cd697": "Xcode previews",
-  "16dd57d34013a0ed": "SwiftUI regenerates previews the next time you open the canvas.",
-  "f509a4c8fd13d2cd": "Xcode documentation",
-  "596556002b8133b0": "Offline documentation may need to download again.",
-  "531b151253eba267": "XCTest devices",
-  "c86d393cba1463ea": "Quit test runs first. XCTest recreates its temporary devices.",
-  "9f7865c78adca80e": "CoreSimulator caches",
-  "6ee7df229aff3eda": "The next simulator launch may take longer.",
-  "67dd482cc5dff74f": "CocoaPods cache",
-  "5a72bdb103c390d2": "Swift Package Manager cache",
-  "ebeac53d94811d38": "iOS device support",
-  "e8acb07ab732d3a6": "watchOS device support",
-  "2a056a4f8df39f51": "tvOS device support",
-  "776ebaa8d138f4ec": "visionOS device support",
-  "eac6d632ab565674": "iOS device logs",
-  "66251ee963928287": "Keep crash reports you still need for debugging.",
-  "67103897b725c550": "Xcode archives",
-  "3e11d3f99ae97c02": "Keep archives and dSYMs for active production releases to read crash reports.",
-  "dd129aac0c9dbfaa": "iPhone or iPad backup",
-  "89a712cf5d670cd2": "Removing this backup may erase your only copy of device data.",
-  "07d5cab7c0708ec2": "Gradle caches",
-  "df50e7a19dea3b58": "Gradle downloads dependencies and rebuilds local caches on the next build.",
-  "e65f3aa2af40b885": "Android build cache",
-  "f5f13d1ad93a1abf": "The next Android build regenerates these files.",
-  "6131ba5bce6afe2f": "Android system image",
-  "23ec39abba99e4df": "Emulators using this image cannot start until you reinstall it.",
-  "da551d9fe2077b9e": "Flutter and Dart pub cache",
-  "0e9feb0de0213f30": "Packages and globally activated tools may need to be installed again.",
-  "c94262fe5dcb2ec5": "npm cache",
-  "0c0f5f5fa80edbc3": "Yarn cache",
-  "fc08b170b75b082d": "Bun install cache",
-  "b69500d68fb98426": "pnpm store",
-  "6ddb137f6b974348": "Projects share this store. Offline installs may fail and linked files may still occupy space.",
-  "8c5e1bca48d918bf": "Cargo registry cache",
-  "6fb3dd776bdf0c15": "Go build cache",
-  "e70d5f24aa833b2b": "Go recompiles cached packages on the next build.",
-  "6aca63ddc0afa6aa": "pip cache",
-  "bb2de7f7a49b3dcf": "uv cache",
-  "dba66a01424f74c6": "Old Claude CLI version",
-  "19288187d6ba98c9": "Removes an unused binary. Settings and conversations stay intact.",
-  "1f2eccab97915d15": "Simulator runtime",
-  "e3d3935cbdc8ab49": "Devices using this runtime will be unavailable until you download it again.",
-  "a828456c8574d34b": "Simulator device",
-  "a0de556147dfc68c": "Deletes the simulator and all of its apps and data permanently.",
-  "8415a1c61c3711ca": "Prune unavailable simulators",
-  "c8e19ea7df06075f": "Permanently deletes every unavailable device, including its apps and data.",
-  "224d6ed4abc66f0e": "Docker build cache",
-  "a3addfb0de1564f0": "Rebuilds may take longer. Docker permanently prunes unused build cache.",
-  "8c7a57360baa0a3f": "Unused images and stopped containers",
-  "c1961ea89b962d2a": "Permanently deletes stopped containers and their data, unused images, networks and build cache.",
-  "3ac6c69d33008d85": "Unused Docker volumes",
-  "ac1b0a29c0571fd1": "Pruning unused anonymous volumes can permanently destroy databases and other data. Docker’s estimate can include named volumes.",
+  "d129dfc48b8d5045": "Os pacotes ausentes serão baixados novamente na próxima instalação.",
+  "163d778831999bac": "O Xcode restaura os símbolos de depuração quando você reconecta um dispositivo compatível.",
+  "e59457b01db9a4eb": "DerivedData do Xcode",
+  "2e37b5c637d1802e": "Feche o Xcode primeiro. Ele recriará os índices dos projetos e os artefatos de build conforme necessário.",
+  "8f2133b6403b34d6": "Caches do Xcode",
+  "fe5c70e663cd4b57": "O Xcode recria os arquivos temporários quando você o abre novamente.",
+  "db5d4c2afe2cd697": "Pré-visualizações do Xcode",
+  "16dd57d34013a0ed": "O SwiftUI recriará as pré-visualizações na próxima vez que você abrir a tela de desenho.",
+  "f509a4c8fd13d2cd": "Documentação do Xcode",
+  "596556002b8133b0": "Talvez seja necessário baixar a documentação offline novamente.",
+  "531b151253eba267": "Dispositivos do XCTest",
+  "c86d393cba1463ea": "Primeiro, encerre os testes em andamento. O XCTest recriará os dispositivos temporários.",
+  "9f7865c78adca80e": "Caches do CoreSimulator",
+  "6ee7df229aff3eda": "O simulador pode demorar mais para iniciar na próxima vez.",
+  "67dd482cc5dff74f": "Cache do CocoaPods",
+  "5a72bdb103c390d2": "Cache do Swift Package Manager",
+  "ebeac53d94811d38": "Suporte a dispositivos com iOS",
+  "e8acb07ab732d3a6": "Suporte a dispositivos com watchOS",
+  "2a056a4f8df39f51": "Suporte a dispositivos com tvOS",
+  "776ebaa8d138f4ec": "Suporte a dispositivos com visionOS",
+  "eac6d632ab565674": "Logs de dispositivos com iOS",
+  "66251ee963928287": "Mantenha os relatórios de falhas que ainda são necessários para a depuração.",
+  "67103897b725c550": "Arquivos do Xcode",
+  "3e11d3f99ae97c02": "Mantenha os arquivos e os dSYMs das versões ativas em produção para poder interpretar os relatórios de falhas.",
+  "dd129aac0c9dbfaa": "Backup do iPhone ou iPad",
+  "89a712cf5d670cd2": "Ao apagar este backup, você pode perder a única cópia dos dados do dispositivo.",
+  "07d5cab7c0708ec2": "Caches do Gradle",
+  "df50e7a19dea3b58": "No próximo build, o Gradle baixará as dependências e recriará os caches locais.",
+  "e65f3aa2af40b885": "Cache de build do Android",
+  "f5f13d1ad93a1abf": "Esses arquivos serão recriados no próximo build do Android.",
+  "6131ba5bce6afe2f": "Imagem do sistema Android",
+  "23ec39abba99e4df": "Os emuladores que usam esta imagem não poderão iniciar até que você a reinstale.",
+  "da551d9fe2077b9e": "Cache do pub para Flutter e Dart",
+  "0e9feb0de0213f30": "Talvez seja necessário reinstalar os pacotes e as ferramentas ativadas globalmente.",
+  "c94262fe5dcb2ec5": "Cache do npm",
+  "0c0f5f5fa80edbc3": "Cache do Yarn",
+  "fc08b170b75b082d": "Cache de instalação do Bun",
+  "b69500d68fb98426": "Armazenamento do pnpm",
+  "6ddb137f6b974348": "Os projetos compartilham este armazenamento. As instalações offline podem falhar e os arquivos vinculados podem continuar ocupando espaço.",
+  "8c5e1bca48d918bf": "Cache do registro do Cargo",
+  "6fb3dd776bdf0c15": "Cache de build do Go",
+  "e70d5f24aa833b2b": "O Go recompilará os pacotes em cache no próximo build.",
+  "6aca63ddc0afa6aa": "Cache do pip",
+  "bb2de7f7a49b3dcf": "Cache do uv",
+  "dba66a01424f74c6": "Versão antiga da CLI do Claude",
+  "19288187d6ba98c9": "Remove um binário que não está em uso. As configurações e as conversas são preservadas.",
+  "1f2eccab97915d15": "Ambiente de execução do simulador",
+  "e3d3935cbdc8ab49": "Os dispositivos que usam este ambiente de execução ficarão indisponíveis até que você o baixe novamente.",
+  "a828456c8574d34b": "Dispositivo simulado",
+  "a0de556147dfc68c": "Exclui permanentemente o simulador e todos os seus apps e dados.",
+  "8415a1c61c3711ca": "Remover simuladores indisponíveis",
+  "c8e19ea7df06075f": "Exclui permanentemente todos os dispositivos indisponíveis, incluindo seus apps e dados.",
+  "224d6ed4abc66f0e": "Cache de build do Docker",
+  "a3addfb0de1564f0": "Novos builds podem demorar mais. O Docker exclui permanentemente os dados não utilizados do cache de build.",
+  "8c7a57360baa0a3f": "Imagens não utilizadas e contêineres parados",
+  "c1961ea89b962d2a": "Exclui permanentemente os contêineres parados e seus dados, além das imagens, redes e caches de build que não estão em uso.",
+  "3ac6c69d33008d85": "Volumes do Docker não utilizados",
+  "ac1b0a29c0571fd1": "A remoção de volumes anônimos não utilizados pode destruir permanentemente bancos de dados e outros dados. A estimativa do Docker pode incluir volumes nomeados.",
   "1fa5fc7da32a345d": "O Open VSX retornou detalhes de tema malformados.",
   "c2e3c3c3b63ea680": "O Open VSX demorou demais para responder.",
   "027f403ccd41459f": "A pesquisa do Open VSX não está disponível no momento.",
