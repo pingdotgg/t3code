@@ -75,6 +75,19 @@ function dismissAppModalEntries(keys: readonly string[]) {
   } catch {}
 }
 
+/**
+ * `history.go` also counts the pages an embedded HTML file visited, so it would stop short of the
+ * page meant here. The Navigation API lists only the app's own pages; older browsers lack it.
+ */
+function traverseAppPages(router: AnyRouter, delta: number) {
+  const navigation = "navigation" in window ? window.navigation : null;
+  const target = navigation?.entries()[(navigation.currentEntry?.index ?? Number.NaN) + delta];
+  if (!navigation || !target) return router.history.go(delta);
+  const { committed, finished } = navigation.traverseTo(target.key);
+  // Either can reject when another navigation interrupts this one, as `history.go` does silently.
+  void Promise.allSettled([committed, finished]);
+}
+
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
@@ -113,7 +126,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
         unsubscribe();
         void router.navigate({ href });
       });
-      router.history.go(returnLocation.historyIndex - historyIndex);
+      traverseAppPages(router, returnLocation.historyIndex - historyIndex);
       return;
     }
     const href = withoutAssistantCitationHash(router.state.location.href);
@@ -131,7 +144,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   const unsubscribeLoad = router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
     const key = toLocation.state.__TSR_key;
     if (fromLocation && key && readDismissedAppModalEntryKeys().includes(key)) {
-      router.history.go(fromLocation.state.__TSR_index - toLocation.state.__TSR_index);
+      traverseAppPages(router, fromLocation.state.__TSR_index - toLocation.state.__TSR_index);
     }
   });
   const unsubscribeResolved = router.subscribe("onResolved", record);
@@ -168,7 +181,7 @@ export function useCloseAppModal() {
     // itself: the modal stays a forward stop rather than becoming a duplicate back stop.
     if (returnIndex === initialHistoryIndex) {
       dismissAppModalEntries(appModalEntryKeys);
-      return router.history.go(-steps);
+      return traverseAppPages(router, -steps);
     }
     // Go back to the entry before the return page and push it again: only a push drops the
     // modal's entries from forward history, and reusing the old entry avoids a duplicate stop.
@@ -176,19 +189,6 @@ export function useCloseAppModal() {
       unsubscribe();
       void navigate({ href });
     });
-    stepBackAppPages(router, steps + 1);
+    traverseAppPages(router, -(steps + 1));
   };
-}
-
-/**
- * `history.go` also counts the pages an embedded HTML file visited, so a link followed in one would
- * stop it short. The Navigation API lists only the app's own pages; older browsers lack it.
- */
-function stepBackAppPages(router: AnyRouter, steps: number) {
-  const navigation = "navigation" in window ? window.navigation : null;
-  const target = navigation?.entries()[(navigation.currentEntry?.index ?? -1) - steps];
-  if (!navigation || !target) return router.history.go(-steps);
-  const { committed, finished } = navigation.traverseTo(target.key);
-  // Both reject when another navigation replaces this one, which needs no handling.
-  void Promise.allSettled([committed, finished]);
 }
