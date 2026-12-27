@@ -163,6 +163,7 @@ const layerBackgroundPolicyAlwaysRun = Layer.succeed(
       updatedAt: TEST_EPOCH,
     }),
     shouldRunScopeWork: () => Effect.succeed(true),
+    awaitScopeWork: () => Effect.void,
     shouldRunOpportunisticWork: Effect.succeed(true),
     shouldRunHostWork: Effect.succeed(true),
   }),

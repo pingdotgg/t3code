@@ -354,6 +354,7 @@ function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => b
         updatedAt: TEST_EPOCH,
       }),
       shouldRunScopeWork: (scope) => Effect.sync(() => shouldRunScopeWork(scope)),
+      awaitScopeWork: () => Effect.void,
       shouldRunOpportunisticWork: Effect.succeed(true),
       shouldRunHostWork: Effect.succeed(true),
     }),

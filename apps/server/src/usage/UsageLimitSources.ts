@@ -380,6 +380,8 @@ export const make = Effect.gen(function* () {
     ),
     Effect.orElseSucceed(() => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
   );
+  const readSkipped = yield* Ref.make(false);
+  const skippedReads = yield* Queue.sliding<void>(1);
   yield* Effect.forever(
     interval.pipe(
       Effect.tap((wait) => Ref.set(lastInterval, Duration.toMillis(wait))),
@@ -394,9 +396,28 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((current) =>
         Duration.isPositive(current)
           ? backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })
-          : Effect.succeed(false),
+          : Effect.undefined,
       ),
-      Effect.flatMap((shouldRun) => (shouldRun ? automaticRefresh : Effect.void)),
+      Effect.flatMap((shouldRun) =>
+        shouldRun === undefined
+          ? Effect.void
+          : Ref.set(readSkipped, !shouldRun).pipe(
+              Effect.andThen(shouldRun ? automaticRefresh : Queue.offer(skippedReads, undefined)),
+            ),
+      ),
+      Effect.ignoreCause({ log: true }),
+    ),
+  ).pipe(Effect.forkScoped);
+
+  // A read skipped while no client wanted it runs when one returns, instead of a full interval
+  // later. The timer above keeps its cadence, so the next scheduled read is never pushed back.
+  yield* Effect.forever(
+    Queue.take(skippedReads).pipe(
+      Effect.andThen(backgroundPolicy.awaitScopeWork({ type: "provider-status" })),
+      Effect.andThen(Effect.all([Ref.getAndSet(readSkipped, false), interval])),
+      Effect.flatMap(([skipped, current]) =>
+        skipped && Duration.isPositive(current) ? automaticRefresh : Effect.void,
+      ),
       Effect.ignoreCause({ log: true }),
     ),
   ).pipe(Effect.forkScoped);

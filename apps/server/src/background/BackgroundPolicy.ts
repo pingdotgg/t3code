@@ -13,6 +13,7 @@ import {
 } from "@t3tools/shared/backgroundActivitySettings";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -34,6 +35,8 @@ export class BackgroundPolicy extends Context.Service<
     ) => Effect.Effect<void>;
     readonly snapshot: Effect.Effect<BackgroundPolicySnapshot>;
     readonly shouldRunScopeWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
+    /** Completes once the scope may run. Rechecked when a client arrives or reports foreground. */
+    readonly awaitScopeWork: (scope: BackgroundScope) => Effect.Effect<void>;
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
@@ -197,6 +200,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
+  const demandLatch = yield* Ref.make(yield* Deferred.make<void>());
 
   const backgroundActivitySettings = serverSettings.getSettings.pipe(
     Effect.map(resolveServerBackgroundActivitySettings),
@@ -233,7 +237,18 @@ export const make = Effect.fn("background.policy.make")(function* () {
       updatedAt: now,
       expiresAt,
     };
-    yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
+    const renewal = yield* Ref.modify(leasesRef, (leases) => {
+      const previous = leases.get(leaseKey(lease));
+      return [
+        previous !== undefined && isLeaseActive(previous, now),
+        upsertClientActivityLease(leases, lease, now),
+      ];
+    });
+    // A background client's renewals grant no new demand, so they leave waiters asleep.
+    if (!renewal || isForegroundLease(lease, now)) {
+      const next = yield* Deferred.make<void>();
+      yield* Deferred.succeed(yield* Ref.getAndSet(demandLatch, next), undefined);
+    }
   });
 
   const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
@@ -261,6 +276,18 @@ export const make = Effect.fn("background.policy.make")(function* () {
       leaseMayRunScopedWork(lease, scope, current.updatedAt, settings),
     );
   });
+
+  // Untraced: a waiter sleeps for as long as no client is around, and its span would stay open.
+  const awaitScopeWork: BackgroundPolicy["Service"]["awaitScopeWork"] = Effect.fnUntraced(
+    function* (scope) {
+      while (true) {
+        // Taken before the check, so a report landing between the two still wakes this waiter.
+        const latch = yield* Ref.get(demandLatch);
+        if (yield* shouldRunScopeWork(scope)) return;
+        yield* Deferred.await(latch);
+      }
+    },
+  );
 
   const shouldRunHostWork = Effect.all([
     hostPowerMonitor.snapshot,
@@ -296,6 +323,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
     removeRpcClient,
     snapshot,
     shouldRunScopeWork,
+    awaitScopeWork,
     shouldRunOpportunisticWork,
     shouldRunHostWork,
   });

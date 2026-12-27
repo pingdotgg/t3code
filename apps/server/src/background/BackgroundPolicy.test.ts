@@ -3,6 +3,7 @@ import type { HostPowerSnapshot, ClientActivityReportInput } from "@t3tools/cont
 import { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
@@ -105,6 +106,29 @@ describe("BackgroundPolicy", () => {
       assert.equal(snapshot.leases[0]?.sessionId, AuthSessionId.make("session-2"));
       assert.equal(snapshot.leases[0]?.clientId, "client-2");
     }).pipe(Effect.provide(layerFor(nominalHostPower))),
+  );
+
+  it.effect(
+    "a scope waiter sleeps through a background client and wakes on a foreground report",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        const report = (overrides: Partial<ClientActivityReportInput>) =>
+          policy.reportClientActivity(
+            AuthSessionId.make("session-1"),
+            RpcClientId.make(1),
+            makeReport(overrides),
+          );
+        yield* report({ visible: false, focused: false, recentlyInteracted: false });
+        const waiter = yield* policy
+          .awaitScopeWork({ type: "vcs-status", cwd: "/repo" })
+          .pipe(Effect.forkScoped);
+        yield* Effect.yieldNow;
+        assert.isUndefined(waiter.pollUnsafe());
+
+        yield* report({});
+        yield* Fiber.join(waiter);
+      }).pipe(Effect.scoped, Effect.provide(layerFor(nominalHostPower))),
   );
 
   it.effect("host work follows host constraints without any client lease", () =>

@@ -317,6 +317,74 @@ it.effect.each([
   }),
 );
 
+const skippedReadCatchesUp = (reads: Queue.Queue<void>) =>
+  Effect.gen(function* () {
+    const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const reportForeground = Effect.gen(function* () {
+      yield* backgroundPolicy.reportClientActivity(
+        AuthSessionId.make("session-1"),
+        RpcClientId.make(1),
+        {
+          clientId: "test-client",
+          clientKind: "web",
+          visible: true,
+          focused: true,
+          recentlyInteracted: true,
+          scopes: [{ type: "provider-status" }],
+          ttlMs: 120_000,
+          observedAt: yield* DateTime.now,
+        },
+      );
+    });
+    yield* UsageLimitSources.make;
+    yield* Queue.take(reads);
+
+    // The five-minute read finds no client.
+    yield* TestClock.adjust("7 minutes");
+    expect(yield* Queue.size(reads)).toBe(0);
+    yield* reportForeground;
+    yield* Queue.take(reads);
+
+    // The catch-up did not restart the timer: the next read is at ten minutes, not twelve.
+    yield* TestClock.adjust("2 minutes");
+    yield* reportForeground;
+    expect(yield* Queue.size(reads)).toBe(0);
+    yield* TestClock.adjust("1 minute");
+    yield* Queue.take(reads);
+  });
+
+it.effect(
+  "an HTTP quota read skipped with no client runs when one returns, on the same timer",
+  () =>
+    Effect.gen(function* () {
+      const reads = yield* Queue.unbounded<void>();
+      const client = HttpClient.make((request) =>
+        Queue.offer(reads, undefined).pipe(
+          Effect.as(
+            HttpClientResponse.fromWeb(request, Response.json({ version: 1, accounts: [] })),
+          ),
+        ),
+      );
+      yield* skippedReadCatchesUp(reads).pipe(
+        Effect.provide(
+          layerUsageTestEnv(
+            {
+              usageLimitSources: {
+                [UsageLimitSourceId.make("quota")]: {
+                  kind: "http",
+                  url: "https://quota.test/v1",
+                  managementKey: "test-token",
+                  enabled: true,
+                },
+              },
+            },
+            client,
+          ),
+        ),
+      );
+    }),
+);
+
 it.effect("reads a management key from its secret provider", () => {
   const authorizations: Array<string | undefined> = [];
   const keySource = (reference: string) => ({
