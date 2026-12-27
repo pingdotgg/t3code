@@ -121,7 +121,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         </SharedTooltipTrigger>
         <PopoverPopup side="top" align="end" padding="compact" width="md">
           {only === null ? (
-            <MachinesDetails strained={strained} onAsked={() => setOpen(false)} />
+            <MachinesDetails strained={strained} onClose={() => setOpen(false)} />
           ) : (
             <>
               <KindExplanations
@@ -132,7 +132,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
               <AgentList
                 environmentId={only.environmentId}
                 pressure={only.pressure}
-                onAsked={() => setOpen(false)}
+                onClose={() => setOpen(false)}
               />
             </>
           )}
@@ -194,7 +194,7 @@ function KindExplanations(props: {
 /** Each problem is explained once; each machine then lists its own problems and agents. */
 function MachinesDetails(props: {
   readonly strained: ReadonlyArray<Strained>;
-  readonly onAsked: () => void;
+  readonly onClose: () => void;
 }) {
   const m = useMessages();
   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
@@ -221,7 +221,7 @@ function MachinesDetails(props: {
           <AgentList
             environmentId={entry.environmentId}
             pressure={entry.pressure}
-            onAsked={props.onAsked}
+            onClose={props.onClose}
           />
         </section>
       ))}
@@ -232,7 +232,7 @@ function MachinesDetails(props: {
 function AgentList(props: {
   readonly environmentId: EnvironmentId;
   readonly pressure: HostPressure;
-  readonly onAsked: () => void;
+  readonly onClose: () => void;
 }) {
   const rankedBy = hostPressureRanking(props.pressure);
   if (props.pressure.heaviestAgents.length === 0) return null;
@@ -244,7 +244,7 @@ function AgentList(props: {
           environmentId={props.environmentId}
           agent={agent}
           rankedBy={rankedBy}
-          onAsked={props.onAsked}
+          onClose={props.onClose}
         />
       ))}
     </ul>
@@ -272,9 +272,9 @@ export function hostPressureAgentUsage(
 function AskToMove(props: {
   readonly thread: EnvironmentThreadShell;
   readonly request: string;
-  readonly onAsked: () => void;
+  readonly onClose: () => void;
 }) {
-  const { thread, request, onAsked } = props;
+  const { thread, request, onClose } = props;
   const m = useMessages();
   const navigate = useNavigate();
   const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
@@ -295,6 +295,8 @@ function AskToMove(props: {
     });
     setAsking(false);
     if (outcome.kind === "already-asking") return;
+    // On a phone the open warning would cover the toast.
+    onClose();
     if (outcome.kind === "failed") {
       // A stopped thread soon leaves the warning, and its button with it.
       const id = toastManager.add({
@@ -311,7 +313,6 @@ function AskToMove(props: {
       });
       return;
     }
-    onAsked();
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
@@ -331,7 +332,7 @@ function HostPressureAgentRow(props: {
   readonly environmentId: EnvironmentId;
   readonly agent: HostPressureAgent;
   readonly rankedBy: "memory" | "cpu";
-  readonly onAsked: () => void;
+  readonly onClose: () => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -399,7 +400,7 @@ function HostPressureAgentRow(props: {
         </PopoverClose>
       ) : null}
       {thread !== null && moveRequest !== null ? (
-        <AskToMove thread={thread} request={moveRequest} onAsked={props.onAsked} />
+        <AskToMove thread={thread} request={moveRequest} onClose={props.onClose} />
       ) : null}
       {threadId !== null && forceStop.canForceStop ? (
         <InlineButton
