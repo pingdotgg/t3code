@@ -506,6 +506,16 @@ describe("iOS key protocol", () => {
         typeAccent();
         key("up", "KeyE", "e");
         await vi.waitFor(() => expect(readPackets()).toEqual(["+2f", "-2f", "+8", "-8"]));
+
+        setKeys(US_KEYS);
+        openApp((lastPid += 1));
+        expect(tap("BracketLeft", "Dead")).toEqual([]);
+        expect(key("down", "KeyE", "e")).toEqual([]);
+        typeAccent();
+        key("up", "KeyE", "e");
+        await vi.waitFor(() =>
+          expect(readPackets()).toEqual(["+e2", "+c", "-c", "-e2", "+8", "-8"]),
+        );
       }
     } finally {
       client.stop();

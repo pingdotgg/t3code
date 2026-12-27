@@ -463,6 +463,7 @@ export function createDeviceStreamClient(
   let iosApp: string | null = null;
   let iosAppMayHaveChanged = platform === "ios";
   let unconfirmedIosApp: string | null = null;
+  let iosConfirmation: AbortController | null = null;
   let iosKeyboardRequest: AbortController | null = null;
   // Typing waits here while its layout is looked up. Input that comes after it waits too, so text
   // does not end up in a field the user taps next.
@@ -1255,9 +1256,7 @@ export function createDeviceStreamClient(
     iosApp = Option.isSome(foreground)
       ? `${access.httpBase} ${access.query.hostId ?? ""} ${deviceId} ${foreground.value.pid}`
       : null;
-    // A touch can have picked another keyboard since the app's first key, so the setting no longer
-    // says what the app uses.
-    unconfirmedIosApp = null;
+    forgetUnconfirmedIosApp();
     let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
     if (layout === undefined) {
       layout = await readIosKeyboardLayout(request.signal);
@@ -1281,10 +1280,18 @@ export function createDeviceStreamClient(
     const app = unconfirmedIosApp;
     if (app === null) return;
     unconfirmedIosApp = null;
-    const layout = await readIosKeyboardLayout();
-    if (layout === undefined) return;
+    const confirmation = new AbortController();
+    iosConfirmation = confirmation;
+    const layout = await readIosKeyboardLayout(confirmation.signal);
+    if (layout === undefined || confirmation.signal.aborted) return;
     iosAppLayouts.set(app, layout);
     if (iosApp === app) iosKeyboardLayout = layout;
+  };
+
+  /** For input that can pick another keyboard. The setting then no longer says what the app uses. */
+  const forgetUnconfirmedIosApp = () => {
+    unconfirmedIosApp = null;
+    iosConfirmation?.abort();
   };
 
   const connectIosInput = async () => {
@@ -1585,6 +1592,7 @@ export function createDeviceStreamClient(
   const send = (payload: Uint8Array<ArrayBuffer> | string, kind?: Input["kind"]) =>
     runInOrder(() => {
       iosAppMayHaveChanged = platform === "ios";
+      forgetUnconfirmedIosApp();
       sendNow(payload);
     }, kind);
 
@@ -1639,7 +1647,7 @@ export function createDeviceStreamClient(
     const usage = hidUsageForCode(event.code);
     iosKeyboard.keyDown(event, usage, character, iosKeyboardLayout ?? null);
     // Ctrl+Space picks another keyboard, but this app keeps its own.
-    if (event.code === "Space" && event.ctrlKey) unconfirmedIosApp = null;
+    if (event.code === "Space" && event.ctrlKey) forgetUnconfirmedIosApp();
     else if (character.length === 1 && !isKeyChord(event)) void confirmIosKeyboardLayout();
   };
 
@@ -1747,7 +1755,9 @@ export function createDeviceStreamClient(
         }, "typing");
         return true;
       }
-      const sendsCharacters = platform === "ios" ? iosKeyboardLayout !== null : !avcc;
+      const isLookupDue = iosAppMayHaveChanged || waitingInput.length > 0;
+      const sendsCharacters =
+        platform === "ios" ? iosKeyboardLayout !== null || isLookupDue : !avcc;
       if (sendsCharacters && waitsForAccent(event, usage)) return false;
       runInOrder(() => sendKeyDown(event, event.key), "typing");
       return true;
