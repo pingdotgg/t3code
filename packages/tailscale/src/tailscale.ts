@@ -764,6 +764,21 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
   },
 );
 
+/** Whether Serve itself answers HTTP on `servePort`, at any path, outside any Tailscale Service. */
+export const readTailscaleServesWebOnPort = Effect.fn("tailscale.readTailscaleServesWebOnPort")(
+  function* (servePort: number) {
+    const status = decodeTailscaleServeStatusJson(
+      yield* readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT),
+    );
+    if (Option.isNone(status)) {
+      return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
+    }
+    return Object.keys(status.value?.Web ?? {}).some((hostPort) =>
+      hostPort.endsWith(`:${String(servePort)}`),
+    );
+  },
+);
+
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
 /**

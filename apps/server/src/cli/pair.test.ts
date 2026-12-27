@@ -274,11 +274,22 @@ describe("t3 pair", () => {
   );
 
   // Tailscale itself answers 404 for a path without a handler, so a 404 does not mean the root is held.
+  // It may also come from a listener the Serve config does not show, which must keep the port.
   it.effect("publishes at the Serve root when another app only holds a sub-path", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
         const fetch = yield* FetchHttpClient.Fetch;
         const published: Array<ReadonlyArray<string>> = [];
+        const subPathConfig = JSON.stringify({
+          TCP: { "443": { HTTPS: true } },
+          Web: {
+            "host-a.tail.ts.net:443": {
+              Handlers: { "/app": { Proxy: "http://127.0.0.1:9000" } },
+            },
+          },
+        });
+        let serveConfig = subPathConfig;
+        let notFoundBody = "404 page not found\n";
         const spawner = ChildProcessSpawner.make((command) => {
           const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
           if (args[0] === "serve" && args[1] === "--bg") published.push(args);
@@ -286,14 +297,7 @@ describe("t3 pair", () => {
             args[0] === "status"
               ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
               : args[0] === "serve" && args[1] === "status"
-                ? JSON.stringify({
-                    TCP: { "443": { HTTPS: true } },
-                    Web: {
-                      "host-a.tail.ts.net:443": {
-                        Handlers: { "/app": { Proxy: "http://127.0.0.1:9000" } },
-                      },
-                    },
-                  })
+                ? serveConfig
                 : "";
           return Effect.succeed(
             ChildProcessSpawner.makeHandle({
@@ -325,18 +329,30 @@ describe("t3 pair", () => {
           }),
         });
 
-        const output = yield* captureStdout(
-          runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
-              if (String(input).startsWith(origin)) return fetch(input, init);
-              return published.length > 0
-                ? Response.json(testDescriptor)
-                : new Response("404 page not found\n", { status: 404 });
-            }),
-          ),
+        const pair = runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+            if (String(input).startsWith(origin)) return fetch(input, init);
+            return published.length > 0
+              ? Response.json(testDescriptor)
+              : new Response(notFoundBody, { status: 404 });
+          }),
         );
+
+        for (const hidden of [
+          { config: "{}", body: "404 page not found\n" },
+          { config: subPathConfig, body: "<center>nginx</center>" },
+        ]) {
+          serveConfig = hidden.config;
+          notFoundBody = hidden.body;
+          assert.instanceOf(yield* Effect.flip(pair), ServePortOccupiedError);
+          assert.deepEqual(published, []);
+        }
+
+        serveConfig = subPathConfig;
+        notFoundBody = "404 page not found\n";
+        const output = yield* captureStdout(pair);
 
         assert.deepEqual(published, [["serve", "--bg", "--https=443", origin]]);
         assert.include(output, "Pairing URL: https://host-a.tail.ts.net/pair#token=");
