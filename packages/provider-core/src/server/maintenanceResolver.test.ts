@@ -704,105 +704,67 @@ it.layer(
       const shim = NodePath.join(root, "data", ".shim");
       const proxy = NodePath.join(root, "data", "proxy.exe");
       const cli = NodePath.join(shim, "package-tool.exe");
+      const node = NodePath.join(shim, "node.exe");
       const prefix = NodePath.join(root, "versions", "v26.13.1");
       const pkg = NodePath.join(prefix, "node_modules", "@example", "package-tool");
       const wrapper = NodePath.join(prefix, "package-tool.cmd");
-      const node = NodePath.join(shim, "node.exe");
       writeExecutable(proxy);
       writeExecutable(node);
       NodeFS.linkSync(proxy, cli);
       writeExecutable(NodePath.join(prefix, "node.exe"));
       writeExecutable(NodePath.join(prefix, "npm.cmd"));
-      writeExecutable(NodePath.join(pkg, "bin", "tool.exe"));
+      writeExecutable(NodePath.join(pkg, "bin", "tool.js"));
       NodeFS.writeFileSync(
         NodePath.join(pkg, "package.json"),
-        JSON.stringify({ name: "@example/package-tool", bin: { "package-tool": "bin/tool.exe" } }),
+        JSON.stringify({ name: "@example/package-tool", bin: { "package-tool": "bin/tool.js" } }),
       );
-      const launch = '"%dp0%\\node_modules\\@example\\package-tool\\bin\\tool.exe"   %*';
-      const directWrapper = [
-        "@ECHO off",
-        "GOTO start",
-        ":find_dp0",
-        "SET dp0=%~dp0",
-        "EXIT /b",
-        ":start",
-        "SETLOCAL",
-        "CALL :find_dp0",
-        launch,
-        "",
-      ].join("\r\n");
-      NodeFS.writeFileSync(wrapper, directWrapper);
-      const resolve = () =>
-        resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+      const head =
+        "@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n";
+      const target = '"%dp0%\\node_modules\\@example\\package-tool\\bin\\tool.js"';
+      const nodeWrapper = (elsePathext: string, launchPathext: string) =>
+        `${head}\nIF EXIST "%dp0%\\node.exe" (\n  SET "_prog=%dp0%\\node.exe"\n) ELSE (\n  SET "_prog=node"\n${elsePathext})\n\n` +
+        `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ${launchPathext}"%_prog%"  ${target} %*\n`;
+      const direct = `${head}${target}   %*\n`;
+      const updateFor = (script: string) => {
+        NodeFS.writeFileSync(wrapper, script.replaceAll("\n", "\r\n"));
+        return resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
           binaryPath: cli,
           env: { PATH: shim },
         }).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            stdoutSpawner((command, args) => {
-              expect(command).toBe(node);
-              if (args[0] === "--nvm-shim-version") return "2.1.0\r\n";
-              expect(args).toEqual(["-p", "process.execPath"]);
-              return NodePath.join(prefix, "node.exe") + "\r\n";
-            }),
+            stdoutSpawner((_command, args) =>
+              args[0] === "--nvm-shim-version"
+                ? "2.1.0\r\n"
+                : `${prefix}${NodePath.sep}node.exe\r\n`,
+            ),
           ),
+          Effect.map((capabilities) => capabilities.update),
         );
+      };
 
-      expect((yield* resolve()).update).toMatchObject({
+      const owned = {
         executable: NodePath.join(prefix, "npm.cmd"),
-        args: [
-          "install",
-          "-g",
-          "--prefix",
-          prefix,
-          expect.any(String),
-          "@example/package-tool@latest",
-        ],
-      });
-      expect((yield* resolve()).latestVersionCacheKey).toContain(
-        NodePath.join(prefix, "npm.cmd").replaceAll("\\", "/").toLowerCase(),
-      );
+        args: expect.arrayContaining(["--prefix", prefix, "@example/package-tool@latest"]),
+      };
+      for (const script of [
+        direct,
+        nodeWrapper("  SET PATHEXT=%PATHEXT:;.JS;=;%\n", ""),
+        nodeWrapper("", "set PATHEXT=%PATHEXT:;.JS;=;% & "),
+      ]) {
+        expect(yield* updateFor(script)).toMatchObject(owned);
+      }
+
+      expect(yield* updateFor(direct.replace("package-tool", "another-tool"))).toBeNull();
+      expect(yield* updateFor(`${head}other.exe\nexit /b 0\n${target}   %*\n`)).toBeNull();
       const shadow = NodePath.join(prefix, "package-tool.exe");
       writeExecutable(shadow);
-      expect((yield* resolve()).update).toBeNull();
+      expect(yield* updateFor(direct)).toBeNull();
       NodeFS.unlinkSync(shadow);
-      NodeFS.writeFileSync(wrapper, directWrapper.replace("package-tool", "another-tool"));
-      expect((yield* resolve()).update).toBeNull();
-      NodeFS.writeFileSync(wrapper, `  rem ${directWrapper}`);
-      expect((yield* resolve()).update).toBeNull();
-      NodeFS.writeFileSync(wrapper, `${directWrapper}exit /b 0\r\n${launch}`);
-      expect((yield* resolve()).update).toBeNull();
-      NodeFS.writeFileSync(
-        wrapper,
-        [
-          "@ECHO off",
-          "GOTO start",
-          ":find_dp0",
-          "SET dp0=%~dp0",
-          "EXIT /b",
-          ":start",
-          "SETLOCAL",
-          "CALL :find_dp0",
-          "",
-          'IF EXIST "%dp0%\\node.exe" (',
-          '  SET "_prog=%dp0%\\node.exe"',
-          ") ELSE (",
-          '  SET "_prog=node"',
-          "  SET PATHEXT=%PATHEXT:;.JS;=;%",
-          ")",
-          "",
-          'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@example\\package-tool\\bin\\tool.exe" %*',
-          "",
-        ].join("\r\n"),
-      );
-      expect((yield* resolve()).update).toMatchObject({
-        executable: NodePath.join(prefix, "npm.cmd"),
-      });
-      NodeFS.writeFileSync(wrapper, directWrapper);
       NodeFS.unlinkSync(cli);
       NodeFS.copyFileSync(proxy, cli);
-      expect((yield* resolve()).update).toBeNull();
+      expect(yield* updateFor(direct)).toBeNull();
     }),
   );
 

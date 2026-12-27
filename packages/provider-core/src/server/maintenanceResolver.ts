@@ -1345,44 +1345,28 @@ const decodeNpmManifest = Schema.decodeUnknownOption(
   ),
 );
 
+// Whole-file matches of the wrappers npm's cmd-shim writes: a native binary, then a Node script.
+// cmd-shim 9.0.2 moved the PATHEXT edit from the ELSE block to the launch line.
+const NPM_CMD_SHIM_HEAD = String.raw`^@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n`;
+const NPM_CMD_SHIM_TARGET = String.raw`"%dp0%\\(node_modules\\[^"%\n]+)" +%\*\n$`;
+const NPM_CMD_SHIMS = [
+  new RegExp(NPM_CMD_SHIM_HEAD + NPM_CMD_SHIM_TARGET),
+  new RegExp(
+    NPM_CMD_SHIM_HEAD +
+      String.raw`\nIF EXIST "%dp0%\\node\.exe" \(\n  SET "_prog=%dp0%\\node\.exe"\n\) ELSE \(\n  SET "_prog=node"\n` +
+      String.raw`(?:  SET PATHEXT=%PATHEXT:;\.JS;=;%\n)?\)\n\n` +
+      String.raw`endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & (?:set PATHEXT=%PATHEXT:;\.JS;=;% & )?"%_prog%" +` +
+      NPM_CMD_SHIM_TARGET,
+  ),
+];
+
 function parseNpmCmdShimTarget(wrapper: string): string | null {
-  const lines = wrapper.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
-  const equals = (actual: string | undefined, expected: string) =>
-    actual?.trim().toLowerCase() === expected;
-  if (
-    !equals(lines[0], "@echo off") ||
-    !equals(lines[1], "goto start") ||
-    !equals(lines[2], ":find_dp0") ||
-    !equals(lines[3], "set dp0=%~dp0") ||
-    !equals(lines[4], "exit /b") ||
-    !equals(lines[5], ":start") ||
-    !equals(lines[6], "setlocal") ||
-    !equals(lines[7], "call :find_dp0")
-  ) {
-    return null;
+  const text = wrapper.replaceAll("\r\n", "\n");
+  for (const shim of NPM_CMD_SHIMS) {
+    const target = shim.exec(text)?.[1];
+    if (target) return target;
   }
-
-  const directTarget = /^"%dp0%\\(node_modules\\[^"%\r\n]+)"\s+%\*$/i.exec(lines[8]?.trim() ?? "");
-  if (lines.length === 9 && directTarget) return directTarget[1] ?? null;
-
-  if (
-    lines.length !== 17 ||
-    lines[8]?.trim() !== "" ||
-    !equals(lines[9], 'if exist "%dp0%\\node.exe" (') ||
-    !equals(lines[10], 'set "_prog=%dp0%\\node.exe"') ||
-    !equals(lines[11], ") else (") ||
-    !equals(lines[12], 'set "_prog=node"') ||
-    !equals(lines[13], "set pathext=%pathext:;.js;=;%") ||
-    !equals(lines[14], ")") ||
-    lines[15]?.trim() !== ""
-  ) {
-    return null;
-  }
-  const progTarget =
-    /^endlocal\s*&\s*goto #_undefined_# 2>nul \|\| title %comspec%\s*&\s*"%_prog%"\s+"%dp0%\\(node_modules\\[^"%\r\n]+)"\s+%\*$/i.exec(
-      lines[16]?.trim() ?? "",
-    );
-  return progTarget?.[1] ?? null;
+  return null;
 }
 
 // NVM for Windows 2.x hard-links each CLI to proxy.exe. Its sibling node shim selects
