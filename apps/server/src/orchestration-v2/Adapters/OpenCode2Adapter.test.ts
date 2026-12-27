@@ -606,8 +606,9 @@ const toolOk = (
   content: ReadonlyArray<Record<string, unknown>>,
   metadata: Record<string, unknown> = {},
   executed = false,
+  sid = SESSION,
 ) => {
-  const t = toolOf(SESSION, id);
+  const t = toolOf(sid, id);
   return [
     ev("session.tool.input.started", { ...t, name }),
     ev("session.tool.called", { ...t, name, input, executed }),
@@ -5719,13 +5720,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("clears a subagent lost with the server before its parent's turn ends", () =>
+  it.effect("clears work lost with the server before the turn ends, then reports it once", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq("<any>", PROMPT_ID),
-        ...launchedAndRunning.slice(promptSeq().length),
-        ...reconnected({}, undefined, { content: [], finish: undefined }),
-      ]);
+      const launchShell = (id: string, sid: string) => [
+        ...toolOk(
+          `call-${id}`,
+          "shell",
+          { command: "sleep 600", background: true },
+          [{ type: "text", text: "Launched" }],
+          { shellID: id },
+          false,
+          sid,
+        ),
+        ...shellOut("", 0),
+      ];
+      const shellGone = (id: string) =>
+        req(
+          "shell.get",
+          { id },
+          { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+        );
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          ...launchShell("sh_root", SESSION),
+          ...launchShell("sh_child", CHILD),
+          ...reconnected(
+            {},
+            undefined,
+            { content: [], finish: undefined },
+            [],
+            // One inventory for the thread, then one for its subagent.
+            [...emptyShells, ...shellGone("sh_root"), ...shellGone("sh_child"), ...emptyShells],
+          ),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { version: "2.2.1" },
+      );
       assert.equal((yield* thread.turn("hi")).terminal.status, "interrupted");
       // A run stops reading provider events at an interrupted terminal, so later updates are lost.
       const events = harness.events();
@@ -5745,10 +5779,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         .at(-1);
       assert.equal(lost?.status, "interrupted");
       assert.include(lost?.result ?? "", "lost its connection to OpenCode");
+      // The next turn reads events only after recovery ends, so a second report would show.
       yield* harness.awaitEventOf("background_work.lost", () => true);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       assert.deepEqual(
-        harness.eventsOf("background_work.lost").map((e) => e.tasks.map((task) => task.taskId)),
-        [["call-background"]],
+        harness
+          .events()
+          .flatMap((e, index) =>
+            e.type === "background_work.lost"
+              ? [[index > end, e.threadId, e.tasks.map((task) => [task.taskId, task.parentTaskId])]]
+              : [],
+          ),
+        [
+          [
+            true,
+            threadId,
+            [
+              ["call-background", undefined],
+              ["sh_root", undefined],
+              ["sh_child", "call-background"],
+            ],
+          ],
+        ],
       );
     }),
   );
