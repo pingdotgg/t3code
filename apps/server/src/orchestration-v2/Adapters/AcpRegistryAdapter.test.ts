@@ -72,6 +72,12 @@ const AGY_INIT = defaultAcpInitializeResult({
   agentCapabilities: { loadSession: true },
 });
 
+const KIMI_INIT = defaultAcpInitializeResult({
+  protocolVersion: 1,
+  agentInfo: { name: "Kimi Code CLI", version: "2.11.1" },
+  agentCapabilities: { loadSession: true },
+});
+
 const startResult = (sessionId: string, initializeResult = CLAUDE_V2_INIT) => ({
   sessionId,
   initializeResult,
@@ -415,8 +421,9 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
 describe("AcpRegistryAdapter", () => {
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
+    { commandPath: "/root/.local/bin/kimi", offers: 1 },
     { commandPath: "/opt/bin/other-agent", offers: 0 },
-  ])("continues late output only for agy ($commandPath)", ({ commandPath, offers }) =>
+  ])("continues late output only for agy and Kimi ($commandPath)", ({ commandPath, offers }) =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
         settings: { source: "local", commandPath, commandArgs: ["acp"] },
@@ -425,7 +432,7 @@ describe("AcpRegistryAdapter", () => {
       assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
       yield* emit(reg.controller(), u.chunk("Background work finished."), u.usage(100, 1000));
       yield* reg.awaitMarker("late output received");
-      assert.lengthOf(reg.offers, offers, "late output must only wake agy");
+      assert.lengthOf(reg.offers, offers, "late output must only wake agy and Kimi");
       if (offers === 0) return;
       yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
       const cont = yield* reg.thread.startTurn("test prompt", reg.continuation);
@@ -435,11 +442,21 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("continues an agy permission request after the prompt settles", () =>
+  it.effect.each([
+    { command: "agy", initializeResult: AGY_INIT },
+    { command: "kimi", initializeResult: KIMI_INIT },
+  ])("continues a $command permission request after the prompt settles", (agent) =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
-        settings: { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
-        runtime: { initializeResult: AGY_INIT, onPrompt: () => Effect.succeed(END_TURN) },
+        settings: {
+          source: "local",
+          commandPath: `/root/.local/bin/${agent.command}`,
+          commandArgs: ["acp"],
+        },
+        runtime: {
+          initializeResult: agent.initializeResult,
+          onPrompt: () => Effect.succeed(END_TURN),
+        },
       });
       assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
       const permFiber = yield* reg
