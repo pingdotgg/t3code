@@ -12,6 +12,7 @@ import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/s
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts/checkpointDiff";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ReadingTarget } from "@t3tools/contracts/pipelineReadingPath";
 import type { ReviewBranchCommitsResult } from "@t3tools/contracts/review";
 import {
   ArrowRightIcon,
@@ -20,6 +21,7 @@ import {
   Columns2Icon,
   FlaskConicalOffIcon,
   FolderTreeIcon,
+  ListTree,
   PilcrowIcon,
   Rows3Icon,
   TextWrapIcon,
@@ -281,6 +283,7 @@ interface DiffPanelProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
   visible: boolean;
+  onOpenReadingPath?: (target: ReadingTarget | undefined) => void;
 }
 
 export default function DiffPanel({
@@ -289,6 +292,7 @@ export default function DiffPanel({
   composerDraftTarget,
   workspaceMutationId,
   visible,
+  onOpenReadingPath,
 }: DiffPanelProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1845,6 +1849,39 @@ export default function DiffPanel({
             <RefreshIcon size="sm" refreshing={isRefreshingDiff} />
           </SharedTooltipTrigger>
         )}
+        {canReadFiles && activeThread && onOpenReadingPath ? (
+          <SharedTooltipTrigger
+            label={gt`Reading Path`}
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`Open Reading Path`}
+                onClick={() =>
+                  onOpenReadingPath(
+                    gitCwd && isGitRepo
+                      ? {
+                          kind: "local",
+                          projectId: activeThread.projectId,
+                          repoPath: gitCwd,
+                          ...(selectedCommitSha
+                            ? { headRef: selectedCommitSha, baseRef: selectedCommitSha + "~1" }
+                            : selectedGitScope === "unstaged"
+                              ? { baseRef: "HEAD" }
+                              : selectedBaseRef
+                                ? { baseRef: selectedBaseRef }
+                                : {}),
+                        }
+                      : undefined,
+                  )
+                }
+              >
+                <ListTree aria-hidden />
+              </Button>
+            }
+          />
+        ) : null}
         {shownFileKeys.length > 0 && (
           <SharedTooltipTrigger
             render={

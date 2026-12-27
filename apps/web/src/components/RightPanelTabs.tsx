@@ -4,6 +4,7 @@ import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadKnowledgePanel,
   preloadPullRequestDetailPanel,
+  preloadReadingPathPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
@@ -51,6 +52,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  ListTree,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -181,6 +183,7 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddKnowledge?: (() => void) | undefined;
+  onAddReadingPath?: (() => void) | undefined;
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
@@ -377,6 +380,7 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddKnowledge?: (() => void) | undefined;
+  onAddReadingPath?: (() => void) | undefined;
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
@@ -458,6 +462,19 @@ function RightPanelEmptyState(props: {
             disabledReason: "",
             onPreload: preloadKnowledgePanel,
             onClick: props.onAddKnowledge,
+          },
+        ]
+      : []),
+    ...(props.onAddReadingPath
+      ? [
+          {
+            label: msg("Reading Path"),
+            icon: ListTree,
+            shortcut: "R",
+            available: true,
+            disabledReason: "",
+            onPreload: preloadReadingPathPanel,
+            onClick: props.onAddReadingPath,
           },
         ]
       : []),
@@ -697,6 +714,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "knowledge":
       return resolve(msg("Knowledge"));
+    case "reading-path":
+      return resolve(msg("Reading Path"));
     case "subagents":
       return resolve(msg("Subagents"));
     case "issue":
@@ -803,6 +822,8 @@ function SurfaceIcon({
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "knowledge":
       return <Gem className="size-3 shrink-0" />;
+    case "reading-path":
+      return <ListTree className="size-3 shrink-0" />;
     case "subagents":
       return (
         <>
@@ -1452,6 +1473,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddReadingPath
+      ? [
+          {
+            label: msg("Reading Path"),
+            icon: ListTree,
+            shortcut: "R",
+            available: true,
+            disabledReason: "",
+            onPreload: preloadReadingPathPanel,
+            onClick: props.onAddReadingPath,
+          },
+        ]
+      : []),
     {
       label: msg("Device"),
       icon: Smartphone,
@@ -2030,6 +2064,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddKnowledge={props.onAddKnowledge}
+            onAddReadingPath={props.onAddReadingPath}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}

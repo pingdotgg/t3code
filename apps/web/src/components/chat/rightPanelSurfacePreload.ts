@@ -26,6 +26,11 @@ export const KnowledgePanel = lazyPanel(async () => ({
 }));
 export const preloadKnowledgePanel = KnowledgePanel.preload;
 
+export const ReadingPathPanel = lazyPanel(async () => ({
+  default: (await import("../readingPath/ReadingPathPanel")).ReadingPathPanel,
+}));
+export const preloadReadingPathPanel = ReadingPathPanel.preload;
+
 export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void {
   switch (kind) {
     case "pull-request":
@@ -39,6 +44,9 @@ export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void 
       return;
     case "knowledge":
       preloadKnowledgePanel();
+      return;
+    case "reading-path":
+      preloadReadingPathPanel();
       return;
     default:
       return;

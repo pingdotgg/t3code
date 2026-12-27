@@ -53,13 +53,13 @@ export function ReferenceGraph(
       const result = await writeLink({
         environmentId: props.environmentId,
         input: { fromUri, toUri, remove },
-      });
+      }).finally(() => setBusy(false));
       if (result._tag === "Success") {
         graph.refresh();
         setAdding(false);
       } else setFailed(true);
-    } finally {
-      setBusy(false);
+    } catch {
+      setFailed(true);
     }
   };
   const removeControl = (edge: PipelineReferenceLink) =>

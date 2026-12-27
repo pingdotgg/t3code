@@ -41,32 +41,38 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
-  it.effect("upgrades Wave A with the Pipeline knowledge schema exactly once", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 190 });
-      assert.deepStrictEqual(yield* runMigrations(), [[191, "PipelineKnowledge"]]);
-      const rows = yield* sql<{ name: string }>`
+  it.effect(
+    "upgrades Wave A with the Pipeline knowledge and reading path schemas exactly once",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 190 });
+        assert.deepStrictEqual(yield* runMigrations(), [
+          [191, "PipelineKnowledge"],
+          [192, "PipelineReadingPaths"],
+        ]);
+        const rows = yield* sql<{ name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'pipeline_%'
         ORDER BY name
       `;
-      assert.deepStrictEqual(
-        rows.map((row) => row.name),
-        [
-          "pipeline_crystal_bundles",
-          "pipeline_crystal_config",
-          "pipeline_crystal_materials",
-          "pipeline_crystal_processed_anchors",
-          "pipeline_crystal_terms",
-          "pipeline_crystals",
-          "pipeline_reference_index_queue",
-          "pipeline_reference_links",
-          "pipeline_scratch_refs",
-          "pipeline_snippets",
-        ],
-      );
-      assert.deepStrictEqual(yield* runMigrations(), []);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+        assert.deepStrictEqual(
+          rows.map((row) => row.name),
+          [
+            "pipeline_crystal_bundles",
+            "pipeline_crystal_config",
+            "pipeline_crystal_materials",
+            "pipeline_crystal_processed_anchors",
+            "pipeline_crystal_terms",
+            "pipeline_crystals",
+            "pipeline_reading_paths",
+            "pipeline_reference_index_queue",
+            "pipeline_reference_links",
+            "pipeline_scratch_refs",
+            "pipeline_snippets",
+          ],
+        );
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("refuses to start when another migration took a V2 id", () =>

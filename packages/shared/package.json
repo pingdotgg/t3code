@@ -9,6 +9,7 @@
     "./messageTimestamp": "./src/messageTimestamp.ts",
     "./markdownFileIcon": "./src/markdownFileIcon.ts",
     "./pipelineBrand": "./src/pipelineBrand.ts",
+    "./pipelineReadingPath": "./src/pipelineReadingPath.ts",
     "./png": "./src/png.ts",
     "./pullRequestAnchor": "./src/pullRequestAnchor.ts",
     "./pullRequestArtifact": "./src/pullRequestArtifact.ts",

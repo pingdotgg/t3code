@@ -39,6 +39,7 @@ import {
   IssueDetailPanel,
   KnowledgePanel,
   loadPullRequestDetailPanel,
+  ReadingPathPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
@@ -287,6 +288,9 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceRevision}
             visible={visible}
+            onOpenReadingPath={(target) =>
+              useRightPanelStore.getState().openReadingPath(threadRef, target)
+            }
           />
         </Suspense>
       );
@@ -349,6 +353,15 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             )}
             composerDraftTarget={props.composerDraftTarget}
             onBack={pullRequest.onBack}
+            onOpenReadingPath={(target) =>
+              useRightPanelStore
+                .getState()
+                .openReadingPath(
+                  threadRef,
+                  target,
+                  surface.environmentId as EnvironmentId | undefined,
+                )
+            }
           />
         </Suspense>
       );
@@ -415,6 +428,27 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
+    case "reading-path": {
+      const environmentId = surface.environmentId ?? props.environmentId;
+      return (
+        <Suspense fallback={null}>
+          <ReadingPathPanel
+            key={JSON.stringify([scopedThreadKey(threadRef), environmentId, surface.target])}
+            environmentId={environmentId}
+            threadId={
+              environmentId === props.environmentId
+                ? (props.serverThreadRef?.threadId ?? null)
+                : null
+            }
+            projectId={surface.target?.projectId ?? props.files.projectId ?? null}
+            initialTarget={surface.target}
+            workspaceRevision={props.workspaceRevision}
+            visible={visible}
+            onInsert={props.onInsertKnowledgeReference}
+          />
+        </Suspense>
+      );
+    }
     case "pull-requests":
       return (
         <Suspense fallback={null}>

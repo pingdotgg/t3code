@@ -92,7 +92,9 @@ export function CrystalPanel(
     setBusy(true);
     setFailed(false);
     try {
-      const result = await command({ environmentId: props.environmentId, input });
+      const result = await command({ environmentId: props.environmentId, input }).finally(() =>
+        setBusy(false),
+      );
       if (result._tag === "Success") {
         overview.refresh();
         detail.refresh();
@@ -100,8 +102,9 @@ export function CrystalPanel(
       }
       setFailed(true);
       return null;
-    } finally {
-      setBusy(false);
+    } catch {
+      setFailed(true);
+      return null;
     }
   };
   const openSlots = slotNumbers.filter(
@@ -526,11 +529,11 @@ function CrystalEditor(
                     const result = await confirm({
                       environmentId: props.environmentId,
                       input: { id: crystal.id, payload: { checklist } },
-                    });
+                    }).finally(() => setConfirming(false));
                     if (result._tag === "Success") props.refresh();
                     else setFailed(true);
-                  } finally {
-                    setConfirming(false);
+                  } catch {
+                    setFailed(true);
                   }
                 }}
               >

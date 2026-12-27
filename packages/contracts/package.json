@@ -35,6 +35,7 @@
     "./environmentConnectHttp": "./src/environmentConnectHttp.ts",
     "./environmentHttp": "./src/environmentHttp.ts",
     "./pipelineKnowledge": "./src/pipelineKnowledge.ts",
+    "./pipelineReadingPath": "./src/pipelineReadingPath.ts",
     "./filesystem": "./src/filesystem.ts",
     "./git": "./src/git.ts",
     "./guestShare": "./src/guestShare.ts",

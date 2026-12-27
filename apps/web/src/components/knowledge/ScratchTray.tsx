@@ -50,14 +50,14 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
           id: item.id,
           payload: { target, ...(props.threadId ? { threadId: props.threadId } : {}) },
         },
-      });
+      }).finally(() => setPending(false));
       if (result._tag === "Success") {
         tray.refresh();
         const ref = parseReferenceUri(result.value.uri);
         if (ref?.kind === "crystal") props.onSeed(ref.id);
       } else setFailed(true);
-    } finally {
-      setPending(false);
+    } catch {
+      setFailed(true);
     }
   };
 
@@ -79,14 +79,14 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
                   content: text,
                   ...(props.threadId ? { threadId: props.threadId } : {}),
                 },
-              });
+              }).finally(() => setPending(false));
               if (result._tag === "Success") {
                 setNow(Date.now());
                 setText("");
                 tray.refresh();
               } else setFailed(true);
-            } finally {
-              setPending(false);
+            } catch {
+              setFailed(true);
             }
           }}
         >
@@ -148,11 +148,11 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
                       const result = await remove({
                         environmentId: props.environmentId,
                         input: item.id,
-                      });
+                      }).finally(() => setPending(false));
                       if (result._tag === "Success") tray.refresh();
                       else setFailed(true);
-                    } finally {
-                      setPending(false);
+                    } catch {
+                      setFailed(true);
                     }
                   }}
                 >

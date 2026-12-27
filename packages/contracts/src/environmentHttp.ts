@@ -13,6 +13,7 @@ import {
 } from "./readAloud.ts";
 import { BwsKeysQuery, BwsKeysResult, BwsVerifyInput, BwsVerifyResult } from "./bws.ts";
 import * as Knowledge from "./pipelineKnowledge.ts";
+import * as ReadingPath from "./pipelineReadingPath.ts";
 import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -837,6 +838,46 @@ const pipelineKnowledgeErrors = [
   Knowledge.PipelineKnowledgeMissing,
   Knowledge.PipelineKnowledgeConflict,
 ] as const;
+const readingPathEndpoint = {
+  headers: OptionalBearerHeaders,
+  error: [
+    ...bwsScopeErrors,
+    ReadingPath.ReadingPathInvalid,
+    ReadingPath.ReadingPathConflict,
+    ReadingPath.ReadingPathUnavailable,
+  ],
+} as const;
+
+class PipelineReadingPathHttpApi extends HttpApiGroup.make("pipelineReadingPath")
+  .add(
+    HttpApiEndpoint.get("targets", "/api/pipeline/reading-path/targets", {
+      ...readingPathEndpoint,
+      query: ReadingPath.ReadingTargetsQuery,
+      success: Schema.Array(ReadingPath.ReadingTargetChoice),
+    }),
+    HttpApiEndpoint.post("load", "/api/pipeline/reading-path/load", {
+      ...readingPathEndpoint,
+      payload: ReadingPath.ReadingTarget,
+      success: ReadingPath.ReadingPathSnapshot,
+    }),
+    HttpApiEndpoint.post("refresh", "/api/pipeline/reading-path/refresh", {
+      ...readingPathEndpoint,
+      payload: ReadingPath.ReadingTarget,
+      success: ReadingPath.ReadingPathSnapshot,
+    }),
+    HttpApiEndpoint.post("markRead", "/api/pipeline/reading-path/mark-read", {
+      ...readingPathEndpoint,
+      payload: ReadingPath.ReadingMarkInput,
+      success: ReadingPath.ReadMap,
+    }),
+    HttpApiEndpoint.get("file", "/api/pipeline/reading-path/file", {
+      ...readingPathEndpoint,
+      query: ReadingPath.ReadingFileQuery,
+      success: ReadingPath.ReadingRows,
+    }),
+  )
+  .middleware(EnvironmentAuthenticatedAuth) {}
+
 const pipelineEndpoint = { headers: OptionalBearerHeaders, error: pipelineKnowledgeErrors };
 const pipelineObjectResult = Schema.Struct({ id: Schema.String });
 const pipelineThreadQuery = Schema.Struct({ threadId: Schema.optionalKey(ThreadId) });
@@ -1347,6 +1388,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentBwsHttpApi)
   .add(PipelineKnowledgeHttpApi)
+  .add(PipelineReadingPathHttpApi)
   .add(EnvironmentPreviewHttpApi)
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentVoiceHttpApi)

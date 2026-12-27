@@ -1330,6 +1330,9 @@ importers:
       transcribe-cpp:
         specifier: 0.6.0
         version: 0.6.0
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
       undici:
         specifier: 8.12.4
         version: 8.12.4

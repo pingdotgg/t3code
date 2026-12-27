@@ -16,11 +16,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ReadingTarget } from "@t3tools/contracts/pipelineReadingPath";
 import type {
   PullRequestAction,
   PullRequestDetail,
@@ -38,6 +40,7 @@ import {
   CircleDotIcon,
   FileDiffIcon,
   GitCommitHorizontalIcon,
+  ListTree,
   MessageSquareIcon,
   PanelRightIcon,
   TriangleAlertIcon,
@@ -98,6 +101,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { ReadingPathPanel, preloadReadingPathPanel } from "../chat/rightPanelSurfacePreload";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -425,6 +429,7 @@ export function PullRequestDetailPanel({
   context = "page",
   composerDraftTarget,
   onBack,
+  onOpenReadingPath,
   onSelectPullRequest,
   onGuideShown,
   revealUrl,
@@ -454,6 +459,7 @@ export function PullRequestDetailPanel({
   context?: "page" | "thread";
   composerDraftTarget?: ScopedThreadRef | DraftId;
   onBack?: (() => void) | undefined;
+  onOpenReadingPath?: ((target: ReadingTarget) => void) | undefined;
   onGuideShown?: (() => void) | undefined;
   /** A clicked link into this pull request, waiting to be shown. */
   revealUrl?: string | undefined;
@@ -463,6 +469,8 @@ export function PullRequestDetailPanel({
   onTabChange?: ((tab: PullRequestDetailTab) => void) | undefined;
 }) {
   const gt = useGT();
+  const canReadReadingPath = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const [readingPathOpen, setReadingPathOpen] = useState(false);
   const resolve = useMessages();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environmentConfigs = useServerConfigs();
@@ -1767,6 +1775,31 @@ export function PullRequestDetailPanel({
   const refreshFromHostStable = useStableCallback(refreshFromHost);
   const openFileInCodeStable = useStableCallback(openFileInCode);
 
+  const readingLink = detail ? sourceControlClients.parseChangeRequestUrl(detail.url)?.link : null;
+  const readingTarget: ReadingTarget | null =
+    canReadReadingPath && readingLink?.host === "github.com"
+      ? {
+          kind: "pr",
+          projectId: reference.projectId,
+          repoSlug: reference.repository,
+          pullNumber: reference.number,
+        }
+      : null;
+  if (readingPathOpen && readingTarget) {
+    return (
+      <Suspense fallback={null}>
+        <ReadingPathPanel
+          environmentId={environmentId}
+          projectId={reference.projectId}
+          threadId={threadRef?.threadId ?? null}
+          initialTarget={readingTarget}
+          visible={shortcutsEnabled}
+          onBack={() => setReadingPathOpen(false)}
+        />
+      </Suspense>
+    );
+  }
+
   if (detailQuery.isPending && !detail) {
     return (
       <PullRequestDetailGhost
@@ -1909,6 +1942,27 @@ export function PullRequestDetailPanel({
                 resolveConflicts={resolveConflictsControl}
               />
               {checkoutControl}
+              {readingTarget ? (
+                <SharedTooltipTrigger
+                  label={gt`Reading Path`}
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={gt`Open Reading Path`}
+                      onPointerEnter={preloadReadingPathPanel}
+                      onFocus={preloadReadingPathPanel}
+                      onClick={() => {
+                        if (onOpenReadingPath) onOpenReadingPath(readingTarget);
+                        else setReadingPathOpen(true);
+                      }}
+                    >
+                      <ListTree aria-hidden />
+                    </Button>
+                  }
+                />
+              ) : null}
               <PullRequestActionsMenu
                 environmentId={environmentId}
                 reference={reference}

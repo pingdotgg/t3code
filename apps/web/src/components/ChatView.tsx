@@ -83,6 +83,7 @@ import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/stat
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
@@ -645,6 +646,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadKnowledge = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canReadReadingPath = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -5004,6 +5006,11 @@ export default function ChatView(props: ChatViewProps) {
           onAddKnowledge={
             canReadKnowledge
               ? () => useRightPanelStore.getState().open(activeThreadRef, "knowledge")
+              : undefined
+          }
+          onAddReadingPath={
+            canReadReadingPath
+              ? () => useRightPanelStore.getState().open(activeThreadRef, "reading-path")
               : undefined
           }
           onAddDevice={addDeviceSurfaceStable}

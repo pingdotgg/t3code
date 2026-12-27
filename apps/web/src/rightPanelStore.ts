@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ReadingTarget } from "@t3tools/contracts/pipelineReadingPath";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -30,6 +31,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "knowledge",
+  "reading-path",
   "subagents",
   "issue",
   "thread",
@@ -95,6 +97,12 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "knowledge"; kind: "knowledge" }
+  | {
+      id: "reading-path";
+      kind: "reading-path";
+      target?: ReadingTarget;
+      environmentId?: EnvironmentId;
+    }
   | { id: "subagents"; kind: "subagents" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
@@ -218,6 +226,11 @@ interface RightPanelStoreState {
       RightPanelKind,
       "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
     >,
+  ) => void;
+  openReadingPath: (
+    ref: ScopedThreadRef,
+    target: ReadingTarget | undefined,
+    environmentId?: EnvironmentId,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -364,6 +377,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "knowledge":
       return { id: "knowledge", kind };
+    case "reading-path":
+      return { id: "reading-path", kind };
     case "subagents":
       return { id: "subagents", kind };
     case "device":
@@ -1188,6 +1203,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return upsertSurface(current, existing ?? browserSurface(null));
             }
             return upsertSurface(current, singletonSurface(kind));
+          }),
+        ),
+      openReadingPath: (ref, target, environmentId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface: RightPanelSurface = {
+              id: "reading-path",
+              kind: "reading-path",
+              ...(target === undefined ? {} : { target }),
+              ...(environmentId === undefined ? {} : { environmentId }),
+            };
+            const next = upsertSurface(current, surface);
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
+            };
           }),
         ),
       openDevice: (ref, target, automatic = false) =>

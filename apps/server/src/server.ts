@@ -114,6 +114,8 @@ import * as BwsHttp from "./secrets/bwsHttp.ts";
 import * as PipelineKnowledge from "./pipeline/layer.ts";
 import * as CrystalClerk from "./pipeline/crystal/clerk.ts";
 import * as PipelineKnowledgeHttp from "./pipeline/http.ts";
+import * as ReadingPathHttp from "./pipeline/readingPath/http.ts";
+import * as ReadingPath from "./pipeline/readingPath/service.ts";
 import * as PipelineKnowledgeReactor from "./pipeline/PipelineKnowledgeReactor.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
@@ -900,7 +902,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     layerOrchestrationApplication.pipe(Layer.provideMerge(PipelineKnowledge.layerLive)),
   ),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
-  Layer.provideMerge(MilestoneHub.layer),
+  Layer.provideMerge(Layer.merge(MilestoneHub.layer, ReadingPath.layer)),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
@@ -1053,6 +1055,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(PullRequestHttp.layer),
       Layer.provide(BwsHttp.layer),
       Layer.provide(PipelineKnowledgeHttp.layer),
+      Layer.provide(ReadingPathHttp.layer),
       Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),

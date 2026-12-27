@@ -72,6 +72,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import { TurnReferences } from "../pipeline/references/context.ts";
 
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
@@ -214,6 +215,7 @@ const layerSourceControlProviderRegistryTest = SourceControlProviderRegistry.lay
 );
 
 const layerPlatformTest = Layer.mergeAll(
+  Layer.succeed(TurnReferences, { forTurn: () => Effect.succeed("") }),
   layerProjectSetupScriptRunnerNoScript,
   layerSourceControlProviderRegistryTest,
   layerGitVcsDriverTest,
