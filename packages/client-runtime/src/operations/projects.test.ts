@@ -128,6 +128,7 @@ describe("add project shared logic", () => {
         "https://gitea.example.test/explore/repos?sort=recent",
       ],
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
+      ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
       // Below a mount path this is a repository named `wiki`.
       [
         "https://forgejo.example.test/git/owner/wiki",
