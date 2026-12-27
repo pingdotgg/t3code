@@ -969,6 +969,8 @@ describe("buildResourceTelemetryHistory", () => {
       ioWriteBytes: 1_000,
       peakRssBytes: 2_048,
       maxCpuPercent: 2,
+      currentCpuPercent: 0,
+      currentRssBytes: 0,
     });
     expect(reusedChild).toMatchObject({
       sampleCount: 1,
@@ -977,6 +979,8 @@ describe("buildResourceTelemetryHistory", () => {
       cpuTimeMs: 0,
       ioWriteBytes: 0,
       peakRssBytes: 4_096,
+      currentCpuPercent: 5,
+      currentRssBytes: 4_096,
     });
   });
 

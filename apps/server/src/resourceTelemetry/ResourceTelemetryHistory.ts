@@ -194,10 +194,12 @@ function alignedBucketStart(ms: number, bucketMs: number): number {
 
 function finalizeProcessSummaries(
   summaries: ReadonlyMap<string, ProcessSummaryAccumulator>,
+  latestSnapshotMs: number | undefined,
 ): ReadonlyArray<ResourceTelemetryProcessSummary> {
   const topProcesses: ResourceTelemetryProcessSummary[] = [];
   for (const accumulator of summaries.values()) {
     const latest = accumulator.latest;
+    const isCurrent = DateTime.toEpochMillis(latest.lastSeenAt) === latestSnapshotMs;
     topProcesses.push({
       identity: latest.identity,
       ppid: latest.ppid,
@@ -207,11 +209,11 @@ function finalizeProcessSummaries(
       category: latest.category,
       firstSeenAt: accumulator.firstSeenAt,
       lastSeenAt: latest.lastSeenAt,
-      currentCpuPercent: latest.cpuPercent,
+      currentCpuPercent: isCurrent ? latest.cpuPercent : 0,
       avgCpuPercent: accumulator.cpuPercentTotal / accumulator.sampleCount,
       maxCpuPercent: accumulator.maxCpuPercent,
       cpuTimeMs: accumulator.cpuTimeMs,
-      currentRssBytes: latest.residentBytes,
+      currentRssBytes: isCurrent ? latest.residentBytes : 0,
       peakRssBytes: accumulator.peakRssBytes,
       ioReadBytes: accumulator.ioReadBytes,
       ioWriteBytes: accumulator.ioWriteBytes,
@@ -622,7 +624,7 @@ export function buildResourceTelemetryHistory(
     retainedSampleCount: aggregateSamples.length + processSampleCount,
     buckets: isIncremental ? slicedBuckets : fullBuckets,
     legacyBackendBuckets: slicedLegacyBackendBuckets,
-    topProcesses: finalizeProcessSummaries(processSummaries),
+    topProcesses: finalizeProcessSummaries(processSummaries, latestSnapshotMs),
     health: input.health,
     ...(isIncremental ? { incremental: true } : {}),
   };
