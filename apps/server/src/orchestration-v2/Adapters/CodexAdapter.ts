@@ -2459,6 +2459,8 @@ export const openCodexAppServerClient: (
   const environment = {
     ...codexAppServerEnvironment(input.environment),
     ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
+    // One app-server is one session, so unlike the thread its shells can inherit this.
+    [PortScanner.AGENT_SESSION_ENV]: input.providerSessionId,
   };
   const binaryPath = input.settings.binaryPath || "codex";
   const args = yield* resolveCodexAppServerArgs({

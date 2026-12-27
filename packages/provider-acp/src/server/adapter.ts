@@ -2915,25 +2915,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // process the session starts: the agent, and the terminals it asks for.
         const workspaceEnvironment = ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy);
         const sessionCwd = input.runtimePolicy.cwd ?? process.cwd();
+        // PortScanner.AGENT_SESSION_ENV, set wherever the thread id is. The MCP session's own
+        // `providerSessionId` names a credential that sessions of a thread can share.
+        const sessionEnvironment = {
+          ...workspaceEnvironment,
+          T3CODE_PROVIDER_SESSION_ID: input.providerSessionId,
+        };
         const readSessionMcpContext = (threadId: ThreadId | null) =>
-          Object.keys(workspaceEnvironment).length === 0
-            ? readMcpContext(threadId, sessionCwd, workspaceEnvironment)
-            : readMcpContext(threadId, sessionCwd, workspaceEnvironment).pipe(
-                Effect.map((context): AcpMcpContext => ({
-                  ...context,
-                  processEnvironment: { ...context.processEnvironment, ...workspaceEnvironment },
-                })),
-              );
+          readMcpContext(threadId, sessionCwd, workspaceEnvironment).pipe(
+            Effect.map((context): AcpMcpContext =>
+              context.processEnvironment === undefined &&
+              Object.keys(workspaceEnvironment).length === 0
+                ? context
+                : {
+                    ...context,
+                    processEnvironment: { ...context.processEnvironment, ...sessionEnvironment },
+                  },
+            ),
+          );
         const readSessionTerminalEnvironment = (threadId: ThreadId | null) =>
-          Object.keys(workspaceEnvironment).length === 0
-            ? readTerminalEnvironment(threadId)
-            : readTerminalEnvironment(threadId).pipe(
-                Effect.map((environment) =>
-                  environment === undefined
-                    ? undefined
-                    : { ...environment, ...workspaceEnvironment },
-                ),
-              );
+          readTerminalEnvironment(threadId).pipe(
+            Effect.map((environment) =>
+              environment === undefined ? undefined : { ...environment, ...sessionEnvironment },
+            ),
+          );
         const sessionScope = yield* Effect.scope;
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
@@ -14552,11 +14557,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     driver,
                     forkInput.sourceProviderThread,
                   );
-                  const mcpContext = yield* readMcpContext(
-                    forkInput.targetThreadId,
-                    sessionCwd,
-                    workspaceEnvironment,
-                  );
+                  const mcpContext = yield* readSessionMcpContext(forkInput.targetThreadId);
                   prepareTerminalEnvironment(mcpContext.processEnvironment);
                   const forked = yield* runtime.forkSession(
                     sourceSessionId,

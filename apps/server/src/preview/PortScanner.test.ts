@@ -1,7 +1,7 @@
 import * as NodeNet from "node:net";
 
 import { it as effectIt } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1232,6 +1232,8 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     const missing = FileSystem.makeNoop({});
     const threadA = ThreadId.make("thread-agent-a");
     const threadB = ThreadId.make("thread-agent-b");
+    const sessionA = ProviderSessionId.make("provider-session-a");
+    const sessionB = ProviderSessionId.make("provider-session-b");
     const cliThread = ThreadId.make("thread-cli");
     const terminalThread = ThreadId.make("thread-terminal");
     let reused = false;
@@ -1280,7 +1282,9 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               }
               if (path === "/proc/4242/environ") {
                 return Effect.succeed(
-                  reused ? "PATH=/usr/bin\0" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}\0`,
+                  reused
+                    ? "PATH=/usr/bin\0"
+                    : `${PortScanner.AGENT_THREAD_ENV}=${threadA}\0${PortScanner.AGENT_SESSION_ENV}=${sessionA}\0`,
                 );
               }
               if (path === "/proc/4242/stat") return Effect.succeed("4242 (node) S 1 4242 4242 0");
@@ -1328,6 +1332,12 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 );
               }
               if (input.command.endsWith("powershell.exe")) {
+                const forSession = Buffer.from(input.args.at(-1) ?? "", "base64")
+                  .toString("utf16le")
+                  .includes(PortScanner.AGENT_SESSION_ENV);
+                if (forSession) {
+                  return Effect.succeed(processOutput(`4242\t1\t1\t${sessionA}\tnode dev-a.js`));
+                }
                 const rows: Record<string, string> = {
                   "4242": reused
                     ? "4242\t1\t0\t\tnode dev-a.js"
@@ -1356,7 +1366,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               }
               return Effect.succeed(
                 processOutput(
-                  `  4242 1 4242 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}`}\n` +
+                  `  4242 1 4242 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA} ${PortScanner.AGENT_SESSION_ENV}=${sessionA}`}\n` +
                     `  4243 1 4243 node dev-b.js ${PortScanner.AGENT_THREAD_ENV}=${threadB}\n` +
                     "  4500 1 4500 nginx PATH=/usr/bin\n" +
                     `  4300 ${process.pid} 4300 claude ${PortScanner.AGENT_THREAD_ENV}=${cliThread}\n` +
@@ -1383,6 +1393,10 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       // Both threads sharing port 43130 with an unowned listener are still detected.
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
+      // Only the session that started a server owns it; one that names no session counts for all.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]), sessionA)).toBe(true);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]), sessionB)).toBe(false);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]), sessionB)).toBe(true);
       // Agent CLI and terminal-owned servers remain excluded.
       expect(yield* scanner.hasAgentServerForThreads(new Set([cliThread]))).toBe(false);
       expect(yield* scanner.hasAgentServerForThreads(new Set([terminalThread]))).toBe(false);

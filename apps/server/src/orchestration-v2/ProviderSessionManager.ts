@@ -613,11 +613,14 @@ export const layerWithOptions = (
       const internetAddress = yield* HostProcess.InternetAddress;
       const networkInterfaces = yield* HostProcess.NetworkInterfaces;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
-      const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
+      const hasListeningAgentServerFor = (
+        threadIds: ReadonlySet<ThreadId>,
+        providerSessionId: ProviderSessionId,
+      ) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
           ? Effect.succeed(false)
           : portDiscovery.value
-              .hasAgentServerForThreads(threadIds)
+              .hasAgentServerForThreads(threadIds, providerSessionId)
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
@@ -2219,7 +2222,7 @@ export const layerWithOptions = (
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
             ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+            : yield* hasListeningAgentServerFor(entry.attachedThreadIds, input.providerSessionId);
           const holdsSkillHooks =
             probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
           const hasPendingWork =
@@ -2918,7 +2921,10 @@ export const layerWithOptions = (
               if (
                 hasPendingWork ||
                 (input.archiveOnly !== true &&
-                  (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
+                  (yield* hasListeningAgentServerFor(
+                    new Set([input.threadId]),
+                    input.providerSessionId,
+                  )))
               ) {
                 return "retry" as const;
               }

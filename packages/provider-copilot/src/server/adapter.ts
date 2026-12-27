@@ -663,8 +663,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           yield* mcpSessions.read(input.threadId),
         ),
         ...workspaceEnvironment(input.runtimePolicy, options.environment),
-        // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+        // PortScanner.AGENT_THREAD_ENV and AGENT_SESSION_ENV, as literals because this package
+        // cannot reach apps/server.
         T3CODE_THREAD_ID: input.threadId,
+        T3CODE_PROVIDER_SESSION_ID: input.providerSessionId,
       };
       const client = yield* sdk
         .open({ binaryPath: options.binaryPath, environment, cwd, threadId: input.threadId })

@@ -100,6 +100,8 @@ const make = Effect.gen(function* () {
             ...host.environment,
             ...mcpServerVariableRecord(transport.env),
             [PortScanner.AGENT_THREAD_ENV]: session.threadId,
+            // Sessions of a thread share these servers, so none of them is named as the owner.
+            [PortScanner.AGENT_SESSION_ENV]: undefined,
             [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
           };
           const key = [session.providerInstanceId, session.mcpProject?.id];

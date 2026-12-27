@@ -3383,13 +3383,21 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
-      const listeningThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      const listening = yield* Ref.make<{
+        readonly threadId: ThreadId;
+        readonly providerSessionId: ProviderSessionId;
+      } | null>(null);
       const probes = yield* Queue.unbounded<void>();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       const portDiscoveryLayer = PortScanner.layerTestWith({
-        hasAgentServerForThreads: (threadIds) =>
-          Ref.get(listeningThreads).pipe(
-            Effect.map((active) => [...threadIds].some((id) => active.has(id))),
+        hasAgentServerForThreads: (threadIds, providerSessionId) =>
+          Ref.get(listening).pipe(
+            Effect.map(
+              (server) =>
+                server !== null &&
+                threadIds.has(server.threadId) &&
+                (providerSessionId === undefined || providerSessionId === server.providerSessionId),
+            ),
             Effect.tap(() => Queue.offer(probes, undefined)),
           ),
       });
@@ -3421,7 +3429,7 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        yield* Ref.set(listeningThreads, new Set([threadId]));
+        yield* Ref.set(listening, { threadId, providerSessionId: serverSessionId });
         yield* manager.open({
           threadId,
           providerSessionId: freshSessionId,

@@ -523,11 +523,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return yield* Effect.gen(function* () {
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
-            // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+            // PortScanner.AGENT_THREAD_ENV and AGENT_SESSION_ENV, as literals because this package
+            // cannot reach apps/server.
             environment: {
               ...options.environment,
               ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
               T3CODE_THREAD_ID: input.threadId,
+              T3CODE_PROVIDER_SESSION_ID: input.providerSessionId,
             },
             mcpSession,
             extensionPath,
@@ -3451,6 +3453,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   ...options.environment,
                   ...copyInput.environment,
                   T3CODE_THREAD_ID: input.threadId,
+                  T3CODE_PROVIDER_SESSION_ID: input.providerSessionId,
                 },
                 mcpSession,
                 extensionPath,
