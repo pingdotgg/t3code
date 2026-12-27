@@ -47,6 +47,7 @@ import {
   RelayTunnelReleaseQueue,
 } from "./queues.ts";
 import * as RelayRuntime from "./runtime.ts";
+import * as SharedCache from "./SharedCache.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
 
 const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningSecret", {
@@ -363,6 +364,7 @@ export const layer = Api.make(
           layerApnsQueueSender,
           layerFcmQueueSender,
           layerTunnelReleaseQueueSender,
+          SharedCache.layerCloudflare(relayPublicOrigin),
         ),
       ),
       Layer.provideMerge(

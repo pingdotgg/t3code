@@ -554,6 +554,8 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     const box = Story.Host.ref("env-list");
     return story(
       Story.User.exists(owner),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [] }),
       Story.Host.requestEnrollment(box, { hostName: "机 / box:\u202e_1.example" }),
       Story.ok(),
       Story.User.listHostRequests(owner),

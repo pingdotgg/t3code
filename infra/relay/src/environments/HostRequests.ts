@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/relayJwt";
 import { and, eq, gt, inArray, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -41,6 +42,7 @@ import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import { relayHostRequestAddresses, relayHostRequests } from "../persistence/schema.ts";
+import * as SharedCache from "../SharedCache.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 
 /** Pending requests and unclaimed approvals expire after this; proofs stay at five minutes. */
@@ -190,6 +192,18 @@ export class HostRequestStore extends Context.Service<
   }
 >()("t3code-relay/environments/HostRequests/HostRequestStore") {}
 
+// Every open desktop window polls its list, and almost none has a request waiting. Each isolate
+// remembers which addresses do, so the other polls skip Postgres. A request made through another
+// isolate can take this long to appear.
+const ACTIVE_ADDRESSES_TTL_MS = 15_000;
+let isolateActiveAddresses:
+  | { readonly digests: ReadonlySet<string>; readonly expiresAt: number }
+  | undefined;
+
+export function __resetActiveAddressesForTest(): void {
+  isolateActiveAddresses = undefined;
+}
+
 const persistence =
   (operation: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -200,6 +214,20 @@ export const layerStore = Layer.effect(
   Effect.gen(function* () {
     const db = yield* RelayDb.RelayDb;
     const t = relayHostRequests;
+    const activeAddresses = Effect.fnUntraced(function* (now: string) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (isolateActiveAddresses !== undefined && isolateActiveAddresses.expiresAt > nowMs) {
+        return isolateActiveAddresses.digests;
+      }
+      const rows = yield* db
+        .selectDistinct({ digest: t.addressDigest })
+        .from(t)
+        .where(and(inArray(t.status, [...ACTIVE]), gt(t.expiresAt, now)))
+        .pipe(persistence("list-active-addresses"));
+      const digests = new Set(rows.map((row) => row.digest));
+      isolateActiveAddresses = { digests, expiresAt: nowMs + ACTIVE_ADDRESSES_TTL_MS };
+      return digests;
+    });
     return HostRequestStore.of({
       create: Effect.fn("HostRequestStore.create")(function* ({ row, windowStart }) {
         const now = row.createdAt;
@@ -291,7 +319,14 @@ export const layerStore = Layer.effect(
               return { _tag: "created", row: created! } satisfies HostRequestCreateResult;
             }),
           )
-          .pipe(persistence("create"));
+          .pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                isolateActiveAddresses = undefined;
+              }),
+            ),
+            persistence("create"),
+          );
       }),
       get: Effect.fn("HostRequestStore.get")(function* (requestId) {
         const [row] = yield* db
@@ -304,6 +339,8 @@ export const layerStore = Layer.effect(
       }),
       listActive: Effect.fn("HostRequestStore.listActive")(function* (addressDigests, now) {
         if (addressDigests.length === 0) return [];
+        const active = yield* activeAddresses(now);
+        if (!addressDigests.some((digest) => active.has(digest))) return [];
         return yield* db
           .select()
           .from(t)
@@ -369,6 +406,10 @@ export const layerStore = Layer.effect(
   }),
 );
 
+const DigestsJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const decodeDigests = Schema.decodeUnknownOption(DigestsJson);
+const encodeDigests = Schema.encodeSync(DigestsJson);
+
 /** The caller's Clerk-verified addresses, as digests. */
 export class AccountAddresses extends Context.Service<
   AccountAddresses,
@@ -390,6 +431,7 @@ export const layerAccountAddresses = Layer.effect(
   Effect.gen(function* () {
     const identityProvider = yield* IdentityProvider.IdentityProvider;
     const db = yield* RelayDb.RelayDb;
+    const sharedCache = yield* SharedCache.SharedCache;
     const cache = relayHostRequestAddresses;
     const verifiedDigests = Effect.fn("AccountAddresses.verifiedDigests")(function* (
       userId: string,
@@ -405,12 +447,27 @@ export const layerAccountAddresses = Layer.effect(
       verifiedDigests,
       listDigests: Effect.fn("AccountAddresses.listDigests")(function* (userId) {
         const now = yield* DateTime.now;
+        const key = `host-request-addresses:${userId}`;
+        const shared = decodeDigests(yield* sharedCache.get(key));
+        yield* Effect.annotateCurrentSpan({
+          "relay.host_requests.addresses_shared_cache_hit": Option.isSome(shared),
+        });
+        if (Option.isSome(shared)) return shared.value;
+
+        const share = (digests: ReadonlyArray<string>, expiresAt: string) =>
+          Effect.suspend(() => {
+            const ttl = Math.floor((Date.parse(expiresAt) - now.epochMilliseconds) / 1_000);
+            return ttl > 0 ? sharedCache.put(key, encodeDigests(digests), ttl) : Effect.void;
+          });
         const [cached] = yield* db
           .select()
           .from(cache)
           .where(and(eq(cache.userId, userId), gt(cache.expiresAt, DateTime.formatIso(now))))
           .pipe(persistence("read-addresses"));
-        if (cached) return cached.digests;
+        if (cached) {
+          yield* share(cached.digests, cached.expiresAt);
+          return cached.digests;
+        }
 
         const digests = yield* verifiedDigests(userId);
         const expiresAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
@@ -419,6 +476,7 @@ export const layerAccountAddresses = Layer.effect(
           .values({ userId, digests, expiresAt })
           .onConflictDoUpdate({ target: cache.userId, set: { digests, expiresAt } })
           .pipe(persistence("cache-addresses"));
+        yield* share(digests, expiresAt);
         return digests;
       }),
     });
