@@ -165,6 +165,8 @@ export interface TailscaleStatus {
    * does not mean the tailnet is reachable. `null` when the CLI omits BackendState.
    */
   readonly running: boolean | null;
+  /** Narrower than `running === false`: `tailscale serve` still works while Tailscale is starting. */
+  readonly stopped: boolean;
   readonly magicDnsName: string | null;
   readonly tailnetIpv4Addresses: readonly string[];
   /**
@@ -235,6 +237,7 @@ export const parseTailscaleStatus = (
       const capMap = parsed.Self?.CapMap;
       return {
         running: parsed.BackendState === undefined ? null : parsed.BackendState === "Running",
+        stopped: parsed.BackendState === "Stopped",
         magicDnsName: normalizeMagicDnsName(parsed),
         tailnetIpv4Addresses,
         httpsServeEnabled:
