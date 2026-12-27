@@ -1,7 +1,8 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMemoryStorage } from "./lib/storage";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";
 import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
 
@@ -21,6 +22,32 @@ describe("terminalUiStateStore actions", () => {
       serverObservationsByThreadKey: {},
       suppressedTerminalIdsByThreadKey: {},
     });
+  });
+
+  it("keeps the drawer another browser tab saved after this tab loaded", async () => {
+    const otherRef = scopeThreadRef("environment-a" as never, ThreadId.make("thread-2"));
+    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./terminalUiStateStore")).useTerminalUiStateStore;
+    };
+    try {
+      const first = await openTab();
+      const second = await openTab();
+
+      first.getState().setTerminalOpen(THREAD_REF, true);
+      first.getState().splitTerminal(THREAD_REF, "terminal-2");
+      first.getState().setTerminalHeight(THREAD_REF, 420);
+      const saved = first.getState().terminalUiStateByThreadKey[scopedThreadKey(THREAD_REF)];
+      second.getState().setTerminalOpen(otherRef, true);
+
+      const reloaded = (await openTab()).getState().terminalUiStateByThreadKey;
+      expect(reloaded[scopedThreadKey(otherRef)]?.terminalOpen).toBe(true);
+      expect(reloaded[scopedThreadKey(THREAD_REF)]).toEqual(saved);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("resets to default and clears persisted entry when closing the last terminal", () => {
