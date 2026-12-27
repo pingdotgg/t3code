@@ -14,6 +14,7 @@ import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pend
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
@@ -97,6 +98,9 @@ export function RequestOutcome(props: {
   return props.onPress === undefined ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
 }
 
+// A label aligns to the layout's direction, not its text's; every interface language is left to right.
+const textAlignOf = (text: string) => (textDirection(text) === "rtl" ? "end" : undefined);
+
 export function RequestTitle(props: {
   readonly title: string;
   readonly detail?: string;
@@ -110,12 +114,18 @@ export function RequestTitle(props: {
         fontWeight="bold"
         color={theme.foreground}
         numberOfLines={props.singleLine ? 1 : 0}
+        textAlign={textAlignOf(props.title)}
       >
-        {props.title}
+        {withTextDirectionMark(props.title)}
       </Text>
       {props.detail?.trim() ? (
-        <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {props.detail}
+        <Text
+          fontSize={14}
+          lineHeight={20}
+          color={theme.muted}
+          textAlign={textAlignOf(props.detail)}
+        >
+          {withTextDirectionMark(props.detail)}
         </Text>
       ) : null}
     </View>

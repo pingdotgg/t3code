@@ -1,4 +1,6 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
+import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
@@ -16,6 +18,7 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
@@ -69,6 +72,43 @@ function cached<T>(compute: (markdown: string) => T) {
     }
     return value;
   };
+}
+
+function androidFormulas(ranges: ReturnType<typeof markdownMathRanges>, offset: number) {
+  return ranges.map(({ start, end, tex, display }) => ({
+    start: start + offset,
+    end: end + offset,
+    tex,
+    display,
+  }));
+}
+
+const mathBlocks = createMarkdownBlockFold(
+  (text) => ({ length: text.length, ranges: markdownMathRanges(text) }),
+  (blocks) => {
+    let offset = 0;
+    const ranges = blocks.flatMap((block) => {
+      const shifted = androidFormulas(block.ranges, offset);
+      offset += block.length;
+      return shifted;
+    });
+    return { ranges, offset };
+  },
+);
+
+const formulaRangesJson = cached((text) => {
+  const blocks = mathBlocks(text);
+  const ranges = blocks
+    ? [
+        ...blocks.finished.ranges,
+        ...androidFormulas(markdownMathRanges(blocks.tail), blocks.finished.offset),
+      ]
+    : androidFormulas(markdownMathRanges(text), 0);
+  return ranges.length === 0 ? "" : JSON.stringify(ranges);
+});
+
+export function androidMathJson(markdown: string): string {
+  return mayContainMath(markdown) ? formulaRangesJson(markdown) : "";
 }
 
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
@@ -197,8 +237,10 @@ function multilineFileLinks(
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkTargets(prepared: string) {
+  // Bare file paths in prose become links, so their destinations are found the way they are made.
+  const linked = markdownWithProseFileLinks(prepared);
   return {
-    hrefs: prepared.includes("](") ? extractMarkdownLinkHrefs(prepared) : [],
+    hrefs: linked.includes("](") ? extractMarkdownLinkHrefs(linked) : [],
     codeSpans: prepared.includes("`")
       ? extractInlineCodeSpans(prepared).filter((span) =>
           isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
@@ -235,7 +277,7 @@ function linkUrls(markdown: string): ReadonlySet<string> {
   return new Set([...hrefs, ...tail.hrefs, ...urls, ...tail.codeSpans]);
 }
 
-/** The URLs of the document's markdown links and linked inline code spans. */
+/** The URLs of the document's markdown links, linked inline code spans and bare file paths. */
 export const markdownLinkUrls = cached(linkUrls);
 
 const MAX_CACHED_LINK_ENTRIES = 2048;
@@ -736,7 +778,22 @@ function splitParagraphLineImages(
   };
 }
 
-const mediaScanSource = cached(maskMultilineCodeSpans);
+const mediaScanSource = cached((markdown) => {
+  const scan = maskMultilineCodeSpans(markdown);
+  if (!/!\[|<img\b/i.test(scan)) return scan;
+  // A factorial followed by coefficient notation, n![x^n](f), looks like a Markdown image.
+  // Hide image openers in formulas without shifting offsets into the original source.
+  let masked = "";
+  let cursor = 0;
+  for (const { start, end } of markdownMathRanges(markdown)) {
+    const formula = scan.slice(start, end);
+    const hidden = formula.replace(/!(?=\[)|<(?=img\b)/gi, "x");
+    if (hidden === formula) continue;
+    masked += scan.slice(cursor, start) + hidden;
+    cursor = end;
+  }
+  return cursor === 0 ? scan : masked + scan.slice(cursor);
+});
 
 export function markdownWithReadOnlyTasks(markdown: string): string {
   if (!/\[[ xX]\]/.test(markdown)) return markdown;
@@ -1018,6 +1075,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 
 const HTML_IMAGE = /<img\b/i;
 
+/** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
+export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
+
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtmlImages(text);
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
@@ -1025,8 +1085,13 @@ export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean)
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+  const prepared = (block: string) => {
+    const { markdown, closed } = multilineFileLinks(
+      nativeAutolinks ? wrapNativeAutolinks(block) : block,
+      fileLink,
+    );
+    return { markdown: markdownWithProseFileLinks(markdown, windowsDrivePaths), closed };
+  };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
@@ -1051,8 +1116,11 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return markdownWithMultilineFileLinks(
-        markdownWithoutFileLinks(text, nativeAutolinks),
+      return markdownWithProseFileLinks(
+        markdownWithMultilineFileLinks(
+          markdownWithoutFileLinks(text, nativeAutolinks),
+          windowsDrivePaths,
+        ),
         windowsDrivePaths,
       );
     }
@@ -1063,8 +1131,8 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
 const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
- * The Markdown the native view is given: HTML images as Markdown images, multiline file paths as
- * links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
+ * The Markdown the native view is given: HTML images as Markdown images, multiline and bare file
+ * paths as links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
  * reply's finished blocks are prepared once, so while it streams each update prepares only the
  * block still being written.
  */
