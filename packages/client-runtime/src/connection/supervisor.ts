@@ -424,6 +424,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // fresh by each attempt and check instead of being fixed at creation.
   const currentEntry = yield* Ref.make(entry);
   const currentRoutes = Ref.get(currentEntry).pipe(Effect.map(connectionRoutes));
+  const isUsableRoute = (routeId: string) =>
+    Ref.get(currentEntry).pipe(
+      Effect.map((latest) =>
+        usableRoutes(latest).some((route) => connectionRouteId(route.target) === routeId),
+      ),
+    );
   // The route that worked last connects first, so a LAN the device has left does not hold up
   // every reconnect. A better route that answers takes over beside the live session.
   const lastRouteId = yield* Ref.make(options?.initialPreferredRouteId ?? Option.none<string>());
@@ -1179,10 +1185,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     if (next._tag === "BetterRouteAvailable") {
       if (!upgradeConnected()) return undefined;
-      const stillUsable = usableRoutes(yield* Ref.get(currentEntry)).some(
-        (route) => connectionRouteId(route.target) === next.routeId,
-      );
-      if (!stillUsable) {
+      if (!(yield* isUsableRoute(next.routeId))) {
         yield* dropReplacement;
         return undefined;
       }
@@ -1646,8 +1649,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       } satisfies AttemptOutcome;
     }
 
-    const routes = yield* currentRoutes;
     const activeRouteId = connectionRouteId(active.lease.prepared.target);
+    // The route list can change while a replacement connects. Dial again at once, keeping
+    // this attempt's decision to ignore an offline report.
+    if (adopting !== undefined && !(yield* isUsableRoute(activeRouteId))) {
+      return {
+        _tag: "Interrupted",
+        established: false,
+        stable: false,
+        resetRetry: ignoreOffline,
+      } satisfies AttemptOutcome;
+    }
+
+    const routes = yield* currentRoutes;
     const activeRoute = routes.find((route) => connectionRouteId(route.target) === activeRouteId);
     const baseLease: ConnectedLease = {
       ...active.lease,
