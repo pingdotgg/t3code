@@ -40,6 +40,11 @@ import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.
 import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
 import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
 import { WorktreeManagerScreen } from "../features/thread/git/WorktreeManagerScreen.tsx";
+import {
+  IssueAutoFixScreen,
+  IssueAutoFixEditorScreen,
+  IssueAutoFixTestScreen,
+} from "../features/settings/IssueAutoFixScreen.tsx";
 import { InfinityScreen } from "../features/settings/InfinityScreen.tsx";
 import {
   SystemMonitorScreen,
@@ -291,6 +296,23 @@ export function detailScreens(m: MessageResolver) {
         name="ManageWorktrees"
         component={WorktreeManagerScreen}
         options={{ title: m(msg("Manage worktrees")) }}
+      />
+      <DetailStack.Screen
+        name="IssueAutoFix"
+        component={IssueAutoFixScreen}
+        options={{ title: m(msg("Issue Auto-Fix")) }}
+      />
+      <DetailStack.Screen
+        name="IssueAutoFixEditor"
+        component={IssueAutoFixEditorScreen}
+        options={({ route }) => ({
+          title: route.params.rule ? m(msg("Edit rule")) : m(msg("New rule")),
+        })}
+      />
+      <DetailStack.Screen
+        name="IssueAutoFixTest"
+        component={IssueAutoFixTestScreen}
+        options={{ title: m(msg("Test match")) }}
       />
       <DetailStack.Screen
         name="InfinityCanvas"

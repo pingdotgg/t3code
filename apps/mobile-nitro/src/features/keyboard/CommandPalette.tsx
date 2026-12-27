@@ -487,6 +487,13 @@ function OpenCommandPaletteContent() {
         run: () => openTabDetail("SettingsTab", "SystemMonitor", {}),
       },
       {
+        key: "issueAutoFix",
+        kind: "action",
+        title: m(msg("Issue Auto-Fix")),
+        searchTerms: ["autofix", "automations"],
+        run: () => openTabDetail("SettingsTab", "IssueAutoFix"),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: m(msg("Scheduled tasks")),

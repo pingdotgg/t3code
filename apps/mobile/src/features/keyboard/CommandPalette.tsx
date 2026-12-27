@@ -421,6 +421,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsSystem"),
       },
       {
+        key: "issueAutoFix",
+        kind: "action",
+        title: gt`Issue Auto-Fix`,
+        searchTerms: ["autofix", "automations"],
+        run: () => openSettings(navigation, "SettingsIssueAutoFix"),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: gt`Scheduled tasks`,

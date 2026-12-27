@@ -126,6 +126,7 @@ import {
 } from "./scheduledTaskPresentation";
 
 type ScheduledTaskRoutes = {
+  SettingsIssueAutoFix: undefined;
   SettingsScheduledTaskNew: undefined;
   SettingsScheduledTaskEdit: undefined;
   SettingsScheduledTaskModel: undefined;
@@ -444,6 +445,21 @@ export function SettingsScheduledTasksRouteScreen() {
         contentContainerClassName="gap-5 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <SettingsSection title={gt`Automations`}>
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
+            onPress={() => navigation.push("SettingsIssueAutoFix")}
+          >
+            <Text className="flex-1 font-t3-medium text-foreground">{gt`Issue Auto-Fix`}</Text>
+            <SymbolView
+              name="chevron.right"
+              size={16}
+              tintColorClassName="accent-chevron"
+              type="monochrome"
+            />
+          </Pressable>
+        </SettingsSection>
         {visibleEnvironments.length > 0 ? (
           visibleEnvironments.map((environment) => (
             <EnvironmentTasks

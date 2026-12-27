@@ -164,6 +164,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`connector`,
   ],
   SettingsScheduledTasks: [
+    msg("Issue Auto-Fix"),
+    msg("Auto-Fix"),
+    "autofix",
     msg({ context: "settings search keyword" })`automations`,
     msg({ context: "settings search keyword" })`schedule`,
     "cron",

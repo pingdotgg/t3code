@@ -32,6 +32,8 @@ config.resolver = {
   ],
   extraNodeModules: {
     ...config.resolver?.extraNodeModules,
+    // A filtered Android install skips Nitro's dependencies. Both apps share its Auto-Fix views.
+    "gt-i18n": path.join(workspaceRoot, "packages/client-runtime/node_modules/gt-i18n"),
     "@t3tools/mobile-third-party-licenses": generatedLicenseModuleRoot,
     "@t3tools/mobile-device-stream": generatedDeviceStreamRoot,
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,

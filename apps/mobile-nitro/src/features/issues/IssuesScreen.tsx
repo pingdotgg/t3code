@@ -1,3 +1,4 @@
+import { autoFixSelection } from "../issueAutoFix/selection.ts";
 import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/issue-fix";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as Atom from "effect/reactivity/Atom";
@@ -45,7 +46,12 @@ import {
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
-import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
+import {
+  environmentSession,
+  issueAutoFix,
+  serverEnvironment,
+  sessionHasScope,
+} from "../../state/server.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { alert } from "../../ui/uikit.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -62,6 +68,7 @@ import {
   formatQueryError,
   mergedIssueLists,
 } from "../../state/forge.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   environmentProjects,
@@ -494,6 +501,18 @@ export function IssuesScreen() {
   );
   const [selection, setSelection] = useState(emptyIssueSelection);
   const fixes = issueFixSelection(model.entries, writable, selection, setSelection);
+  const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const enqueue = autoFixSelection({
+    entries: model.entries,
+    writable,
+    selection,
+    setSelection,
+    registry: appAtomRegistry,
+    enqueue: issueAutoFix.enqueueIssues,
+    m,
+    checked: fixes.checked,
+    supported: (id) => configs.get(id)?.environment.capabilities.issueAutoFix === true,
+  });
   const startFixes = async () => {
     const result = await fixes.start({
       registry: appAtomRegistry,
@@ -787,6 +806,7 @@ export function IssuesScreen() {
               paddingLeft: insets.left + 12,
               paddingRight: insets.right + 12,
               paddingBottom: 8,
+              gap: 4,
             }}
           >
             <View layout={{ flexDirection: "row", justifyContent: "center" }}>
@@ -805,6 +825,15 @@ export function IssuesScreen() {
                 onPress={fixes.clear}
               />
             </View>
+            {enqueue ? (
+              <Button
+                fullWidth
+                label={m(msg("Auto-Fix"))}
+                onPress={() =>
+                  void enqueue().then((message) => alert(m(msg("Issue Auto-Fix")), message))
+                }
+              />
+            ) : null}
             <Button
               compact
               fullWidth

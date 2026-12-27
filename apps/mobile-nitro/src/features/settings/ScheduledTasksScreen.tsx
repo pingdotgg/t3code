@@ -136,6 +136,7 @@ function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>
 }
 
 export function ScheduledTasksScreen() {
+  const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
   const [now, setNow] = useState(Date.now);
@@ -145,6 +146,13 @@ export function ScheduledTasksScreen() {
   }, []);
   return (
     <SettingsPage lazy>
+      <GroupedSection title={m(msg("Automations"))}>
+        <ActionRow
+          title={m(msg("Issue Auto-Fix"))}
+          icon="wrench.and.screwdriver"
+          onPress={() => navigation.push("IssueAutoFix")}
+        />
+      </GroupedSection>
       {targets.length === 0 ? (
         <Note>{m(msg("Connect an environment to view and create scheduled tasks."))}</Note>
       ) : null}

@@ -139,6 +139,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
+    case "IssueAutoFix":
+    case "IssueAutoFixEditor":
+    case "IssueAutoFixTest":
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
@@ -518,6 +521,9 @@ function settingsSections(input: {
           icon: "clock",
           title: m(msg("Scheduled tasks")),
           terms: [
+            msg("Issue Auto-Fix"),
+            msg("Auto-Fix"),
+            "autofix",
             msg({ context: "settings search keyword" })`automations`,
             msg({ context: "settings search keyword" })`schedule`,
             "cron",

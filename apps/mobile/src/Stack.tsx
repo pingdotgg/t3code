@@ -150,6 +150,11 @@ import {
   SettingsEnvironmentSourceControlRouteScreen,
 } from "./features/settings/SettingsServerControlsRouteScreen";
 import {
+  SettingsIssueAutoFixRouteScreen,
+  SettingsIssueAutoFixEditorRouteScreen,
+  SettingsIssueAutoFixTestRouteScreen,
+} from "./features/settings/SettingsIssueAutoFixRouteScreen";
+import {
   SettingsScheduledTasksRouteScreen,
   SettingsScheduledTaskNewRouteScreen,
   SettingsScheduledTaskEditRouteScreen,
@@ -248,6 +253,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsVoice: msg("Voice"),
   SettingsVoiceAdvanced: msg("Advanced"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
+  SettingsIssueAutoFix: msg("Issue Auto-Fix"),
+  SettingsIssueAutoFixEditor: msg("Rule settings"),
+  SettingsIssueAutoFixTest: msg("Test match"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsTools: msg("Tools"),
   SettingsToolsServer: msg("MCP server"),
@@ -506,6 +514,19 @@ const SETTINGS_SCREENS = {
   }),
   SettingsToolsServer: createNativeStackScreen({
     screen: SettingsToolsServerRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsIssueAutoFix: createNativeStackScreen({
+    screen: SettingsIssueAutoFixRouteScreen,
+    linking: "settings/issue-auto-fix",
+    options: settingsPage(),
+  }),
+  SettingsIssueAutoFixEditor: createNativeStackScreen({
+    screen: SettingsIssueAutoFixEditorRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsIssueAutoFixTest: createNativeStackScreen({
+    screen: SettingsIssueAutoFixTestRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({
