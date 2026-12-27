@@ -138,6 +138,12 @@ export interface LiveActivityRow {
 
 export type TargetRow = DeviceRow & LiveActivityRow;
 
+// APNs can drop trailing rows. Keep the full aggregate for deduplication and alert transitions.
+export const DeliveryHistory = Schema.Struct({
+  ...RelayAgentActivityAggregateStateSchema.fields,
+  fittedRowCount: Schema.optionalKey(Schema.Int),
+});
+
 export interface DeliveryTargetsForUser {
   readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
   readonly targets: ReadonlyArray<TargetRow>;
@@ -174,7 +180,7 @@ export class LiveActivities extends Context.Service<
       readonly userId: string;
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
-      readonly aggregate: RelayAgentActivityAggregateState | null;
+      readonly aggregate: typeof DeliveryHistory.Type | null;
       readonly deliveredAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
@@ -194,7 +200,7 @@ const decodeJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknow
 const encodeJsonValue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const encodeRelayAgentActivityAggregateStateJson = Schema.encodeEffect(
-  Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
+  Schema.fromJsonString(DeliveryHistory),
 );
 
 const targetColumns = {

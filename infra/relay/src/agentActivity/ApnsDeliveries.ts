@@ -1,3 +1,4 @@
+import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -131,6 +132,9 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
 
 const decodeRelayAgentActivityAggregateStateJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
+);
+const decodeDeliveryHistory = Schema.decodeUnknownOption(
+  Schema.fromJsonString(LiveActivities.DeliveryHistory),
 );
 const decodeRelayAgentAwarenessPreferencesJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferencesSchema),
@@ -511,7 +515,7 @@ export class ApnsDeliveries extends Context.Service<
       body: unknown,
     ) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
     readonly processBatch: (
-      stream: Stream.Stream<{ readonly body: unknown }>,
+      stream: Stream.Stream<Pick<Cloudflare.Queues.Message, "body" | "ack" | "retry">>,
     ) => Effect.Effect<void, Arr.NonEmptyArray<ApnsDeliveryError>>;
     readonly sendPushNotification: (input: {
       readonly target: LiveActivityDeliveryTarget;
@@ -705,7 +709,9 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
+    const previousAggregate = Option.getOrNull(
+      decodeDeliveryHistory(currentTarget.last_aggregate_json),
+    );
     if (alert) {
       const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
@@ -770,7 +776,12 @@ const make = Effect.gen(function* () {
       apns,
       { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,
       now,
-      previousAggregate,
+      previousAggregate?.fittedRowCount === undefined
+        ? previousAggregate
+        : {
+            ...previousAggregate,
+            activities: previousAggregate.activities.slice(0, previousAggregate.fittedRowCount),
+          },
       currentTarget.last_live_activity_delivery_at,
     );
     const result = yield* apns
@@ -791,7 +802,10 @@ const make = Effect.gen(function* () {
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
-        aggregate,
+        aggregate:
+          aggregate && request.fittedRowCount !== undefined
+            ? { ...aggregate, fittedRowCount: request.fittedRowCount }
+            : aggregate,
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
@@ -1063,6 +1077,10 @@ const make = Effect.gen(function* () {
           group,
           (message) =>
             processSignedJob(message.body).pipe(
+              Effect.tap(() => Effect.sync(() => message.ack())),
+              Effect.catchTags({
+                ApnsDeliveryJobClaimInFlight: () => Effect.sync(() => message.retry()),
+              }),
               Effect.withSpan("relay.apn_delivery_queue.process_message"),
             ),
           { discard: true },

@@ -3,9 +3,9 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 
 import * as ApnsDeliveries from "../src/agentActivity/ApnsDeliveries.ts";
+import * as ApnsDeliveryQueue from "../src/agentActivity/ApnsDeliveryQueue.ts";
 import * as DeliveryAttempts from "../src/agentActivity/DeliveryAttempts.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
@@ -108,7 +108,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         bundleId: "com.t3tools.t3code.dev",
         apsEnvironment: "sandbox",
         pushToken: "push-only-1",
-        preferences: { liveActivitiesEnabled: false },
+        preferences: { liveActivitiesEnabled: false, notifyOnInput: false },
       });
       const quietPhone = Story.Device.ios("ios-quiet", {
         label: "Quiet iPhone",
@@ -116,6 +116,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         preferences: { liveActivitiesEnabled: false, notificationsEnabled: false },
       });
       const fixedJti = Crypto.randomJti();
+      const waiting = { phase: "waiting_for_input", deepLink: "/" + "界".repeat(222) } as const;
 
       return story(
         Story.User.link(alice, box, { managedTunnelsEnabled: false }),
@@ -180,13 +181,8 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             ).toHaveLength(0);
 
             const beforeDup = state.ctx.http.apnsRequests.length;
-            yield* state.ctx.run(
-              Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
-                deliveries.processBatch(
-                  Stream.fromIterable(state.lastApnsBatch.map((body) => ({ body }))),
-                ),
-              ),
-            );
+            state.ctx.queues.apnsJobs.push(...state.lastApnsBatch);
+            yield* state.ctx.drainApnsQueue();
             expect(state.ctx.http.apnsRequests.length).toBe(beforeDup);
           }),
         ),
@@ -198,10 +194,42 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         }),
         Story.drainApns(),
         Story.advance("2 minutes"),
-        Story.Host.publishActivity(box, "other", { phase: "waiting_for_input" }),
+        Story.Host.publishActivity(box, "other", waiting),
         Story.drainApns(),
         Story.advance("2 minutes"),
         Story.Host.publishActivity(box, "thread-1"),
+        Story.Host.publishActivity(box, "thread-1"),
+        Story.expect(
+          "only the contended card retries while its first refresh is in flight",
+          ({ ctx, lastApnsBatch }) =>
+            ctx.run(
+              Effect.gen(function* () {
+                const [first, second] = ctx.queues.apnsJobs.splice(0);
+                ctx.queues.apnsJobs.push(...lastApnsBatch, second);
+                const queue = yield* ApnsDeliveryQueue.ApnsDeliveryQueue;
+                yield* queue.enqueuePushNotification({
+                  userId: alice.userId,
+                  deviceId: "ios-prod",
+                  token: "push-prod-1",
+                  notification: {
+                    title: "Result",
+                    body: "Done",
+                    environmentId: box.id,
+                    threadId: "thread-1",
+                    deepLink: "/",
+                  },
+                });
+                const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+                ctx.http.setApnsResponder(() => {
+                  ctx.http.setApnsResponder(undefined);
+                  return ctx.drainApnsQueue().pipe(Effect.orDie, Effect.as(new Response("{}")));
+                });
+                yield* deliveries.processSignedJob(first);
+                expect(ctx.queues.apnsJobs).toEqual([second]);
+                expect(ctx.http.apnsRequests.at(-1)?.url).toContain("/device/push-prod-1");
+              }),
+            ),
+        ),
         Story.drainApns(),
         Story.expect(
           "a quiet wait cannot renew work or suppress its next silent refresh",
@@ -214,6 +242,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
               "5",
               "5",
               "10",
+              "5",
             ]);
             expect(decodeJson(updates[2]!.bodyText).aps).toHaveProperty(
               "stale-date",
@@ -222,6 +251,32 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             expect(decodeJson(updates[3]!.bodyText).aps).not.toHaveProperty("alert");
           },
         ),
+
+        // The four waiting rows leave no room for the minute-8 working row on the card.
+        Story.advance("3 minutes"),
+        ...["a", "b", "c"].map((id) => Story.Host.publishActivity(box, id, waiting)),
+        Story.drainApns(),
+        Story.expect("only the waits fit in the payload", ({ ctx }) => {
+          const aps = decodeJson(ctx.http.apnsRequests.at(-1)!.bodyText).aps as {
+            "content-state": { props: string };
+          };
+          expect(decodeJson(aps["content-state"].props).activities).toHaveLength(4);
+        }),
+        Story.Host.publishActivity(box, "c", waiting),
+        Story.expect("deduplication still sees all five rows", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs).toHaveLength(0);
+        }),
+        Story.advance("2 minutes"),
+        Story.External.clearRecorded("apns"),
+        Story.Host.publishActivity(box, "a"),
+        Story.drainApns(),
+        Story.expect("work resumes in the same window as the fitted idle card", ({ ctx }) => {
+          expect(ctx.http.apnsRequests.map((req) => req.headers["apns-priority"])).toEqual(["5"]);
+          expect(decodeJson(ctx.http.apnsRequests[0]!.bodyText).aps).toHaveProperty(
+            "stale-date",
+            Story.DEFAULT_START_TIME / 1_000 + 23 * 60,
+          );
+        }),
 
         // Completion sends sandbox alert push to push-only iPad and still skips quiet device.
         Story.External.clearRecorded("apns"),

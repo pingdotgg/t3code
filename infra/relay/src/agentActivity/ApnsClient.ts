@@ -39,6 +39,7 @@ interface ApnsLiveActivityRequest {
   readonly event: ApnsLiveActivityEvent;
   readonly priority: "5" | "10";
   readonly payload: unknown;
+  readonly fittedRowCount?: number;
 }
 
 interface ApnsPushNotificationRequest {
@@ -162,7 +163,7 @@ function makeLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveA
     }
     request = fit(maxTextLength, rowCount);
   }
-  return request;
+  return rowCount === state.activities.length ? request : { ...request, fittedRowCount: rowCount };
 }
 
 function fitsLiveActivityLimit(request: ApnsLiveActivityRequest): boolean {

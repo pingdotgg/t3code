@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -68,6 +68,14 @@ export class DeliveryAttempts extends Context.Service<
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
 const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
+// Covers both 10s APNs stages, but lets a queue retry recover after a crashed consumer.
+const DEVICE_CLAIM_LEASE_SECONDS = 60;
+const unfinished = and(
+  isNull(relayDeliveryAttempts.apnsStatus),
+  isNull(relayDeliveryAttempts.apnsReason),
+  isNull(relayDeliveryAttempts.apnsId),
+  isNull(relayDeliveryAttempts.transportError),
+);
 export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
 export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
 // Caps each cron run so draining the pre-retention backlog cannot monopolize the database.
@@ -120,17 +128,45 @@ const make = Effect.gen(function* () {
         ...(input.environmentId ? { "relay.environment_id": input.environmentId } : {}),
         ...(input.threadId ? { "relay.thread_id": input.threadId } : {}),
       });
-      return yield* Effect.gen(function* () {
-        const id = yield* random.uuidV4();
+      const { userId, deviceId, kind } = input;
+      const liveActivity = kind === "live_activity_update" || kind === "live_activity_end";
+      const claim = Effect.gen(function* () {
+        let deviceBusy = false;
+        // Serialize admission only. The unfinished attempt holds the device across the HTTP call.
+        if (liveActivity && userId !== null && deviceId !== null) {
+          yield* db.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${`apns:${userId}:${deviceId}`}, 0))`,
+          );
+          const cutoff = DateTime.subtract(yield* DateTime.now, {
+            seconds: DEVICE_CLAIM_LEASE_SECONDS,
+          });
+          const [busy] = yield* db
+            .select({ id: relayDeliveryAttempts.id })
+            .from(relayDeliveryAttempts)
+            .where(
+              and(
+                eq(relayDeliveryAttempts.userId, userId),
+                eq(relayDeliveryAttempts.deviceId, deviceId),
+                inArray(relayDeliveryAttempts.kind, ["live_activity_update", "live_activity_end"]),
+                gt(relayDeliveryAttempts.createdAt, DateTime.formatIso(cutoff)),
+                unfinished,
+              ),
+            )
+            .limit(1);
+          deviceBusy = busy !== undefined;
+        }
         const now = yield* DateTime.now;
         const createdAt = DateTime.formatIso(now);
-        const inserted = yield* db
-          .insert(relayDeliveryAttempts)
-          .values(insertValues(input, id, createdAt))
-          .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
-          .returning({ id: relayDeliveryAttempts.id });
-        if (inserted.length > 0) {
-          return "claimed";
+        if (!deviceBusy) {
+          const id = yield* random.uuidV4();
+          const inserted = yield* db
+            .insert(relayDeliveryAttempts)
+            .values(insertValues(input, id, createdAt))
+            .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
+            .returning({ id: relayDeliveryAttempts.id });
+          if (inserted.length > 0) {
+            return "claimed";
+          }
         }
 
         const existing = yield* db
@@ -156,7 +192,7 @@ const make = Effect.gen(function* () {
         ) {
           return "completed";
         }
-        if (!isExpiredClaim(row.createdAt, now)) {
+        if (deviceBusy || !isExpiredClaim(row.createdAt, now)) {
           return "in_flight";
         }
 
@@ -169,15 +205,13 @@ const make = Effect.gen(function* () {
             and(
               eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
               eq(relayDeliveryAttempts.createdAt, row.createdAt),
-              isNull(relayDeliveryAttempts.apnsStatus),
-              isNull(relayDeliveryAttempts.apnsReason),
-              isNull(relayDeliveryAttempts.apnsId),
-              isNull(relayDeliveryAttempts.transportError),
+              unfinished,
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
         return reclaimed.length > 0 ? "claimed" : "in_flight";
-      }).pipe(
+      });
+      return yield* (liveActivity ? db.$client.withTransaction(claim) : claim).pipe(
         Effect.mapError(
           (cause) =>
             new DeliveryAttemptRecordPersistenceError({

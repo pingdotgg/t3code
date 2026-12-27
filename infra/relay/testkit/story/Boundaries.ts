@@ -1099,7 +1099,12 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     const batch = apnsJobs.splice(0, apnsJobs.length);
     if (batch.length === 0) return { processed: 0, batch };
     const deliveries = Context.get(runtimeContext, ApnsDeliveries.ApnsDeliveries);
-    yield* deliveries.processBatch(Stream.fromIterable(batch.map((body) => ({ body }))));
+    const messages = batch.map((body) => ({
+      body,
+      ack: () => {},
+      retry: () => apnsJobs.push(body),
+    }));
+    yield* deliveries.processBatch(Stream.fromIterable(messages));
     return { processed: batch.length, batch };
   });
 
