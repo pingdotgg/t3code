@@ -323,8 +323,6 @@ export const makeDeviceHubOperations = (options: {
       ? adbListsSerial(serial, timeoutMs).pipe(Effect.map((listed) => listed === false))
       : Effect.succeed(false);
 
-  // Right after a spawn adb has not registered the emulator yet, so `emu kill` fails and
-  // emulatorExited would misread the missing serial as an exit.
   const waitForAdbListing = Effect.fn("DeviceHubOperations.waitForAdbListing")(function* (
     serial: string,
     listed: boolean,
@@ -554,6 +552,8 @@ export const makeDeviceHubOperations = (options: {
         !result.error?.startsWith(HUB_EMULATOR_PROCESS_ENDED)
       ) {
         const serial = result.serial;
+        // Right after a spawn adb has not registered the emulator yet, so `emu kill` fails and
+        // emulatorExited would misread the missing serial as an exit.
         yield* waitForAdbListing(serial, true, ANDROID_SPAWN_REGISTER_TIMEOUT).pipe(
           Effect.flatMap((listed) =>
             listed
