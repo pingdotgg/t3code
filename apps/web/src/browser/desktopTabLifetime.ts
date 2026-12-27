@@ -65,15 +65,20 @@ const threadClosedAtom = (ref: ScopedThreadRef) =>
       : shell.archivedAt !== null || shell.settledOverride === "settled";
   });
 
+/** Runs when the thread is settled, archived or deleted, not when it already was. */
+export function onThreadClosed(ref: ScopedThreadRef, listener: () => void): () => void {
+  return appAtomRegistry.subscribe(threadClosedAtom(ref), (closed) => {
+    if (closed) listener();
+  });
+}
+
 /** Opens the tab's DevTools until its thread or panel closes, or closes them when open. */
 export async function toggleDesktopTabDevTools(
   threadRef: ScopedThreadRef,
   tabId: string,
 ): Promise<void> {
   if (!devToolsTabs.has(tabId)) {
-    const stop = appAtomRegistry.subscribe(threadClosedAtom(threadRef), (closed) => {
-      if (closed) closeDevTools(tabId);
-    });
+    const stop = onThreadClosed(threadRef, () => closeDevTools(tabId));
     devToolsTabs.set(tabId, { threadKey: scopedThreadKey(threadRef), stop });
   }
   await previewBridge?.openDevTools(tabId);
