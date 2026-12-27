@@ -365,7 +365,7 @@ export function MatrixListRow(props: {
               </Text>
               {aside.notice === null ? null : (
                 <SymbolView
-                  name="arrow.up.circle"
+                  name={aside.notice.isUpdate ? "arrow.up.circle" : "info.circle"}
                   size={15}
                   tintColorClassName={
                     aside.notice.tone === "warning"
