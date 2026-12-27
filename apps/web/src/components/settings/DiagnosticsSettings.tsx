@@ -774,7 +774,9 @@ function DiagnosticsSettingsBody() {
   );
   const diagnosticsAccess = resolveUsageAccess(
     {
-      connectionPhase: environment?.connection.phase ?? "available",
+      // A checked session keeps the page, with its readings and export draft, through a reconnect.
+      connectionPhase:
+        session.data === null ? (environment?.connection.phase ?? "available") : "connected",
       session: session.data,
       hasSessionError: session.error !== null,
     },

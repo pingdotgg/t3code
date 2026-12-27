@@ -38,13 +38,16 @@ export function resolveUsageAccess(
       error: resolve(msg("Could not check this connection's access to diagnostics and usage.")),
     };
   }
-  if (input.session === null) {
+  // The session and the last summary stay cached after a disconnect, but nothing can be read or
+  // answered through them until the environment is connected again.
+  if (input.session === null || input.connectionPhase !== "connected") {
     // An unprepared offline connection cannot finish its session check. Keep
     // it out of pending totals until the connection starts another attempt.
     const isPending =
-      input.connectionPhase === "connected" ||
-      input.connectionPhase === "connecting" ||
-      input.connectionPhase === "reconnecting";
+      input.session === null &&
+      (input.connectionPhase === "connected" ||
+        input.connectionPhase === "connecting" ||
+        input.connectionPhase === "reconnecting");
     return {
       canReadDiagnostics: false,
       isPending,
