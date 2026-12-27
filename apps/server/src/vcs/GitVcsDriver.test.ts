@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink cannot make a Windows junction.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -3060,6 +3062,69 @@ it.effect(
         yield* fileSystem.readFileString(path.join(nestedCwd, "inside.txt")),
         "keep\n",
       );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each([
+  { link: "newer", capturedAt: 946_684_800_000 },
+  { link: "older", capturedAt: 4_102_444_800_000 },
+])(
+  "prepared restore treats a folder link $link than the checkpoint by its age",
+  ({ link, capturedAt }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            liveProcess.run({
+              ...input,
+              // Git for Windows looks through a junction here. Git elsewhere refuses to.
+              ...(input.args.includes("check-ignore") ? { stdin: "./not-ignored\0" } : {}),
+            }),
+        }),
+      );
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-link-" });
+      const cwd = path.join(root, "repo");
+      const skills = path.join(cwd, "skills");
+      const shared = path.join(root, "shared");
+      yield* fileSystem.makeDirectory(skills, { recursive: true });
+      yield* driver.execute({ operation: "test", cwd, args: ["init"] });
+
+      const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/link/ordinal/0");
+      const preRewindRef = CheckpointRef.make(
+        "refs/t3/orchestration-v2/checkpoints/link/pre-rewind",
+      );
+      yield* TestClock.setTime(capturedAt);
+      // Git outside Windows would replace an older link to write a file below it.
+      if (link === "newer") {
+        yield* fileSystem.writeFileString(path.join(skills, "review.md"), "project");
+      }
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
+      yield* fileSystem.writeFileString(path.join(skills, "review.md"), "shared");
+      yield* fileSystem.writeFileString(path.join(skills, "deploy.md"), "shared");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: preRewindRef });
+      const prepared = yield* driver.checkpoints.prepareRestore!({ cwd, checkpointRef: targetRef });
+      assert.isDefined(prepared);
+      // Git for Windows lists the files behind a junction by these same paths. Git elsewhere lists
+      // the link instead, so the folder becomes one only now, ignored so that its clean keeps it.
+      yield* fileSystem.rename(skills, shared);
+      yield* Effect.promise(() => NodeFSP.symlink(shared, skills, "junction"));
+      yield* fileSystem.writeFileString(path.join(cwd, ".git", "info", "exclude"), "/skills\n");
+
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef: targetRef,
+          currentCheckpointRef: preRewindRef,
+          prepared,
+        }),
+      );
+      const read = (...file: Array<string>) => fileSystem.readFileString(path.join(...file));
+      assert.strictEqual(yield* read(shared, "deploy.md"), "shared");
+      assert.strictEqual(yield* read(shared, "review.md"), "shared");
+      assert.strictEqual(yield* read(skills, "review.md"), link === "newer" ? "project" : "shared");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
