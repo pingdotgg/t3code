@@ -1,10 +1,7 @@
-import { RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import { SecretProviderKind } from "@t3tools/contracts/settings";
-import * as DateTime from "effect/DateTime";
-import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -20,11 +17,6 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   configuredSecretSources,
-  clearSecretRequestDraftsEnvironment,
-  readSecretRequestDraft,
-  secretRequestDraftKey,
-  updateSecretRequestDraft,
-  type SecretRequestDraftThread,
 } from "./secretRequest.ts";
 
 describe("secretRequestDisplay", () => {
@@ -411,51 +403,5 @@ describe("saving an entry with a secret", () => {
     const saved = { url, secret: reference };
     expect(secretForUrlOrSaved(saved, url, "").value).toEqual(reference);
     expect(secretForUrlOrSaved(saved, moved, "")).toMatchObject({ value: "", leftBehind: true });
-  });
-});
-
-describe("secret request drafts", () => {
-  const item = { threadId: ThreadId.make("thread"), id: TurnItemId.make("request") };
-  type Shell = Atom.Type<SecretRequestDraftThread["shellAtom"]>;
-  const idle: Shell = { source: { pendingRuntimeRequest: null } };
-  const waiting: Shell = {
-    source: {
-      pendingRuntimeRequest: {
-        id: RuntimeRequestId.make("request"),
-        kind: "user_input",
-        createdAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
-      },
-    },
-  };
-
-  it("drops an environment's typed values when that environment is removed", () => {
-    const thread = { registry: AtomRegistry.make(), shellAtom: Atom.make<Shell>(waiting) };
-    const removed = secretRequestDraftKey("env-a", item);
-    const kept = secretRequestDraftKey("env-b", item);
-    updateSecretRequestDraft(removed, { values: { token: "typed" } }, thread);
-    updateSecretRequestDraft(kept, { values: { token: "typed" } }, thread);
-
-    clearSecretRequestDraftsEnvironment("env-a");
-
-    expect(readSecretRequestDraft(removed).values).toEqual({});
-    expect(readSecretRequestDraft(kept).values).toEqual({ token: "typed" });
-  });
-
-  it.each([
-    { closed: "its request is answered elsewhere", shell: idle },
-    { closed: "its thread is deleted", shell: null },
-  ])("drops typed values without a card on screen once $closed", ({ shell }) => {
-    const registry = AtomRegistry.make();
-    // The card can show before the shell says the thread is waiting.
-    const shellAtom = Atom.make<Shell>(idle);
-    const key = secretRequestDraftKey("env-closed", item);
-    updateSecretRequestDraft(key, { values: { user: "a" } }, { registry, shellAtom });
-    updateSecretRequestDraft(key, { values: { token: "b" } }, { registry, shellAtom });
-    registry.set(shellAtom, waiting);
-    expect(readSecretRequestDraft(key).values).toEqual({ user: "a", token: "b" });
-
-    registry.set(shellAtom, shell);
-
-    expect(readSecretRequestDraft(key).values).toEqual({});
   });
 });

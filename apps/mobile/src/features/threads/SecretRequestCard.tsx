@@ -8,16 +8,18 @@ import {
   secretRequestPrivacyNote,
   secretRequestReference,
   configuredSecretSources,
-  clearSecretRequestDraft,
-  readSecretRequestDraft,
-  secretRequestDraftKey,
   secretRequestValue,
-  updateSecretRequestDraft,
-  type SecretRequestDraft,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
+import {
+  clearSecretRequestDraft,
+  readSecretRequestDraft,
+  secretRequestDraftKey,
+  updateSecretRequestDraft,
+  type SecretRequestDraft,
+} from "@t3tools/client-runtime/secret-request-drafts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -44,10 +46,8 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
@@ -159,13 +159,7 @@ function PendingSecretRequestForm(props: {
   );
   const [reference, setReference] = useState(() => readSecretRequestDraft(draftKey).reference);
   const remember = (change: Partial<SecretRequestDraft>) =>
-    updateSecretRequestDraft(draftKey, change, {
-      registry: appAtomRegistry,
-      shellAtom: environmentThreadShells.threadShellAtom({
-        environmentId: props.environmentId,
-        threadId: item.threadId,
-      }),
-    });
+    updateSecretRequestDraft(draftKey, change);
   const typeValue = (key: string, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
     remember({ values: { [key]: value } });

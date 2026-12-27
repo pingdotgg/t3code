@@ -1,7 +1,7 @@
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
-import { clearSecretRequestDraftsEnvironment } from "@t3tools/client-runtime/secret-request";
+import { clearSecretRequestDraftsEnvironment } from "@t3tools/client-runtime/secret-request-drafts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

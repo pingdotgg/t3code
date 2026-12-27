@@ -1,8 +1,5 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import type {
-  OrchestrationV2ThreadShell,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   secretRequestPageUrl,
@@ -23,8 +20,6 @@ import {
 import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -703,88 +698,4 @@ export function pastedSecretsInEdit(previous: string, next: string) {
   if (word(end - 1)) while (word(end)) end += 1;
   const paste = detectPastedSecrets(next.slice(start, end));
   return paste === null ? null : { start, end, ...paste };
-}
-
-/** What a pending card holds before Save, so it survives the card leaving the screen. */
-export interface SecretRequestDraft {
-  readonly values: Readonly<Record<string, string>>;
-  readonly reference: string;
-  readonly sourceId: SecretProviderId | null;
-}
-
-/** The thread a draft belongs to, watched so the draft goes when its request closes offscreen. */
-export interface SecretRequestDraftThread {
-  readonly registry: AtomRegistry.AtomRegistry;
-  readonly shellAtom: Atom.Atom<{
-    readonly source: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">;
-  } | null>;
-}
-
-const EMPTY_SECRET_REQUEST_DRAFT: SecretRequestDraft = {
-  values: {},
-  reference: "",
-  sourceId: null,
-};
-
-// Memory only: typed secrets must never reach storage, logs or the wire before Save.
-const secretRequestDrafts = new Map<
-  string,
-  { readonly draft: SecretRequestDraft; readonly unwatch: () => void }
->();
-
-export const secretRequestDraftKey = (
-  environmentId: string,
-  item: Pick<SecretRequestItem, "threadId" | "id">,
-) => `${environmentId}\u0000${item.threadId}\u0000${item.id}`;
-
-export const readSecretRequestDraft = (key: string): SecretRequestDraft =>
-  secretRequestDrafts.get(key)?.draft ?? EMPTY_SECRET_REQUEST_DRAFT;
-
-/** Merges `change` into the draft; `values` holds only the fields that changed. */
-export function updateSecretRequestDraft(
-  key: string,
-  change: Partial<SecretRequestDraft>,
-  thread: SecretRequestDraftThread,
-): void {
-  const current = readSecretRequestDraft(key);
-  const draft = { ...current, ...change, values: { ...current.values, ...change.values } };
-  const empty =
-    draft.reference === "" &&
-    draft.sourceId === null &&
-    Object.values(draft.values).every((value) => value === "");
-  if (empty) {
-    clearSecretRequestDraft(key);
-    return;
-  }
-  const unwatch = secretRequestDrafts.get(key)?.unwatch ?? watchRequestClosed(key, thread);
-  secretRequestDrafts.set(key, { draft, unwatch });
-}
-
-function watchRequestClosed(key: string, { registry, shellAtom }: SecretRequestDraftThread) {
-  let listed = false;
-  let waiting = false;
-  return registry.subscribe(
-    shellAtom,
-    (shell) => {
-      // The shell names one pending request, so only "none" says this one closed. It can also
-      // trail the card, so "none" counts only once the shell has shown the thread waiting.
-      const pending = shell !== null && shell.source.pendingRuntimeRequest !== null;
-      if (shell === null ? listed : waiting && !pending) clearSecretRequestDraft(key);
-      listed ||= shell !== null;
-      waiting ||= pending;
-    },
-    { immediate: true },
-  );
-}
-
-export function clearSecretRequestDraft(key: string): void {
-  secretRequestDrafts.get(key)?.unwatch();
-  secretRequestDrafts.delete(key);
-}
-
-export function clearSecretRequestDraftsEnvironment(environmentId: string): void {
-  const prefix = `${environmentId}\u0000`;
-  for (const key of secretRequestDrafts.keys()) {
-    if (key.startsWith(prefix)) clearSecretRequestDraft(key);
-  }
 }

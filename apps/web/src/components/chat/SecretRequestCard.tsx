@@ -9,17 +9,19 @@ import {
   secretRequestReasonParts,
   secretRequestReference,
   configuredSecretSources,
-  clearSecretRequestDraft,
-  readSecretRequestDraft,
-  secretRequestDraftKey,
   secretRequestValue,
-  updateSecretRequestDraft,
-  type SecretRequestDraft,
   type SecretRequestInput,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
+import {
+  clearSecretRequestDraft,
+  readSecretRequestDraft,
+  secretRequestDraftKey,
+  updateSecretRequestDraft,
+  type SecretRequestDraft,
+} from "@t3tools/client-runtime/secret-request-drafts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -46,10 +48,8 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } fr
 import { flushSync } from "react-dom";
 import { textDirection } from "~/textDirection";
 
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -188,13 +188,7 @@ function PendingSecretRequestForm(props: {
   );
   const [reference, setReference] = useState(() => readSecretRequestDraft(draftKey).reference);
   const remember = (change: Partial<SecretRequestDraft>) =>
-    updateSecretRequestDraft(draftKey, change, {
-      registry: appAtomRegistry,
-      shellAtom: environmentThreadShells.threadShellAtom({
-        environmentId: props.environmentId,
-        threadId: item.threadId,
-      }),
-    });
+    updateSecretRequestDraft(draftKey, change);
   const typeValue = (key: string, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
     remember({ values: { [key]: value } });

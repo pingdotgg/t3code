@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
@@ -14,6 +14,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import {
+  readSecretRequestDraft,
+  secretRequestDraftKey,
+  updateSecretRequestDraft,
+} from "../src/secretRequestDrafts.ts";
 import * as EnvironmentShells from "../src/state/environmentShells.ts";
 import {
   v2Project,
@@ -150,6 +155,84 @@ describe("Spec: Environment Shell Synchronization", () => {
             expect(after.threads[2]?.pullRequests).toBeUndefined();
           },
         ),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps a typed secret when its thread's row is left out, and drops it once the thread is deleted or stops waiting",
+    () => {
+      const box = Shell.box("env-shell-secret-drafts");
+      const waitingThread = (id: string): OrchestrationV2ThreadShell => ({
+        ...v2ThreadShell,
+        id: ThreadId.make(id),
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("request"),
+          kind: "user_input",
+          createdAt: v2ThreadShell.createdAt,
+        },
+      });
+      const omitted = waitingThread("omitted");
+      const unlisted = waitingThread("unlisted");
+      const answered = waitingThread("answered");
+      const answeredOffline = waitingThread("answered-offline");
+      const draftKey = (thread: OrchestrationV2ThreadShell) =>
+        secretRequestDraftKey(box.environmentId, {
+          threadId: thread.id,
+          id: TurnItemId.make("request"),
+        });
+      const typed = (thread: OrchestrationV2ThreadShell) =>
+        readSecretRequestDraft(draftKey(thread)).values;
+      const kept = { token: "typed" };
+      const removed = (sequence: number, thread: OrchestrationV2ThreadShell) => ({
+        kind: "thread.removed" as const,
+        sequence,
+        location: "active" as const,
+        threadId: thread.id,
+      });
+
+      return Story.make({ name: "shell-secret-drafts", hosts: [box] })(
+        Shell.open(box),
+        Shell.acceptSub(box),
+        Shell.push(
+          box,
+          Shell.snapshot(1, { threads: [omitted, unlisted, answered, answeredOffline] }),
+          Shell.synced(),
+        ),
+        Shell.expectState(box, "drafts typed while every thread waits", () => {
+          for (const thread of [omitted, unlisted, answered, answeredOffline]) {
+            updateSecretRequestDraft(draftKey(thread), { values: kept });
+          }
+        }),
+
+        Shell.push(
+          box,
+          Shell.threadUpdated(2, { ...answered, pendingRuntimeRequest: null }),
+          removed(3, unlisted),
+        ),
+        Shell.expectLive(box, { sequence: 3 }),
+        Shell.push(
+          box,
+          Shell.snapshot(4, { threads: [{ ...answeredOffline, pendingRuntimeRequest: null }] }),
+        ),
+        Shell.expectLive(box, { sequence: 4 }),
+        Shell.expectState(box, "only the closed requests lose their drafts", () => {
+          expect(typed(answered)).toEqual({});
+          expect(typed(answeredOffline)).toEqual({});
+          expect(typed(omitted)).toEqual(kept);
+          expect(typed(unlisted)).toEqual(kept);
+        }),
+
+        Shell.push(
+          box,
+          { ...removed(5, omitted), deleted: true },
+          { ...removed(6, unlisted), deleted: true },
+        ),
+        Shell.expectLive(box, { sequence: 6 }),
+        Shell.expectState(box, "confirmed deletions drop the rest", () => {
+          expect(typed(omitted)).toEqual({});
+          expect(typed(unlisted)).toEqual({});
+        }),
       );
     },
   );

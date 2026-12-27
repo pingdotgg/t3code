@@ -19,16 +19,18 @@ import {
   secretRequestPrivacyNote,
   secretRequestReference,
   configuredSecretSources,
+  type SecretRequestItem,
+  type SecretRequestReply,
+  type SecretRequestSource,
+} from "@t3tools/client-runtime/secret-request";
+import {
   clearSecretRequestDraft,
   clearSecretRequestDraftsEnvironment,
   readSecretRequestDraft,
   secretRequestDraftKey,
   updateSecretRequestDraft,
   type SecretRequestDraft,
-  type SecretRequestItem,
-  type SecretRequestReply,
-  type SecretRequestSource,
-} from "@t3tools/client-runtime/secret-request";
+} from "@t3tools/client-runtime/secret-request-drafts";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -62,7 +64,6 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -247,13 +248,7 @@ function PendingSecretRequest(props: {
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState(() => readSecretRequestDraft(draftKey).reference);
   const remember = (change: Partial<SecretRequestDraft>) =>
-    updateSecretRequestDraft(draftKey, change, {
-      registry: appAtomRegistry,
-      shellAtom: environmentThreadShells.threadShellAtom({
-        environmentId: props.environmentId,
-        threadId: item.threadId,
-      }),
-    });
+    updateSecretRequestDraft(draftKey, change);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.

@@ -43,6 +43,10 @@ import {
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import {
+  clearClosedSecretRequestDrafts,
+  clearSecretRequestDraftsThread,
+} from "../secretRequestDrafts.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
@@ -552,6 +556,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
+        const previousThreads = next.snapshot.value.threads;
         const applied = applyShellStreamEventsWithStatus(next.snapshot.value, deltas);
         if (applied.missingPatchTarget) {
           snapshotRequired = true;
@@ -569,6 +574,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               removedAt.set(delta.threadId, delta.sequence);
               break;
             case "thread.updated":
+              if (delta.thread.pendingRuntimeRequest === null) {
+                clearClosedSecretRequestDrafts(environmentId, previousThreads, [delta.thread]);
+              }
               // Replayed catch-up deltas may predate a backward host clock correction.
               if (!waiting) {
                 observeServerTime(
@@ -579,6 +587,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               }
               break;
             case "thread.patched":
+              if (delta.patch.pendingRuntimeRequest === null) {
+                clearClosedSecretRequestDrafts(environmentId, previousThreads, [
+                  { id: delta.threadId, pendingRuntimeRequest: null },
+                ]);
+              }
               if (!waiting && delta.patch.updatedAt !== undefined) {
                 observeServerTime(
                   environmentId,
@@ -702,6 +715,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         previousSequence !== undefined &&
         (nextSnapshot.snapshotSequence < previousSequence ||
           (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
+      if (authoritative && !rewound && previousSnapshot !== null) {
+        clearClosedSecretRequestDrafts(
+          environmentId,
+          previousSnapshot.threads,
+          nextSnapshot.threads,
+        );
+      }
       next = {
         ...next,
         ...(rewound
@@ -740,6 +760,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       yield* Ref.set(origin, nextOrigin);
     }
     if (deletedThreads.size > 0) {
+      for (const threadId of deletedThreads.keys()) {
+        clearSecretRequestDraftsThread(environmentId, threadId);
+      }
       yield* Effect.forEach(
         deletedThreads,
         ([threadId, sequence]) => threads.forget({ environmentId, threadId }, sequence),
