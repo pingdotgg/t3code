@@ -751,6 +751,16 @@ const readTailscaleServeRootHolders = (
     }),
   );
 
+// Read on every repair round, so it leaves out the peer list, which grows with the tailnet.
+const readCurrentMagicDnsName = readTailscaleOutput("status", [
+  "status",
+  "--json",
+  "--peers=false",
+]).pipe(
+  Effect.flatMap(parseTailscaleStatus),
+  Effect.map((status) => status.magicDnsName?.toLowerCase() ?? null),
+);
+
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead routes (an unclean
  * exit leaves one on a loopback port, a machine rename one under the old name), or another live
@@ -763,10 +773,7 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
     if (holders.length === 0) return "none" as const;
     const ours = holders.flatMap((holder) => (holder.ours ? [holder.host] : []));
     if (ours.length > 0) {
-      const currentName = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName?.toLowerCase() ?? null),
-        Effect.orElseSucceed(() => null),
-      );
+      const currentName = yield* readCurrentMagicDnsName.pipe(Effect.orElseSucceed(() => null));
       if (currentName === null || ours.includes(currentName)) return "ours" as const;
     }
     const live = yield* Effect.forEach(holders, (holder) => {
@@ -805,8 +812,8 @@ const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
 /**
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
- * scope, leaving another live server's route alone, claiming the port once it is empty or left on
- * a dead port, and turning off only the root route we still own on release. Returns whether
+ * scope, leaving another live server's route alone, claiming the port once it is empty or holds
+ * only dead routes, and turning off only the root route we still own on release. Returns whether
  * startup published the route.
  */
 export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
@@ -932,7 +939,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   if (configured === null) return false;
 
   // Startup can fail to publish and the route can go stale later, so whoever finds the port
-  // empty or held by a dead port takes it.
+  // empty or holding only dead routes takes it.
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
     Effect.andThen(readHolder),
     Effect.flatMap((holder) =>
