@@ -371,6 +371,30 @@ describe("Spec: Captains", () => {
       ),
     );
 
+    it.effect("taking a thread back mid-delivery keeps the captain's records its own", () => {
+      const other = Thread.ref("moved-too");
+      return story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.runningTurn(other, "update the docs"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.moveToCaptain(other, captain)),
+        Story.when(Thread.send(captain, "what is next?")),
+        Story.turnStarts(captain),
+        Story.emit(Provider.assistantMessage(thread, "CRASH_FIXED")),
+        Story.emit(Provider.turnCompleted(thread)),
+        // The result joined the captain's running turn, and is not read yet.
+        Story.call(Provider.steerTurn, { threadId: captain, text: /CRASH_FIXED/ }),
+        Story.emit(Provider.assistantMessage(other, "DOCS_UPDATED")),
+        Story.emit(Provider.turnCompleted(other)),
+        Story.when(Thread.removeFromCaptain(thread)),
+        Story.succeed(Provider.steerTurn),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /DOCS_UPDATED/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.projection(thread, ({ runs }) => assert.lengthOf(runs, 1)),
+      );
+    });
+
     it.effect("a thread keeps running its own subagents under a captain", () => {
       const worker = Thread.ref("moved-worker");
       return story(

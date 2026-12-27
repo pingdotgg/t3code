@@ -41,7 +41,11 @@ import {
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  MESSAGE_USER_TOOL_NAME,
+  SEND_TO_USER_TOOL_NAME,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
@@ -726,6 +730,12 @@ const captainMessagesQuery = (
     AND item.type = 'dynamic_tool'
     AND item.status = 'completed'
     AND runs.status IS NOT 'rolled_back'
+    -- Other tools' output must not use up the limit. OpenCode sends through "execute".
+    AND (
+      json_extract(item.payload_json, '$.toolName') LIKE ${`%${MESSAGE_USER_TOOL_NAME}%`}
+      OR json_extract(item.payload_json, '$.toolName') LIKE ${`%${SEND_TO_USER_TOOL_NAME}%`}
+      OR json_extract(item.payload_json, '$.toolName') = 'execute'
+    )
   ORDER BY item.updated_at DESC
   LIMIT ${CAPTAIN_MESSAGE_LIMIT}
 `;
