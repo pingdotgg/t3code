@@ -127,6 +127,7 @@ const PersistedToken = Schema.Struct({
   refreshToken: Schema.String,
   expiresAtEpochMs: Schema.Number,
   identity: Schema.optional(Schema.String),
+  cloudUserId: Schema.optional(Schema.String),
 });
 export type PersistedToken = typeof PersistedToken.Type;
 
@@ -180,18 +181,32 @@ const OidcIdentityClaimsJson = Schema.fromJsonString(
 );
 const decodeOidcIdentityClaimsJson = Schema.decodeUnknownOption(OidcIdentityClaimsJson);
 
-function idTokenIdentity(idToken: string | undefined): string | null {
-  if (!idToken) return null;
-  const payload = idToken.split(".")[1];
+function decodeJwtIdentityClaims(token: string | undefined) {
+  if (!token) return null;
+  const payload = token.split(".")[1];
   if (!payload) return null;
   const decoded = Base64Url.decodeString(payload);
   if (decoded._tag !== "Success") return null;
-  const claims = decodeOidcIdentityClaimsJson(decoded.success);
-  if (Option.isNone(claims)) return null;
-  for (const value of [claims.value.email, claims.value.preferred_username, claims.value.sub]) {
+  return Option.getOrNull(decodeOidcIdentityClaimsJson(decoded.success));
+}
+
+function idTokenIdentity(idToken: string | undefined): string | null {
+  const claims = decodeJwtIdentityClaims(idToken);
+  if (!claims) return null;
+  for (const value of [claims.email, claims.preferred_username, claims.sub]) {
     if (typeof value === "string" && value.length > 0) return value;
   }
   return null;
+}
+
+function jwtSubject(token: string | undefined): string | null {
+  const subject = decodeJwtIdentityClaims(token)?.sub;
+  return typeof subject === "string" && subject.length > 0 ? subject : null;
+}
+
+/** Falls back to the access token's `sub` claim for credentials stored before `cloudUserId` was saved. */
+export function persistedTokenCloudUserId(token: PersistedToken): string | null {
+  return token.cloudUserId ?? jwtSubject(token.accessToken);
 }
 
 export class CloudCliCredentialRemovalError extends Schema.TaggedError<CloudCliCredentialRemovalError>()(
@@ -282,6 +297,7 @@ export class CloudCliTokenManager extends Context.Service<
       CloudCliTokenManagerError | Terminal.QuitError
     >;
     readonly getExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
+    readonly readExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
     readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
     readonly store: (token: PersistedToken) => Effect.Effect<void, CloudCliTokenManagerError>;
     readonly clear: Effect.Effect<void, CloudCliTokenManagerError>;
@@ -303,12 +319,14 @@ const readTokenResponse = Effect.fn("cloud.cli_token.read_token_response")(funct
   const body = yield* HttpClientResponse.schemaBodyJson(OAuthTokenResponse)(response);
   const now = yield* Clock.currentTimeMillis;
   const identity = idTokenIdentity(body.id_token);
+  const cloudUserId = jwtSubject(body.id_token) ?? jwtSubject(body.access_token);
   return {
     token: {
       accessToken: body.access_token,
       refreshToken: body.refresh_token ?? params.refresh_token ?? "",
       expiresAtEpochMs: now + body.expires_in * 1_000,
       ...(identity === null ? {} : { identity }),
+      ...(cloudUserId === null ? {} : { cloudUserId }),
     } satisfies PersistedToken,
     identity,
   };
@@ -508,9 +526,15 @@ export const make = Effect.gen(function* () {
       refresh_token: token.refreshToken,
       client_id: metadata.clientId,
     });
-    return refreshed.identity === undefined && token.identity !== undefined
-      ? { ...refreshed, identity: token.identity }
-      : refreshed;
+    return {
+      ...refreshed,
+      ...(refreshed.identity === undefined && token.identity !== undefined
+        ? { identity: token.identity }
+        : {}),
+      ...(refreshed.cloudUserId === undefined && token.cloudUserId !== undefined
+        ? { cloudUserId: token.cloudUserId }
+        : {}),
+    };
   });
 
   const login = Effect.fn("cloud.cli_token.login")(function* () {
@@ -609,12 +633,10 @@ export const make = Effect.gen(function* () {
       Effect.provide(services),
     ),
   );
-  const hasCredential = semaphore.withPermits(1)(
-    read().pipe(
-      Effect.map(Option.isSome),
-      Effect.mapError((cause) => new CloudCliCredentialReadError({ cause })),
-    ),
+  const readExisting = semaphore.withPermits(1)(
+    read().pipe(Effect.mapError((cause) => new CloudCliCredentialReadError({ cause }))),
   );
+  const hasCredential = readExisting.pipe(Effect.map(Option.isSome));
   const get = semaphore.withPermits(1)(
     Effect.gen(function* () {
       const token = yield* getExistingNoLock().pipe(
@@ -645,7 +667,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return CloudCliTokenManager.of({ get, getExisting, hasCredential, store, clear });
+  return CloudCliTokenManager.of({ get, getExisting, readExisting, hasCredential, store, clear });
 });
 
 export const layer = Layer.effect(CloudCliTokenManager, make);

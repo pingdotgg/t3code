@@ -6,9 +6,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -17,6 +20,11 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINK_REVOKED,
+  CLOUD_LINKED_USER_ID,
+} from "../cloud/config.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -164,6 +172,214 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const { command } = yield* resolveHostCliCommand("connect login", ["--base-dir", baseDir]);
         assert.include(warnings.join("\n"), command);
       }),
+    );
+
+    const makeAccessToken = (sub: string) =>
+      `${Base64Url.encode(JSON.stringify({ alg: "none" }))}.${Base64Url.encode(JSON.stringify({ sub }))}.`;
+
+    const runWithSecrets = (input: {
+      readonly args: ReadonlyArray<string>;
+      readonly secrets: Readonly<Record<string, string>>;
+      readonly reachable?: boolean;
+      readonly recordedPid?: number;
+    }) =>
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.callback<NodeHttp.Server>((resume) => {
+            const listening = NodeHttp.createServer((_request, response) => {
+              response.writeHead(200, { "content-type": "application/json" });
+              response.end(
+                JSON.stringify(
+                  input.reachable
+                    ? {
+                        status: "reachable",
+                        checkedAt: "2026-12-27T00:00:00.000Z",
+                        readyConnections: 4,
+                        protocol: "quic",
+                      }
+                    : { ok: true, endpointRuntimeStatus: null },
+                ),
+              );
+            });
+            listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
+          }),
+          (listening) => Effect.sync(() => listening.close()),
+        );
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+          return yield* Effect.die(new Error("Expected a TCP address"));
+        }
+
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-mismatch-test-" });
+        const secretsDir = `${baseDir}/userdata/secrets`;
+        yield* fs.makeDirectory(secretsDir, { recursive: true });
+        for (const [key, value] of Object.entries(input.secrets)) {
+          yield* fs.writeFileString(`${secretsDir}/${key}.bin`, value);
+        }
+        if (input.recordedPid !== undefined) {
+          const state = yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: address.port,
+          });
+          yield* persistServerRuntimeState({
+            path: `${baseDir}/userdata/server-runtime.json`,
+            state: { ...state, pid: input.recordedPid },
+          });
+        }
+
+        const exit = yield* Effect.exit(
+          runCliWith([...input.args, "--base-dir", baseDir], {
+            version: "0.0.0",
+            cloudEnabled: true,
+          }),
+        );
+        const desiredExists = yield* fs.exists(
+          `${secretsDir}/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
+        );
+        return { baseDir, exit, desiredExists, printed: (yield* TestConsole.logLines).join("\n") };
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+    it.effect(
+      "status reports an account mismatch in human and JSON output instead of reachable",
+      () =>
+        Effect.gen(function* () {
+          const expiresAtEpochMs = (yield* Clock.currentTimeMillis) + 3_600_000;
+          const secrets = {
+            [CLOUD_ENDPOINT_RUNTIME_CONFIG]: "{}",
+            [CLOUD_LINKED_USER_ID]: "user_old",
+            "cloud-cli-oauth-token": JSON.stringify({
+              accessToken: makeAccessToken("user_new"),
+              refreshToken: "refresh-token",
+              expiresAtEpochMs,
+            }),
+          };
+
+          const human = yield* runWithSecrets({
+            args: ["connect", "status"],
+            secrets,
+            reachable: true,
+            recordedPid: process.pid,
+          });
+          assert.isTrue(Exit.isSuccess(human.exit));
+          assert.include(human.printed, "provisioned (different account)");
+          assert.include(human.printed, "user_old");
+          assert.include(human.printed, "user_new");
+          assert.include(
+            human.printed,
+            "The tunnel is still connected under user_old, not user_new.",
+          );
+          assert.notInclude(human.printed, "Other devices can reach this machine");
+          const { command: unlinkCommand } = yield* resolveHostCliCommand("connect unlink", [
+            "--base-dir",
+            human.baseDir,
+          ]);
+          const { command: linkCommand } = yield* resolveHostCliCommand("connect link", [
+            "--base-dir",
+            human.baseDir,
+          ]);
+          const { command: publishCommand } = yield* resolveHostCliCommand("connect publish", [
+            "--base-dir",
+            human.baseDir,
+          ]);
+          assert.include(human.printed, unlinkCommand);
+          assert.include(human.printed, linkCommand);
+          assert.include(human.printed, publishCommand);
+
+          const json = yield* runWithSecrets({
+            args: ["connect", "status", "--json"],
+            secrets,
+          });
+          assert.isTrue(Exit.isSuccess(json.exit));
+          const parsed = JSON.parse(json.printed) as {
+            linked: boolean;
+            revoked: boolean;
+            accountMismatch: boolean;
+            cloudUserId: string | null;
+            authorizedCloudUserId: string | null;
+          };
+          assert.equal(parsed.linked, true);
+          assert.equal(parsed.revoked, false);
+          assert.equal(parsed.accountMismatch, true);
+          assert.equal(parsed.cloudUserId, "user_old");
+          assert.equal(parsed.authorizedCloudUserId, "user_new");
+        }),
+    );
+
+    it.effect("status does not report an account mismatch when the stored link is revoked", () =>
+      Effect.gen(function* () {
+        const expiresAtEpochMs = (yield* Clock.currentTimeMillis) + 3_600_000;
+        const result = yield* runWithSecrets({
+          args: ["connect", "status", "--json"],
+          secrets: {
+            [CLOUD_LINKED_USER_ID]: "user_old",
+            [CLOUD_LINK_REVOKED]: "true",
+            "cloud-cli-oauth-token": JSON.stringify({
+              accessToken: "opaque-token",
+              refreshToken: "refresh-token",
+              expiresAtEpochMs,
+              cloudUserId: "user_new",
+            }),
+          },
+        });
+        assert.isTrue(Exit.isSuccess(result.exit));
+        const parsed = JSON.parse(result.printed) as {
+          revoked: boolean;
+          accountMismatch: boolean;
+        };
+        assert.equal(parsed.revoked, true);
+        assert.equal(parsed.accountMismatch, false);
+      }),
+    );
+
+    it.effect(
+      "link rejects switching away from a non-revoked linked account without saving desired state",
+      () =>
+        Effect.gen(function* () {
+          const expiresAtEpochMs = (yield* Clock.currentTimeMillis) + 3_600_000;
+          const result = yield* runWithSecrets({
+            args: ["connect", "link", "--publish-only", "--headless"],
+            secrets: {
+              [CLOUD_LINKED_USER_ID]: "user_old",
+              "cloud-cli-oauth-token": JSON.stringify({
+                accessToken: "opaque-token",
+                refreshToken: "refresh-token",
+                expiresAtEpochMs,
+                identity: "new@example.test",
+                cloudUserId: "user_new",
+              }),
+            },
+          });
+          if (!Exit.isFailure(result.exit)) return assert.fail("Expected connect link to fail");
+          assert.isFalse(result.desiredExists);
+          const failure = String(result.exit.cause);
+          assert.include(failure, "user_old");
+          assert.include(failure, "new@example.test (user_new)");
+          const { command: unlinkCommand } = yield* resolveHostCliCommand("connect unlink", [
+            "--base-dir",
+            result.baseDir,
+          ]);
+          const { command: linkCommand } = yield* resolveHostCliCommand("connect link", [
+            "--base-dir",
+            result.baseDir,
+          ]);
+          const { command: publishCommand } = yield* resolveHostCliCommand("connect publish", [
+            "--base-dir",
+            result.baseDir,
+          ]);
+          assert.include(failure, unlinkCommand);
+          assert.include(failure, linkCommand);
+          assert.include(failure, publishCommand);
+        }),
     );
   },
 );

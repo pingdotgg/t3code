@@ -356,6 +356,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
 
   if (routes.connect && !current.connect) {
     const linked = yield* connectHooks.linkEnvironmentForConnect({
+      baseDir: flags.baseDir,
       headless: flags.headless,
       installRelayClient: true,
     });
