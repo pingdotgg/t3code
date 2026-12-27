@@ -1,5 +1,6 @@
 package expo.modules.t3nativecontrols
 
+import android.app.UiModeManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -30,6 +31,18 @@ class T3NativeControlsModule : Module() {
   @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
+
+    AsyncFunction("setApplicationNightMode") { mode: String ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@AsyncFunction
+      val manager = appContext.reactContext?.getSystemService(UiModeManager::class.java)
+      manager?.setApplicationNightMode(
+        when (mode) {
+          "dark" -> UiModeManager.MODE_NIGHT_YES
+          "light" -> UiModeManager.MODE_NIGHT_NO
+          else -> UiModeManager.MODE_NIGHT_AUTO
+        }
+      )
+    }
 
     // React Native sets this once, at launch, from the system theme rather than the app's.
     AsyncFunction("setNavigationBarStyle") { light: Boolean ->
