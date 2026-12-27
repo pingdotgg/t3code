@@ -2076,7 +2076,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
     const attachedImages = use(AttachedImagesContext);
     if (srcString.startsWith("attachment:")) {
-      const name = safeDecodeURIComponent(srcString.slice("attachment:".length));
+      const authoredName = srcString.slice("attachment:".length);
+      const name = attachedImages?.has(authoredName)
+        ? authoredName
+        : safeDecodeURIComponent(authoredName);
       const attachedSrc = attachedImages?.get(name);
       if (!attachedSrc) return altText;
       return (
