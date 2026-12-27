@@ -47,6 +47,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -3021,6 +3022,61 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           timedRetries: new Map(),
           modelCooldown: { model, windowId: "seven_day_fable", resetAt: modelReset },
         });
+        // A stream can permit overage for just one of several exhausted allowances.
+        const provider = providerSnapshot({
+          instanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          model,
+        });
+        const sessionReset = DateTime.formatIso(DateTime.add(now, { seconds: 30 }));
+        const session = {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          resetsAt: sessionReset,
+          usedPercent: 100,
+        } as const;
+        for (const id of ["seven_day", "seven_day_fable"]) {
+          const account = id === "seven_day";
+          const usageLimits = applyUsageLimitsUpdate({
+            previous: { checkedAt: DateTime.formatIso(now), windows: [session] },
+            update: {
+              windows: [
+                {
+                  id,
+                  kind: "weekly",
+                  label: account ? "Weekly" : "Fable",
+                  resetsAt: account ? resetAt : modelReset,
+                  usedPercent: 100,
+                  overageAllowed: true,
+                },
+              ],
+            },
+            checkedAt: DateTime.formatIso(DateTime.add(now, { seconds: 1 })),
+          });
+          yield* Effect.gen(function* () {
+            const queue = yield* DelegateLaunches.DelegateLaunches;
+            yield* queue.observe(instanceId, failed, {
+              timedRetries: new Map(),
+              modelCooldown: { model, resetAt: modelReset, accountResetAt: resetAt },
+            });
+            assert.deepEqual(yield* queue.quotaBlock(instanceId, "claude-sonnet-4-6"), {
+              scope: "account",
+              resetAt: account ? sessionReset : resetAt,
+            });
+            assert.deepEqual(
+              yield* queue.quotaBlock(instanceId, model),
+              account ? { scope: "model", resetAt: modelReset } : { scope: "account", resetAt },
+            );
+          }).pipe(
+            Effect.provide(
+              Layer.fresh(DelegateLaunches.layer).pipe(
+                Layer.provide(ProviderInstanceRegistry.layerEmpty),
+                Layer.provide(ProviderRegistryMock.layer([{ ...provider, usageLimits }])),
+              ),
+            ),
+          );
+        }
         yield* TestClock.adjust("1 minute");
         assert.isUndefined(yield* launches.quotaBlock(instanceId, "claude-sonnet-4-6"));
         assert.deepEqual(yield* launches.quotaBlock(instanceId, model), {

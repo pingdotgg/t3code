@@ -239,9 +239,35 @@ function reconcileQuota(
     const confirmed =
       !provider.partial &&
       (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
+    // Account failures carry a deadline but no window ID. Only an explicit
+    // overage decision for that deadline can release it between full probes.
+    let accountReport = provider;
+    if (
+      model === undefined &&
+      provider.driver === "claudeAgent" &&
+      provider.partial &&
+      usageLimits.windows.some(
+        (w) =>
+          w.overageAllowed &&
+          windowLimitsModel(w, null) &&
+          Date.parse(w.resetsAt ?? "") === next?.reset,
+      )
+    ) {
+      // A shorter session may still block the account after the weekly cap lifts.
+      const windows = new Map<string, ServerProviderUsageWindow>();
+      for (const report of reports) {
+        for (const w of report.usageLimits?.windows ?? []) windows.set(w.id, w);
+        if (report === provider) break;
+      }
+      accountReport = {
+        ...provider,
+        usageLimits: { ...usageLimits, windows: [...windows.values()] },
+      };
+      next = undefined;
+    }
     const window =
       model === undefined
-        ? exhaustedUsageWindow(provider, now, null)
+        ? exhaustedUsageWindow(accountReport, now, null)
         : usageLimits.windows.find((candidate) =>
             typeof model === "string"
               ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
@@ -252,7 +278,7 @@ function reconcileQuota(
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
     if (!window || window.overageAllowed || window.usedPercent < 100 || reset <= now) {
-      if (confirmed) next = undefined;
+      if (confirmed || window?.overageAllowed) next = undefined;
       continue;
     }
     if (!Number.isFinite(reset) || (!confirmed && reset <= (next?.reset ?? 0))) continue;
