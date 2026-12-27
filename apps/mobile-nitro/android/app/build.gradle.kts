@@ -43,6 +43,9 @@ android {
       signingConfig = signingConfigs.getByName("debug")
     }
     getByName("release") {
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
     }
   }
@@ -51,4 +54,6 @@ android {
 dependencies {
   val runtime = project(":runtime")
   implementation(runtime)
+  // Installs the baseline profiles that AndroidX, Compose and other libraries ship.
+  implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 }

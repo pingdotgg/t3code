@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawables looked up with getIdentifier by names that come from JS (icon props, toolbar items),
+     which the resource shrinker cannot see. Bundled JS assets (nitro_image_*, nitro_webp_*,
+     nitro_font_*) are kept by the keep file Nitro UI's Gradle plugin generates. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+  tools:keep="@drawable/ic_pierre_*,@drawable/ic_t3_*,@drawable/agent_activity_mark" />

@@ -168,11 +168,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return ArrayBuffer.copy(ByteBuffer.wrap(derToRaw(signer.sign())))
   }
 
-  override fun readCacheFile(path: String): Promise<String?> =
-    Promise.async {
+  override fun readCacheFile(path: String): Promise<String?> {
+    StartupCacheFiles.take(path)?.let { return Promise.resolved(it) }
+    return Promise.async {
       val file = cacheFile(path)
       if (!file.isFile) null else readText(file)
     }
+  }
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
     writeCacheData(path) { it.writeText(contents, Charsets.UTF_8) }
@@ -187,8 +189,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return writeCacheData(path) { it.writeBytes(bytes) }
   }
 
-  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
-    Promise.async {
+  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> {
+    StartupCacheFiles.invalidate(path)
+    return Promise.async {
       val file = cacheFile(path)
       file.parentFile?.mkdirs()
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
@@ -203,21 +206,27 @@ class HybridT3Platform : HybridT3PlatformSpec() {
         throw error
       }
     }
+  }
 
-  override fun removeCacheFiles(path: String): Promise<Unit> =
-    Promise.async {
+  override fun removeCacheFiles(path: String): Promise<Unit> {
+    StartupCacheFiles.invalidate(path)
+    return Promise.async {
       val file = cacheFile(path)
       if (file.exists()) file.deleteRecursively()
     }
+  }
 
   override fun readCacheFileSync(path: String): String? =
-    runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
+    StartupCacheFiles.take(path)
+      ?: runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
 
-  override fun copyCacheFile(path: String, destination: String): Promise<String> =
-    Promise.async {
+  override fun copyCacheFile(path: String, destination: String): Promise<String> {
+    StartupCacheFiles.invalidate(destination)
+    return Promise.async {
       val copy = cacheFile(path).copyTo(cacheFile(destination))
       Uri.fromFile(copy).toString()
     }
+  }
 
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
@@ -673,17 +682,19 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     private const val KEY_ASKED_NOTIF = "asked_post_notifications"
     private val DIGESTS = setOf("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512")
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val uploadClient = OkHttpClient()
+    private val uploadClient by lazy { OkHttpClient() }
     private val activeUploads = ConcurrentHashMap<String, Call>()
     private val requestSeq = AtomicInteger(0)
     @Volatile private var cachedPushToken: String? = null
 
-    private val P256: ECParameterSpec =
+    private val P256: ECParameterSpec by lazy {
       AlgorithmParameters.getInstance("EC").run {
         init(ECGenParameterSpec("secp256r1"))
         getParameterSpec(ECParameterSpec::class.java)
       }
+    }
 
+    /** Called from MainActivity.onCreate on the UI thread: everything here only hands work to a background thread. */
     fun startStartupPrefetch(appContext: Context) {
       AndroidStartupPrefetch.start(appContext.applicationContext)
     }
@@ -772,6 +783,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
 private object AndroidStartupPrefetch {
   private const val CATALOG_KEY = "t3code.connection-catalog.v1"
+  private const val PREFERENCES_CACHE_PATH = "preferences.json"
   private const val PREFETCH_TTL_MS = 5_000L
   private const val MAX_PREFETCH_HOSTS = 4
 
@@ -780,10 +792,12 @@ private object AndroidStartupPrefetch {
     val future: CompletableFuture<PrefetchedHttpResponse?>,
   )
 
-  private val client = OkHttpClient.Builder()
-    .connectTimeout(3, TimeUnit.SECONDS)
-    .readTimeout(3, TimeUnit.SECONDS)
-    .build()
+  private val client by lazy {
+    OkHttpClient.Builder()
+      .connectTimeout(3, TimeUnit.SECONDS)
+      .readTimeout(3, TimeUnit.SECONDS)
+      .build()
+  }
 
   private val executor = Executors.newCachedThreadPool { r ->
     Thread(r, "t3-startup-prefetch").apply { isDaemon = true }
@@ -793,11 +807,20 @@ private object AndroidStartupPrefetch {
 
   fun start(appContext: Context) {
     executor.execute {
-      val raw = AndroidSecureStore.getWithContext(appContext, CATALOG_KEY) ?: return@execute
-      val urls = extractDescriptorUrls(raw)
-      for (url in urls.take(MAX_PREFETCH_HOSTS)) {
-        beginPrefetch(url)
+      val raw = AndroidSecureStore.getWithContext(appContext, CATALOG_KEY)
+      if (raw != null) {
+        for (url in extractDescriptorUrls(raw).take(MAX_PREFETCH_HOSTS)) {
+          beginPrefetch(url)
+        }
       }
+      val cachePaths = mutableListOf(PREFERENCES_CACHE_PATH)
+      for (environmentId in raw?.let { enabledEnvironmentIds(it) }.orEmpty()) {
+        val directory = encodeURIComponent(environmentId)
+        cachePaths += "$directory/shell.json"
+        cachePaths += "$directory/server-config.json"
+      }
+      StartupCacheFiles.load(File(appContext.cacheDir, "t3code"), cachePaths)
+      AndroidSecureStore.warm(appContext)
     }
   }
 
@@ -847,6 +870,39 @@ private object AndroidStartupPrefetch {
       }.getOrNull()
       future.complete(result)
     }
+  }
+
+  private fun enabledEnvironmentIds(raw: String): Set<String> = try {
+    val json = JSONObject(raw)
+    val disabled = HashSet<String>()
+    json.optJSONArray("disabledEnvironmentIds")?.let { arr ->
+      for (i in 0 until arr.length()) disabled.add(arr.optString(i))
+    }
+    val ids = LinkedHashSet<String>()
+    json.optJSONArray("targets")?.let { arr ->
+      for (i in 0 until arr.length()) {
+        val envId = arr.optJSONObject(i)?.optString("environmentId").orEmpty()
+        if (envId.isNotEmpty() && !disabled.contains(envId)) ids.add(envId)
+      }
+    }
+    ids
+  } catch (_: Throwable) {
+    emptySet()
+  }
+
+  // Matches JS encodeURIComponent, which names each environment's cache folder.
+  private fun encodeURIComponent(value: String): String {
+    val out = StringBuilder(value.length)
+    for (byte in value.toByteArray(Charsets.UTF_8)) {
+      val c = byte.toInt() and 0xff
+      val ch = c.toChar()
+      if (ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || "-_.!~*'()".indexOf(ch) >= 0) {
+        out.append(ch)
+      } else {
+        out.append('%').append("0123456789ABCDEF"[c shr 4]).append("0123456789ABCDEF"[c and 0xf])
+      }
+    }
+    return out.toString()
   }
 
   private fun extractDescriptorUrls(raw: String): List<String> = try {
@@ -901,6 +957,50 @@ private object AndroidStartupPrefetch {
   }
 }
 
+/**
+ * Startup cache files read off the UI thread before JS asks for them. Each is handed out once;
+ * a write, copy, or removal of a path drops it so JS never reads data older than its own write.
+ */
+private object StartupCacheFiles {
+  private const val TTL_MS = 30_000L
+
+  private val lock = Any()
+  private val files = HashMap<String, String>()
+  // Bumped by every load and invalidate so an in-flight read never publishes stale contents.
+  private var generation = 0L
+  private var latestLoad = 0L
+
+  fun load(base: File, paths: List<String>) {
+    val startGen = synchronized(lock) { (++generation).also { latestLoad = it } }
+    for (path in paths) {
+      val contents = runCatching {
+        File(base, path).takeIf(File::isFile)?.readText(Charsets.UTF_8)
+      }.getOrNull() ?: continue
+      val current = synchronized(lock) {
+        (generation == startGen).also { if (it) files[normalize(path)] = contents }
+      }
+      if (!current) break
+    }
+    Handler(Looper.getMainLooper()).postDelayed({
+      synchronized(lock) { if (latestLoad == startGen) files.clear() }
+    }, TTL_MS)
+  }
+
+  fun take(path: String): String? = synchronized(lock) { files.remove(normalize(path)) }
+
+  fun invalidate(path: String) {
+    val key = normalize(path)
+    synchronized(lock) {
+      generation++
+      files.keys.removeIf { covers(key, it) }
+    }
+  }
+
+  private fun covers(prefix: String, path: String) = path == prefix || path.startsWith("$prefix/")
+
+  private fun normalize(path: String) = path.split('/').filter { it.isNotEmpty() }.joinToString("/")
+}
+
 private object AndroidSecureStore {
   private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
   private const val KEY_ALIAS = "com.t3tools.nitrotrial.secure-store.v1"
@@ -911,11 +1011,18 @@ private object AndroidSecureStore {
 
   private val lock = Any()
   private val memoryCache = mutableMapOf<String, String?>()
+  private var cachedSecretKey: SecretKey? = null
 
   private fun prefs(context: Context = AndroidHost.context.applicationContext) =
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+  /** Callers hold [lock]; each KeyStore load and lookup is a keystore2 Binder round trip. */
   private fun secretKey(): SecretKey {
+    cachedSecretKey?.let { return it }
+    return loadSecretKey().also { cachedSecretKey = it }
+  }
+
+  private fun loadSecretKey(): SecretKey {
     val store = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
     (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
     val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
@@ -933,6 +1040,12 @@ private object AndroidSecureStore {
   }
 
   fun get(key: String): String? = getWithContext(AndroidHost.context.applicationContext, key)
+
+  /** Decrypts every stored item into memory, so the first JS reads skip keystore work. */
+  fun warm(context: Context) {
+    val keys = runCatching { prefs(context).all.keys.toList() }.getOrDefault(emptyList())
+    for (key in keys) getWithContext(context, key)
+  }
 
   fun getWithContext(context: Context, key: String): String? = synchronized(lock) {
     if (memoryCache.containsKey(key)) return memoryCache[key]

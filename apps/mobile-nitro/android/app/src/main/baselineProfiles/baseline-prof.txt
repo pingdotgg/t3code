@@ -1,0 +1,38 @@
+# T3 Code Nitro Android cold-start Baseline Profile
+# Derived from unobfuscated cold-start ART profiles captured on Galaxy S25 Ultra (Android 16).
+
+# App entrypoint & Nitro UI runtime / renderer / navigation / modules
+Lcom/t3tools/nitrotrial/**;
+HSPLcom/t3tools/nitrotrial/**;->**(**)**
+Lcom/margelo/nitro/**;
+HSPLcom/margelo/nitro/**;->**(**)**
+Lcom/margelo/nitroui/**;
+HSPLcom/margelo/nitroui/**;->**(**)**
+
+# Hermes runtime JNI / Intl bridge
+Lcom/facebook/hermes/**;
+HSPLcom/facebook/hermes/**;->**(**)**
+Lcom/facebook/jni/**;
+HSPLcom/facebook/jni/**;->**(**)**
+
+# Networking (Cronet + OkHttp + Okio)
+Lorg/chromium/net/**;
+HSPLorg/chromium/net/**;->**(**)**
+Lorg/chromium/base/**;
+HSPLorg/chromium/base/**;->**(**)**
+Lokhttp3/**;
+HSPLokhttp3/**;->**(**)**
+Lokio/**;
+HSPLokio/**;->**(**)**
+
+# AndroidX UI & Coroutines hot on first frame
+Landroidx/recyclerview/widget/**;
+HSPLandroidx/recyclerview/widget/**;->**(**)**
+Landroidx/fragment/app/**;
+HSPLandroidx/fragment/app/**;->**(**)**
+Landroidx/appcompat/**;
+HSPLandroidx/appcompat/**;->**(**)**
+Landroidx/core/view/**;
+HSPLandroidx/core/view/**;->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlinx/coroutines/**;->**(**)**

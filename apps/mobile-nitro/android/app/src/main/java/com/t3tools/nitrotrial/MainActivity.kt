@@ -14,8 +14,6 @@ import org.json.JSONObject
 
 class MainActivity : NitroActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    // Preload libghostty-vt.so before NitroUIRuntime loads so Android's linker satisfies its SONAME.
-    System.loadLibrary("ghostty-vt")
     HybridT3Platform.startStartupPrefetch(applicationContext)
     val launchedFromHistory = isLaunchedFromHistory(intent)
     if (savedInstanceState != null || launchedFromHistory) {
