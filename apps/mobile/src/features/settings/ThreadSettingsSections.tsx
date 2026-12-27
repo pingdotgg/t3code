@@ -84,6 +84,19 @@ export function SettingsLabsRouteScreen() {
             {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
           </Text>
         </View>
+        <View className="gap-3">
+          <SettingsSection title={gt`Chat`}>
+            <SettingsSwitchRow
+              icon="text.bubble"
+              label={gt`Fold background updates`}
+              value={preferences.value.foldBackgroundUpdates === true}
+              onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+            />
+          </SettingsSection>
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
+          </Text>
+        </View>
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
@@ -161,7 +174,6 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
-      agentUsageLimitsVisible?: boolean;
     },
   ) => props.write(patch);
 
@@ -203,14 +215,6 @@ export function AutoSettleSettingsRows(props: {
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
-          />
-          <SettingsSwitchRow
-            icon="chart.bar.xaxis"
-            label={gt`Agents see usage limits`}
-            subtitle={gt`Let agents check how much usage each provider has left. They also get a warning when they delegate to a used-up account.`}
-            value={uniformMobileSetting(displayTargets, "agentUsageLimitsVisible")}
-            disabled={disabledFor("agentUsageLimitsVisible")}
-            onValueChange={(value) => writeToAll({ agentUsageLimitsVisible: value })}
           />
         </SettingsSection>
       ) : null}
