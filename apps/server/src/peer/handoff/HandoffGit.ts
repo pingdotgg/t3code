@@ -1196,12 +1196,11 @@ const make = Effect.gen(function* () {
       } else {
         yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
       }
-      // With core.filemode=false, add takes executable bits from the index, not the disk.
-      if (
-        indexTree !== tipTree &&
-        (yield* out(topLevel, ["config", "--bool", "--default", "true", "core.filemode"])) ===
-          "false"
-      ) {
+      if (indexTree !== tipTree) {
+        // With core.filemode=false, add takes executable bits from the index, not the disk.
+        const preserveModes =
+          (yield* out(topLevel, ["config", "--bool", "--default", "true", "core.filemode"])) ===
+          "false";
         const entries: string[] = [];
         // Git's quoting keeps path bytes that are not valid UTF-8, which decoding -z output loses.
         yield* streamNullRecords(
@@ -1214,14 +1213,18 @@ const make = Effect.gen(function* () {
             "--raw",
             "--no-renames",
             "--no-abbrev",
+            ...(preserveModes ? [] : ["--diff-filter=D"]),
             tipTree,
             indexTree,
           ],
           (record) => {
             const tab = record.indexOf("\t");
             const [before, mode, , oid] = record.slice(0, tab).split(" ");
-            const changed = (before === ":100755") !== (mode === "100755");
-            if (changed && (mode === "100644" || mode === "100755")) {
+            // Reapply staged deletions so add --all treats files left on disk as untracked.
+            // Keep gitlinks for the three-way submodule check below.
+            const removedFile = mode === "000000" && before !== ":160000";
+            const executableChanged = (before === ":100755") !== (mode === "100755");
+            if (removedFile || (executableChanged && (mode === "100644" || mode === "100755"))) {
               entries.push(`${mode} ${oid}${record.slice(tab)}\n`);
             }
           },
