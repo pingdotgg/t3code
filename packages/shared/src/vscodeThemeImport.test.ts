@@ -152,9 +152,20 @@ describe("VS Code theme import", () => {
         { scope: "variable.parameter", settings: { fontStyle: "" } },
         { scope: "markup.inserted.diff", settings: { foreground: "#a6e3a1" } },
         { scope: "markup.deleted", settings: { foreground: "#f38ba8" } },
+        { scope: "support.type", settings: { foreground: "#c74ded" } },
+        {
+          scope: "meta.structure.dictionary.json support.type.property-name",
+          settings: { foreground: "#00e8c6" },
+        },
+        { scope: "entity.name.tag", settings: { foreground: "#f92672" } },
+        { scope: "support.class.component", settings: { foreground: "#5de4c7" } },
       ],
     });
     expect(theme.syntax?.dark).toMatchObject({
+      type: { color: "#c74ded" },
+      "property.json_key": { color: "#00e8c6" },
+      tag: { color: "#f92672" },
+      "tag.component.jsx": { color: "#5de4c7" },
       keyword: { color: "#ff0000" },
       operator: { color: "#ff00ff" },
       string: { color: "#00ff00" },

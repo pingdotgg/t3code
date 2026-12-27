@@ -143,11 +143,17 @@ function hexToRgb(value: string): VsCodeRgb {
 
 // Highlights token types and the TextMate scopes that stand for them, tried in order.
 // An unmatched subtype such as `keyword.import` inherits its parent's style.
+// A token type with one grammar position names its parent scopes first, so that descendant
+// selectors and the parents' own styles apply to it as they do in VS Code.
 const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["comment", "comment"],
   ["string", "string.quoted"],
   ["string.escape", "constant.character.escape"],
   ["string.regex", "string.regexp"],
+  [
+    "property.json_key",
+    "source.json meta.structure.dictionary.json string.json support.type.property-name.json",
+  ],
   ["number", "constant.numeric"],
   ["boolean", "constant.language.boolean", "constant.language"],
   ["constant", "variable.other.constant", "constant"],
@@ -157,6 +163,7 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["operator", "keyword.operator"],
   ["function", "entity.name.function", "support.function"],
   ["type", "entity.name.type", "entity.name.class", "support.type"],
+  ["tag.component.jsx", "source.tsx meta.tag.tsx entity.name.tag.tsx support.class.component.tsx"],
   ["variable", "variable.other.readwrite", "variable"],
   ["variable.parameter", "variable.parameter"],
   ["variable.special", "variable.language"],
@@ -187,26 +194,46 @@ function parseTokenColors(
     if (!isRecord(rule) || !isRecord(rule.settings)) return [];
     const scopes: unknown[] =
       typeof rule.scope === "string" ? rule.scope.split(",") : [rule.scope].flat();
-    // Highlights tokens carry no parent scopes, so descendant and exclusion selectors never match.
-    const selectors = scopes.flatMap((scope) =>
-      typeof scope === "string" && /^\w[\w.-]*$/.test(scope.trim()) ? [scope.trim()] : [],
-    );
+    // Exclusion and child selectors never match; a descendant selector needs the token's parents.
+    const selectors = scopes.flatMap((scope) => {
+      if (typeof scope !== "string") return [];
+      const path = scope.trim().split(/\s+/);
+      return path.every((part) => /^\w[\w.-]*$/.test(part)) ? [path] : [];
+    });
     return [{ selectors, settings: rule.settings }];
   });
-  // TextMate precedence: the longest matching selector wins, then the later rule.
-  const lookup = (scope: string, key: "foreground" | "fontStyle") => {
-    let value: unknown;
-    let depth = 0;
-    for (const { selectors, settings } of rules) {
-      if (settings[key] === undefined) continue;
-      for (const selector of selectors) {
-        if (scope !== selector && !scope.startsWith(`${selector}.`)) continue;
-        if (selector.split(".").length < depth) continue;
-        depth = selector.split(".").length;
-        value = settings[key];
+  const covers = (selector: string, scope: string) =>
+    scope === selector || scope.startsWith(`${selector}.`);
+  const outranks = (rank: ReadonlyArray<number>, best: ReadonlyArray<number>) => {
+    const at = rank.findIndex((part, index) => part !== best[index]);
+    return at === -1 ? rank.length >= best.length : rank[at]! > (best[at] ?? 0);
+  };
+  // TextMate precedence: an inner scope overrides its parents. For one scope the selector with the
+  // most segments wins, then the one with longer or more parent scopes, then the later rule.
+  const lookup = (scopePath: string, key: "foreground" | "fontStyle") => {
+    const path = scopePath.split(" ");
+    for (let end = path.length - 1; end >= 0; end -= 1) {
+      let value: unknown;
+      let best: ReadonlyArray<number> = [];
+      for (const { selectors, settings } of rules) {
+        if (settings[key] === undefined) continue;
+        for (const selector of selectors) {
+          const [own, ...parents] = [...selector].reverse();
+          if (!covers(own!, path[end]!)) continue;
+          let at = end;
+          const nested = parents.every((parent) => {
+            at = path.slice(0, at).findLastIndex((scope) => covers(parent, scope));
+            return at !== -1;
+          });
+          const rank = [own!.split(".").length, ...parents.map((parent) => parent.length)];
+          if (!nested || !outranks(rank, best)) continue;
+          best = rank;
+          value = settings[key];
+        }
       }
+      if (value !== undefined) return value;
     }
-    return value;
+    return undefined;
   };
   const syntax: Record<string, ThemeSyntax[string]> = {};
   for (const [tokenType, ...scopes] of SYNTAX_SCOPES) {
