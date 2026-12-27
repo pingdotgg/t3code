@@ -18,7 +18,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { type Cloud, type CloudUser, startCloud } from "../../../cloud/src/testkit/cloudServer.ts";
+import { type Cloud, type CloudUser, startCloud } from "@cabricode/cloud/testkit/cloudServer";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";

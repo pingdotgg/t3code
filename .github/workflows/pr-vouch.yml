@@ -1,8 +1,8 @@
 name: PR Vouch
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  # CabriCode: no pull_request_target. GitHub blocks it on public repositories by default and
+  # fails the run at startup, before any job condition is read.
   issue_comment:
     types: [created]
   push:

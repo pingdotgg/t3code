@@ -9,8 +9,8 @@ name: Clean up relay preview
 # come from the default branch. No PR code runs here, which is why it needs no
 # reviewer approval and why a PR cannot edit its own teardown to reach secrets.
 on:
-  pull_request_target:
-    types: [unlabeled, closed]
+  # CabriCode: no pull_request_target. GitHub blocks it on public repositories by default and
+  # fails the run at startup, before any job condition is read.
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:

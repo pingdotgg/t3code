@@ -17,7 +17,7 @@ import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Stream from "effect/Stream";
 
-import { type Machine, ORIGIN } from "../../cloud/src/testkit/cloudServer.ts";
+import { type Machine, ORIGIN } from "@cabricode/cloud/testkit/cloudServer";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CabriCodeTunnelClient from "../src/cloud/CabriCodeTunnelClient.ts";
 import {
