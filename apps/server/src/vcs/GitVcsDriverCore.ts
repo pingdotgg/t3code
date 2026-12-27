@@ -81,6 +81,7 @@ import {
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
 import {
   linkedAdminDir,
+  PAUSED_OPERATION_STATES,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./worktreeRemoval.ts";
@@ -8306,6 +8307,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
+  // `diff.ignoreSubmodules=all` hides submodule updates. `dirty` shows them without scanning
+  // submodule files. As config rather than a flag, it leaves `ignore` in .gitmodules in effect.
+  const readReviewSubmoduleConfigArgs = Effect.fn("readReviewSubmoduleConfigArgs")(function* (
+    cwd: string,
+  ) {
+    const hasSubmodules = yield* fileSystem
+      .exists(path.join(cwd, ".gitmodules"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!hasSubmodules) return [];
+    const setting = yield* executeGit(
+      "GitVcsDriver.getReviewDiffPreview.ignoreSubmodules",
+      cwd,
+      ["config", "--get", "diff.ignoreSubmodules"],
+      { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
+    ).pipe(
+      Effect.map((result) => result.stdout.trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+    return setting === "all" ? ["-c", "diff.ignoreSubmodules=dirty"] : [];
+  });
+
   const reviewPathspecs = (files: ReadonlyArray<ReviewDiffFileInput>) =>
     files
       .flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])])
@@ -9356,15 +9378,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const dirtyRef = sourceKind === "branch-range" ? null : "HEAD";
-    const review =
-      tracked?.review ??
-      (sourceKind === "working-tree"
-        ? { baseRef: input.baseRef ?? null, mergeBase: null }
-        : previewMergeBase !== undefined
-          ? { baseRef: input.baseRef ?? null, mergeBase: previewMergeBase }
-          : yield* resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef));
+    const [review, submoduleConfigArgs] = yield* Effect.all(
+      [
+        tracked !== undefined
+          ? Effect.succeed(tracked.review)
+          : sourceKind === "working-tree"
+            ? Effect.succeed({ baseRef: input.baseRef ?? null, mergeBase: null })
+            : previewMergeBase !== undefined
+              ? Effect.succeed({ baseRef: input.baseRef ?? null, mergeBase: previewMergeBase })
+              : resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef),
+        readReviewSubmoduleConfigArgs(cwd),
+      ],
+      { concurrency: 2 },
+    );
 
     const diffArgs = [
+      ...submoduleConfigArgs,
       ...REVIEW_DIFF_ARGS,
       ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
     ];
@@ -11372,13 +11401,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     // A concurrent commit can leave status clean. Recheck the detached HEAD under Git's lock
     // and hold it through removal. Reftable uses a placeholder HEAD and ignores this lock.
-    const head = path.join(path.dirname(marker), "HEAD");
+    const admin = path.dirname(marker);
+    const head = path.join(admin, "HEAD");
     const lock = `${head}.lock`;
     yield* Effect.acquireUseRelease(
       fileSystem.writeFile(lock, new Uint8Array(), { flag: "wx" }),
       () =>
         Effect.gen(function* () {
           if ((yield* readBoundedMetadataFile(head, 128)) !== `${commit}\n`) return;
+          const entries = yield* fileSystem.readDirectory(admin);
+          if (PAUSED_OPERATION_STATES.some((state) => entries.includes(state))) return;
           yield* removeWorktree({ cwd, path: folder });
         }),
       () => fileSystem.remove(lock).pipe(Effect.ignore),
