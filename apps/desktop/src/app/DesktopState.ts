@@ -20,7 +20,7 @@ export interface AgentWork {
   readonly needsInput: number;
   /** A backend is not up yet. Threads it resumes may still start to work. */
   readonly starting: boolean;
-  /** A running backend did not answer, so its agents may be working. */
+  /** A running backend did not answer or restarts, so its agents may be working. */
   readonly unknown: boolean;
 }
 
