@@ -155,30 +155,35 @@ export function AccessClientsSettings(props: {
   // opens at once, from what the page knows, because its code is shown nowhere else.
   const [shared, setShared] = useState<{
     readonly key: string;
-    readonly unlisted: boolean;
+    readonly from: "list" | "page" | "ended";
   } | null>(null);
   const newest = props.sharing?.newestLink ?? null;
   const newestKey =
     newest === null || props.environmentId === null
       ? null
       : linkRowKey(props.environmentId, newest.id);
+  const sharedFrom = shared !== null && shared.key === newestKey ? shared.from : null;
+  const newestListed = rows.some(({ key }) => key === newestKey);
   const unlistedIn =
     newest === null
       ? undefined
       : environments.find(
           ({ environmentId, read }) =>
             // Offline, no environment says what this client may see, so the open link stays.
-            (read === "denied" ||
-              (read !== "ready" && shared?.key === newestKey && shared?.unlisted === true)) &&
+            (sharedFrom === "page" ? read !== "ready" : read === "denied") &&
+            sharedFrom !== "ended" &&
             Date.parse(newest.expiresAt) > toServerClock(environmentId, access.nowMs),
         );
-  if (
-    newestKey !== null &&
-    newestKey !== shared?.key &&
-    (unlistedIn !== undefined || rows.some(({ key }) => key === newestKey))
-  ) {
-    setShared({ key: newestKey, unlisted: unlistedIn !== undefined });
+  if (newestKey !== null && sharedFrom === null && (unlistedIn !== undefined || newestListed)) {
+    setShared({ key: newestKey, from: unlistedIn === undefined ? "list" : "page" });
     setOpenKey(newestKey);
+  } else if (
+    newestKey !== null &&
+    (sharedFrom === "list" || sharedFrom === "page") &&
+    !newestListed &&
+    environments.some(({ read }) => read === "ready")
+  ) {
+    setShared({ key: newestKey, from: "ended" });
   }
   const columns = accessColumns(environments);
   const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
