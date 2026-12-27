@@ -142,10 +142,13 @@ export function searchLabelsOf(
   return {
     projectTitleOf: (thread: SidebarThread) => {
       const project = projectByKey.get(projectKey(thread.groupProject));
-      return project === undefined ||
+      if (
+        project === undefined ||
         isScratchProject(project, scratchRoots.get(project.environmentId))
-        ? null
-        : project.title;
+      )
+        return null;
+      // The name the row shows: a subfolder checkout's own, not its repository group's.
+      return thread.memberProject?.subfolder === true ? thread.memberProject.title : project.title;
     },
     environmentLabelOf: (thread: SidebarThread) =>
       labels === null ? null : (labels[thread.ref.environmentId] ?? null),

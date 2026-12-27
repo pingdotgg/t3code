@@ -200,46 +200,50 @@ const demoRepository = {
   rootPath: "/projects/demo-repo",
 };
 
-it.effect("a thread row names its subfolder project, not its repository group", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(HtmlLocator.role("button", { name: "Thread 0, storefront" })).toExist();
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        makePlayApp({
-          url: "/",
-          primary: {
-            shell: {
-              projects: [
-                project({
-                  id: "proj-1",
-                  title: "demo-repo",
-                  workspaceRoot: "/projects/demo-repo",
-                  repositoryIdentity: demoRepository,
-                }),
-                project({
-                  id: "proj-storefront",
-                  title: "storefront",
-                  workspaceRoot: "/projects/demo-repo/apps/storefront",
-                  repositoryIdentity: demoRepository,
-                }),
-              ],
-              threads: [
-                thread({
-                  id: "thread-0",
-                  projectId: "proj-storefront",
-                  title: "Thread 0",
-                  updatedAt: at("2026-01-01T03:00:00.000Z"),
-                }),
-              ],
+it.effect(
+  "a thread row names its subfolder project, not its repository group, and search finds it by that name",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(HtmlLocator.role("button", { name: "Thread 0, storefront" })).toExist();
+      yield* play.type(HtmlLocator.label("Search threads"), "storefront");
+      yield* play.expect(HtmlLocator.role("option", { name: /^Thread 0, storefront$/ })).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/",
+            primary: {
+              shell: {
+                projects: [
+                  project({
+                    id: "proj-1",
+                    title: "demo-repo",
+                    workspaceRoot: "/projects/demo-repo",
+                    repositoryIdentity: demoRepository,
+                  }),
+                  project({
+                    id: "proj-storefront",
+                    title: "storefront",
+                    workspaceRoot: "/projects/demo-repo/apps/storefront",
+                    repositoryIdentity: demoRepository,
+                  }),
+                ],
+                threads: [
+                  thread({
+                    id: "thread-0",
+                    projectId: "proj-storefront",
+                    title: "Thread 0",
+                    updatedAt: at("2026-01-01T03:00:00.000Z"),
+                  }),
+                ],
+              },
             },
-          },
-        }),
-        TestGlobalEvents.layer,
+          }),
+          TestGlobalEvents.layer,
+        ),
       ),
     ),
-  ),
 );
 
 /** The repository on both machines, where this one's only provider is signed out. */
