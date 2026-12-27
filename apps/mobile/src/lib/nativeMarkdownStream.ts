@@ -1,4 +1,4 @@
-import { protectDisplayMathOperators } from "@t3tools/shared/markdownMath";
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
@@ -35,7 +35,7 @@ export function wholeNativeMarkdown(
   { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
-  const markdown = math ? protectDisplayMathOperators(source) : source;
+  const markdown = math ? markdownWithWholeDisplayMath(source, true) : source;
   if (!fileLink || !fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
     return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };

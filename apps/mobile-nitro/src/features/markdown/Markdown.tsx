@@ -1,5 +1,4 @@
 import { msg } from "gt-i18n";
-import { protectDisplayMathOperators } from "@t3tools/shared/markdownMath";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -17,6 +16,7 @@ import {
   markdownCitationRange,
   markdownParts,
   markdownWithoutFileLinks,
+  markdownWithWholeMath,
   preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
@@ -80,21 +80,23 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 
 // Only the iOS renderer parses with md4c; Android's links bare URLs itself.
 function preparedForRenderer(
-  text: string,
+  source: string,
   theme: Theme,
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
 ) {
-  const markdown =
+  // A user bubble shows its math as written.
+  const text =
+    Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
+  const preparedText =
     variant === "forge"
       ? markdownWithoutFileLinks(text, Platform.OS === "ios")
       : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
-  const mathText = variant === "userBubble" ? markdown : protectDisplayMathOperators(markdown);
   return {
-    preparedText: Platform.OS === "ios" ? mathText : markdown,
-    fileLinks: variant === "forge" ? "" : markdownLinksJson(markdown, fileLinkColor(theme)),
+    preparedText,
+    fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
     mathJson:
-      Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(mathText) : "",
+      Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(preparedText) : "",
   };
 }
 

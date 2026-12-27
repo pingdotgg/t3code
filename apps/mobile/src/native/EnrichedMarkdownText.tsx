@@ -1,5 +1,4 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import { protectDisplayMathOperators } from "@t3tools/shared/markdownMath";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
@@ -21,6 +20,7 @@ import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { Menu } from "../components/ui/Menu";
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
@@ -196,8 +196,9 @@ function codeBlockElement(
     return block.isComplete ? (
       <EnrichedMarkdownText
         // A blank line would end the paragraph, and so the math, early.
-        markdown={protectDisplayMathOperators(
+        markdown={markdownWithWholeDisplayMath(
           `$$\n${block.code.replace(/\n\s*\n/g, "\n").trim()}\n$$`,
+          true,
         )}
         markdownStyle={markdownStyle}
         md4cFlags={{ latexMath: true }}
