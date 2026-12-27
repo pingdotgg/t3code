@@ -6530,6 +6530,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               });
             }
           }
+          // `strip` also drops lines that start with "#", which can be the subject.
+          const stripsComments = (yield* readConfigValue(cwd, "commit.cleanup")) === "strip";
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
@@ -6538,7 +6540,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "-c",
             "i18n.commitEncoding=UTF-8",
             "commit",
-            "--cleanup=whitespace",
+            ...(stripsComments ? ["--cleanup=whitespace"] : []),
             "-m",
             subject,
           ];
