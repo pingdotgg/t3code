@@ -1270,7 +1270,7 @@ export function createDeviceStreamClient(
     iosApp = Option.isSome(foreground)
       ? `${access.httpBase} ${access.query.hostId ?? ""} ${deviceId} ${foreground.value.pid}`
       : null;
-    forgetUnconfirmedIosApp();
+    if (iosApp !== unconfirmedIosApp) unconfirmedIosApp = null;
     let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
     if (layout === undefined) {
       layout = await readIosKeyboardLayout(request.signal);
@@ -1303,13 +1303,18 @@ export function createDeviceStreamClient(
     unconfirmedIosApp = null;
     iosConfirmation?.abort();
   };
+  /** For input that can also open another app. */
+  const forgetIosApp = () => {
+    iosAppMayHaveChanged = platform === "ios";
+    forgetUnconfirmedIosApp();
+  };
 
   const connectIosInput = async () => {
     if (stopped) return;
     const session = generation;
     if (platform === "ios") {
       dropWaitingInput();
-      iosAppMayHaveChanged = true;
+      forgetIosApp();
     }
     if (!serveSimOnly) await primeIosHelper(session);
     if (stopped || generation !== session) return;
@@ -1545,6 +1550,7 @@ export function createDeviceStreamClient(
     primeController?.abort();
     primeController = null;
     dropWaitingInput();
+    forgetIosApp();
     controller?.abort();
     controller = null;
     closePeer();
@@ -1603,8 +1609,7 @@ export function createDeviceStreamClient(
   };
   const send = (payload: Uint8Array<ArrayBuffer> | string, kind?: Input["kind"]) =>
     runInOrder(() => {
-      iosAppMayHaveChanged = platform === "ios";
-      forgetUnconfirmedIosApp();
+      forgetIosApp();
       sendNow(payload);
     }, kind);
 
@@ -1660,6 +1665,9 @@ export function createDeviceStreamClient(
     // Ctrl+Space picks another keyboard, but this app keeps its own.
     if (event.code === "Space" && event.ctrlKey) forgetUnconfirmedIosApp();
     else if (character.length === 1 && !isKeyChord(event)) void confirmIosKeyboardLayout();
+    // Spotlight opens an app with Enter and closes with Escape. Cmd shortcuts switch apps too.
+    if (platform === "ios" && (event.metaKey || event.key === "Enter" || event.key === "Escape"))
+      iosAppMayHaveChanged = true;
   };
 
   const sendAndroidKey = (event: KeyboardEvent, character: string) => {
@@ -1795,7 +1803,7 @@ export function createDeviceStreamClient(
       runInOrder(() => {
         iosKeyboard.releaseAll();
         // The user can start another app from outside the panel.
-        iosAppMayHaveChanged = platform === "ios";
+        forgetIosApp();
       }),
     sendText,
     pressButton: (pressed) => {

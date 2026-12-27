@@ -313,10 +313,13 @@ describe("iOS key protocol", () => {
     expect(readPackets()).toEqual(["+28", "-28", "touch"]);
     vi.advanceTimersByTime(200);
     // The touch could have opened another app.
-    expect(tap("Enter", "Enter")).toEqual([]);
-    await expectPackets(["+28", "-28"]);
-    const openApp = (app: number) => {
+    expect(tap("Tab", "Tab")).toEqual([]);
+    await expectPackets(["+2b", "-2b"]);
+    const bringToFront = (app: number) => {
       foregroundPid = app;
+    };
+    const openApp = (app: number) => {
+      bringToFront(app);
       vi.advanceTimersByTime(200);
       client.sendTouch("begin", 0, 0);
     };
@@ -333,6 +336,7 @@ describe("iOS key protocol", () => {
       readPackets,
       expectPackets,
       setInputAvailable,
+      bringToFront,
       openApp,
       setKeys,
       pid,
@@ -343,14 +347,13 @@ describe("iOS key protocol", () => {
   };
 
   it("sends the keypad and named keys by position", async () => {
-    const { client, tap } = await connectKeyboard(US_KEYS);
+    const { client, tap, expectPackets } = await connectKeyboard(US_KEYS);
     try {
       for (const [code, character, usage] of [
         ["NumpadDivide", "/", "54"],
         ["NumpadMultiply", "*", "55"],
         ["NumpadSubtract", "-", "56"],
         ["NumpadAdd", "+", "57"],
-        ["NumpadEnter", "Enter", "58"],
         ["Numpad1", "1", "59"],
         ["Numpad2", "2", "5a"],
         ["Numpad3", "3", "5b"],
@@ -363,18 +366,22 @@ describe("iOS key protocol", () => {
         ["Numpad0", "0", "62"],
         ["NumpadDecimal", ".", "63"],
         ["NumpadEqual", "=", "67"],
-        ["Enter", "Enter", "28"],
       ] as const) {
         expect(tap(code, character)).toEqual([`+${usage}`, `-${usage}`]);
       }
       expect(tap("NumpadDecimal", ",")).toEqual(["+36", "-36"]);
+      expect(tap("NumpadEnter", "Enter")).toEqual(["+58", "-58"]);
+      // Enter can open an app, so the next key waits for the app in front.
+      expect(tap("Enter", "Enter")).toEqual([]);
+      await expectPackets(["+28", "-28"]);
     } finally {
       client.stop();
     }
   });
 
   it("types another layout's characters on US keys", async () => {
-    const { client, key, tap, readPackets, setInputAvailable } = await connectKeyboard(US_KEYS);
+    const { client, key, tap, readPackets, expectPackets, setInputAvailable } =
+      await connectKeyboard(US_KEYS);
     try {
       expect(tap("KeyQ", "a")).toEqual(["+4", "-4"]);
 
@@ -387,7 +394,8 @@ describe("iOS key protocol", () => {
 
       expect(key("down", "BracketLeft", "Dead")).toEqual([]);
       expect(key("down", "KeyE", "e")).toEqual([]);
-      expect(key("press", "KeyE", "\u00ea")).toEqual(["-e3", "+e2", "+c", "-c", "-e2", "+8", "-8"]);
+      key("press", "KeyE", "\u00ea");
+      await expectPackets(["-e3", "+e2", "+c", "-c", "-e2", "+8", "-8"]);
       expect(key("down", "KeyE", "\u00ea", ["Repeat"])).toEqual([]);
       expect(key("down", "KeyE", "e", ["Repeat"])).toEqual([]);
       expect(key("up", "KeyE", "e")).toEqual([]);
@@ -484,7 +492,7 @@ describe("iOS key protocol", () => {
   });
 
   it("types on the layout each app got its first key with", async () => {
-    const { client, key, tap, readPackets, expectPackets, openApp, setKeys, pid } =
+    const { client, key, tap, readPackets, expectPackets, bringToFront, openApp, setKeys, pid } =
       await connectKeyboard(FRENCH_KEYS);
     const newApp = (lastPid += 1);
     const newerApp = (lastPid += 1);
@@ -505,6 +513,12 @@ describe("iOS key protocol", () => {
       openApp(newApp);
       tap("KeyA", "a");
       await expectTyped(["+4", "-4"]);
+
+      // Spotlight opens an app without a touch.
+      expect(tap("Enter", "Enter")).toEqual(["+28", "-28"]);
+      bringToFront(pid);
+      tap("KeyA", "a");
+      await expectTyped(["+14", "-14"]);
 
       // iOS saves a keyboard picked just before the first key only once it gets a character.
       setKeys(US_KEYS);
