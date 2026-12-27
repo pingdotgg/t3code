@@ -568,8 +568,6 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedDraftMenuKey: { key: Schema.String },
   PressedMenuItem: { menuItemId: Schema.String },
   DismissedMenu: {},
-  /** The desktop's native menu answered: a leaf item's id, or null when dismissed. */
-  PickedNativeMenuItem: { menuItemId: Schema.NullOr(Schema.String) },
   /** The desktop title bar's back and forward buttons. */
   PressedHistory: { direction: Schema.Literals(["back", "forward"]) },
   OpenedSubmenu: { menuItemId: Schema.String },

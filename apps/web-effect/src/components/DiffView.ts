@@ -76,8 +76,6 @@ import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip, Tooltip } from "../
 import { SideThreadIntent } from "./thread/sideThreadOpen.ts";
 import { PoppedOutThreadAction } from "./thread/PoppedOutThreadState.ts";
 import { TabStripScroller } from "../ui/TabStrip.ts";
-import { isElectron } from "../lib/desktop.ts";
-import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { FileBrowser } from "./files/FileBrowser.ts";
 import { CopyText } from "./panel/clipboard.ts";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -384,7 +382,7 @@ export const DiffViewModel = Schema.Struct({
   ),
   /** Whether the folder is a git repository; apps/web offers Diff only there. True until known. */
   gitRepository: Schema.Boolean,
-  /** The tab whose context menu is open: in-page on the web, the OS menu in the desktop app. */
+  /** The tab whose context menu is open. */
   tabMenu: Schema.NullOr(Schema.Struct({ id: Schema.String, x: Schema.Number, y: Schema.Number })),
   /** apps/web's Shift-click range, from the active tab to `endId`. */
   selection: Schema.NullOr(Schema.Struct({ anchorId: Schema.String, endId: Schema.String })),
@@ -1914,13 +1912,7 @@ export const DiffViewNoDeps = Html.component({
         $.model.serverBrowser && $.props.threadId.length > 0,
       );
       if (items.length === 0) return $;
-      return $.evolve({ tabMenu: { id, x, y } }).run(
-        ...nativeMenu(items, { x, y }, (value) =>
-          value === null
-            ? DiffViewMessage.DismissedTabMenu()
-            : DiffViewMessage.PickedTabMenuItem({ value }),
-        ),
-      );
+      return $.evolve({ tabMenu: { id, x, y } });
     },
     DismissedTabMenu: ($) => $.evolve({ tabMenu: null }),
     PickedTabMenuItem: ($, { value }) => {
@@ -2947,12 +2939,11 @@ export const DiffViewNoDeps = Html.component({
           "pointer-events-none size-4",
         ),
       });
-    // apps/web's DOM fallback menu on the web; the desktop app shows the OS menu instead.
     const tabMenu = model.tabMenu;
     const tabMenuEntries =
       tabMenu === null ? [] : tabMenuItems(model, tabMenu.id, m, browserAvailable);
     const tabContextMenu =
-      tabMenu === null || isElectron || tabMenuEntries.length === 0
+      tabMenu === null || tabMenuEntries.length === 0
         ? null
         : Menu.Root(h, {
             key: `tab-menu:${tabMenu.id}:${tabMenu.x}:${tabMenu.y}`,
@@ -3825,6 +3816,5 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(CloseStoppedDevices.layer),
   Component.provide(StartSideChat.layer),
   Component.provide(FinishTabClose.layer),
-  Component.provide(ShowNativeMenu.layer),
   Component.provide(CopyReference.layer),
 );

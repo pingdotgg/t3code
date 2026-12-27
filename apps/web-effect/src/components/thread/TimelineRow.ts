@@ -193,13 +193,12 @@ import {
 import { mergeClasses } from "../../ui/internal.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 import { AttachmentTarget, LinkedThreadTarget } from "../panel/panelRequest.ts";
-import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import {
   linkedThreadOpenOf,
   LiveLinkedThreadOpen,
-  pickedSideThreadPlace,
   SideThreadIntent,
-  sideThreadMenuItems,
+  SideThreadMenu,
+  SideThreadMenuAnchor,
   sideThreadTrigger,
 } from "./sideThreadOpen.ts";
 import { ExpandImages, OpenAttachment } from "./attachmentCommands.ts";
@@ -430,6 +429,7 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
    */
   PressedOpenSubagent: { target: SubagentTarget, intent: SideThreadIntent },
   RightClickedSubagent: { target: SubagentTarget, x: Schema.Number, y: Schema.Number },
+  DismissedSubagentMenu: {},
   PressedImage: { attachmentId: Schema.String },
   PressedVideo: { attachmentId: Schema.String, name: Schema.String },
   PressedAttachment: { attachmentId: Schema.String, name: Schema.String, download: Schema.Boolean },
@@ -632,6 +632,10 @@ const TimelineRowModel = Schema.Struct({
   bodyTall: Schema.Boolean,
   /** A context chip in the message's markdown whose details show, over its element. */
   chipPopover: Schema.NullOr(Schema.Struct({ contextId: Schema.String, anchorId: Schema.String })),
+  /** A subagent's right-click menu: where to open its thread. */
+  subagentMenu: Schema.NullOr(
+    Schema.Struct({ target: SubagentTarget, anchor: SideThreadMenuAnchor }),
+  ),
 });
 
 // apps/web useTallEnoughToFold: a body folds once it is twice the fold's 11rem.
@@ -3704,7 +3708,20 @@ const SETTLED_SUBAGENT = new Set<OrchestrationV2TurnItemStatus>([
   "interrupted",
 ]);
 
-/** apps/web useSideThreadTrigger on a subagent row: the click's intent, and its native menu. */
+/** A subagent's right-click menu, once `subagentTrigger` opened it. */
+const subagentMenu = (h: H, m: M, model: Model) => {
+  const menu = model.subagentMenu;
+  return menu === null
+    ? null
+    : SideThreadMenu(h, m, {
+        key: `subagent-menu:${menu.target.threadId}:${menu.anchor.x}:${menu.anchor.y}`,
+        anchor: menu.anchor,
+        onPick: (intent) => TimelineRowMessage.PressedOpenSubagent({ target: menu.target, intent }),
+        onClose: () => TimelineRowMessage.DismissedSubagentMenu(),
+      });
+};
+
+/** apps/web useSideThreadTrigger on a subagent row: the click's intent, and its menu. */
 const subagentTrigger = (h: H, target: SubagentTarget) =>
   sideThreadTrigger(
     PlainButton(h),
@@ -4089,6 +4106,7 @@ function renderWorkflowOpening(
       opening.providerInstanceId !== null &&
         opening.unphasedMembers.length > 0 &&
         h.ul.class("m-0 list-none p-0").children(members(opening.unphasedMembers)),
+      subagentMenu(h, m, model),
       h.div.children(
         (folded
           ? h.div.onMount(
@@ -4187,6 +4205,7 @@ function renderSubagent(
     members.map((member) =>
       subagentLink(h, m, member, props, brandOf(model, member), view?.requests[member.id]),
     ),
+    subagentMenu(h, m, model),
     disclosure !== undefined &&
       PlainButton(h, {
         onPress: TimelineRowMessage.PressedAgentDisclosure({
@@ -5267,6 +5286,7 @@ const initialTimelineRowModel = () => ({
   lastPlanPath: "",
   bodyTall: false,
   chipPopover: null,
+  subagentMenu: null,
 });
 
 const SimpleTimelineRowDef = Html.component({
@@ -5299,6 +5319,7 @@ const defineCommonUpdate = <
 ): H => handlers;
 
 const timelineRowCommonUpdate = defineCommonUpdate({
+  DismissedSubagentMenu: ($) => $.evolve({ subagentMenu: null }),
   ToggledItem: ($, { disclosure, open }) =>
     $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) }).emit(
       TimelineRowEvents.ToggledDisclosure(),
@@ -5658,7 +5679,13 @@ export const SimpleTimelineRowCore = SimpleTimelineRowDef.make({
       target.remote === null
         ? $.emit(TimelineRowEvents.RequestedOpenThread({ threadId: target.threadId, intent }))
         : $,
-    RightClickedSubagent: ($) => $,
+    RightClickedSubagent: ($, { target, x, y }) =>
+      $.evolve({
+        subagentMenu: {
+          target,
+          anchor: { x, y, panel: $.props.inPopout !== true && target.remote === null },
+        },
+      }),
   },
   view: (h, model) =>
     renderRow(
@@ -5866,18 +5893,7 @@ export const TimelineRowCore = Html.component({
           (viaEnvironmentId !== undefined &&
             linkedThreadOpenOf($.queries.remoteOpens, viaEnvironmentId, target.remote.environmentId)
               .mode === "linked"));
-      return $.run(
-        ...nativeMenu(
-          sideThreadMenuItems(messagesFor($.reads.i18n.locale), panel),
-          { x, y },
-          (picked) => {
-            const intent = pickedSideThreadPlace(picked);
-            return intent === null
-              ? Component.noop
-              : TimelineRowMessage.PressedOpenSubagent({ target, intent });
-          },
-        ),
-      );
+      return $.evolve({ subagentMenu: { target, anchor: { x, y, panel } } });
     },
   },
   view: (h, model) =>
@@ -5915,7 +5931,6 @@ export const TimelineRowLayers = [
   ExpandImages.layer,
   OpenAttachment.layer,
   LiveLinkedThreadOpen.layer,
-  ShowNativeMenu.layer,
 ] as const;
 
 export const TimelineRow = TimelineRowCore.pipe(Component.provide(TimelineRowLayers));

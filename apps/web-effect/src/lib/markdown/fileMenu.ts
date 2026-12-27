@@ -62,3 +62,21 @@ export function fileMenuItems(
       : []),
   ];
 }
+
+/** apps/web: "Open diff" right after "Preview media", before the editor, when a turn changed it. */
+export const withOpenDiff = (
+  items: ReadonlyArray<{ readonly value: string; readonly label: string }>,
+  diff: boolean,
+  m: M,
+): ReadonlyArray<{ readonly value: string; readonly label: string }> => {
+  if (!diff) return items;
+  const at = Math.max(
+    0,
+    items.findIndex((item) => item.value === "editor"),
+  );
+  return [
+    ...items.slice(0, at),
+    { value: "open-in-diff", label: m(msg("Open diff")) },
+    ...items.slice(at),
+  ];
+};

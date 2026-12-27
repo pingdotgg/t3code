@@ -89,7 +89,6 @@ import { triggerModelName } from "./composer/modelOptions.ts";
 import { subagentBrand } from "./thread/SubagentHoverCard.ts";
 import { issueLinkKey, linkedIssueStates, linksToWatch } from "./sidebar/sidebarIssueStates.ts";
 import { isElectron } from "../lib/desktop.ts";
-import { nativeSidebarMenu, ShowNativeSidebarMenu } from "./sidebar/sidebarNativeMenu.ts";
 import { FolderDropOverlay } from "./desktop/drag/FolderDropOverlay.ts";
 import { OpenDroppedFolders } from "./desktop/drag/folderDrop.ts";
 import {
@@ -843,7 +842,7 @@ const historyButton = (
       .children(LucideIcon(h, direction === "back" ? ArrowLeft : ArrowRight, { size: 14 })),
   });
 
-/** Opens a thread's menu, which the desktop shows as its native menu. */
+/** Opens a thread's menu. */
 /** What the hover card draws for `thread`, from its machine's config as apps/web reads it. */
 function previewCardOptions(
   h: { readonly props: SidebarProps; readonly queries: Parameters<typeof ctxOf>[2]["queries"] },
@@ -928,15 +927,13 @@ const openedThreadMenu = (thread: ScopedThreadRef, x: number, y: number) =>
   SidebarDef.update(($) => {
     // Search results aren't selectable rows, so they always act on their own thread.
     const menu = threadMenuOf(ctxFor($).derived.searching ? [] : $.model.selection, thread, x, y);
-    return $.combine(openThreadMenu(menu)).run(
-      ...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu),
-    );
+    return $.combine(openThreadMenu(menu));
   });
 
 const openedDraftMenu = (draft: string, x: number, y: number) =>
   SidebarDef.update(($) => {
     const menu = { target: "draft" as const, draft, x, y, submenu: null };
-    return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
+    return $.evolve({ menu });
   });
 
 const endedCollapsePreview = SidebarDef.update(($) =>
@@ -1070,7 +1067,7 @@ export const SidebarNoDeps = SidebarDef.make({
     // Only that thread's menu: the sidebar's selection is not what was right-clicked.
     ReceivedThreadMenuRequest: ($, { thread, x, y }) => {
       const menu = threadMenuOf([], thread, x, y);
-      return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
+      return $.evolve({ menu });
     },
     ReceivedGroupRequest: ($, { threads }) =>
       $.evolve({ groupDialog: { kind: "add", threads, group: null, name: "" } }),
@@ -1188,18 +1185,13 @@ export const SidebarNoDeps = SidebarDef.make({
     RightClickedThread: ($, { thread, x, y }) => $.combine(openedThreadMenu(thread, x, y)),
     RightClickedProject: ($, { project, x, y }) => {
       const menu = { target: "project" as const, project, x, y, submenu: null };
-      return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
+      return $.evolve({ menu });
     },
     RightClickedDraft: ($, { key, x, y }) => $.combine(openedDraftMenu(key, x, y)),
     OpenedGroupMenu: ($, { groupId, section, x, y }) =>
       $.combine(openedGroupMenu(groupId, section, x, y)),
     PressedDraftMenuKey: ($, { key }) =>
       $.combine(openedDraftMenu(key, sidebarWidthOf($.model, $.reads) - 24, 120)),
-    // The native menu answers with a leaf, so the in-page menu's submenu step never runs.
-    PickedNativeMenuItem: ($, { menuItemId }) =>
-      menuItemId === null
-        ? $.evolve({ menu: null })
-        : $.combine(pressedMenuItem(menuItemId)).evolve({ menu: null }),
     PressedMenuItem: ($, { menuItemId }) => $.combine(pressedMenuItem(menuItemId)),
     DismissedMenu: ($) => $.evolve({ menu: null }),
     PickedSubmenuItem: ($, { menuItemId, menu }) => $.combine(pressedMenuItem(menuItemId, menu)),
@@ -2874,8 +2866,6 @@ export const SidebarNoDeps = SidebarDef.make({
 
           model.menu !== null &&
             menuItems.length > 0 &&
-            // The desktop shows it as a native menu.
-            !isElectron &&
             SidebarContextMenu(
               h,
               model.menu,
@@ -2942,7 +2932,6 @@ export const SidebarNoDeps = SidebarDef.make({
 
 export const Sidebar = SidebarNoDeps.pipe(
   Component.provide([
-    ShowNativeSidebarMenu.layer,
     ReturnToMainApp.layer,
     RunSidebarOperations.layer,
     SaveThreadGroups.layer,

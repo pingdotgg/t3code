@@ -12,7 +12,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Html from "effect/ui/html/Html";
 import { type ClientSettings, DEFAULT_CODE_FONT_SIZE } from "@t3tools/contracts/settings";
-import { type ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import { type ContextMenuItem } from "@t3tools/contracts/ipc";
 import { DEFAULT_TERMINAL_ID, type TerminalSummary } from "@t3tools/contracts/terminal";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
@@ -44,7 +44,6 @@ import { LiveDevicePreferences } from "../queries/LiveDevicePreferences.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { PreviewApi, previewErrorText } from "../services/PreviewApi.ts";
 import type { CoreDevicePreferences } from "../domain/settings/CoreSettingsDomain.ts";
-import { isElectron } from "../lib/desktop.ts";
 import {
   Button,
   ConfirmDialog,
@@ -53,7 +52,6 @@ import {
   Menu,
   Toast,
 } from "../ui/index.ts";
-import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "./panel/chrome.ts";
 import { ResizeHandle } from "./panel/resize.ts";
 import {
@@ -159,13 +157,12 @@ export const TerminalDrawerModel = Schema.Struct({
   height: Schema.Number,
   error: Schema.NullOr(Schema.String),
   tooltip: OpenTooltip,
-  /** The open context menu: the in-page one on the web, the OS one in the desktop app. */
+  /** The open context menu. */
   menu: Schema.NullOr(
     Schema.Struct({
       terminalId: Schema.String,
       x: Schema.Number,
       y: Schema.Number,
-      source: ContextMenuSource,
       hasSelection: Schema.Boolean,
     }),
   ),
@@ -698,21 +695,8 @@ export const TerminalDrawer = Html.component({
                 text,
               }),
             ),
-          RequestedContextMenu: ({ x, y, source, hasSelection }) =>
-            $.evolve({ menu: { terminalId, x, y, source, hasSelection } }).run(
-              ...nativeMenu(
-                terminalMenuItems(
-                  hasSelection,
-                  !accessOf($.queries.access).operate,
-                  messagesFor($.reads.i18n.locale),
-                ),
-                { x, y, source },
-                (value) =>
-                  value === null
-                    ? TerminalDrawerMessage.DismissedMenu()
-                    : TerminalDrawerMessage.PickedMenuItem({ value }),
-              ),
-            ),
+          RequestedContextMenu: ({ x, y, hasSelection }) =>
+            $.evolve({ menu: { terminalId, x, y, hasSelection } }),
         });
       },
       DismissedMenu: ($) => $.evolve({ menu: null }),
@@ -1279,11 +1263,10 @@ export const TerminalDrawer = Html.component({
       };
 
       const count = activeGroup.terminalIds.length;
-      // apps/web's DOM fallback menu on the web; the desktop app shows the OS menu instead.
       const menu = model.menu;
       const menuItems = menu === null ? [] : terminalMenuItems(menu.hasSelection, !canOperate, m);
       const contextMenu =
-        menu === null || isElectron
+        menu === null
           ? null
           : Menu.Root(h, {
               key: `terminal-menu:${menu.terminalId}:${menu.x}:${menu.y}`,
@@ -1410,7 +1393,6 @@ export const TerminalDrawer = Html.component({
     Component.provide([
       ControlTerminal.layer,
       ChangeRightPanel.layer,
-      ShowNativeMenu.layer,
       LiveClientSettings.layer,
       LiveDevicePreferences.layer,
       // Built under the thread's environment, whose client and grants they read.

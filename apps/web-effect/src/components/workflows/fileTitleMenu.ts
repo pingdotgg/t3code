@@ -1,5 +1,4 @@
 import * as Command from "effect/ui/Command";
-import { type ContextMenuItem } from "@t3tools/contracts/ipc";
 import { EDITORS, type EditorId, type FileManagerRevealKind } from "@t3tools/contracts/editor";
 import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
@@ -7,7 +6,6 @@ import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
 
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
-import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import type { RowMenuItem } from "../pullRequest/listShared.ts";
 
 /** apps/web's Workflows file title menu, at the pointer, for the open file in `directory`. */
@@ -87,14 +85,7 @@ export function fileTitleMenuItems(
   ];
 }
 
-/** The desktop's menu, with "Open with" as a submenu of the editors. */
-export const nativeFileTitleMenuItems = (
-  actions: ReturnType<typeof fileTitleMenuActions>,
-  m: M,
-): ReadonlyArray<ContextMenuItem> =>
-  nativeFileMenuItems(fileTitleMenuItems(actions, m), actions.editors);
-
-/** The in-page menu on the web, which lists the editors in place of the submenu. */
+/** The in-page menu, which lists the editors in place of an "Open with" submenu. */
 export const pageFileTitleMenuItems = (
   actions: ReturnType<typeof fileTitleMenuActions>,
   m: M,

@@ -13,6 +13,14 @@ interface NavigatorWithOverlay extends Navigator {
   };
 }
 
+/** apps/web windowControlsOverlayHeight: Windows' and Linux's caption strip over the page, or 0. */
+export const windowControlsOverlayHeight = () => {
+  if (typeof navigator === "undefined") return 0;
+  const host: NavigatorWithOverlay = navigator;
+  const overlay = host.windowControlsOverlay;
+  return overlay?.visible ? overlay.getTitlebarAreaRect().height : 0;
+};
+
 /** apps/web useNativeTitlebarHeight: the native window controls' strip over the page. */
 export const nativeTitlebarHeight = () => {
   if (isElectron && isMacPlatform(navigator.platform)) return MACOS_TITLEBAR_HEIGHT;

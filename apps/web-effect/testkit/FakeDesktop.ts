@@ -118,7 +118,6 @@ export const fakeDesktopBridge = (overrides: Partial<DesktopBridge> = {}): Deskt
   pickProjectFavicon: unfaked("pickProjectFavicon"),
   pickThemeFiles: unfaked("pickThemeFiles"),
   setTheme: unfaked("setTheme"),
-  showContextMenu: unfaked("showContextMenu"),
   receiveProviderAuthCallback: unfaked("receiveProviderAuthCallback"),
   cancelProviderAuthCallback: unfaked("cancelProviderAuthCallback"),
   startFileDrag: unfaked("startFileDrag"),

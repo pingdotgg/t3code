@@ -1,10 +1,4 @@
-import type {
-  ContextMenuItem,
-  ContextMenuSource,
-  DesktopBridge,
-  DesktopTheme,
-  QuitShortcutHintEvent,
-} from "@t3tools/contracts/ipc";
+import type { DesktopBridge, DesktopTheme, QuitShortcutHintEvent } from "@t3tools/contracts/ipc";
 import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
@@ -28,7 +22,7 @@ export class DesktopShellCallError extends Schema.TaggedError<DesktopShellCallEr
 }
 
 /**
- * The Electron window around the app: menu actions, window state, deep links, native menus.
+ * The Electron window around the app: menu actions, window state and deep links.
  * Without the bridge streams are empty and actions do nothing. Failed bridge calls are logged
  * and dropped, as apps/web's `.catch(() => undefined)`: a caller can't fix a lost IPC call.
  */
@@ -50,12 +44,6 @@ export class DesktopShell extends Context.Service<
     /** `t3 <dir>` requests; the desktop holds them until this stream runs. */
     readonly activationRequests: Stream.Stream<DesktopAppActivationRequest>;
     readonly completeActivation: (response: DesktopAppActivationResponse) => Effect.Effect<void>;
-    /** The chosen item's id, or null when dismissed or without the bridge. */
-    readonly showContextMenu: <T extends string>(
-      items: ReadonlyArray<ContextMenuItem<T>>,
-      position: { readonly x: number; readonly y: number },
-      source?: ContextMenuSource,
-    ) => Effect.Effect<T | null>;
     readonly revealWindow: Effect.Effect<void>;
     /**
      * A thread pop-out is an empty window this page draws into. The desktop refuses
@@ -148,17 +136,6 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
     ),
     completeActivation: Effect.fn("DesktopShell.completeActivation")(function* (response) {
       yield* call("activation reply", (b) => b.appActivation.complete(response), undefined);
-    }),
-    showContextMenu: Effect.fn("DesktopShell.showContextMenu")(function* <T extends string>(
-      items: ReadonlyArray<ContextMenuItem<T>>,
-      position: { readonly x: number; readonly y: number },
-      source?: ContextMenuSource,
-    ) {
-      return yield* call<T | null>(
-        "context menu",
-        (b) => b.showContextMenu<T>(items, { x: position.x, y: position.y }, source),
-        null,
-      );
     }),
     revealWindow: call("window reveal", (b) => b.revealWindow(), undefined),
     allowThreadPopout: Effect.fn("DesktopShell.allowThreadPopout")(function* (name) {

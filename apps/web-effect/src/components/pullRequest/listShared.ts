@@ -46,8 +46,6 @@ import {
 } from "@t3tools/client-runtime/saved-views";
 import { DEFAULT_RESOLVED_KEYBINDINGS, resolveHandledCommand } from "../../lib/keybindings.ts";
 import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
-import { isElectron } from "../../lib/desktop.ts";
-import { nativeMenu } from "../desktop/menus/nativeMenu.ts";
 
 /** A named set of list filters, kept in this browser like the web app's saved views. */
 /** apps/web's stored saved view: its identity and the list preferences it applies. */
@@ -654,24 +652,7 @@ export interface RowMenuItem {
   readonly separatorBefore?: boolean;
 }
 
-/** In the desktop app, `RowContextMenu`'s items as the OS menu; the in-page one stays hidden. */
-export const nativeRowMenu = <M>(
-  items: ReadonlyArray<RowMenuItem>,
-  anchor: { readonly x: number; readonly y: number },
-  onPick: (value: string) => M,
-  onClose: () => M,
-) =>
-  nativeMenu(
-    items.map((item) => ({
-      id: item.value,
-      label: item.label,
-      ...(item.separatorBefore === true ? { separatorBefore: true } : {}),
-    })),
-    anchor,
-    (value) => (value === null ? onClose() : onPick(value)),
-  );
-
-/** A context menu at the pointer for one list row; the desktop app shows `nativeRowMenu`. */
+/** A context menu at the pointer for one list row. */
 export function RowContextMenu<M>(
   h: Html.H<M>,
   input: {
@@ -684,7 +665,6 @@ export function RowContextMenu<M>(
     readonly onClose: () => M;
   },
 ) {
-  if (isElectron) return null;
   return Menu.Root(h, {
     key: input.key,
     props: {

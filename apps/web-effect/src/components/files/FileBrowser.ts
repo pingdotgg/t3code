@@ -65,9 +65,7 @@ import {
   copyFileOutcomeToast,
   copyFileStartedToast,
 } from "../../lib/copyFile.ts";
-import { DesktopCopyFile, isElectron } from "../../lib/desktop.ts";
-import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
-import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
+import { DesktopCopyFile } from "../../lib/desktop.ts";
 
 /** What apps/web's composer accepts as a dropped file mention. */
 export const COMPOSER_MENTION_DRAG_TYPE = "application/x-t3code-composer-mention";
@@ -858,28 +856,7 @@ export const FileBrowserNoDeps = Html.component({
       ),
     PressedFindShortcut: ($) =>
       $.run(HtmlCommand.Focus.make({ ref: SearchInput }).pipe(Command.asNoop)),
-    OpenedRowMenu: ($, menu) =>
-      $.evolve({ menu, openWithOpen: false }).run(
-        ...nativeMenu(
-          nativeFileMenuItems(
-            rowMenuItems(
-              $.model,
-              menu,
-              $.props.canOpenPreview === true,
-              $.reads.canCopyFiles,
-              downloadPaths(menu.path, $.model.selection, visibleRows($.model, treeData($.queries)))
-                .length,
-              messagesFor($.reads.i18n.locale),
-            ),
-            $.model.editors,
-          ),
-          menu,
-          (value) =>
-            value === null
-              ? FileBrowserMessage.DismissedRowMenu()
-              : FileBrowserMessage.PickedRowMenuItem({ value }),
-        ),
-      ),
+    OpenedRowMenu: ($, menu) => $.evolve({ menu, openWithOpen: false }),
     DismissedRowMenu: ($) => $.evolve({ menu: null, openWithOpen: false }),
     SettledCopyFile: ($, { outcome }) => {
       const toast = copyFileOutcomeToast(messagesFor($.reads.i18n.locale), outcome);
@@ -1462,7 +1439,7 @@ export const FileBrowserNoDeps = Html.component({
                       ),
                 }),
               ),
-        menu !== null && !isElectron
+        menu !== null
           ? Menu.Root(h, {
               key: `row-menu:${menu.path}`,
               props: {
@@ -1495,7 +1472,6 @@ export const FileBrowserNoDeps = Html.component({
 });
 
 export const FileBrowser = FileBrowserNoDeps.pipe(
-  Component.provide(ShowNativeMenu.layer),
   Component.provide(Layer.mergeAll(ListDirectory.layer, SearchEntries.layer, RefreshFiles.layer)),
   Component.provide(
     Layer.mergeAll(OpenFileInEditor.layer, DownloadWorkspaceFile.layer, CopyFile.layer),

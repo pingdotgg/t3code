@@ -26,8 +26,7 @@ import {
   type CopyFileSource,
   copyFileStartedToast,
 } from "../../lib/copyFile.ts";
-import { DesktopCopyFile, isElectron } from "../../lib/desktop.ts";
-import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
+import { DesktopCopyFile } from "../../lib/desktop.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import { closedTooltip, IconButton, IconToggle, OpenTooltip, type Tips } from "../panel/chrome.ts";
 import {
@@ -277,14 +276,7 @@ export const PreviewImageNoDeps = Html.component({
       ),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
-    OpenedImageMenu: ($, menu) =>
-      $.evolve({ menu, tooltip: null }).run(
-        ...nativeMenu(
-          imageMenuItems($.props, $.reads.canCopyFiles, messagesFor($.reads.i18n.locale)),
-          menu,
-          (value) => Msg.PickedImageMenuItem({ value }),
-        ),
-      ),
+    OpenedImageMenu: ($, menu) => $.evolve({ menu, tooltip: null }),
     DismissedImageMenu: ($) => $.evolve({ menu: null }),
     PickedImageMenuItem: ($, { value }) => {
       const closed = $.evolve({ menu: null });
@@ -515,7 +507,7 @@ export const PreviewImageNoDeps = Html.component({
                     ),
                 ),
             ),
-          menu !== null && !isElectron
+          menu !== null
             ? Menu.Root(h, {
                 key: "image-menu",
                 props: {
@@ -548,12 +540,6 @@ export const PreviewImageNoDeps = Html.component({
 
 export const PreviewImage = PreviewImageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(
-      ShowLightbox.layer,
-      ShowNativeMenu.layer,
-      SaveImage.layer,
-      CopyImage.layer,
-      CopyFile.layer,
-    ),
+    Layer.mergeAll(ShowLightbox.layer, SaveImage.layer, CopyImage.layer, CopyFile.layer),
   ),
 );

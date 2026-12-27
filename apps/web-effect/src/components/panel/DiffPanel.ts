@@ -120,10 +120,8 @@ import {
   copyFileOutcomeToast,
   copyFileStartedToast,
 } from "../../lib/copyFile.ts";
-import { DesktopCopyFile, isElectron } from "../../lib/desktop.ts";
+import { DesktopCopyFile } from "../../lib/desktop.ts";
 import { commentSendShortcut, isCommentSendKey } from "../../lib/keybindings.ts";
-import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
-import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
 import * as DiffQueries from "./diffQueries.ts";
 import { PatchFile } from "../../domain/patch.ts";
@@ -1974,20 +1972,7 @@ export const DiffPanelNoDeps = Html.component({
         commentDraft: (draft) => (draft === null ? null : { ...draft, text }),
       }),
     PressedCancelComment: ($) => $.evolve({ commentDraft: null }),
-    OpenedHeaderMenu: ($, menu) =>
-      $.evolve({ headerMenu: menu, openWithOpen: false }).run(
-        ...nativeMenu(
-          nativeFileMenuItems(
-            headerMenuItemsFor($.model, $.reads.canCopyFiles, messagesFor($.reads.i18n.locale)),
-            $.model.editors,
-          ),
-          menu,
-          (value) =>
-            value === null
-              ? DiffPanelMessage.DismissedHeaderMenu()
-              : DiffPanelMessage.PickedHeaderMenuItem({ value }),
-        ),
-      ),
+    OpenedHeaderMenu: ($, menu) => $.evolve({ headerMenu: menu, openWithOpen: false }),
     DismissedHeaderMenu: ($) => $.evolve({ headerMenu: null, openWithOpen: false }),
     OpenedOpenWithMenu: ($) => $.evolve({ openWithOpen: true }),
     DismissedOpenWithMenu: ($) => $.evolve({ openWithOpen: false }),
@@ -3533,7 +3518,7 @@ export const DiffPanelNoDeps = Html.component({
           ),
       });
     const headerContextMenu =
-      headerMenu === null || headerMenuItems.length === 0 || isElectron
+      headerMenu === null || headerMenuItems.length === 0
         ? null
         : Menu.Root(h, {
             key: `header-menu:${headerMenu.path}`,
@@ -3747,7 +3732,6 @@ export const DiffPanel = DiffPanelNoDeps.pipe(
     OpenFileInEditor.layer,
     OpenInPreferredEditor.layer,
     LiveVcsStatus.layer,
-    ShowNativeMenu.layer,
     SaveDiffLayout.layer,
     CopyPath.layer,
     CopyFile.layer,

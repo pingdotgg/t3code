@@ -44,8 +44,6 @@ import { Button, ContextMenu, LucideIcon, Menu } from "../../ui/index.ts";
 import { ChoiceMenu, OpenExternal } from "../pullRequest/listShared.ts";
 import { SORT_OPTIONS } from "../pullRequest/listSort.ts";
 import { storedAtom } from "../../lib/storage.ts";
-import { isElectron } from "../../lib/desktop.ts";
-import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import {
   ChecksStateGlyph,
   CopyToClipboard,
@@ -94,7 +92,6 @@ const LinkedItemsPanelMessage = UiSchema.TaggedEnum({
   RequestedMenu: { key: Schema.String, context: Schema.Boolean },
   ToggledSortMenu: { open: Schema.Boolean },
   PickedSort: { sort: Schema.String },
-  RightClickedRow: { key: Schema.String, x: Schema.Number, y: Schema.Number },
   DismissedMenu: {},
   PickedAction: { key: Schema.String, action: Schema.String },
   PressedRow: { key: Schema.String },
@@ -226,21 +223,6 @@ export const LinkedItemsPanelNoDeps = Html.component({
       const closed = $.evolve({ sortMenuOpen: false });
       const picked = LINKED_PULL_REQUEST_SORTS.find((value) => value === sort);
       return picked === undefined ? closed : closed.run(StoredLinkedPullRequestsSort.set(picked));
-    },
-    RightClickedRow: ($, { key, x, y }) => {
-      const link = $.props.links.find((entry) => linkKey(entry) === key);
-      if (link === undefined) return $;
-      const items = linkActions(link, messagesFor($.reads.i18n.locale));
-      return $.evolve({ menu: { key, context: true } }).run(
-        ...nativeMenu(
-          items.map((item) => ({ id: item.value, label: item.label })),
-          { x, y },
-          (action): LinkedItemsPanelMessage =>
-            action === null
-              ? LinkedItemsPanelMessage.DismissedMenu()
-              : LinkedItemsPanelMessage.PickedAction({ key, action }),
-        ),
-      );
     },
     DismissedMenu: ($) => $.evolve({ menu: null }),
     PickedAction: ($, { key, action }) => {
@@ -447,20 +429,6 @@ export const LinkedItemsPanelNoDeps = Html.component({
               : null,
             actionsMenu(link, key),
           );
-      // The desktop app answers a right-click with the OS menu instead of the in-page one.
-      if (isElectron) {
-        return rowBody(
-          h.div
-            .key(`row:${key}`)
-            .on(
-              "contextmenu",
-              ({ x, y }) => LinkedItemsPanelMessage.RightClickedRow({ key, x, y }),
-              {
-                preventDefault: true,
-              },
-            ),
-        );
-      }
       return ContextMenu.Root(h, {
         key: `row:${key}`,
         props: {
@@ -633,6 +601,5 @@ export const LinkedItemsPanelNoDeps = Html.component({
 
 export const LinkedItemsPanel = LinkedItemsPanelNoDeps.pipe(
   Component.provide(UnlinkPullRequest.layer),
-  Component.provide(ShowNativeMenu.layer),
   Component.provide(CopyToClipboard.layer),
 );

@@ -230,9 +230,6 @@ import {
   type ThreadMenuOp,
 } from "./thread/threadMenu.ts";
 import type { SidebarMenuItem } from "./sidebar/sidebarMenus.ts";
-import { nativeItem } from "./sidebar/sidebarNativeMenu.ts";
-import { isElectron } from "../lib/desktop.ts";
-import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { StartNativeFileDrag } from "./desktop/drag/nativeFileDrag.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
 
@@ -2844,23 +2841,6 @@ const ThreadViewBase = Html.component({
         $.evolve({ titleMenuOpen: open, titleSubmenu: open ? $.model.titleSubmenu : null }),
       PressedParentMenuAt: ($, { threadId, x, y }) =>
         $.emit(ThreadViewEvents.RequestedThreadMenu({ threadId, x, y })),
-      PressedTitleMenuAt: ($, { x, y }) => {
-        const snapshot = snapshotOf($.queries.thread);
-        const title = snapshot?.detail.title ?? "";
-        const items = threadMenuEntries(
-          $.props.fallbackThread ?? placeholderThread(title),
-          new Date($.model.nowMs ?? appClockMs($.reads.now)),
-          messagesFor($.reads.i18n.locale),
-          menuAccess($.model, snapshot, $.props, $.queries.config),
-        );
-        return $.run(
-          ...nativeMenu(items.map(nativeItem), { x, y }, (value) =>
-            value === null
-              ? ThreadViewMessage.RequestedTitleMenu({ open: false })
-              : ThreadViewMessage.PickedThreadAction({ value }),
-          ),
-        );
-      },
       OpenedTitleSubmenu: ($, { menuItemId }) => $.evolve({ titleSubmenu: menuItemId }),
       PickedThreadAction: ($, { value }) => {
         const closed = $.evolve({ titleMenuOpen: false, titleSubmenu: null });
@@ -5723,7 +5703,6 @@ const ThreadViewBase = Html.component({
       RefreshCheckoutStatus.layer,
       RunThreadAction.layer,
       RunThreadMenuOp.layer,
-      ShowNativeMenu.layer,
       ResolveChangeRequestLink.layer,
       LookupCommitLink.layer,
       OpenUnavailableCommitLink.layer,
@@ -7102,12 +7081,10 @@ function renderHeader(
         // apps/web ChatHeader: a right-click anywhere on the breadcrumb opens the thread's menu.
         .on(
           "contextmenu",
-          ({ x, y }) =>
+          () =>
             model.isRenamingTitle
               ? undefined
-              : isElectron
-                ? ThreadViewMessage.PressedTitleMenuAt({ x, y })
-                : ThreadViewMessage.RequestedTitleMenu({ open: true }),
+              : ThreadViewMessage.RequestedTitleMenu({ open: true }),
           { preventDefault: true },
         )
         .children(
@@ -7208,71 +7185,53 @@ function renderHeader(
                         { preventDefault: true },
                       )
                       .on("blur", () => ThreadViewMessage.SubmittedRename({}))
-                  : isElectron
-                    ? // apps/web's desktop thread menu is the OS one, from a press or a right-click.
-                      h.button
-                        .ref(TitleButton)
-                        .attr("type", "button")
-                        .attr("aria-label", m(msg`Thread actions for ${{ title: options.title }}`))
-                        .attr("title", bidiTitle(options.title))
-                        .class(
-                          "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        )
-                        .on("click", ({ x, y }) => ThreadViewMessage.PressedTitleMenuAt({ x, y }))
-                        .children(
-                          titleHeading(h, model, options.title),
-                          LucideIcon(h, ChevronDown, { size: 14 }).attr(
-                            "class",
-                            "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
-                          ),
-                        )
-                    : Menu.Root(h, {
-                        key: THREAD_ACTIONS_MENU,
-                        props: {
-                          open: model.titleMenuOpen,
-                          items: kitItems(options.menuItems),
-                          // apps/web: the menu's left edge under the title button's.
-                          align: "start",
-                        },
-                        onEmit: Menu.events(h, {
-                          onOpen: () => ThreadViewMessage.RequestedTitleMenu({ open: true }),
-                          onClose: () => ThreadViewMessage.RequestedTitleMenu({ open: false }),
-                          onPick: (value) =>
-                            options.menuItems.some((item) => item.id === value && item.children)
-                              ? undefined
-                              : ThreadViewMessage.PickedThreadAction({ value }),
-                        }),
-                        view: (menu) =>
-                          h.div.class("contents").children(
-                            menu
-                              .trigger({ element: h.button })
-                              .ref(TitleButton)
-                              .attr(
-                                "aria-label",
-                                m(msg`Thread actions for ${{ title: options.title }}`),
-                              )
-                              .attr("title", bidiTitle(options.title))
-                              .class(
-                                "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                              )
-                              .children(
-                                titleHeading(h, model, options.title),
-                                LucideIcon(h, ChevronDown, { size: 14 }).attr(
-                                  "class",
-                                  "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
-                                ),
-                              ),
-                            // apps/web's thread menu is its context menu: as wide as its rows.
-                            Menu.Popup(h, menu, { width: "context" })
-                              .attr(
-                                "aria-label",
-                                m(msg`Thread actions for ${{ title: options.title }}`),
-                              )
-                              .children(
-                                threadMenuRows(h, menu, options.menuItems, model.titleSubmenu),
-                              ),
-                          ),
+                  : Menu.Root(h, {
+                      key: THREAD_ACTIONS_MENU,
+                      props: {
+                        open: model.titleMenuOpen,
+                        items: kitItems(options.menuItems),
+                        // apps/web: the menu's left edge under the title button's.
+                        align: "start",
+                      },
+                      onEmit: Menu.events(h, {
+                        onOpen: () => ThreadViewMessage.RequestedTitleMenu({ open: true }),
+                        onClose: () => ThreadViewMessage.RequestedTitleMenu({ open: false }),
+                        onPick: (value) =>
+                          options.menuItems.some((item) => item.id === value && item.children)
+                            ? undefined
+                            : ThreadViewMessage.PickedThreadAction({ value }),
                       }),
+                      view: (menu) =>
+                        h.div.class("contents").children(
+                          menu
+                            .trigger({ element: h.button })
+                            .ref(TitleButton)
+                            .attr(
+                              "aria-label",
+                              m(msg`Thread actions for ${{ title: options.title }}`),
+                            )
+                            .attr("title", bidiTitle(options.title))
+                            .class(
+                              "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            )
+                            .children(
+                              titleHeading(h, model, options.title),
+                              LucideIcon(h, ChevronDown, { size: 14 }).attr(
+                                "class",
+                                "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
+                              ),
+                            ),
+                          // apps/web's thread menu is its context menu: as wide as its rows.
+                          Menu.Popup(h, menu, { width: "context" })
+                            .attr(
+                              "aria-label",
+                              m(msg`Thread actions for ${{ title: options.title }}`),
+                            )
+                            .children(
+                              threadMenuRows(h, menu, options.menuItems, model.titleSubmenu),
+                            ),
+                        ),
+                    }),
                 !model.isRenamingTitle &&
                   options.linkOrigin !== null &&
                   options.linkOrigin.length > 0 &&

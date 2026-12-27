@@ -61,10 +61,8 @@ import {
   fileTitleMenuAction,
   fileTitleMenuActions,
   LoadFileTitleMenu,
-  nativeFileTitleMenuItems,
   pageFileTitleMenuItems,
 } from "./workflows/fileTitleMenu.ts";
-import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { OpenFileInEditor, workspaceHostPath } from "./files/fileActions.ts";
 import { CopyTextReportingFailure } from "./panel/clipboard.ts";
 import { RowContextMenu } from "./pullRequest/listShared.ts";
@@ -1488,23 +1486,8 @@ const WorkflowsViewBase = Html.component({
             ),
           ),
     // apps/web's Workflows file title menu: Copy path, then the file's Open, Reveal and Open with.
-    LoadedFileTitleMenu: ($, { menu }) => {
-      if (menu === null || $.model.file === null) return $;
-      const actions = fileTitleMenuActions(
-        configOf($.queries, $.props.environmentId),
-        $.reads.canCopyFiles,
-      );
-      return $.evolve({ fileMenu: menu }).run(
-        ...nativeMenu(
-          nativeFileTitleMenuItems(actions, messagesFor($.reads.i18n.locale)),
-          menu,
-          (value) =>
-            value === null
-              ? WorkflowsMessage.DismissedFileTitleMenu()
-              : WorkflowsMessage.PickedFileTitleMenuItem({ value }),
-        ),
-      );
-    },
+    LoadedFileTitleMenu: ($, { menu }) =>
+      menu === null || $.model.file === null ? $ : $.evolve({ fileMenu: menu }),
     DismissedFileTitleMenu: ($) => $.evolve({ fileMenu: null }),
     PickedFileTitleMenuItem: ($, { value }) => {
       const menu = $.model.fileMenu;
@@ -3101,7 +3084,6 @@ export const WorkflowsView = Component.provide(
         LoadFileTitleMenu.layer,
         CopyFile.layer,
         OpenFileInEditor.layer,
-        ShowNativeMenu.layer,
       ),
     ),
   ),

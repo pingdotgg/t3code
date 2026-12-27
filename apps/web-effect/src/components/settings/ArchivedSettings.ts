@@ -27,8 +27,6 @@ import {
 import { I18n } from "../../i18n/I18n.ts";
 import { sameThreadRef, threadRefOf } from "../../model.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { isElectron } from "../../lib/desktop.ts";
-import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import {
@@ -434,20 +432,7 @@ export const ArchivedSettings = Html.component({
       OpenedRowMenu: ($, rowMenu) =>
         $.model.pending.includes(threadKey(rowMenu.thread))
           ? $.model
-          : $.evolve({ rowMenu: { thread: rowMenu.thread, x: rowMenu.x, y: rowMenu.y } }).run(
-              ...nativeMenu(
-                ARCHIVE_ACTIONS.map(({ action, label }) => ({
-                  id: action,
-                  label: messagesFor($.reads.i18n.locale)(label),
-                  destructive: action === "delete",
-                })),
-                rowMenu,
-                (value): ArchivedSettingsMessage =>
-                  value === null
-                    ? ArchivedSettingsMessage.DismissedRowMenu()
-                    : ArchivedSettingsMessage.PickedRowMenuItem({ value }),
-              ),
-            ),
+          : $.evolve({ rowMenu: { thread: rowMenu.thread, x: rowMenu.x, y: rowMenu.y } }),
       DismissedRowMenu: ($) => $.evolve({ rowMenu: null }),
       PickedRowMenuItem: ($, { value }) => {
         const menu = $.model.rowMenu;
@@ -759,7 +744,7 @@ export const ArchivedSettings = Html.component({
                         ),
                       )),
                 ],
-          model.rowMenu !== null && !isElectron
+          model.rowMenu !== null
             ? Menu.Root(h, {
                 key: `row-menu:${threadKey(model.rowMenu.thread)}`,
                 props: {
@@ -801,5 +786,4 @@ export const ArchivedSettings = Html.component({
     Component.provide(GetArchiveSnapshot.layer),
     Component.provide(FetchFavicons.layer),
     Component.provide([RunArchivedThreadAction.layer, CheckArchivedWorktree.layer]),
-    Component.provide(ShowNativeMenu.layer),
   );

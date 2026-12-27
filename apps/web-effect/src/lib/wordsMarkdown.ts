@@ -86,7 +86,7 @@ import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { WorkspaceRevision } from "./WorkspaceRevision.ts";
 import { DEFAULT_LOCALE, messagesFor } from "../i18n/messages.ts";
-import { DesktopCopyFile, isElectron } from "./desktop.ts";
+import { DesktopCopyFile } from "./desktop.ts";
 import {
   CopyFile,
   CopyFileOutcome,
@@ -94,7 +94,6 @@ import {
   copyFileStartedToast,
 } from "./copyFile.ts";
 import { mayOpenInPanel } from "../components/panel/openChangeRequest.ts";
-import { nativeMenu, ShowNativeMenu } from "../components/desktop/menus/nativeMenu.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import { Menu } from "../ui/index.ts";
 import * as Toast from "../ui/Toast.ts";
@@ -162,6 +161,7 @@ import {
 } from "./markdown/mentions.ts";
 import {
   fileMenuItems,
+  withOpenDiff,
   withoutTrailingSeparator,
   type FileMenuContext,
 } from "./markdown/fileMenu.ts";
@@ -2774,8 +2774,6 @@ export const ChatMarkdownMessage = UiSchema.TaggedEnum({
   /** A file chip's menu once the turn that changed its file, if any, is known. */
   ResolvedFileMenu: {
     target: FileChipTarget,
-    x: Schema.Number,
-    y: Schema.Number,
     diff: Schema.NullOr(DiffTarget),
   },
   PickedFileAction: { value: Schema.String },
@@ -3058,8 +3056,6 @@ class ResolveOpenInDiff extends Command.Service<ResolveOpenInDiff>()(
       threadId: ThreadId,
       linkPath: Schema.String,
       target: FileChipTarget,
-      x: Schema.Number,
-      y: Schema.Number,
     },
     success: ChatMarkdownMessage,
   },
@@ -3067,9 +3063,9 @@ class ResolveOpenInDiff extends Command.Service<ResolveOpenInDiff>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const threads = yield* Effect.serviceOption(EnvironmentThreads.EnvironmentThreads);
-      return ({ environmentId, threadId, linkPath, target, x, y }) => {
+      return ({ environmentId, threadId, linkPath, target }) => {
         const menu = (diff: { readonly path: string; readonly scope: string } | null) =>
-          ChatMarkdownMessage.ResolvedFileMenu({ target, x, y, diff });
+          ChatMarkdownMessage.ResolvedFileMenu({ target, diff });
         return Option.match(threads, {
           onNone: () => Effect.succeed(menu(null)),
           onSome: (service) =>
@@ -3357,7 +3353,7 @@ export const ChatMarkdown = Html.component({
         $.evolve({ copied: () => anchorId }).run(WaitBeforeCopyReset.make({ anchorId })),
       ElapsedCopyFeedback: ($, { anchorId }) =>
         $.model.copied === anchorId ? $.evolve({ copied: () => null }) : $,
-      PressedFileChip: ($, { target, gesture, x, y }) => {
+      PressedFileChip: ($, { target, gesture }) => {
         if (gesture === "menu" || $.props.actions !== true) {
           const { environmentId, threadId } = $.props;
           if (
@@ -3373,25 +3369,10 @@ export const ChatMarkdown = Html.component({
                 threadId,
                 linkPath: target.relativePath,
                 target,
-                x,
-                y,
               }),
             );
           }
-          const items = fileMenuItems(
-            target,
-            fileMenuContext($.props, messagesFor($.reads.i18n.locale), $.reads.canCopyFiles),
-          );
-          return $.evolve({ fileMenu: () => target, fileMenuDiff: () => null }).run(
-            ...nativeMenu(
-              items.map((item) => ({ id: item.value, label: item.label })),
-              { x, y },
-              (value) =>
-                value === null
-                  ? ChatMarkdownMessage.ClosedFileMenu()
-                  : ChatMarkdownMessage.PickedFileAction({ value }),
-            ),
-          );
+          return $.evolve({ fileMenu: () => target, fileMenuDiff: () => null });
         }
         return $.emit(
           gesture === "open-in-editor" || !opensInFilesTab(target)
@@ -3399,30 +3380,8 @@ export const ChatMarkdown = Html.component({
             : openFileEvent(target),
         );
       },
-      ResolvedFileMenu: ($, { target, x, y, diff }) => {
-        const m = messagesFor($.reads.i18n.locale);
-        const items = fileMenuItems(target, fileMenuContext($.props, m, $.reads.canCopyFiles));
-        // apps/web: "Open diff" right after "Preview media", before the editor.
-        const at = items.findIndex((item) => item.value === "editor");
-        const withDiff =
-          diff === null
-            ? items
-            : [
-                ...items.slice(0, at === -1 ? 0 : at),
-                { value: "open-in-diff", label: m(msg("Open diff")) },
-                ...items.slice(at === -1 ? 0 : at),
-              ];
-        return $.evolve({ fileMenu: () => target, fileMenuDiff: () => diff }).run(
-          ...nativeMenu(
-            withDiff.map((item) => ({ id: item.value, label: item.label })),
-            { x, y },
-            (value) =>
-              value === null
-                ? ChatMarkdownMessage.ClosedFileMenu()
-                : ChatMarkdownMessage.PickedFileAction({ value }),
-          ),
-        );
-      },
+      ResolvedFileMenu: ($, { target, diff }) =>
+        $.evolve({ fileMenu: () => target, fileMenuDiff: () => diff }),
       ClosedFileMenu: ($) => $.evolve({ fileMenu: () => null, fileMenuDiff: () => null }),
       PickedFileAction: ($, { value }) => {
         const target = $.model.fileMenu;
@@ -3720,7 +3679,11 @@ export const ChatMarkdown = Html.component({
       const fileItems =
         fileMenu === null
           ? []
-          : fileMenuItems(fileMenu, fileMenuContext(props, m, h.reads.canCopyFiles));
+          : withOpenDiff(
+              fileMenuItems(fileMenu, fileMenuContext(props, m, h.reads.canCopyFiles)),
+              model.fileMenuDiff !== null,
+              m,
+            );
       // One wrapper whether or not a menu shows, so opening it never remounts the markdown.
       const linkCard = model.linkCard;
       return h.div.class("contents").children(
@@ -3821,7 +3784,6 @@ export const ChatMarkdown = Html.component({
               ),
           }),
         fileMenu !== null &&
-          !isElectron &&
           Menu.Root(h, {
             key: fileMenu.anchorId,
             props: {
@@ -3852,7 +3814,6 @@ export const ChatMarkdown = Html.component({
       DownloadFile.layer,
       CopyFile.layer,
       ResolveOpenInDiff.layer,
-      ShowNativeMenu.layer,
       ShowLightbox.layer,
       OpenLoopbackLink.layer,
     ]),

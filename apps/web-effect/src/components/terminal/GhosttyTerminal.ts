@@ -1,4 +1,3 @@
-import { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Mount from "effect/ui/Mount";
@@ -45,7 +44,6 @@ export const GhosttyTerminalEvent = UiSchema.TaggedEnum({
   RequestedContextMenu: {
     x: Schema.Number,
     y: Schema.Number,
-    source: ContextMenuSource,
     hasSelection: Schema.Boolean,
   },
   /** Add to chat: the selected output, its line numbers taken when the item was picked. */
@@ -302,7 +300,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   onResize: (cols, rows) => Queue.offerUnsafe(resizes, { cols, rows }),
                   onSelectionChange: () => {},
                   onContextMenu: (event) => {
-                    // Prevent before anything else; native menus offer a disabled Paste over the canvas.
+                    // Prevent before anything else; Electron's text menu offers a disabled Paste over the canvas.
                     event.preventDefault();
                     if (ready === null) return;
                     const text = ready.hasSelection() ? ready.getSelection() : "";
@@ -312,7 +310,6 @@ export const MountGhosttyTerminal = Mount.makeStream(
                       GhosttyTerminalEvent.RequestedContextMenu({
                         x: event.clientX,
                         y: event.clientY,
-                        source: event.button === -1 ? "keyboard" : "mouse",
                         hasSelection: menuSelection !== null,
                       }),
                     );

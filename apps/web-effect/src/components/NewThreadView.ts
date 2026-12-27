@@ -106,7 +106,6 @@ import {
   resolveHandledCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
-import { isElectron } from "../lib/desktop.ts";
 import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import { writeDraftContext } from "./composer/draftContext.ts";
 import { AddHandoff } from "./composer/reviewComments.ts";
@@ -207,7 +206,6 @@ import {
   withRightPanelOpen,
   withTerminalOpen,
 } from "./app/appState.ts";
-import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { CopyText } from "./panel/clipboard.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import { LinkResolution, ResolveChangeRequestLink } from "./panel/openChangeRequest.ts";
@@ -3177,26 +3175,7 @@ export const NewThreadViewNoDeps = Html.component({
     },
     HandledPanelRequest: ($, { seq }) =>
       $.model.panelRequest?.seq === seq ? $.evolve({ panelRequest: null }) : $.model,
-    // apps/web's branch context menu: the desktop app's is the OS one.
-    RightClickedBranch: ($, { branch, x, y }) =>
-      isElectron
-        ? $.run(
-            ...nativeMenu(
-              [
-                {
-                  id: "copy-branch-name",
-                  label: messagesFor($.reads.i18n.locale)(msg("Copy branch name")),
-                  icon: "copy",
-                },
-              ],
-              { x, y },
-              (action): NewThreadMessage =>
-                action === "copy-branch-name"
-                  ? NewThreadMessage.PickedCopyBranchName({ branch })
-                  : NewThreadMessage.DismissedBranchMenu(),
-            ),
-          )
-        : $.evolve({ branchMenu: { branch, x, y } }),
+    RightClickedBranch: ($, { branch, x, y }) => $.evolve({ branchMenu: { branch, x, y } }),
     DismissedBranchMenu: ($) => $.evolve({ branchMenu: null }),
     PickedCopyBranchName: ($, { branch }) =>
       $.evolve({ branchMenu: null }).run(CopyText.make({ text: branch })),
@@ -5575,7 +5554,6 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       ListIgnoredFiles.layer,
       PinProjectGroup.layer,
       SetEnvironmentPinned.layer,
-      ShowNativeMenu.layer,
       // These reach other machines, and outlive a draft moving between them.
       CheckMachines.layer,
       StartCloneToMachine.layer,

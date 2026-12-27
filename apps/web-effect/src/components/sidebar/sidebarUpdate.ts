@@ -1,4 +1,3 @@
-import { nativeSidebarMenu } from "./sidebarNativeMenu.ts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { GroupHeading, SectionEntry } from "./sidebarGroups.ts";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
@@ -1432,7 +1431,7 @@ const groupMenuAction = (heading: GroupHeading, menuItemId: string) =>
 export const openedGroupMenu = (groupId: string, section: SidebarSection, x: number, y: number) =>
   SidebarDef.update(($) => {
     const menu = { target: "group" as const, groupId, section, x, y, submenu: null };
-    return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
+    return $.evolve({ menu });
   });
 
 export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<SidebarMenuItem> {

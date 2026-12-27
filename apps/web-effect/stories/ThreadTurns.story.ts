@@ -887,3 +887,52 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a subagent's right-click menu opens it in the side panel or the main view, as apps/web (#66789)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const subagent = HtmlLocator.role("button", { name: /^Open (Subagent|Clamp audit)/ });
+      const pointer = {
+        button: 2,
+        x: 40,
+        y: 40,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+      };
+      yield* play.click(HtmlLocator.role("button", { name: /Worked for/ }));
+      yield* play.fire(subagent, "contextmenu", pointer);
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Open in side panel" })).toExist();
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Open in main view" }));
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Open in side panel" })).toBeAbsent();
+      assert.match(router.location().url, new RegExp(`/local/${Turns.SUBAGENT}`));
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [
+                thread({ id: THREAD, projectId: "proj-1", title: "Release notes" }),
+                thread({
+                  id: Turns.SUBAGENT,
+                  projectId: "proj-1",
+                  title: "Clamp audit",
+                  lineage: {
+                    rootThreadId: THREAD,
+                    parentThreadId: THREAD,
+                    relationshipToParent: "subagent",
+                  },
+                }),
+              ],
+            },
+            threads: { timelines: { [THREAD]: { projection: Turns.subagentMessage } } },
+          },
+        }),
+      ),
+    ),
+);

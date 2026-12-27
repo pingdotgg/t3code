@@ -62,7 +62,6 @@ import { CommandOutputNotice } from "./commandOutputNotice.ts";
 import { LiveRunStop } from "../../queries/LiveRunStop.ts";
 import { LiveThreadGoal } from "../../queries/LiveThreadGoal.ts";
 import { LiveThreadSyncPhase } from "../../queries/LiveThreadSyncPhase.ts";
-import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { threadApiErrorText, ThreadApi } from "../../services/ThreadApi.ts";
 import {
@@ -82,9 +81,9 @@ import { WatchedPullRequests } from "./WatchedPullRequests.ts";
 import {
   linkedThreadOpenOf,
   LiveLinkedThreadOpen,
-  pickedSideThreadPlace,
   SideThreadIntent,
-  sideThreadMenuItems,
+  SideThreadMenu,
+  SideThreadMenuAnchor,
   sideThreadTrigger,
 } from "./sideThreadOpen.ts";
 
@@ -345,6 +344,7 @@ export const BackgroundWorkLineMessage = UiSchema.TaggedEnum({
   PressedOpenSubagent: { threadId: ThreadId },
   PressedOpenRemoteSubagent: { child: RemoteSubagent, intent: SideThreadIntent },
   RightClickedRemoteSubagent: { child: RemoteSubagent, x: Schema.Number, y: Schema.Number },
+  DismissedRemoteSubagentMenu: {},
   PressedToggleCommand: { taskId: Schema.String },
   RequestedOpenChangeRequest: {
     url: Schema.String,
@@ -903,6 +903,10 @@ export const BackgroundWorkLine = Html.component({
     outputSeenFor: Schema.NullOr(TurnItemId),
     /** Commands shown whole in Details instead of clamped to four lines. */
     expandedCommands: Schema.Array(Schema.String),
+    /** A remote task's right-click menu: where to open its thread. */
+    remoteMenu: Schema.NullOr(
+      Schema.Struct({ child: RemoteSubagent, anchor: SideThreadMenuAnchor }),
+    ),
   }),
   message: BackgroundWorkLineMessage,
   events: BackgroundWorkLineEvents,
@@ -956,10 +960,16 @@ export const BackgroundWorkLine = Html.component({
       restore: false,
     },
   },
-  restore: (model) => ({ ...model, detailsOpen: false }),
+  restore: (model) => ({ ...model, detailsOpen: false, remoteMenu: null }),
 })
   .make({
-    init: () => ({ stop: null, detailsOpen: false, outputSeenFor: null, expandedCommands: [] }),
+    init: () => ({
+      stop: null,
+      detailsOpen: false,
+      outputSeenFor: null,
+      expandedCommands: [],
+      remoteMenu: null,
+    }),
     update: {
       PressedStop: ($) => {
         const work = workOf($.queries.work);
@@ -1022,27 +1032,19 @@ export const BackgroundWorkLine = Html.component({
               }),
             );
       },
+      DismissedRemoteSubagentMenu: ($) => $.evolve({ remoteMenu: null }),
       RightClickedRemoteSubagent: ($, { child, x, y }) => {
         const open = linkedThreadOpenOf(
           $.queries.remoteOpens,
           $.props.environmentId,
           child.environmentId,
         );
-        return $.run(
-          ...nativeMenu(
-            sideThreadMenuItems(
-              messagesFor($.reads.i18n.locale),
-              open.mode === "linked" && $.props.inPopout !== true,
-            ),
-            { x, y },
-            (picked) => {
-              const intent = pickedSideThreadPlace(picked);
-              return intent === null
-                ? Component.noop
-                : BackgroundWorkLineMessage.PressedOpenRemoteSubagent({ child, intent });
-            },
-          ),
-        );
+        return $.evolve({
+          remoteMenu: {
+            child,
+            anchor: { x, y, panel: open.mode === "linked" && $.props.inPopout !== true },
+          },
+        });
       },
     },
     subscriptions: ({ model }) => [
@@ -1159,6 +1161,7 @@ export const BackgroundWorkLine = Html.component({
                   ),
               ),
           );
+      const remoteMenu = model.remoteMenu;
       return h.div
         .attr("data-background-work", "")
         .class("contents")
@@ -1199,6 +1202,17 @@ export const BackgroundWorkLine = Html.component({
             ],
           }),
           panel,
+          remoteMenu !== null &&
+            SideThreadMenu(h, m, {
+              key: `remote-subagent-menu:${remoteMenu.child.threadId}:${remoteMenu.anchor.x}:${remoteMenu.anchor.y}`,
+              anchor: remoteMenu.anchor,
+              onPick: (intent) =>
+                BackgroundWorkLineMessage.PressedOpenRemoteSubagent({
+                  child: remoteMenu.child,
+                  intent,
+                }),
+              onClose: () => BackgroundWorkLineMessage.DismissedRemoteSubagentMenu(),
+            }),
         );
     },
   })
@@ -1208,7 +1222,6 @@ export const BackgroundWorkLine = Html.component({
       LiveCommandOutput.layer,
       StopBackgroundWork.layer,
       LiveLinkedThreadOpen.layer,
-      ShowNativeMenu.layer,
     ]),
   );
 

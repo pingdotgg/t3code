@@ -54,7 +54,6 @@ import {
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
-import { ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import {
   Alert,
   Button,
@@ -78,7 +77,6 @@ import {
   PanelTabStrip,
   ListPanel,
   PanelToggle,
-  nativeRowMenu,
   RowContextMenu,
   SavedViewsMenu,
   SaveViewDialog,
@@ -1374,17 +1372,7 @@ export const PullRequestsView = Html.component({
           ...commands,
         );
       },
-      OpenedRowMenu: ($, { key, x, y, provider }) => {
-        const m = messagesFor($.reads.i18n.locale);
-        return $.evolve({ rowMenu: { key, x, y, provider } }).run(
-          ...nativeRowMenu<PullRequestsMessage>(
-            rowMenuItems(provider, m),
-            { x, y },
-            (value) => PullRequestsMessage.PickedRowMenuItem({ value }),
-            () => PullRequestsMessage.DismissedRowMenu(),
-          ),
-        );
-      },
+      OpenedRowMenu: ($, { key, x, y, provider }) => $.evolve({ rowMenu: { key, x, y, provider } }),
       DismissedRowMenu: ($) => $.evolve({ rowMenu: null }),
       PickedRowMenuItem: ($, { value }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -2880,7 +2868,7 @@ export const PullRequestsView = Html.component({
   .pipe(
     Component.provide(GetPullRequestStats.layer),
     Component.provide(GetPullRequestFilterOptions.layer),
-    Component.provide([ShowNativeMenu.layer, RememberClosedViews.layer]),
+    Component.provide(RememberClosedViews.layer),
     Component.provide(RefreshPullRequests.layer),
     Component.provide(ReloadPullRequestList.layer),
     Component.provide(RetryPullRequestList.layer),

@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { Icons } from "../components/Icons.ts";
+import { windowControlsOverlayHeight } from "../lib/nativeTitlebar.ts";
 import { TrackHoverIntent, attrSelector } from "./hoverIntent.ts";
 import { LucideIcon, type LucideIconNode } from "./Lucide.ts";
 import {
@@ -34,6 +35,31 @@ const heldClose = (event: MenuEvents) =>
   event._tag === "RequestedClose" &&
   (event.reason === "trigger-hover" || event.reason === "sibling-open");
 
+// The kit's own padding from the viewport's edges.
+const EDGE_PADDING = 5;
+
+/**
+ * apps/web contextMenuFallback: a menu at the pointer stays below the window controls overlay,
+ * which Windows and Linux draw over the page whatever the menu's z-index.
+ */
+export const clearOfWindowControls = <P extends { readonly collisionPadding?: unknown }>(
+  props: P,
+): P => {
+  if (props.collisionPadding !== undefined) return props;
+  const overlay = windowControlsOverlayHeight();
+  return overlay === 0
+    ? props
+    : {
+        ...props,
+        collisionPadding: {
+          top: overlay + EDGE_PADDING,
+          right: EDGE_PADDING,
+          bottom: EDGE_PADDING,
+          left: EDGE_PADDING,
+        },
+      };
+};
+
 /**
  * ui-kit's `Menu`, 4px from its trigger unless `sideOffset` says otherwise. A submenu
  * (`parentItem`) gets apps/web's hover intent. Its events go straight to the caller: a wrapping
@@ -43,7 +69,13 @@ export const Root = <Msg, RV = never, RF = never>(
   h: View.HelperBase<Msg, unknown>,
   options: Parameters<typeof KitMenu<Msg, RV, RF>>[1],
 ) => {
-  const props = { ...options.props, sideOffset: options.props.sideOffset ?? POPUP_SIDE_OFFSET };
+  const withOffset = {
+    ...options.props,
+    sideOffset: options.props.sideOffset ?? POPUP_SIDE_OFFSET,
+  };
+  // A rect anchor is a point the caller opened the menu at, as a right-click.
+  const props =
+    typeof withOffset.anchor === "object" ? clearOfWindowControls(withOffset) : withOffset;
   const { onEmit, view } = options;
   const parentItem = props.parentItem;
   if (parentItem === undefined || onEmit === undefined) {

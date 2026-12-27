@@ -3,7 +3,6 @@ import {
   type SideThreadOpenIntent,
   sideThreadOpenIntentOf,
 } from "@t3tools/client-runtime/side-thread";
-import { type ContextMenuItem } from "@t3tools/contracts/ipc";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
@@ -12,14 +11,14 @@ import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Component from "effect/ui/Component";
+import type * as Html from "effect/ui/html/Html";
 import * as Query from "effect/ui/Query";
 import { msg, type M } from "gt-i18n";
 
-import { isElectron } from "../../lib/desktop.ts";
 import { environmentRouter } from "../../queries/environment.ts";
 import * as Environments from "../../services/Environments.ts";
 import { LinkedThreadsApi } from "../../services/LinkedThreadsApi.ts";
-import type { PlainButton } from "../../ui/index.ts";
+import { Menu, type PlainButton } from "../../ui/index.ts";
 
 /** client-runtime's `SideThreadOpenIntent`: how the user asked to open a side thread. */
 export const SideThreadIntent = Schema.Literals(["primary", "alternate", "panel", "main"]);
@@ -113,8 +112,8 @@ type TriggerButton<M, R> = ReturnType<typeof PlainButton<M, R>>;
 
 /**
  * apps/web useSideThreadTrigger: click and Enter open where the setting says, the modifier (Cmd
- * on a Mac, Ctrl elsewhere) or a middle click in the other place. In the desktop app a
- * right-click asks `menu` for the native menu that names both places.
+ * on a Mac, Ctrl elsewhere) or a middle click in the other place. A right-click asks `menu` to
+ * open `SideThreadMenu`, which names both places.
  */
 export const sideThreadTrigger = <M, R>(
   element: TriggerButton<M, R>,
@@ -138,18 +137,51 @@ export const sideThreadTrigger = <M, R>(
           : undefined,
       { preventDefault: true },
     );
-  // The web keeps the browser's own menu, as apps/web does without the desktop bridge.
-  return isElectron && menu !== undefined
+  return menu !== undefined
     ? triggered.on("contextmenu", ({ x, y }) => menu({ x, y }), { preventDefault: true })
     : triggered;
 };
 
-/** apps/web useSideThreadTrigger's context menu; `panel: false` where no panel can show it. */
-export const sideThreadMenuItems = (m: M, panel: boolean): ReadonlyArray<ContextMenuItem> => [
-  ...(panel ? [{ id: "panel", label: m(msg("Open in side panel")) }] : []),
-  { id: "main", label: m(msg("Open in main view")) },
-];
+/** Where `sideThreadTrigger`'s right-click opened its menu; `panel: false` where none can show. */
+export const SideThreadMenuAnchor = Schema.Struct({
+  x: Schema.Number,
+  y: Schema.Number,
+  panel: Schema.Boolean,
+});
 
-/** The place a side thread's context menu named, or null when it was dismissed. */
-export const pickedSideThreadPlace = (picked: string | null): "panel" | "main" | null =>
-  picked === "panel" || picked === "main" ? picked : null;
+/** apps/web useSideThreadTrigger's context menu, at the pointer: the side panel, then main view. */
+export function SideThreadMenu<Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  input: {
+    readonly key: string;
+    readonly anchor: typeof SideThreadMenuAnchor.Type;
+    readonly onPick: (place: "panel" | "main") => Msg;
+    readonly onClose: () => Msg;
+  },
+) {
+  const items = [
+    ...(input.anchor.panel ? [{ value: "panel", label: m(msg("Open in side panel")) }] : []),
+    { value: "main", label: m(msg("Open in main view")) },
+  ];
+  return Menu.Root(h, {
+    key: input.key,
+    props: {
+      open: true,
+      items,
+      anchor: { x: input.anchor.x, y: input.anchor.y, width: 0, height: 0 },
+      side: "bottom",
+      align: "start",
+    },
+    onEmit: Menu.events(h, {
+      onClose: input.onClose,
+      onPick: (value) => (value === "panel" || value === "main" ? input.onPick(value) : undefined),
+    }),
+    view: (menu) =>
+      Menu.Popup(h, menu, { width: "context" }).children(
+        items.map((item) =>
+          Menu.Item(h, menu, { value: item.value }).key(item.value).children(item.label),
+        ),
+      ),
+  });
+}

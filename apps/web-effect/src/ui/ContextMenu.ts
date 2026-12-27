@@ -6,7 +6,14 @@ import * as Menu from "./Menu.ts";
 // ui-kit's `ContextMenu` opens a `Menu` at the pointer over its `trigger` area. Its parts are a
 // menu's, so draw the items with the `Menu` helpers: `Menu.Item(h, contextMenu, ...)`.
 
-export const Root = KitContextMenu;
+export const Root = <Msg, RV = never, RF = never>(
+  h: Parameters<typeof KitContextMenu<Msg, RV, RF>>[0],
+  options: Parameters<typeof KitContextMenu<Msg, RV, RF>>[1],
+) =>
+  KitContextMenu<Msg, RV, RF>(h, {
+    ...options,
+    props: Menu.clearOfWindowControls(options.props),
+  });
 
 /** `Menu.Popup` at apps/web's context-menu size: at least 8rem, at most 24rem. */
 export const Popup = <M>(
