@@ -58,7 +58,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, GuestShareId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { type ServerConfig } from "@t3tools/contracts/server";
@@ -1643,23 +1643,33 @@ class GuestShareAction extends Command.Service<GuestShareAction>()("t3/GuestShar
     /** Null for "close", which ends the whole link. */
     guestMessageId: Schema.NullOr(GuestMessageId),
     decision: Schema.Literals(["send", "dismiss", "close"]),
+    /** The link "close" ends. */
+    shareId: Schema.NullOr(GuestShareId),
   },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, guestMessageId, decision }) =>
-        (decision === "close" || guestMessageId === null
-          ? api.closeGuestShare(threadId)
-          : api.resolveGuestMessage({ threadId, guestMessageId, decision })
-        ).pipe(
+      return ({ threadId, guestMessageId, decision, shareId }) => {
+        if (decision === "close" || guestMessageId === null) {
+          return shareId === null
+            ? Effect.succeed(Component.noop)
+            : api.closeGuestShare(threadId, shareId).pipe(
+                Effect.match({
+                  onSuccess: () => Component.noop,
+                  onFailure: () => ThreadViewMessage.FailedStopGuestShare(),
+                }),
+              );
+        }
+        return api.resolveGuestMessage({ threadId, guestMessageId, decision }).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
             onFailure: (error) =>
               ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
           }),
         );
+      };
     }),
   );
 }
@@ -3758,13 +3768,31 @@ const ThreadViewBase = Html.component({
               ).pipe(Command.asNoop),
             ),
       PressedResolveGuestMessage: ($, { guestMessageId, decision }) =>
-        $.run(GuestShareAction.make({ threadId: $.props.threadId, guestMessageId, decision })),
-      PressedStopGuestShare: ($) =>
+        $.run(
+          GuestShareAction.make({
+            threadId: $.props.threadId,
+            guestMessageId,
+            decision,
+            shareId: null,
+          }),
+        ),
+      PressedStopGuestShare: ($, { shareId }) =>
         $.run(
           GuestShareAction.make({
             threadId: $.props.threadId,
             guestMessageId: null,
             decision: "close",
+            shareId,
+          }),
+        ),
+      // apps/web StopSharingButton.
+      FailedStopGuestShare: ($) =>
+        $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "stop-guest-share",
+            variant: "error",
+            title: messagesFor($.reads.i18n.locale)(msg("Could not stop sharing")),
           }),
         ),
       PressedCancelQueued: ($, { runId }) =>
@@ -4723,6 +4751,7 @@ const ThreadViewBase = Html.component({
                 terminalOpen: h.props.terminalOpen,
                 rightPanelOpen: h.props.diffPanelOpen,
                 guestShare: meta?.guestShare ?? null,
+                canOperate: model.operateGranted === true,
                 nowMs: model.nowMs ?? appClockMs(h.reads.now),
                 keybindings: keybindingsOf(h.queries.config),
               }),
@@ -6823,6 +6852,7 @@ function renderGuestShareIndicator(
   m: M,
   share: NonNullable<ThreadMeta["guestShare"]>,
   nowMs: number,
+  canOperate: boolean,
 ) {
   // The share stays on the thread after it expires, until the owner clears it.
   const status =
@@ -6840,7 +6870,8 @@ function renderGuestShareIndicator(
       Button(h, {
         variant: "ghost-muted",
         size: "xs",
-        onPress: ThreadViewMessage.PressedStopGuestShare(),
+        disabled: !canOperate,
+        onPress: ThreadViewMessage.PressedStopGuestShare({ shareId: share.id }),
       }).children(m(msg("Stop sharing"))),
     );
 }
@@ -7034,6 +7065,7 @@ function renderHeader(
     readonly terminalOpen: boolean;
     readonly rightPanelOpen: boolean;
     readonly guestShare: ThreadMeta["guestShare"];
+    readonly canOperate: boolean;
     readonly nowMs: number;
     readonly keybindings: ResolvedKeybindingsConfig;
   },
@@ -7253,7 +7285,9 @@ function renderHeader(
       options.guestShare !== null &&
         h.div
           .class("contents")
-          .children(renderGuestShareIndicator(h, m, options.guestShare, options.nowMs)),
+          .children(
+            renderGuestShareIndicator(h, m, options.guestShare, options.nowMs, options.canOperate),
+          ),
       Tooltip.Provider(h, {
         key: "panel-layout-tips",
         props: {},

@@ -1,4 +1,5 @@
-import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type GuestShareId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { GuestShareListResult } from "@t3tools/contracts/guestShare";
 import { ORCHESTRATION_V2_WS_METHODS, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProjectSearchContentsError } from "@t3tools/contracts/project";
 import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -65,6 +66,7 @@ export const DEFAULT_ENVIRONMENT_INFO: SidebarEnvironmentInfo = {
 };
 
 export interface GuestShareLink {
+  readonly shareId: GuestShareId;
   readonly url: string;
   readonly expiresAt: string;
   readonly guestName: string | null;
@@ -155,6 +157,7 @@ const SIDEBAR_FAILURES = {
   updateProject: "Update project failed",
   searchThreadMessages: "Search failed",
   closeGuestShare: "Stop sharing failed",
+  listGuestShares: "Could not load shared threads",
   turnThreadIntoProject: "Could not turn thread into a project",
   checkWorkspaceFolder: "Could not check the workspace folder",
   loadOlderSettled: "Could not load older threads",
@@ -183,6 +186,7 @@ export class SidebarRequestError extends Schema.TaggedError<SidebarRequestError>
       "updateProject",
       "searchThreadMessages",
       "closeGuestShare",
+      "listGuestShares",
       "turnThreadIntoProject",
       "checkWorkspaceFolder",
       "loadOlderSettled",
@@ -347,7 +351,13 @@ export class SidebarApi extends Context.Service<
     readonly createGuestShare: (
       threadId: ThreadId,
     ) => Effect.Effect<GuestShareLink, GuestShareCreateError | Environments.ClientError>;
-    readonly closeGuestShare: (threadId: ThreadId) => Effect.Effect<void, SidebarError>;
+    /** Threads whose guest link has not expired on the host's clock, used or not. */
+    readonly guestShares: Effect.Effect<GuestShareListResult["shares"], SidebarError>;
+    /** Ends the guest link the owner saw; a newer one on the thread stays open. */
+    readonly closeGuestShare: (
+      threadId: ThreadId,
+      shareId: GuestShareId,
+    ) => Effect.Effect<void, SidebarError>;
     readonly turnThreadIntoProject: (threadId: ThreadId) => Effect.Effect<ProjectId, SidebarError>;
     /** Moves the thread's next turns to another project, folder, or an empty folder. */
     readonly moveThreadWorkspace: (input: {
@@ -730,17 +740,27 @@ const make = Effect.gen(function* () {
         threadId: threadId,
       }).pipe(Effect.mapError((cause) => new GuestShareCreateError({ threadId, cause })));
       return {
+        shareId: result.share.id,
         url: result.url,
         expiresAt: result.share.expiresAt,
         guestName: result.share.guestName,
       };
     }),
-    closeGuestShare: (threadId) =>
+    guestShares: Effect.gen(function* () {
+      const client = yield* rpc.client;
+      const result = yield* client[WS_METHODS.guestShareList]({}).pipe(
+        Effect.mapError(
+          (cause) => new SidebarRequestError({ operation: "listGuestShares", cause }),
+        ),
+      );
+      return result.shares;
+    }),
+    closeGuestShare: (threadId, shareId) =>
       threadCommand(
         "closeGuestShare",
         threadId,
         undefined,
-        Operations.closeGuestShare({ threadId }),
+        Operations.closeGuestShare({ threadId, shareId }),
       ),
     turnThreadIntoProject: Effect.fn("SidebarApi.turnThreadIntoProject")(function* (
       threadId: ThreadId,

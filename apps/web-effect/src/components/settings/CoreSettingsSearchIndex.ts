@@ -384,6 +384,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
   },
   {
+    id: "shared-threads",
+    title: msg("Shared threads"),
+    to: "access",
+    searchTerms: [msg("guest link stop sharing revoke end access")],
+  },
+  {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "labs",

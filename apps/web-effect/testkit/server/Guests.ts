@@ -167,7 +167,31 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
     }),
   );
 
-  return { redeems, created, streams, histories };
+  // apps/server ProjectionStore.listGuestShares: links not expired on the host's clock, newest first.
+  const listed = answer(ctx.host, WS_METHODS.guestShareList, () =>
+    Effect.map(DateTime.now, (now) =>
+      shell
+        .current()
+        .threads.flatMap((row) => {
+          const thread = threads.projection(row.id)?.thread;
+          const share = thread?.guestShare;
+          return thread === undefined ||
+            share == null ||
+            Date.parse(share.expiresAt) <= DateTime.toEpochMillis(now)
+            ? []
+            : [{ thread, share }];
+        })
+        .toSorted((left, right) => right.share.expiresAt.localeCompare(left.share.expiresAt))
+        .map(({ thread, share }) => ({
+          threadId: thread.id,
+          shareId: share.id,
+          title: thread.title,
+          guestName: share.guestName,
+        })),
+    ).pipe(Effect.map((shares) => ({ shares }))),
+  );
+
+  return { redeems, created, listed, streams, histories };
 };
 
 export type FakeGuests = ReturnType<typeof install>;

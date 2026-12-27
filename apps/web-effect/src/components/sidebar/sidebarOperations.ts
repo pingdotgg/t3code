@@ -249,7 +249,7 @@ function runOperation(
         api.turnThreadIntoProject(threadId).pipe(Effect.asVoid),
       );
     case "CloseGuestShare":
-      return onThread(target, (threadId) => api.closeGuestShare(threadId));
+      return onThread(target, (threadId) => api.closeGuestShare(threadId, operation.shareId));
     case "DiscardDraft": {
       const cleared = composer.saveDraft(operation.key, { text: "", attachments: [] });
       const draftId = draftIdOfComposerKey(operation.key);

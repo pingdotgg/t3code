@@ -106,6 +106,7 @@ import {
   otherClientsRevocationCopy,
   sessionRevocationCopy,
 } from "@t3tools/client-runtime/access-matrix";
+import { SharedThreadsSettings } from "./SharedThreadsSettings.ts";
 import { AccessRevokeDialog, RevokeStep } from "./AccessRevokeDialog.ts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
@@ -170,6 +171,8 @@ const AccessEnvironment = Schema.Struct({
   managedPolicy: Schema.NullOr(ManagedPolicySummary),
   /** Null on servers without the setting. */
   requireConnectDeviceApproval: Schema.NullOr(Schema.Boolean),
+  /** The server lists the threads it shares through a guest link. */
+  guestShareList: Schema.Boolean,
 });
 type AccessEnvironment = typeof AccessEnvironment.Type;
 
@@ -1899,6 +1902,7 @@ export const AccessSettings = Html.component({
                       managedPolicy: config.managedPolicy ?? null,
                       requireConnectDeviceApproval:
                         config.settings.requireConnectDeviceApproval ?? null,
+                      guestShareList: config.environment.capabilities.guestShareList === true,
                     },
                   }),
                 ),
@@ -2232,6 +2236,11 @@ export const AccessSettings = Html.component({
               m,
             )
           : null,
+        model.environment?.guestShareList === true &&
+          SharedThreadsSettings(h, {
+            key: `shared-threads:${model.environment.environmentId}`,
+            props: { environmentId: model.environment.environmentId },
+          }),
         model.revokeStep === null
           ? null
           : AccessRevokeDialog(h, {

@@ -35,6 +35,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type GuestShareId,
   type MessageId,
   type EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
@@ -175,7 +176,11 @@ export type ThreadApiCall =
       readonly guestMessageId: GuestMessageId;
       readonly decision: "send" | "dismiss";
     }
-  | { readonly _tag: "closeGuestShare"; readonly threadId: ThreadId }
+  | {
+      readonly _tag: "closeGuestShare";
+      readonly threadId: ThreadId;
+      readonly shareId: GuestShareId;
+    }
   | ({ readonly _tag: "loadEarlier"; readonly threadId: ThreadId } & EarlierHistoryRange)
   | {
       readonly _tag: "loadWork";
@@ -474,8 +479,11 @@ export class ThreadApi extends Context.Service<
       readonly guestMessageId: GuestMessageId;
       readonly decision: "send" | "dismiss";
     }) => Effect.Effect<void, RequestError>;
-    /** Ends the thread's guest link; the guest's page stops working. */
-    readonly closeGuestShare: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
+    /** Ends the guest link the owner saw; a newer one on the thread stays open. */
+    readonly closeGuestShare: (
+      threadId: ThreadId,
+      shareId: GuestShareId,
+    ) => Effect.Effect<void, RequestError>;
     /** A folder's git status, local first and then with its remote and pull request, live. */
     /** Asks the server to read the folder's git status again; `vcsStatus` streams the result. */
     readonly refreshVcsStatus: (cwd: string) => Effect.Effect<void>;
@@ -1657,8 +1665,8 @@ const make = Effect.gen(function* () {
           creationSource: "web",
         }),
       ),
-    closeGuestShare: (threadId) =>
-      command("closeGuestShare", threadId)(Operations.closeGuestShare({ threadId })),
+    closeGuestShare: (threadId, shareId) =>
+      command("closeGuestShare", threadId)(Operations.closeGuestShare({ threadId, shareId })),
     loadEarlier: (threadId, range) => loadHistory(threadId, range),
     loadWork,
     // One subscription per checkout, shared with every other reader, as apps/web reads it.

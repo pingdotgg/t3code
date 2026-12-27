@@ -10,7 +10,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { EnvironmentId, GuestShareId } from "@t3tools/contracts/baseSchemas";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -20,6 +21,8 @@ import {
   PlayServers,
 } from "../testkit/PlayApp.ts";
 import { clientSession, connectDevice, connectRequest } from "../testkit/server/Access.ts";
+import { thread } from "../testkit/FakeServer.ts";
+import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
 import * as DateTime from "effect/DateTime";
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
@@ -768,6 +771,88 @@ it.effect("an environment whose T3 Connect link can't be read says so and offers
           ],
         }),
         TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
+/** Two threads shared by guest link: Sam's, and one whose link nobody has used yet. */
+const sharedThreadsApp = (transport?: (host: FakeHost) => void) => {
+  const share = (id: string, guestName: string | null) => ({
+    record: {
+      guestShare: {
+        id: GuestShareId.make(id),
+        host: "guest.example.test",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        guestName,
+        messages: [],
+      },
+    },
+  });
+  return Layer.mergeAll(
+    makePlayApp({
+      url: "/settings/access",
+      primary: {
+        ...(transport === undefined ? {} : { transport }),
+        shell: {
+          threads: [
+            thread({ id: "thread-1", projectId: "proj-1", title: "Release notes" }),
+            thread({ id: "thread-2", projectId: "proj-1", title: "Clamp audit" }),
+          ],
+        },
+        threads: {
+          timelines: { "thread-1": share("share-1", "Sam"), "thread-2": share("share-2", null) },
+        },
+      },
+    }),
+    TestGlobalEvents.layer,
+  );
+};
+
+it.effect(
+  "Sharing & access lists the threads shared by guest link, and Stop sharing ends that one, as apps/web (#66787)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      const row = (threadId: string) => Locator.attr("id", `shared-thread:${threadId}`);
+      yield* play
+        .expect(HtmlLocator.role("link", { name: "Release notes" }))
+        .toHaveAttribute("href", "/local/thread-1");
+      yield* play.expect(Locator.text("Sam is a guest", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Guest link active", { exact: false })).toExist();
+      yield* play.click(
+        Locator.inside(row("thread-1"), HtmlLocator.role("button", { name: "Stop sharing" })),
+      );
+      yield* play.expect(HtmlLocator.role("link", { name: "Release notes" })).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("link", { name: "Clamp audit" })).toExist();
+      assert.isNull(server.threads.projection("thread-1")?.thread.guestShare ?? null);
+      assert.strictEqual(
+        server.threads.projection("thread-2")?.thread.guestShare?.id,
+        GuestShareId.make("share-2"),
+      );
+    }).pipe(Effect.provide(sharedThreadsApp())),
+);
+
+it.effect("a session that can't operate threads sees shared threads but can't stop sharing", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("link", { name: "Release notes" })).toExist();
+    yield* play
+      .expect(
+        Locator.inside(
+          Locator.attr("id", "shared-thread:thread-1"),
+          HtmlLocator.role("button", { name: "Stop sharing" }),
+        ),
+      )
+      .toHaveAttribute("disabled");
+  }).pipe(
+    Effect.provide(
+      sharedThreadsApp((host) =>
+        host.setGrantedScopes(
+          AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationOperateScope),
+        ),
       ),
     ),
   ),

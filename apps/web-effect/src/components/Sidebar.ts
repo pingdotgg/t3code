@@ -1484,14 +1484,23 @@ export const SidebarNoDeps = SidebarDef.make({
         attaching: (refs) => refs.filter((ref) => !sameThreadRef(ref, thread)),
         error: message,
       }),
-    SucceededCreateGuestShare: ($, { thread, url, expiresAt }) =>
+    SucceededCreateGuestShare: ($, { thread, shareId, url, expiresAt }) =>
       sameThreadRef($.model.guestShare?.thread ?? null, thread)
-        ? $.evolve({ guestShare: { thread, url, expiresAt, error: null, creating: false } })
+        ? $.evolve({
+            guestShare: { thread, shareId, url, expiresAt, error: null, creating: false },
+          })
         : $.model,
     FailedCreateGuestShare: ($, { thread, message }) =>
       sameThreadRef($.model.guestShare?.thread ?? null, thread)
         ? $.evolve({
-            guestShare: { thread, url: null, expiresAt: null, error: message, creating: false },
+            guestShare: {
+              thread,
+              shareId: null,
+              url: null,
+              expiresAt: null,
+              error: message,
+              creating: false,
+            },
           })
         : $.model,
     PressedCreateGuestShare: ($) => {
@@ -1512,11 +1521,13 @@ export const SidebarNoDeps = SidebarDef.make({
     },
     PressedStopGuestShare: ($) => {
       const share = $.model.guestShare;
-      return share === null
+      return share?.shareId == null
         ? $.model
         : $.evolve({ guestShare: null }).run(
             RunSidebarOperations.make({
-              operations: [SidebarOperation.CloseGuestShare({ thread: share.thread })],
+              operations: [
+                SidebarOperation.CloseGuestShare({ thread: share.thread, shareId: share.shareId }),
+              ],
             }),
           );
     },

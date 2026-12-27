@@ -4,7 +4,7 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts/environment";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, GuestShareId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   EnvironmentIdentificationMode,
   SidebarProjectSortOrder,
@@ -446,6 +446,8 @@ export const SidebarModel = Schema.Struct({
   guestShare: Schema.NullOr(
     Schema.Struct({
       thread: ScopedThreadRef,
+      /** The link this dialog made, which Stop sharing ends. */
+      shareId: Schema.NullOr(GuestShareId),
       url: Schema.NullOr(Schema.String),
       expiresAt: Schema.NullOr(Schema.String),
       error: Schema.NullOr(Schema.String),
@@ -734,6 +736,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   FailedAttachFiles: { thread: ScopedThreadRef, message: Schema.String },
   SucceededCreateGuestShare: {
     thread: ScopedThreadRef,
+    shareId: GuestShareId,
     url: Schema.String,
     expiresAt: Schema.String,
   },
@@ -875,7 +878,7 @@ export const SidebarOperation = UiSchema.TaggedEnum({
     pinned: Schema.Boolean,
   },
   TurnIntoProject: { thread: ScopedThreadRef },
-  CloseGuestShare: { thread: ScopedThreadRef },
+  CloseGuestShare: { thread: ScopedThreadRef, shareId: GuestShareId },
   DiscardDraft: { key: Schema.String },
 });
 export type SidebarOperation = typeof SidebarOperation.Type;

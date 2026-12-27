@@ -2,6 +2,7 @@ import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { GuestShareId } from "@t3tools/contracts/baseSchemas";
 import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,6 +18,8 @@ import { makeInEnvironment } from "./paletteEnvironment.ts";
 export const GuestShareDialogProps = Schema.Struct({ thread: ScopedThreadRef });
 
 const GuestShareDialogModel = Schema.Struct({
+  /** The link this dialog made, which Stop sharing ends. */
+  shareId: Schema.NullOr(GuestShareId),
   url: Schema.NullOr(Schema.String),
   expiresAt: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
@@ -28,7 +31,7 @@ const GuestShareDialogMessage = UiSchema.TaggedEnum({
   PressedCopy: {},
   PressedStop: {},
   RequestedCloseDialog: {},
-  SucceededCreate: { url: Schema.String, expiresAt: Schema.String },
+  SucceededCreate: { shareId: GuestShareId, url: Schema.String, expiresAt: Schema.String },
   FailedCreate: { message: Schema.String },
   FailedCopy: { message: Schema.String },
 });
@@ -52,6 +55,7 @@ class CreateGuestShare extends Command.Service<CreateGuestShare>()("palette/Crea
             Effect.match({
               onSuccess: (link) =>
                 GuestShareDialogMessage.SucceededCreate({
+                  shareId: link.shareId,
                   url: link.url,
                   expiresAt: link.expiresAt,
                 }),
@@ -86,17 +90,19 @@ class CopyGuestLink extends Command.Service<CopyGuestLink>()("palette/CopyGuestL
 }
 
 class StopGuestShare extends Command.Service<StopGuestShare>()("palette/StopGuestShare", {
-  args: { thread: ScopedThreadRef },
+  args: { thread: ScopedThreadRef, shareId: GuestShareId },
   success: Schema.Union([GuestShareDialogMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
       makeInEnvironment,
       (inEnvironment) =>
-        ({ thread }) =>
+        ({ thread, shareId }) =>
           inEnvironment(
             thread.environmentId,
-            Effect.flatMap(SidebarApi.SidebarApi, (api) => api.closeGuestShare(thread.threadId)),
+            Effect.flatMap(SidebarApi.SidebarApi, (api) =>
+              api.closeGuestShare(thread.threadId, shareId),
+            ),
           ).pipe(
             Effect.match({
               onSuccess: () => Component.noop,
@@ -121,7 +127,7 @@ const GuestShareDialogDef = Html.component({
 
 /** apps/web's GuestShareDialog, opened from the palette's "Share with guest". */
 export const GuestShareDialogNoDeps = GuestShareDialogDef.make({
-  init: () => ({ url: null, expiresAt: null, error: null, creating: false }),
+  init: () => ({ shareId: null, url: null, expiresAt: null, error: null, creating: false }),
   update: {
     PressedCreate: ($) =>
       $.model.creating || $.model.url !== null
@@ -129,16 +135,19 @@ export const GuestShareDialogNoDeps = GuestShareDialogDef.make({
         : $.evolve({ creating: true, error: null }).run(
             CreateGuestShare.make({ thread: $.props.thread }),
           ),
-    SucceededCreate: ($, { url, expiresAt }) => $.evolve({ url, expiresAt, creating: false }),
+    SucceededCreate: ($, { shareId, url, expiresAt }) =>
+      $.evolve({ shareId, url, expiresAt, creating: false }),
     FailedCreate: ($, { message }) =>
       $.evolve({ error: messagesFor($.reads.i18n.locale)(message), creating: false }),
     FailedCopy: ($, { message }) => $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
     PressedCopy: ($) =>
       $.model.url === null ? $.model : $.run(CopyGuestLink.make({ url: $.model.url })),
     PressedStop: ($) =>
-      $.run(StopGuestShare.make({ thread: $.props.thread })).emit(
-        GuestShareDialogEvents.RequestedClose(),
-      ),
+      $.model.shareId === null
+        ? $.model
+        : $.run(StopGuestShare.make({ thread: $.props.thread, shareId: $.model.shareId })).emit(
+            GuestShareDialogEvents.RequestedClose(),
+          ),
     RequestedCloseDialog: ($) => $.emit(GuestShareDialogEvents.RequestedClose()),
   },
   view: (h, model) => {

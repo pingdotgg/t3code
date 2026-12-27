@@ -323,6 +323,7 @@ export class CreateGuestShare extends Command.Service<CreateGuestShare>()(
             onSuccess: (link) =>
               SidebarMessage.SucceededCreateGuestShare({
                 thread,
+                shareId: link.shareId,
                 url: link.url,
                 expiresAt: link.expiresAt,
               }),
@@ -1765,7 +1766,14 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
       case "share-guest":
         return $.evolve({
           menu: null,
-          guestShare: { thread: ref, url: null, expiresAt: null, error: null, creating: false },
+          guestShare: {
+            thread: ref,
+            shareId: null,
+            url: null,
+            expiresAt: null,
+            error: null,
+            creating: false,
+          },
         });
       case "turn-into-project":
         return $.combine(closeAndRun([SidebarOperation.TurnIntoProject({ thread: ref })]));
