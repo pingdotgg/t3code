@@ -718,6 +718,7 @@ export function WorkflowInbox({
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (event.isComposing || event.keyCode === 229) return;
     const area = focusAreaOf(event.target);
     if (event.metaKey || event.ctrlKey || event.altKey) {
       // The reason field's own way to send the choice it is armed with.
@@ -1137,10 +1138,13 @@ export function WorkflowInbox({
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
+              {/* Native search inputs clear on Escape even during IME composition. */}
               <Input
                 ref={filterInput}
                 size="sm"
-                type="search"
+                type="text"
+                role="searchbox"
+                enterKeyHint="search"
                 value={filter.text}
                 placeholder={gt`Filter`}
                 aria-label={allRuns ? gt`Filter runs` : gt`Filter questions`}

@@ -64,9 +64,12 @@ export function FindBar({
       onKeyDown={handleKeyDown}
     >
       <InputGroup variant="popover" size="lg" role="search" aria-label={label} className="w-full">
+        {/* Native search inputs clear on Escape even during IME composition. */}
         <InputGroupInput
           ref={inputRef}
-          type="search"
+          type="text"
+          role="searchbox"
+          enterKeyHint="search"
           size="sm"
           value={query}
           aria-label={label}
