@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
+import { EXCLUDE_NUL_FILES, isNulFileFailure } from "../../vcs/gitNulFiles.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 
 /** A bundle larger than one upload can carry is refused; push the branch first. */
@@ -397,6 +398,7 @@ const make = Effect.gen(function* () {
       readonly onStdoutChunk?: (chunk: Uint8Array) => void;
       readonly timeoutMs?: number;
       readonly outputMode?: "error" | "truncate";
+      readonly classifyFailure?: VcsProcess.VcsProcessInput["classifyFailure"];
     } = {},
   ) =>
     processes
@@ -410,6 +412,9 @@ const make = Effect.gen(function* () {
         ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
         ...(options.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
         ...(options.outputMode === undefined ? {} : { outputMode: options.outputMode }),
+        ...(options.classifyFailure === undefined
+          ? {}
+          : { classifyFailure: options.classifyFailure }),
         ...(options.allowNonZeroExit === undefined
           ? {}
           : { allowNonZeroExit: options.allowNonZeroExit }),
@@ -1230,7 +1235,20 @@ const make = Effect.gen(function* () {
         }
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      const addAll = [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"];
+      let nulFile = false;
+      yield* git(topLevel, addAll, {
+        env,
+        classifyFailure: (stderr) => {
+          nulFile = isNulFileFailure(stderr, hostPlatform);
+          return null;
+        },
+      }).pipe(
+        Effect.catchIf(
+          () => nulFile,
+          () => git(topLevel, [...addAll, EXCLUDE_NUL_FILES], { env }),
+        ),
+      );
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>

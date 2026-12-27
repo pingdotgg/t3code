@@ -1,8 +1,4 @@
-import {
-  addDocumentVisibilityListener,
-  isDocumentVisible,
-  removeDocumentVisibilityListener,
-} from "./documentVisibility";
+import { isWindowInView, subscribeWindowInView } from "./documentActivity";
 
 interface ObservedAnimation {
   element: HTMLElement | SVGElement;
@@ -11,13 +7,15 @@ interface ObservedAnimation {
 }
 
 const animations = new Map<Element, ObservedAnimation>();
-const visibilityCounts = new Map<Document, number>();
+const documentVisibility = new Map<Document, { count: number; stop: (() => void) | undefined }>();
 let observer: IntersectionObserver | null = null;
 let reducedMotion: MediaQueryList | null = null;
 
 function updateAnimation(animation: ObservedAnimation) {
+  // Null once a pop-out's window has closed.
+  const view = animation.document.defaultView;
   const running =
-    animation.intersecting && isDocumentVisible(animation.document) && !reducedMotion?.matches;
+    animation.intersecting && view !== null && isWindowInView(view) && !reducedMotion?.matches;
   animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
   animation.element.style.setProperty(
     "--visible-animation-will-change",
@@ -29,14 +27,31 @@ function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
 }
 
-function releaseVisibility(ownerDocument: Document) {
-  const remaining = (visibilityCounts.get(ownerDocument) ?? 1) - 1;
-  if (remaining > 0) {
-    visibilityCounts.set(ownerDocument, remaining);
+function retainVisibility(ownerDocument: Document) {
+  const visibility = documentVisibility.get(ownerDocument);
+  if (visibility) {
+    visibility.count += 1;
     return;
   }
-  visibilityCounts.delete(ownerDocument);
-  removeDocumentVisibilityListener(ownerDocument, updateAnimations);
+  const view = ownerDocument.defaultView;
+  // One callback per document: windows share a Set of listeners, so releasing a pop-out would
+  // also drop the main window's subscription if they passed the same function.
+  const update = () => {
+    for (const animation of animations.values()) {
+      if (animation.document === ownerDocument) updateAnimation(animation);
+    }
+  };
+  documentVisibility.set(ownerDocument, {
+    count: 1,
+    stop: view ? subscribeWindowInView(update, view) : undefined,
+  });
+}
+
+function releaseVisibility(ownerDocument: Document) {
+  const visibility = documentVisibility.get(ownerDocument);
+  if (!visibility || --visibility.count > 0) return;
+  documentVisibility.delete(ownerDocument);
+  visibility.stop?.();
 }
 
 export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
@@ -63,9 +78,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   const previous = animations.get(element);
   if (previous?.document !== ownerDocument) {
     if (previous) releaseVisibility(previous.document);
-    const count = visibilityCounts.get(ownerDocument) ?? 0;
-    if (count === 0) addDocumentVisibilityListener(ownerDocument, updateAnimations);
-    visibilityCounts.set(ownerDocument, count + 1);
+    retainVisibility(ownerDocument);
   }
   const animation = { element, document: ownerDocument, intersecting: false };
   animations.set(element, animation);
