@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import {
   threadAwaitsAdoption,
+  threadCanStayHere,
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -19,6 +20,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
+import { environmentPresentations } from "~/state/presentation";
 import {
   canMoveThreadsAtom,
   dismissedThreadHandoffsAtom,
@@ -78,7 +80,7 @@ export function ThreadHandoffFollower({
 
 /**
  * The notice for a thread's move to a linked machine: waiting (with a way to keep it here),
- * under way, moved (with a way to open it there), or failed (with a way to try again).
+ * under way (likewise), moved (with a way to open it there), or failed (with a way to try again).
  */
 export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
@@ -99,6 +101,12 @@ export function useThreadHandoffBannerItem(
     threadHandoffEnvironment.adopt.permissionAtom(shell?.environmentId ?? null),
   );
   const handoff = shell?.handoff ?? null;
+  const canStayHere = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
+    threadCanStayHere(
+      handoff,
+      configs.get(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
+    ),
+  );
   if (shell != null && handoff === null && threadAwaitsAdoption(shell)) {
     const origin = shell.linkOrigin?.label ?? "";
     return {
@@ -144,6 +152,33 @@ export function useThreadHandoffBannerItem(
   const id = `thread-handoff:${shell.id}:${handoff.handoffId}:${handoff.state}`;
   const icon = <MonitorUpIcon />;
   const machine = handoff.label;
+  const keepHere = canStayHere ? (
+    <Button
+      size="xs"
+      variant="ghost"
+      disabled={cancelling || !canMove}
+      onClick={() => {
+        setCancelling(true);
+        void cancel({
+          environmentId: shell.environmentId,
+          input: { threadId: shell.id, handoffId: handoff.handoffId },
+        }).then((result) => {
+          setCancelling(false);
+          if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+          const error = squashAtomCommandFailure(result);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not cancel the move`,
+              ...(error instanceof Error ? { description: error.message } : {}),
+            }),
+          );
+        });
+      }}
+    >
+      {gt`Keep it here`}
+    </Button>
+  ) : null;
   switch (handoff.state) {
     case "pending":
       return {
@@ -152,36 +187,16 @@ export function useThreadHandoffBannerItem(
         icon,
         title: gt`Moving to ${{ machine }} when this turn ends`,
         description: gt`Sending a message keeps it here instead.`,
-        actions: (
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={cancelling || !canMove}
-            onClick={() => {
-              setCancelling(true);
-              void cancel({
-                environmentId: shell.environmentId,
-                input: { threadId: shell.id },
-              }).then((result) => {
-                setCancelling(false);
-                if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-                const error = squashAtomCommandFailure(result);
-                toastManager.add(
-                  stackedThreadToast({
-                    type: "error",
-                    title: gt`Could not cancel the move`,
-                    ...(error instanceof Error ? { description: error.message } : {}),
-                  }),
-                );
-              });
-            }}
-          >
-            {gt`Keep it here`}
-          </Button>
-        ),
+        actions: keepHere,
       };
     case "departing":
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: gt`Moving to ${{ machine }}…`,
+        ...(keepHere === null ? {} : { actions: keepHere }),
+      };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {

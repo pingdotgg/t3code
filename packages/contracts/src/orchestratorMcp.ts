@@ -973,6 +973,15 @@ export const OrchestratorMcpThreadImportResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImportResult.Type;
 
+export const OrchestratorMcpThreadImportStopInput = Schema.Struct({
+  source: OrchestratorMcpThreadImportInput.fields.source,
+});
+
+export const OrchestratorMcpThreadImportStopResult = Schema.Struct({
+  /** False when the thread already landed, so it continues there. */
+  stopped: Schema.Boolean,
+});
+
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   environmentId: Schema.optional(
     EnvironmentId.annotate({

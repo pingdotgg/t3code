@@ -225,7 +225,33 @@ it.effect.each(["lands", "fails"] as const)(
         } else {
           assert.equal(outcome._tag, "Success");
           assert.equal(late._tag, "Success");
+          assert.deepEqual(yield* imports.stopImport(source), { stopped: false });
         }
       }).pipe(Effect.provide(layerFor(dispatched)));
     }),
+);
+
+it.effect("a stopped import takes its checkout back and refuses late requests", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const preparing = yield* Deferred.make<void>();
+      const rolledBack = yield* Deferred.make<void>();
+      const workspace = () =>
+        Deferred.succeed(preparing, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(rolledBack, undefined)),
+        );
+      const waiting = yield* imports
+        .importThread({ ...request, workspace })
+        .pipe(Effect.exit, Effect.forkChild);
+      yield* Deferred.await(preparing);
+      assert.deepEqual(yield* imports.stopImport(source), { stopped: true });
+      assert.isTrue(yield* Deferred.isDone(rolledBack));
+      assert.equal((yield* Fiber.join(waiting))._tag, "Failure");
+      const late = yield* imports.importThread(request).pipe(Effect.flip);
+      assert.equal(late.message, "This move was stopped.");
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
 );

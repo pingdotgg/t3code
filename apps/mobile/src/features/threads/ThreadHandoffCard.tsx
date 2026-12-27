@@ -5,7 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
-import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
+import { threadAwaitsAdoption, threadCanStayHere } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -18,6 +18,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
@@ -72,7 +73,7 @@ function AdoptMovedThread(props: {
 
 /**
  * A thread's move to a linked machine: asked for by its agent, waiting for its turn to end (with a way to keep it here),
- * under way, or failed (with a way to try again). A moved thread is followed to where it
+ * under way (likewise), or failed (with a way to try again). A moved thread is followed to where it
  * continues, pairing with that machine first when needed, so it reads as one thread; the card
  * stays only when this device cannot reach the machine.
  */
@@ -92,6 +93,9 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
+  const canStayHere = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    threadCanStayHere(handoff, configs.get(thread.environmentId)),
+  );
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
   const connectedThere =
@@ -138,7 +142,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     setCancelling(true);
     const result = await cancel({
       environmentId: thread.environmentId,
-      input: { threadId: thread.id },
+      input: { threadId: thread.id, handoffId: handoff.handoffId },
     });
     setCancelling(false);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -193,7 +197,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         {title}
       </Text>
       {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
-      {handoff.state === "pending" ? (
+      {canStayHere ? (
         <Button
           label={gt`Keep it here`}
           size="compact"

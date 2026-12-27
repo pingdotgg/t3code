@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
-import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
+import { threadAwaitsAdoption, threadCanStayHere } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -22,6 +22,7 @@ import {
   useConnectLinkedEnvironment,
 } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
@@ -106,6 +107,9 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
+  const canStayHere = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    threadCanStayHere(handoff, configs.get(thread.environmentId)),
+  );
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
   const connectedThere =
@@ -158,7 +162,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
       threadHandoffEnvironment.cancel,
       {
         environmentId: thread.environmentId,
-        input: { threadId: thread.id },
+        input: { threadId: thread.id, handoffId: handoff.handoffId },
       },
       { reportFailure: false },
     );
@@ -227,7 +231,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
           {detail}
         </Text>
       )}
-      {handoff.state === "pending" ? (
+      {canStayHere ? (
         <Button
           label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}
           compact

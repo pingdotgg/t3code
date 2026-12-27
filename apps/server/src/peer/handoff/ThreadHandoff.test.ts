@@ -251,6 +251,8 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  /** Runs before each moved checkout is prepared there. */
+  beforeApply: Effect.Effect<void> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -302,7 +304,21 @@ const serveBox = (
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
-      Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      Layer.provide(
+        HandoffImport.layer.pipe(
+          Layer.provide(
+            Layer.effect(
+              HandoffGit.HandoffGit,
+              Effect.map(HandoffGit.HandoffGit, (real) =>
+                HandoffGit.HandoffGit.of({
+                  ...real,
+                  apply: (input) => Effect.andThen(beforeApply, real.apply(input)),
+                }),
+              ),
+            ).pipe(Layer.provide(HandoffGit.layer)),
+          ),
+        ),
+      ),
       Layer.provide(layerBoxSupport),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
@@ -1482,6 +1498,73 @@ it.live("a refusal after a tunnel cut the import's first request releases the so
       }),
     ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
   }).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move stopped while the other machine prepares it stays here, and can move later", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const preparing = yield* Deferred.make<void>();
+      const first = yield* Ref.make(true);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        undefined,
+        Ref.getAndSet(first, false).pipe(
+          Effect.flatMap((hold) =>
+            hold
+              ? Effect.andThen(Deferred.succeed(preparing, undefined), Effect.never)
+              : Effect.void,
+          ),
+        ),
+      );
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const handoffHere = a.orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ thread }) => thread.handoff));
+
+      const moving = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(preparing);
+      yield* a.handoff.cancel({ threadId, handoffId: (yield* handoffHere)?.handoffId });
+
+      expect((yield* Fiber.join(moving)).state).toBe("departing");
+      expect(yield* handoffHere).toBeUndefined();
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move whose thread already arrived cannot be stopped, and finishes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      // Both imports of the first attempt land, and neither reply gets back.
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, yield* Ref.make(2));
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId }).pipe(Effect.flip);
+
+      const refused = yield* a.handoff.cancel({ threadId }).pipe(Effect.flip);
+      expect(refused.message).toBe("The thread already arrived on Box and continues there.");
+      yield* until(a.orchestrator, threadId, ({ thread }) => thread.handoff?.state === "departed");
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a move a restart left on an archived thread settles once it is unarchived", () =>

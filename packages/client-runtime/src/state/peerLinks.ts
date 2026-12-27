@@ -310,6 +310,14 @@ export const hostReportsMoveBlockers = (
   config: Pick<ServerConfig, "environment"> | null | undefined,
 ): boolean => config?.environment.capabilities.threadHandoffBlocked === true;
 
+/** Whether the user can still keep a moving thread here: older hosts cannot stop one under way. */
+export const threadCanStayHere = (
+  handoff: ThreadHandoff | null | undefined,
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean =>
+  handoff?.state === "pending" ||
+  (handoff?.state === "departing" && config?.environment.capabilities.threadHandoffStop === true);
+
 /** Whether ThreadHandoff.start would accept a move the user starts now; mirror its refusals. */
 export const threadCanMoveNow = (
   thread: Pick<

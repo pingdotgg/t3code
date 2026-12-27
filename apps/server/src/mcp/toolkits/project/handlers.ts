@@ -825,6 +825,20 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     // A moved thread carries the link that moved it, like a launch.
     "stamped",
   ),
+  t3_thread_import_stop: McpToolAccess.writes(
+    ({ source }) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.client?.linked !== true)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment moving a thread here can stop its import.",
+          });
+        const imports = yield* ThreadImportService.ThreadImportService;
+        return yield* imports.stopImport(source).pipe(Effect.mapError(unavailable));
+      }),
+    { linkedCallers: "allowed" },
+  ),
   t3_project_list: McpToolAccess.afterForwarding(
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {

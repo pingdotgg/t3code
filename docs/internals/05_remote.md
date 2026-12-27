@@ -39,6 +39,10 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   layout command still runs only with a person's approval of its text, and for an agent only from
   a thread in Full access, both checked in
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
+- **Only the receiving side can release a moving thread.** Once an import may have been sent, a
+  lost reply says nothing about whether the thread landed. The source keeps its copy locked until
+  the receiver confirms the thread, refuses it after looking for it, or agrees to a stop, which
+  also makes it refuse that move's late requests.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**

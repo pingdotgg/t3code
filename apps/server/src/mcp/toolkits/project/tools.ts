@@ -22,6 +22,8 @@ import {
   OrchestratorMcpModelSelection,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
+  OrchestratorMcpThreadImportStopInput,
+  OrchestratorMcpThreadImportStopResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
@@ -292,9 +294,22 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const ThreadImportStopTool = Tool.make("t3_thread_import_stop", {
+  ...shared,
+  description:
+    "Stop the t3_thread_import named by `source` and refuse its retries, unless its thread already exists here.",
+  parameters: OrchestratorMcpThreadImportStopInput,
+  success: OrchestratorMcpThreadImportStopResult,
+  dependencies: [...shared.dependencies, ThreadImportService.ThreadImportService],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ThreadImportTool,
+  ThreadImportStopTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,

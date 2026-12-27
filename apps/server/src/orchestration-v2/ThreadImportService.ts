@@ -11,7 +11,7 @@ import type {
   OrchestrationV2LinkOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import {
-  type OrchestratorMcpFailure,
+  OrchestratorMcpFailure,
   threadMoveMessageId,
   type OrchestratorMcpThreadImportInput,
   type OrchestratorMcpThreadImportResult,
@@ -23,6 +23,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -101,6 +102,13 @@ export class ThreadImportService extends Context.Service<
         ) => Effect.Effect<ImportedWorkspace, OrchestratorMcpFailure>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError>;
+    /**
+     * Takes back a running import and refuses later ones, so the source can keep its thread.
+     * `stopped` is false when the thread already landed here.
+     */
+    readonly stopImport: (
+      source: OrchestratorMcpThreadImportInput["source"],
+    ) => Effect.Effect<{ readonly stopped: boolean }, ThreadImportWriteError>;
   }
 >()("t3/orchestration-v2/ThreadImportService") {}
 
@@ -119,7 +127,12 @@ export const importedThreadId = (
       Effect.orDie,
     );
 
+/** Outlasts the source's retries. A later retry uploads again, which is slower but as safe. */
+const REMEMBER_FOR = "10 minutes";
+
 interface ImportRun {
+  readonly threadId: ThreadId;
+  fiber?: Fiber.Fiber<unknown, unknown>;
   readonly upload: string | undefined;
   readonly outcome: Deferred.Deferred<OrchestratorMcpThreadImportResult, ThreadImportError>;
   workspaceFailed: boolean;
@@ -132,6 +145,16 @@ const make = Effect.gen(function* () {
   const crypto = yield* Digest.Digest;
   const imports = yield* KeyedLock.make<ThreadId>();
   const runs = new Map<string, ImportRun>();
+  // Losing these in a restart is safe: it also forgets who owns the uploads an import needs.
+  const stopped = new Set<ThreadId>();
+
+  const later = (forget: () => void) =>
+    Effect.sync(forget).pipe(Effect.delay(REMEMBER_FOR), Effect.forkIn(scope), Effect.asVoid);
+  // Built outside the import, whose closures would keep the whole conversation alive.
+  const forgetRunLater = (key: string, run: ImportRun) =>
+    later(() => {
+      if (runs.get(key) === run) runs.delete(key);
+    });
 
   const historyEvents = (
     threadId: ThreadId,
@@ -159,6 +182,12 @@ const make = Effect.gen(function* () {
         let landed = existing;
         let workspace: ImportedWorkspace | undefined;
         if (existing === null) {
+          if (stopped.has(threadId)) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "This move was stopped.",
+            });
+          }
           workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
@@ -277,10 +306,15 @@ const make = Effect.gen(function* () {
       if (current && (!current.workspaceFailed || current.upload === upload)) {
         return Effect.succeed(current.outcome);
       }
-      const run: ImportRun = { upload, outcome: Deferred.makeUnsafe(), workspaceFailed: false };
+      const run: ImportRun = {
+        threadId,
+        upload,
+        outcome: Deferred.makeUnsafe(),
+        workspaceFailed: false,
+      };
       runs.set(key, run);
       const { workspace } = input;
-      return runImport(threadId, {
+      const importing = runImport(threadId, {
         ...input,
         ...(workspace && {
           workspace: (id: ThreadId) =>
@@ -292,16 +326,43 @@ const make = Effect.gen(function* () {
               ),
             ),
         }),
+      });
+      return Effect.withFiber((fiber) => {
+        run.fiber = fiber;
+        return importing;
       }).pipe(
         Effect.onExit((exit) => {
           if (!run.workspaceFailed) runs.delete(key);
-          return Deferred.done(run.outcome, exit);
+          return Deferred.done(run.outcome, exit).pipe(
+            Effect.andThen(run.workspaceFailed ? forgetRunLater(key, run) : Effect.void),
+          );
         }),
         Effect.forkIn(scope),
         Effect.as(run.outcome),
       );
     }).pipe(Effect.uninterruptible);
     return yield* Deferred.await(outcome);
+  });
+
+  const stopImport: ThreadImportService["Service"]["stopImport"] = Effect.fn(
+    "ThreadImportService.stopImport",
+  )(function* (source) {
+    const threadId = yield* importedThreadId(crypto, source);
+    if (!stopped.has(threadId)) {
+      stopped.add(threadId);
+      yield* later(() => stopped.delete(threadId));
+    }
+    // A run with no fiber yet has not read `stopped`, so it refuses itself.
+    for (const run of runs.values()) {
+      if (run.threadId === threadId && run.fiber) yield* Fiber.interrupt(run.fiber);
+    }
+    const landed = yield* imports.withLock(
+      threadId,
+      threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause }))),
+    );
+    return { stopped: landed === null };
   });
 
   /** Sends the continuation prompt once; a retry replays the same command. */
@@ -350,7 +411,7 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  return ThreadImportService.of({ importThread });
+  return ThreadImportService.of({ importThread, stopImport });
 });
 
 export const layer = Layer.effect(ThreadImportService, make);

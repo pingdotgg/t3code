@@ -21,6 +21,7 @@ import {
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -112,8 +113,9 @@ export class ThreadHandoff extends Context.Service<
       readonly turnItemId?: TurnItemId | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
-     * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
-     * clears a failed one, so its notice closes on every client.
+     * Declines the request `turnItemId`, cancels a move still waiting for its turn to end,
+     * stops one under way unless the thread already arrived there, or clears a failed one, so
+     * its notice closes on every client.
      */
     readonly cancel: (input: {
       readonly threadId: ThreadId;
@@ -1093,7 +1095,8 @@ const make = Effect.gen(function* () {
   });
 
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
-  const departing = new Set<string>();
+  const departing = new Map<string, { stopped: boolean; fiber?: Fiber.Fiber<unknown, unknown> }>();
+  const stopping = new Set<string>();
   const depart = Effect.fn("ThreadHandoff.departCurrent")(function* (threadId: ThreadId) {
     const { thread } = yield* threads.getThreadRecords(threadId, []).pipe(
       Effect.mapError(
@@ -1111,10 +1114,21 @@ const make = Effect.gen(function* () {
       return handoff;
     }
     const { handoffId } = handoff;
-    if (departing.has(handoffId)) return undefined;
-    departing.add(handoffId);
-    return yield* departOnce(thread, handoff).pipe(
+    if (departing.has(handoffId) || stopping.has(handoffId)) return undefined;
+    const move: { stopped: boolean; fiber?: Fiber.Fiber<unknown, unknown> } = { stopped: false };
+    departing.set(handoffId, move);
+    // Its own fiber, so a stop ends the attempt and not the caller waiting for it.
+    return yield* Effect.withFiber((fiber) => {
+      move.fiber = fiber;
+      return move.stopped ? Effect.interrupt : departOnce(thread, handoff);
+    }).pipe(
       Effect.ensuring(Effect.sync(() => departing.delete(handoffId))),
+      Effect.forkIn(handoffs),
+      Effect.flatMap(Fiber.join),
+      Effect.catchCauseIf(
+        (cause) => move.stopped && Cause.hasInterruptsOnly(cause),
+        () => Effect.undefined,
+      ),
     );
   });
 
@@ -1454,6 +1468,85 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * Keeps a departing thread here. Once an import may have left, only the other machine can
+   * say that no copy exists and none will, so without that answer the move goes on.
+   */
+  const stopDeparting = Effect.fn("ThreadHandoff.stopDeparting")(function* (
+    threadId: ThreadId,
+    handoffId: string,
+  ) {
+    if (stopping.has(handoffId)) {
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: "This move is already being stopped.",
+      });
+    }
+    stopping.add(handoffId);
+    yield* Effect.gen(function* () {
+      const move = departing.get(handoffId);
+      if (move !== undefined) {
+        move.stopped = true;
+        if (move.fiber) yield* Fiber.interrupt(move.fiber);
+      }
+      // The attempt may have settled the move, or sent its import, before it was interrupted.
+      const { thread } = yield* threads
+        .getThreadRecords(threadId, [])
+        .pipe(Effect.mapError(notFound));
+      const handoff = thread.handoff;
+      if (handoff?.state !== "departing" || handoff.handoffId !== handoffId) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "This move already ended.",
+        });
+      }
+      const scope = scopeFor(thread);
+      if (handoff.confirmingImport === true) {
+        const { stopped } = yield* forwarding
+          .call(scope, ProjectToolkit.tools.t3_thread_import_stop, handoff.environmentId, {
+            source: { environmentId: hereId, threadId, handoffId },
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ThreadHandoffError({
+                  reason: "failed",
+                  message:
+                    cause.message === "Tool 't3_thread_import_stop' not found"
+                      ? `Update T3 Code on ${handoff.label} to stop a move under way.`
+                      : `${handoff.label} did not confirm the stop, so the move goes on. ${fromRemote(cause).message}`,
+                  cause,
+                }),
+            ),
+          );
+        if (!stopped) {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: `The thread already arrived on ${handoff.label} and continues there.`,
+          });
+        }
+      }
+      yield* setHandoff(threadId, "departing", null, "stop", handoffId);
+      const uploads = new Set([
+        handoff.sentBundle?.attachmentId,
+        handoff.sentScratch,
+        recovering.get(threadId)?.upload?.bundle.attachmentId,
+      ]);
+      recovering.delete(threadId);
+      for (const attachmentId of uploads) {
+        if (attachmentId === undefined) continue;
+        yield* forwarding
+          .call(scope, AttachmentToolkit.tools.t3_attachment_discard, handoff.environmentId, {
+            attachmentId,
+          })
+          .pipe(Effect.ignore, Effect.forkIn(handoffs));
+      }
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => stopping.delete(handoffId))),
+      Effect.tapError(() => settle(threadId).pipe(Effect.forkIn(handoffs))),
+    );
+  });
+
   const cancel: ThreadHandoff["Service"]["cancel"] = Effect.fn("ThreadHandoff.cancel")(
     function* (input) {
       if (input.turnItemId !== undefined) {
@@ -1473,13 +1566,21 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(notFound));
       const handoff = thread.handoff;
       if (
-        (handoff?.state !== "pending" && handoff?.state !== "failed") ||
+        handoff === undefined ||
+        handoff.state === "departed" ||
         (input.handoffId !== undefined && handoff.handoffId !== input.handoffId)
       ) {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "This thread has no move to cancel.",
         });
+      }
+      if (handoff.state === "departing") {
+        // Finishes even if the client stops waiting, like the move itself.
+        return yield* stopDeparting(input.threadId, handoff.handoffId).pipe(
+          Effect.forkIn(handoffs),
+          Effect.flatMap(Fiber.join),
+        );
       }
       yield* setHandoff(
         input.threadId,
