@@ -28,6 +28,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -317,7 +318,7 @@ it.effect.each([
   }),
 );
 
-const skippedReadCatchesUp = (reads: Queue.Queue<void>) =>
+const skippedReadCatchesUp = (requests: Ref.Ref<number>) =>
   Effect.gen(function* () {
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     const reportForeground = Effect.gen(function* () {
@@ -337,41 +338,45 @@ const skippedReadCatchesUp = (reads: Queue.Queue<void>) =>
       );
     });
     yield* UsageLimitSources.make;
-    yield* Queue.take(reads);
+    yield* TestClock.adjust("1 second");
+    const first = yield* Ref.get(requests);
+    expect(first).toBeGreaterThan(0);
 
-    // The five-minute read finds no client.
+    // The five-minute read finds no client and waits for one.
     yield* TestClock.adjust("7 minutes");
-    expect(yield* Queue.size(reads)).toBe(0);
+    expect(yield* Ref.get(requests)).toBe(first);
     yield* reportForeground;
-    yield* Queue.take(reads);
+    yield* TestClock.adjust("1 second");
+    const returned = yield* Ref.get(requests);
+    expect(returned).toBeGreaterThan(first);
 
-    // The catch-up did not restart the timer: the next read is at ten minutes, not twelve.
-    yield* TestClock.adjust("2 minutes");
+    // The interval starts over at the return, so the hub read throttle has passed by the next read.
+    yield* TestClock.adjust("298 seconds");
     yield* reportForeground;
-    expect(yield* Queue.size(reads)).toBe(0);
-    yield* TestClock.adjust("1 minute");
-    yield* Queue.take(reads);
+    expect(yield* Ref.get(requests)).toBe(returned);
+    yield* TestClock.adjust("2 seconds");
+    expect(yield* Ref.get(requests)).toBeGreaterThan(returned);
   });
 
-it.effect(
-  "an HTTP quota read skipped with no client runs when one returns, on the same timer",
-  () =>
+it.effect.each([{ kind: "http" as const }, { kind: "cliproxy" as const }])(
+  "a $kind read skipped with no client runs when one returns, and the next an interval later",
+  ({ kind }) =>
     Effect.gen(function* () {
-      const reads = yield* Queue.unbounded<void>();
+      const requests = yield* Ref.make(0);
       const client = HttpClient.make((request) =>
-        Queue.offer(reads, undefined).pipe(
+        Ref.update(requests, (count) => count + 1).pipe(
           Effect.as(
             HttpClientResponse.fromWeb(request, Response.json({ version: 1, accounts: [] })),
           ),
         ),
       );
-      yield* skippedReadCatchesUp(reads).pipe(
+      yield* skippedReadCatchesUp(requests).pipe(
         Effect.provide(
           layerUsageTestEnv(
             {
               usageLimitSources: {
                 [UsageLimitSourceId.make("quota")]: {
-                  kind: "http",
+                  kind,
                   url: "https://quota.test/v1",
                   managementKey: "test-token",
                   enabled: true,

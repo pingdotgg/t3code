@@ -158,8 +158,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
-  const intervalCheckSkippedRef = yield* Ref.make(false);
-  const skippedIntervalChecks = yield* Queue.sliding<void>(1);
   const firstCheck = yield* Deferred.make<void>();
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
@@ -676,12 +674,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     return genericDemand || instanceDemand ? "due" : "unwanted";
   });
 
-  const runIntervalCheck = Ref.set(intervalCheckSkippedRef, false).pipe(
-    Effect.andThen(Ref.getAndSet(recheckPendingRef, false)),
-    Effect.flatMap((recheckPending) =>
-      refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
-    ),
-  );
+  // Completes with false when the interval or the retry delay changes while waiting.
+  const awaitIntervalDemand = Effect.gen(function* () {
+    const awaitBackgroundWork = host.awaitBackgroundWork;
+    if (awaitBackgroundWork === undefined) return false;
+    const { instanceId } = (yield* Ref.get(snapshotStateRef)).snapshot;
+    return yield* Effect.raceFirst(
+      Effect.raceFirst(
+        awaitBackgroundWork({ type: "provider-status" }),
+        awaitBackgroundWork({ type: "provider-status", instanceId }),
+      ).pipe(Effect.as(true)),
+      Queue.take(refreshIntervalChanges).pipe(Effect.as(false)),
+    );
+  });
 
   const getRefreshInterval =
     input.refreshInterval !== undefined
@@ -733,14 +738,25 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           Effect.flatMap((intervalElapsed) =>
             intervalElapsed && Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) > 0
               ? intervalCheck.pipe(
+                  // A check nobody wanted is not dropped: it runs when a client returns, and the
+                  // interval starts over from there, so read throttles and retries see one schedule.
+                  Effect.filterOrElse(
+                    (check) => check !== "unwanted",
+                    () =>
+                      awaitIntervalDemand.pipe(
+                        Effect.flatMap((wanted) =>
+                          wanted ? intervalCheck : Effect.succeed("idle"),
+                        ),
+                      ),
+                  ),
                   Effect.flatMap((check) =>
                     check === "due"
-                      ? runIntervalCheck
-                      : check === "unwanted"
-                        ? Ref.set(intervalCheckSkippedRef, true).pipe(
-                            Effect.andThen(Queue.offer(skippedIntervalChecks, undefined)),
-                          )
-                        : Effect.void,
+                      ? Ref.set(recheckPendingRef, false).pipe(
+                          Effect.andThen(
+                            refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
+                          ),
+                        )
+                      : Effect.void,
                   ),
                 )
               : Effect.void,
@@ -755,31 +771,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
     Effect.forkScoped,
   );
-
-  // A check skipped while no client wanted it runs when one returns, instead of a full interval
-  // later. The timer above keeps its cadence, so the next scheduled check is never pushed back.
-  const awaitBackgroundWork = host.awaitBackgroundWork;
-  if (awaitBackgroundWork !== undefined) {
-    yield* Effect.forever(
-      Queue.take(skippedIntervalChecks).pipe(
-        Effect.andThen(Ref.get(snapshotStateRef)),
-        Effect.flatMap(({ snapshot: { instanceId } }) =>
-          Effect.raceFirst(
-            awaitBackgroundWork({ type: "provider-status" }),
-            awaitBackgroundWork({ type: "provider-status", instanceId }),
-          ),
-        ),
-        Effect.andThen(Effect.all([Ref.get(intervalCheckSkippedRef), getRefreshInterval])),
-        Effect.flatMap(([skipped, interval]) =>
-          skipped && Duration.toMillis(Duration.fromInputUnsafe(interval)) > 0
-            ? intervalCheck
-            : Effect.succeed("idle"),
-        ),
-        Effect.flatMap((check) => (check === "due" ? runIntervalCheck : Effect.void)),
-        Effect.ignoreCause({ log: true }),
-      ),
-    ).pipe(Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>), Effect.forkScoped);
-  }
 
   // Probes spawn provider CLIs; starting them during server startup slows the first client load.
   yield* (host.awaitServerReady ?? Effect.void).pipe(

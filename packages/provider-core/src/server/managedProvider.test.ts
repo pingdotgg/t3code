@@ -269,40 +269,42 @@ describe("makeManagedServerProvider", () => {
     ),
   );
 
-  it.effect("runs a skipped periodic check when demand returns, without moving the next one", () =>
-    Effect.gen(function* () {
-      const demand = yield* Deferred.make<void>();
-      const checkCalls = yield* Ref.make(0);
-      const checks = yield* Queue.unbounded<void>();
-      yield* makeManagedServerProvider<TestSettings>({
-        resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-        getSettings: Effect.succeed({ enabled: true }),
-        streamSettings: Stream.empty,
-        haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
-        refreshOnInterval: () => true,
-        initialSnapshot: () => Effect.succeed(initialSnapshot),
-        checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
-          Effect.andThen(Queue.offer(checks, undefined)),
-          Effect.as(refreshedSnapshot),
-        ),
-        refreshInterval: "10 seconds",
-      }).pipe(Effect.provide(layerProviderHost({ runBackgroundWork: false, demand })));
+  it.effect(
+    "runs a skipped periodic check when demand returns, and the next an interval later",
+    () =>
+      Effect.gen(function* () {
+        const demand = yield* Deferred.make<void>();
+        const checkCalls = yield* Ref.make(0);
+        const checks = yield* Queue.unbounded<void>();
+        yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          refreshOnInterval: () => true,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
+            Effect.andThen(Queue.offer(checks, undefined)),
+            Effect.as(refreshedSnapshot),
+          ),
+          refreshInterval: "10 seconds",
+        }).pipe(Effect.provide(layerProviderHost({ runBackgroundWork: false, demand })));
 
-      yield* Queue.take(checks);
-      yield* TestClock.adjust("15 seconds");
-      assert.strictEqual(yield* Ref.get(checkCalls), 1);
+        yield* Queue.take(checks);
+        yield* TestClock.adjust("15 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 1);
 
-      yield* Deferred.succeed(demand, undefined);
-      yield* Queue.take(checks);
-      assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        yield* Deferred.succeed(demand, undefined);
+        yield* Queue.take(checks);
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
 
-      // The timer was not restarted by the catch-up: the 20 second check is still 5 seconds away.
-      yield* TestClock.adjust("4 seconds");
-      assert.strictEqual(yield* Ref.get(checkCalls), 2);
-      yield* TestClock.adjust("1 second");
-      yield* Queue.take(checks);
-      assert.strictEqual(yield* Ref.get(checkCalls), 3);
-    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+        // The interval starts over at the return, so a provider's own read throttle has passed.
+        yield* TestClock.adjust("9 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        yield* TestClock.adjust("1 second");
+        yield* Queue.take(checks);
+        assert.strictEqual(yield* Ref.get(checkCalls), 3);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
   it.effect("stops periodic recovery checks once the snapshot is ready", () =>
