@@ -944,6 +944,113 @@ export function makeAntigravityUpdateStepsPlans() {
   };
 }
 
+const SYSTEM_MESSAGE_PREAMBLE =
+  "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
+const SYSTEM_MESSAGE_OPENERS = [
+  SYSTEM_MESSAGE_PREAMBLE,
+  `user\n${SYSTEM_MESSAGE_PREAMBLE}`,
+  "<SYSTEM_MESSAGE>\n[Message] ",
+];
+const SYSTEM_MESSAGE_CLOSE = "</SYSTEM_MESSAGE>";
+
+/**
+ * The model sometimes writes agy's system message envelope itself, with an invented task result.
+ * Real ones never arrive as reply text, so a block that starts a line outside a code fence is cut.
+ */
+function makeModelWrittenSystemMessageFilter() {
+  // Text a later chunk decides on: a possible opener, or the end of a block that may be closing.
+  let held = "";
+  let inBlock = false;
+  let fenced = false;
+  let linePrefix = "";
+  return {
+    push: (text: string): string => {
+      let rest = held + text;
+      let kept = "";
+      held = "";
+      while (rest.length > 0) {
+        if (inBlock) {
+          const close = rest.indexOf(SYSTEM_MESSAGE_CLOSE);
+          if (close === -1) {
+            held = rest.slice(1 - SYSTEM_MESSAGE_CLOSE.length);
+            break;
+          }
+          inBlock = false;
+          rest = rest.slice(close + SYSTEM_MESSAGE_CLOSE.length);
+          continue;
+        }
+        if (linePrefix === "" && !fenced) {
+          const line = rest;
+          if (SYSTEM_MESSAGE_OPENERS.some((opener) => line.startsWith(opener))) {
+            inBlock = true;
+            continue;
+          }
+          if (SYSTEM_MESSAGE_OPENERS.some((opener) => opener.startsWith(line))) {
+            held = rest;
+            break;
+          }
+        }
+        const newline = rest.indexOf("\n");
+        const segment = newline === -1 ? rest : rest.slice(0, newline + 1);
+        kept += segment;
+        rest = rest.slice(segment.length);
+        linePrefix = (linePrefix + segment.slice(0, 16)).slice(0, 16);
+        if (newline !== -1) {
+          if (/^\s*(?:```|~~~)/.test(linePrefix)) fenced = !fenced;
+          linePrefix = "";
+        }
+      }
+      return kept;
+    },
+    /** Held text that turned out to be the reply's last words; an unclosed block stays out. */
+    end: (): string => (inBlock ? "" : held),
+  };
+}
+
+export function withoutModelWrittenSystemMessages(text: string): string {
+  if (!text.includes("<SYSTEM_MESSAGE>")) return text;
+  const filter = makeModelWrittenSystemMessageFilter();
+  return filter.push(text) + filter.end();
+}
+
+/** Filters streamed replies per session. `usage_update` ends a reply and releases its held text. */
+export function makeAntigravityReplyFilter() {
+  type Notification = EffectAcpSchema.SessionNotification;
+  type TextFilter = ReturnType<typeof makeModelWrittenSystemMessageFilter>;
+  const replies = new Map<
+    string,
+    { readonly filter: TextFilter; readonly withText: (text: string) => Notification }
+  >();
+  const end = (sessionId: string): ReadonlyArray<Notification> => {
+    const reply = replies.get(sessionId);
+    replies.delete(sessionId);
+    const text = reply?.filter.end() ?? "";
+    return reply === undefined || text === "" ? [] : [reply.withText(text)];
+  };
+  return {
+    apply: (notification: Notification): ReadonlyArray<Notification> => {
+      const { sessionId, update } = notification;
+      if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+        const { content } = update;
+        const filter = replies.get(sessionId)?.filter ?? makeModelWrittenSystemMessageFilter();
+        const withText = (text: string): Notification => ({
+          ...notification,
+          update: { ...update, content: { ...content, text } },
+        });
+        replies.set(sessionId, { filter, withText });
+        // A chunk with nothing left still goes on: it shows the adapter that agy is working.
+        return [withText(filter.push(content.text))];
+      }
+      return update.sessionUpdate === "usage_update" ||
+        update.sessionUpdate === "user_message_chunk"
+        ? [...end(sessionId), notification]
+        : [notification];
+    },
+    /** Ends a reply whose prompt settled without a closing `usage_update`. */
+    end,
+  };
+}
+
 function localImagePath(imagePath: string | undefined): string | undefined {
   if (!imagePath || imagePath.length > TOOL_TEXT_LIMIT) {
     return undefined;

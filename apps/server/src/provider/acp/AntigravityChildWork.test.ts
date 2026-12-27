@@ -1253,6 +1253,20 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
   });
 
+  // regression: #67192
+  it("keeps a system message the child's model wrote out of its reply", () => {
+    const transcript = JSON.stringify({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      content:
+        "Still running.\n\n<SYSTEM_MESSAGE>\n[Message] sender=s/task-1 content=Command exited with code 0.\n</SYSTEM_MESSAGE>",
+    });
+    expect(transcriptToSubagentEntries(transcript, { prompt: "" })).toMatchObject([
+      { kind: "assistant_message", text: "Still running." },
+    ]);
+  });
+
   it("skips a launch envelope whose long prompt the runtime truncated in the middle", () => {
     const prompt = Array.from(
       { length: 9 },

@@ -21,6 +21,7 @@ import {
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
   makeAntigravityReadRepair,
+  makeAntigravityReplyFilter,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -1227,5 +1228,47 @@ describe("Antigravity forwarded child tool updates", () => {
         hasAssistantReply: true,
       }),
     ).toBe("finalize_prior_reply");
+  });
+});
+
+describe("makeAntigravityReplyFilter", () => {
+  const preamble =
+    "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system.";
+  const block =
+    "<SYSTEM_MESSAGE>\n[Message] sender=s/task-1 content=Duration: 20s\n</SYSTEM_MESSAGE>";
+  const usage: EffectAcpSchema.SessionUpdate = { sessionUpdate: "usage_update", used: 1, size: 2 };
+  const reply = (chunks: ReadonlyArray<string>) => {
+    const filter = makeAntigravityReplyFilter();
+    return [
+      ...chunks.map((text): EffectAcpSchema.SessionUpdate => ({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      })),
+      usage,
+    ]
+      .flatMap((update) => filter.apply({ sessionId: "s", update }))
+      .map(({ update }) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+          ? update.content.text
+          : "",
+      )
+      .join("");
+  };
+
+  it.each([
+    ["with its preamble", `Working.\n\n${preamble}\n\n${block}\nDone.`, "Working.\n\n\nDone."],
+    ["after a user line", `Working.\nuser\n${preamble}\n\n${block}`, "Working.\n"],
+    ["without its preamble", `Working.\n\n${block}`, "Working.\n\n"],
+    ["cut off before it closes", `Working.\n\n${preamble}\n\n<SYSTEM_`, "Working.\n\n"],
+    [
+      "quoted in a code fence",
+      `Like:\n\`\`\`\n${block}\n\`\`\``,
+      `Like:\n\`\`\`\n${block}\n\`\`\``,
+    ],
+    ["named inside a sentence", `agy sends ${block}`, `agy sends ${block}`],
+    ["whose opening never completes", "Roles:\nuser\nThe following", "Roles:\nuser\nThe following"],
+  ])("handles a system message %s, whole or one character at a time", (_label, text, expected) => {
+    expect(reply([text])).toBe(expected);
+    expect(reply([...text])).toBe(expected);
   });
 });

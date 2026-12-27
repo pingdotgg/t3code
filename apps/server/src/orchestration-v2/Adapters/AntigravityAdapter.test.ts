@@ -3510,6 +3510,87 @@ describe("AntigravityAdapter model-written system messages", () => {
         );
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("shows the next reply after a prompt ended inside a system message", () =>
+    Effect.gen(function* () {
+      const chunks = ["First.\n\n<SYSTEM_MESSAGE>\n[Message] cut off", "Second, by the user"];
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onPrompt: Effect.fn("cutOff.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(u.msg(chunks.shift() ?? ""));
+            // Held as a possible `user` line until the prompt settles.
+            if (chunks.length === 0) yield* ctrl.emitSessionUpdate(u.msg("\nuser"));
+            return END_TURN;
+          }),
+        },
+      });
+      yield* agy.thread.turn("one");
+      yield* agy.thread.turn("two");
+      assert.deepEqual(
+        agy.harness
+          .turnItems()
+          .flatMap((i) => (i.type === "assistant_message" ? [i.text.trim()] : [])),
+        ["First.", "Second, by the user\nuser"],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps a child's system message out when the root prompt ends inside it", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onPrompt: Effect.fn("childBlock.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.tc("call_bg", "node work.mjs", "execute", "in_progress", {
+                CommandLine: "node work.mjs",
+              }),
+            );
+            yield* ctrl.emitSessionUpdate(
+              u.tc(
+                "call_swarm_author",
+                "Run swarm",
+                "other",
+                "in_progress",
+                { action: "add", name: "author", brief: "Fix bug 1" },
+                { conversation_id: "worker-1", name: "author" },
+              ),
+            );
+            yield* ctrl.emitSessionUpdate(
+              u.msg("Working.\n\n<SYSTEM_MESSAGE>\n[Message] Duration:"),
+              "worker-1",
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("delegate");
+      yield* Queue.take(agy.promptSettledWithBackgroundWork);
+      yield* agy
+        .controller()
+        .emitSessionUpdate(u.msg(" 20s\n</SYSTEM_MESSAGE>\nDone."), "worker-1");
+      yield* agy.send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_bg",
+        status: "completed",
+      });
+      yield* agy.send(u.msg("Root done."));
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("5 seconds");
+      yield* turn.awaitTerminal();
+      const childThreadId = agy.harness.eventsOf("app_thread.created")[0]?.appThread.id;
+      const childReply = agy.harness
+        .events()
+        .flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === childThreadId &&
+          event.turnItem.type === "assistant_message"
+            ? [event.turnItem.text]
+            : [],
+        )
+        .at(-1);
+      assert.equal(childReply, "Working.\n\n\nDone.");
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter mid-turn restart recovery", () => {

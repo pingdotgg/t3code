@@ -62,6 +62,7 @@ import {
   extractAntigravityUserInputQuestion,
   isAntigravityForwardedChildToolUpdate,
   makeAntigravityReadRepair,
+  makeAntigravityReplyFilter,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
@@ -222,18 +223,10 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
-      const prompt: typeof runtime.prompt = (...args) =>
-        runtime.prompt(...args).pipe(
-          Effect.catchTags({
-            AcpProcessExitedError: (error) =>
-              diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
-                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-              ),
-          }),
-        );
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
+      const replies = makeAntigravityReplyFilter();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
@@ -241,8 +234,54 @@ export function makeAntigravityAcpAdapterFlavor(
       let startupDone = false;
       let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      let promptsInFlight = 0;
+      // Child sessions can keep streaming after the root prompt settles, so only the root's reply ends.
+      let rootSessionId: string | undefined;
+      const adoptRoot = <E, R>(
+        opened: Effect.Effect<AcpSessionRuntime.AcpSessionRuntimeStartResult, E, R>,
+      ) =>
+        Effect.tap(opened, ({ sessionId }) =>
+          Effect.sync(() => {
+            rootSessionId = sessionId;
+          }),
+        );
+      const endRootReply = () => (rootSessionId === undefined ? [] : replies.end(rootSessionId));
+      const releaseReplies = Effect.suspend(() => {
+        if (promptsInFlight > 1 || projectUpdate === undefined) return Effect.void;
+        const released = endRootReply();
+        return released.length === 0
+          ? Effect.void
+          : updates
+              .withPermit(Effect.forEach(released, projectUpdate, { discard: true }))
+              .pipe(Effect.ignore);
+      });
+      const prompt: typeof runtime.prompt = (...args) =>
+        Effect.suspend(() => {
+          promptsInFlight += 1;
+          return runtime.prompt(...args).pipe(
+            Effect.tap(releaseReplies),
+            // A failed or stopped prompt must not leave an open block to swallow the next reply.
+            Effect.ensuring(
+              Effect.sync(() => {
+                promptsInFlight -= 1;
+                if (promptsInFlight === 0) endRootReply();
+              }),
+            ),
+          );
+        }).pipe(
+          Effect.catchTags({
+            AcpProcessExitedError: (error) =>
+              diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
+                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              ),
+          }),
+        );
       return {
         ...runtime,
+        newSession: (...args) => adoptRoot(runtime.newSession(...args)),
+        loadSession: (...args) => adoptRoot(runtime.loadSession(...args)),
+        resumeSession: (...args) => adoptRoot(runtime.resumeSession(...args)),
+        forkSession: (...args) => adoptRoot(runtime.forkSession(...args)),
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
             handler(request, context).pipe(
@@ -350,7 +389,11 @@ export function makeAntigravityAcpAdapterFlavor(
             const update = plans(repaired);
             return started.pipe(
               Effect.andThen(
-                update === undefined ? Effect.void : updates.withPermit(handler(update)),
+                update === undefined
+                  ? Effect.void
+                  : updates.withPermit(
+                      Effect.forEach(replies.apply(update), handler, { discard: true }),
+                    ),
               ),
             );
           });
@@ -377,7 +420,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 errorMessage: "The Antigravity session belongs to another workspace.",
               });
             }
-            return yield* runtime.start();
+            return yield* adoptRoot(runtime.start());
           },
           Effect.tap(
             (started) =>
