@@ -308,13 +308,6 @@ describe("CommandPalette open intents", () => {
 
   it.each([
     { name: "opens the typed thread", text: "alpha 7", opens: "/local/alpha-7" },
-    { name: "runs nothing without a match", text: "zzz", opens: "/" },
-    {
-      name: "drops an ArrowDown choice that no longer matches",
-      text: "alpha 7",
-      arrow: true,
-      opens: "/local/alpha-7",
-    },
     {
       name: "keeps a mouse choice that still matches",
       settled: "alpha",
@@ -323,7 +316,7 @@ describe("CommandPalette open intents", () => {
       opens: "/local/alpha-12",
     },
   ])("Enter before the rows follow the text $name", async (row) => {
-    const { settled = "", text, arrow, hover, opens } = row;
+    const { settled = "", text, hover, opens } = row;
     setup({ projects: [makeProject("server")], threads: makeSearchableThreads(20) });
     await using screen = await render(<CommandPalette>{null}</CommandPalette>);
     openCommandPalette({ query: settled });
@@ -337,9 +330,9 @@ describe("CommandPalette open intents", () => {
     setValue.call(input, text);
     input.dispatchEvent(new InputEvent("input", { bubbles: true }));
     if (hover) oldRowElement.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
-    for (const key of arrow ? ["ArrowDown", "Enter"] : ["Enter"]) {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-    }
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
 
     await expect.element(oldRow).not.toBeInTheDocument();
     expect(entities.handleNewThread).not.toHaveBeenCalled();

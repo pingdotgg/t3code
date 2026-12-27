@@ -3044,12 +3044,12 @@ function OpenCommandPaletteDialog(props: {
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
-  const findActiveItem = useStableCallback(
-    (highlightedItemValue: string | null) =>
-      findHighlightedCommandPaletteItem(displayedGroups, highlightedItemValue) ??
-      (autoHighlightsFirstRow
-        ? findHighlightedCommandPaletteItem(displayedGroups, resultRows.itemValues[0] ?? null)
-        : null),
+  // Stable, so Enter reads the new rows after its flushSync.
+  const findActiveItem = useStableCallback((highlightedItemValue: string | null) =>
+    findHighlightedCommandPaletteItem(
+      displayedGroups,
+      highlightedItemValue ?? (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
+    ),
   );
 
   const inputPlaceholder =
@@ -3333,7 +3333,8 @@ function OpenCommandPaletteDialog(props: {
       const rowsAreStale = deferredQuery !== query;
       if (rowsAreStale) flushSync(() => setEnteredSearch(searchState));
       // The new rows move the highlight to whatever took its position, so look up the row chosen before.
-      const highlightedItem = findActiveItem(highlightedItemValue);
+      const highlightedItem =
+        findActiveItem(highlightedItemValue) ?? (rowsAreStale ? findActiveItem(null) : null);
       if (highlightedItem || rowsAreStale) {
         (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
         event.preventDefault();
