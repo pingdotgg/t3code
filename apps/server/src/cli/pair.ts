@@ -52,7 +52,7 @@ import {
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
-import { baseDirFlag, DurationFromString } from "./config.ts";
+import { baseDirFlag, TtlFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
@@ -583,7 +583,7 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
 });
 
 const ttlFlag = Flag.String("ttl").pipe(
-  Flag.withSchema(DurationFromString),
+  Flag.withSchema(TtlFromString),
   Flag.withDescription(
     "Token TTL, for example `5m`, `1h`, or `15 minutes`. Defaults to 5 minutes.",
   ),
