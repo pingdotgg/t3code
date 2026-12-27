@@ -881,6 +881,7 @@ describe("DesktopBackendManager", () => {
         status: Ref.Ref<number>,
         onReady?: Effect.Effect<void>,
         stdout: string | Stream.Stream<Uint8Array> = "",
+        failures = reports,
       ) =>
         makeTestInstance({
           config: pollingConfig,
@@ -908,7 +909,7 @@ describe("DesktopBackendManager", () => {
             Effect.sync(() => {
               progress.push(value);
             }),
-          onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
+          onStartupFailure: (failure) => Queue.offer(failures, failure).pipe(Effect.asVoid),
           ...(onReady ? { onReady } : {}),
         }).pipe(Effect.tap((instance) => instance.start));
 
@@ -976,21 +977,25 @@ describe("DesktopBackendManager", () => {
       assert.isNull(progress.at(-1));
 
       const lateOutput = yield* Queue.unbounded<Uint8Array>();
-      yield* startInstance(yield* Ref.make(503), undefined, Stream.fromQueue(lateOutput));
+      const lateReports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
+      yield* startInstance(
+        yield* Ref.make(503),
+        undefined,
+        Stream.fromQueue(lateOutput),
+        lateReports,
+      );
       const writeLateOutput = (text: string) =>
         Queue.offer(lateOutput, new TextEncoder().encode(text)).pipe(
           Effect.andThen(Queue.take(outputProcessed)),
         );
-      yield* writeLateOutput(
-        `${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n${DATABASE_MIGRATION_PROGRESS_MESSAGE} (1 of 1)\n`,
-      );
+      yield* writeLateOutput(`${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n`);
       yield* TestClock.adjust(Duration.seconds(176));
       yield* writeLateOutput(`${DATABASE_MIGRATIONS_FINISHED_MESSAGE}\n`);
       yield* TestClock.adjust(Duration.seconds(179));
-      assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+      assert.isTrue(Option.isNone(yield* Queue.poll(lateReports)));
       yield* TestClock.adjust(Duration.seconds(1));
       assert.equal(
-        (yield* Queue.take(reports)).reason,
+        (yield* Queue.take(lateReports)).reason,
         "The server started but did not become ready in time.",
       );
 

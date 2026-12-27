@@ -34,6 +34,7 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
 import {
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
@@ -1260,10 +1261,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                       Option.isSome(latest.active) &&
                       latest.active.value.id === runId
                     ) {
-                      const previous = yield* Ref.get(migrationProgress);
-                      const progress = databaseMigrationProgress(output, previous);
-                      yield* Ref.set(migrationProgress, progress);
-                      if (previous !== null && progress === null) {
+                      const progress = yield* Ref.updateAndGet(migrationProgress, (previous) =>
+                        databaseMigrationProgress(output, previous),
+                      );
+                      if (
+                        Option.isNone(yield* Ref.get(migrationsFinishedAt)) &&
+                        output.includes(DATABASE_MIGRATIONS_FINISHED_MESSAGE)
+                      ) {
                         yield* Ref.set(
                           migrationsFinishedAt,
                           Option.some(yield* Clock.currentTimeMillis),
