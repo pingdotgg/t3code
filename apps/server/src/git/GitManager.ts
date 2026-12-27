@@ -2720,6 +2720,62 @@ export const make = Effect.gen(function* () {
     return pr.state === "open" && matchesBranchHeadContext(pr, head) ? pr : null;
   });
 
+  const forkPrLink = Effect.fnUntraced(function* (
+    cwd: string,
+    input: { readonly remoteName: string; readonly remoteUrl: string | null },
+    url: string,
+    repository: string | null,
+  ) {
+    const { remoteName, remoteUrl } = input;
+    const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);
+    // Check the transport Git will use after URL rewrites, including SSH host aliases.
+    if (!parsed || !repository || !remoteUrl || !parseGitRemoteRepository(remoteUrl)) return null;
+    // Repository keys omit ports. Compare the web service before comparing the keys.
+    const webUrl = new URL(url);
+    if (/^https?:\/\//iu.test(remoteUrl) && URL.parse(remoteUrl)?.port !== webUrl.port) return null;
+    let remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
+    const { link, definition } = parsed;
+    const remote = isSshRemoteUrl(remoteUrl)
+      ? sourceControlDefinitions.recognizeRemote(remoteUrl)
+      : null;
+    const hostProvider = remote ? yield* sourceControlProviders.get(definition.kind) : null;
+    if (remote && hostProvider?.resolveRemoteWebHost) {
+      const requestedHost = link.authority ?? webUrl.host;
+      const host = yield* hostProvider.resolveRemoteWebHost({
+        cwd,
+        context: { provider: remote, remoteName, remoteUrl, requestedHost },
+        resolveContext: (request) =>
+          sourceControlProviders
+            .resolveHandle(request)
+            .pipe(Effect.map((handle) => handle.context)),
+      });
+      if (host !== null) {
+        if (host !== requestedHost) return null;
+        remoteKey = remoteKey.replace(/^[^/]+/u, () => link.host);
+      }
+    }
+    const destination = sourceControlDefinitions.canonicalRepositoryKey(remoteKey);
+    const fork = sourceControlDefinitions.canonicalRepositoryKey(`${link.host}/${repository}`);
+    return destination === fork ? link : null;
+  });
+
+  // With no push, the saved URL may predate a move to a different host.
+  const readCurrentCheckoutPr = Effect.fnUntraced(function* (cwd: string, head: BranchHeadContext) {
+    const url = yield* readConfigValueNullable(cwd, checkedOutPullRequestKey(head.localBranch));
+    if (url) {
+      if (!head.remoteName) return null;
+      const remoteUrl = yield* gitCore.effectiveFetchUrl(cwd, head.remoteName);
+      const link = yield* forkPrLink(
+        cwd,
+        { remoteName: head.remoteName, remoteUrl },
+        url,
+        head.headRepositoryNameWithOwner,
+      );
+      if (!link) return null;
+    }
+    return yield* readCheckoutPr(cwd, head, url);
+  });
+
   // An alias or a stale checkout marker alone cannot authorize a push to a shared branch.
   const confirmForkHead = Effect.fn("GitManager.confirmForkHead")(
     function* (
@@ -2738,43 +2794,8 @@ export const make = Effect.gen(function* () {
           ? yield* readCheckoutPr(cwd, head, input.checkedOutUrl)
           : yield* findOpenPr(cwd, head, head.preferredHeadSelector);
       if (!pr?.isCrossRepository) return false;
-      const parsed = sourceControlDefinitions.parseChangeRequestUrl(pr.url);
-      const repository = resolveHeadRepositoryNameWithOwner(pr);
-      if (!parsed || parsed.link.number !== pr.number || !repository) return null;
-
-      // Check the transport Git will use after URL rewrites, including SSH host aliases.
-      const { remoteUrl } = input;
-      if (!parseGitRemoteRepository(remoteUrl)) return null;
-      // Repository keys omit ports. An HTTP remote must name the same web service as the PR.
-      if (
-        /^https?:\/\//iu.test(remoteUrl) &&
-        URL.parse(remoteUrl)?.port !== URL.parse(pr.url)?.port
-      )
-        return null;
-      let remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
-      const { link, definition } = parsed;
-      const remote = isSshRemoteUrl(remoteUrl)
-        ? sourceControlDefinitions.recognizeRemote(remoteUrl)
-        : null;
-      const hostProvider = remote ? yield* sourceControlProviders.get(definition.kind) : null;
-      if (remote && hostProvider?.resolveRemoteWebHost) {
-        const requestedHost = link.authority ?? link.host;
-        const host = yield* hostProvider.resolveRemoteWebHost({
-          cwd,
-          context: { provider: remote, remoteName: input.remoteName, remoteUrl, requestedHost },
-          resolveContext: (request) =>
-            sourceControlProviders
-              .resolveHandle(request)
-              .pipe(Effect.map((handle) => handle.context)),
-        });
-        if (host !== null) {
-          if (host !== requestedHost) return null;
-          remoteKey = remoteKey.replace(/^[^/]+/u, () => link.host);
-        }
-      }
-      const destination = sourceControlDefinitions.canonicalRepositoryKey(remoteKey);
-      const fork = sourceControlDefinitions.canonicalRepositoryKey(`${link.host}/${repository}`);
-      if (destination !== fork) return null;
+      const link = yield* forkPrLink(cwd, input, pr.url, resolveHeadRepositoryNameWithOwner(pr));
+      if (link?.number !== pr.number) return null;
       onVerified?.({
         remoteName: input.remoteName,
         upstreamRef: input.upstreamRef,
@@ -3405,10 +3426,19 @@ export const make = Effect.gen(function* () {
     // The host's duplicate check applies only in its default repository. The checkout
     // can name a PR elsewhere, including when the branch needed no push.
     if (headContext.isCrossRepository && (verifiedFork || !pushRemoteRef)) {
-      const url =
-        verifiedFork?.url ??
-        (yield* readConfigValueNullable(cwd, checkedOutPullRequestKey(branch)));
-      const checkout = yield* readCheckoutPr(cwd, headContext, url);
+      const checkout = yield* (
+        verifiedFork
+          ? readCheckoutPr(cwd, verifiedFork, verifiedFork.url)
+          : readCurrentCheckoutPr(cwd, headContext)
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new SourceControlProviderError({
+              ...cause,
+              detail: `${verifiedFork ? "The branch is on the remote. " : ""}Could not check the saved pull request. Try again. ${cause.detail}`,
+            }),
+        ),
+      );
       if (checkout && (requestedBase === undefined || checkout.baseRefName === requestedBase)) {
         return openedExisting(checkout);
       }

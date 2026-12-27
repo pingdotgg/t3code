@@ -530,6 +530,8 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
     readonly pushHooks: (cwd: string) => Effect.Effect<PushHooks | null, GitCommandError>;
+    /** First fetch URL after Git applies URL rewrites. */
+    readonly effectiveFetchUrl: (cwd: string, remoteName: string) => Effect.Effect<string | null>;
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
     readonly resolvePushTarget: (
       cwd: string,
