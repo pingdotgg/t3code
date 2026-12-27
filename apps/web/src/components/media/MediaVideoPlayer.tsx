@@ -7,6 +7,7 @@ import { useState, type CSSProperties } from "react";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
+import { focusFullscreenVideo } from "../../lib/videoFullscreenFocus";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
@@ -81,20 +82,36 @@ export function MediaVideoPlayer({
 
   // Retry and failure remount the element, so its listeners live and die with it.
   const attachVideo = (video: HTMLVideoElement) => {
+    // A thread pop-out has its own document.
+    const document = video.ownerDocument;
     const pauseWhenHidden = () => {
-      // Native fullscreen can hide the inline page while this video is still visible.
-      const fullscreen =
+      // Native fullscreen and picture-in-picture show this video while its page is hidden.
+      const shownOutsidePage =
+        document.pictureInPictureElement === video ||
         document.fullscreenElement?.contains(video) ||
         ("webkitDisplayingFullscreen" in video && video.webkitDisplayingFullscreen === true);
-      if (document.hidden && !fullscreen) video.pause();
+      if (document.hidden && !shownOutsidePage) video.pause();
+    };
+    const onFullscreenChange = () => {
+      pauseWhenHidden();
+      focusFullscreenVideo(video);
+    };
+    // Chromium's "Back to tab" leaves picture-in-picture just before the tab counts as visible.
+    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+    const pauseIfStillHidden = () => {
+      clearTimeout(leaveTimer);
+      leaveTimer = setTimeout(pauseWhenHidden, 500);
     };
     document.addEventListener("visibilitychange", pauseWhenHidden);
-    document.addEventListener("fullscreenchange", pauseWhenHidden);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
     video.addEventListener("webkitendfullscreen", pauseWhenHidden);
+    video.addEventListener("leavepictureinpicture", pauseIfStillHidden);
     return () => {
       document.removeEventListener("visibilitychange", pauseWhenHidden);
-      document.removeEventListener("fullscreenchange", pauseWhenHidden);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
       video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
+      video.removeEventListener("leavepictureinpicture", pauseIfStillHidden);
+      clearTimeout(leaveTimer);
       video.pause();
       // Pausing leaves the download open. React can reattach the ref in the same commit.
       queueMicrotask(() => {
