@@ -1,5 +1,5 @@
 import type { DeviceKeyboardKeys } from "@t3tools/contracts/device";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createDeviceStreamClient,
@@ -164,7 +164,13 @@ const FRENCH_KEYS: DeviceKeyboardKeys = {
 };
 
 describe("iOS key protocol", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   let lastPid = 0;
   const connectKeyboard = async (initialKeys: DeviceKeyboardKeys | null) => {
@@ -252,6 +258,7 @@ describe("iOS key protocol", () => {
           altKey: held.includes("Alt"),
           metaKey: held.includes("Meta"),
           isComposing: held.includes("Composing"),
+          repeat: held.includes("Repeat"),
           getModifierState: (name: string) => held.includes(name),
         } as KeyboardEvent,
         phase,
@@ -272,15 +279,18 @@ describe("iOS key protocol", () => {
     client.sendTouch("begin", 0, 0);
     expect(readPackets()).toEqual(["touch"]);
     expect(tap("Enter", "Enter")).toEqual([]);
+    vi.advanceTimersByTime(100);
     client.sendTouch("end", 0, 0);
     expect(readPackets()).toEqual([]);
     answerLayout();
+    await vi.waitFor(() => expect(readPackets()).toEqual(["+28", "-28"]));
     await vi.waitFor(() => expect(readPackets()).toEqual(["+28", "-28", "touch"]));
     // The touch could have opened another app.
     expect(tap("Enter", "Enter")).toEqual([]);
     await vi.waitFor(() => expect(readPackets()).toEqual(["+28", "-28"]));
     const openApp = (app: number) => {
       foregroundPid = app;
+      vi.advanceTimersByTime(200);
       client.sendTouch("begin", 0, 0);
     };
     const setKeys = (changed: DeviceKeyboardKeys | null) => {
@@ -335,6 +345,8 @@ describe("iOS key protocol", () => {
       expect(key("down", "BracketLeft", "Dead")).toEqual([]);
       expect(key("down", "KeyE", "e")).toEqual([]);
       expect(key("press", "KeyE", "\u00ea")).toEqual(["-e3", "+e2", "+c", "-c", "-e2", "+8", "-8"]);
+      expect(key("down", "KeyE", "\u00ea", ["Repeat"])).toEqual([]);
+      expect(key("down", "KeyE", "e", ["Repeat"])).toEqual([]);
       expect(key("up", "KeyE", "e")).toEqual([]);
 
       expect(key("down", "KeyE", "e")).toEqual(["+8"]);

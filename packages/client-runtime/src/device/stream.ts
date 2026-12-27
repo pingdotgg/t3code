@@ -422,6 +422,9 @@ const IOS_ORIENTATIONS: ReadonlyArray<DeviceScreenSize["orientation"]> = [
   "landscape_right",
 ];
 
+// iOS drops keys that are this close to a touch, and reports nothing when it has handled them.
+const IOS_TOUCH_GAP_MS = 150;
+
 // iOS fixes an app's layout at its first hardware key, until the app restarts, and does not report
 // it. Kept outside the client, so an app is still known after the panel closes and opens.
 const iosAppLayouts = new Map<string, KeyboardLayout | null>();
@@ -463,7 +466,10 @@ export function createDeviceStreamClient(
   let iosKeyboardRequest: AbortController | null = null;
   // Typing waits here while its layout is looked up. Input that comes after it waits too, so text
   // does not end up in a field the user taps next.
-  const waitingInput: Array<{ run: () => void; types: boolean }> = [];
+  type Input = { run: () => void; kind: "typing" | "touch" | "other"; at: number };
+  const waitingInput: Array<Input> = [];
+  let lastInput = { kind: "other", at: -Infinity, ranAt: -Infinity };
+  let inputTimer: ReturnType<typeof setTimeout> | null = null;
   let deadKey: KeyboardEvent | null = null;
   let accentedKey: KeyboardEvent | null = null;
   let deadKeyBefore: KeyboardEvent | null = null;
@@ -1537,36 +1543,50 @@ export function createDeviceStreamClient(
     socket?.readyState === WebSocket.OPEN;
 
   const runWaitingInput = () => {
-    while (iosKeyboardRequest === null) {
+    while (iosKeyboardRequest === null && inputTimer === null) {
       const [next] = waitingInput;
       if (!next) return;
-      if (next.types && iosAppMayHaveChanged && inputOpen()) {
+      if (next.kind === "typing" && iosAppMayHaveChanged && inputOpen()) {
         void findIosKeyboardLayout();
         return;
       }
+      // Input that waited keeps the time the user left around a touch.
+      const nearTouch = next.kind === "touch" || lastInput.kind === "touch";
+      const gap = nearTouch ? Math.min(next.at - lastInput.at, IOS_TOUCH_GAP_MS) : 0;
+      const wait = lastInput.ranAt + gap - performance.now();
+      if (wait >= 1) {
+        inputTimer = setTimeout(() => {
+          inputTimer = null;
+          runWaitingInput();
+        }, wait);
+        return;
+      }
       waitingInput.shift();
+      lastInput = { kind: next.kind, at: next.at, ranAt: performance.now() };
       next.run();
     }
   };
-  const runInOrder = (run: () => void, types = false) => {
-    waitingInput.push({ run, types });
+  const runInOrder = (run: () => void, kind: Input["kind"] = "other") => {
+    waitingInput.push({ run, kind, at: performance.now() });
     runWaitingInput();
   };
   /** Runs while input is closed, so this sends nothing and only tracks which keys are held. */
   const dropWaitingInput = () => {
     iosKeyboardRequest?.abort();
     iosKeyboardRequest = null;
+    if (inputTimer !== null) clearTimeout(inputTimer);
+    inputTimer = null;
     for (const { run } of waitingInput.splice(0)) run();
   };
 
   const sendNow = (payload: Uint8Array<ArrayBuffer> | string) => {
     if (inputOpen()) socket?.send(payload);
   };
-  const send = (payload: Uint8Array<ArrayBuffer> | string) =>
+  const send = (payload: Uint8Array<ArrayBuffer> | string, kind?: Input["kind"]) =>
     runInOrder(() => {
       iosAppMayHaveChanged = platform === "ios";
       sendNow(payload);
-    });
+    }, kind);
 
   const iosKeyboard = createIosKeyboard(
     (type, usage) => sendNow(taggedJson(IOS_MSG_KEY, { type, usage })),
@@ -1676,7 +1696,7 @@ export function createDeviceStreamClient(
     controlDuo: duoControl.enqueue,
     sendRawTouch: (phase, x, y) => {
       if (platform !== "ios") return;
-      send(taggedJson(IOS_MSG_TOUCH, { type: phase, x, y }));
+      send(taggedJson(IOS_MSG_TOUCH, { type: phase, x, y }), "touch");
     },
     setDuoPanels(panels) {
       if (platform !== "ios" || target.videoOnly || stopped || panelSinks === panels) return;
@@ -1705,7 +1725,7 @@ export function createDeviceStreamClient(
     },
     sendTouch: (phase, x, y) => {
       if (avcc) {
-        send(taggedJson(IOS_MSG_TOUCH, { type: phase, ...rawPoint(x, y) }));
+        send(taggedJson(IOS_MSG_TOUCH, { type: phase, ...rawPoint(x, y) }), "touch");
         return;
       }
       const action = phase === "begin" ? "down" : phase === "move" ? "move" : "up";
@@ -1724,12 +1744,12 @@ export function createDeviceStreamClient(
         runInOrder(() => {
           tapSimulatorDeadKey(deadKeyEvent, event.key);
           sendKeyDown(event, event.key);
-        }, true);
+        }, "typing");
         return true;
       }
       const sendsCharacters = platform === "ios" ? iosKeyboardLayout !== null : !avcc;
       if (sendsCharacters && waitsForAccent(event, usage)) return false;
-      runInOrder(() => sendKeyDown(event, event.key), true);
+      runInOrder(() => sendKeyDown(event, event.key), "typing");
       return true;
     },
     typeText: (text) => {
@@ -1743,7 +1763,7 @@ export function createDeviceStreamClient(
           }
           iosKeyboard.typeText(text, iosKeyboardLayout);
           void confirmIosKeyboardLayout();
-        }, true);
+        }, "typing");
       }
     },
     releaseKeys: () =>

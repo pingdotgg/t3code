@@ -97,6 +97,10 @@ export interface DeviceStreamHandle {
   readonly inputConnected: boolean;
 }
 
+/** Moves focus inside the panel without showing or hiding the focus ring. */
+const moveFocus = (element: HTMLElement | null) =>
+  element?.focus({ focusVisible: document.activeElement?.matches(":focus-visible") ?? false });
+
 export function DeviceStreamView(props: {
   readonly environmentId: EnvironmentId;
   readonly platform: DevicePlatform;
@@ -391,7 +395,7 @@ export function DeviceStreamView(props: {
               leftTextField,
               timer: window.setTimeout(() => {
                 held.leftTextField = true;
-                host.focus();
+                moveFocus(host);
               }, LEAVE_TEXT_FIELD_AFTER_MS),
             };
             heldCharacter.current = held;
@@ -415,7 +419,7 @@ export function DeviceStreamView(props: {
           const held = heldCharacter.current;
           if (!held || (event.code !== held.code && event.key !== "Meta")) return;
           forgetHeldCharacter();
-          if (held.leftTextField) textFieldRef.current?.focus({ focusVisible: false });
+          if (held.leftTextField) moveFocus(textFieldRef.current);
         }}
       >
         {NEEDS_TEXT_FIELD ? (

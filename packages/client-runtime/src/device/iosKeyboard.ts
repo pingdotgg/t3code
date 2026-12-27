@@ -130,6 +130,8 @@ export function createIosKeyboard(
         return;
       }
       if (!isOpen()) return;
+      // iOS does not repeat characters. After an accent, the browser repeats it or its bare letter.
+      if (event.repeat && character.length === 1 && !pressed.has(event.code)) return;
       syncHeld(event);
       const keys = layout === null ? [] : characterKeys(event, character, layout);
       const chord = isKeyChord(event);
