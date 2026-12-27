@@ -93,17 +93,21 @@ describe("resolveUserMessagePresentation", () => {
   });
 
   it.each([
-    { createdBy: "system", creationSource: "server" },
-    { createdBy: "agent", creationSource: "mcp" },
-  ] as const)("names the workflow whose run sent a $createdBy message", (sender) => {
-    const workflowRun = {
-      environmentId: EnvironmentId.make("here"),
-      runId: "run-1",
-      workflow: "pr-review",
-      step: "deliver",
-    };
-    expect(
-      resolveUserMessagePresentation({ role: "user", text: "Findings.", workflowRun, ...sender }),
-    ).toMatchObject({ attribution: "workflow", workflowRun });
-  });
+    { createdBy: "system", creationSource: "server", attribution: "workflow" },
+    // Folded, as it was before it named its run.
+    { createdBy: "agent", creationSource: "mcp", attribution: "agent" },
+  ] as const)(
+    "names the workflow whose run sent a $createdBy message",
+    ({ attribution, ...sender }) => {
+      const workflowRun = {
+        environmentId: EnvironmentId.make("here"),
+        runId: "run-1",
+        workflow: "pr-review",
+        step: "deliver",
+      };
+      expect(
+        resolveUserMessagePresentation({ role: "user", text: "Findings.", workflowRun, ...sender }),
+      ).toMatchObject({ attribution, workflowRun });
+    },
+  );
 });

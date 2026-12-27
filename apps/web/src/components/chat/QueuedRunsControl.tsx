@@ -640,6 +640,7 @@ function QueuedMessage(props: {
             icon: MessagesSquareIcon,
             label:
               senderTitle ||
+              presentation?.workflowRun?.workflow ||
               gt({ context: "fallback name of the agent that sent a message" })`Agent`,
             fitLabel: !senderTitle,
             summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
@@ -654,7 +655,9 @@ function QueuedMessage(props: {
           <T>Sent by T3 Code</T>
         </p>
       ) : null}
-      {presentation?.workflowRun ? <WorkflowMessageSender run={presentation.workflowRun} /> : null}
+      {presentation?.workflowRun ? (
+        <WorkflowMessageSender run={presentation.workflowRun} opensRun={false} />
+      ) : null}
       {presentation?.guestName === undefined ? null : (
         <GuestMessageName name={presentation.guestName} />
       )}

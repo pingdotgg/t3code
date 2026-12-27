@@ -761,7 +761,9 @@ function UserTimelineRow({
     useThreadTitle(folded && canOpenThreads ? senderRef : null, ctx.activeThreadEnvironmentId) ||
     sender?.title?.trim();
   const senderLabel =
-    senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
+    senderTitle ||
+    userMessage.workflowRun?.workflow ||
+    gt({ context: "sender of a message from another agent" })`Agent`;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
@@ -1204,7 +1206,9 @@ function UserTimelineRow({
           <T>Sent by T3 Code</T>
         </p>
       ) : null}
-      {userMessage.workflowRun ? <WorkflowMessageSender run={userMessage.workflowRun} /> : null}
+      {userMessage.workflowRun ? (
+        <WorkflowMessageSender run={userMessage.workflowRun} opensRun />
+      ) : null}
       {/* The row's heading already names the guest for screen readers. */}
       {userMessage.guestName !== undefined ? (
         <div aria-hidden>

@@ -151,7 +151,7 @@ export function resolveUserMessagePresentation(message: {
   readonly text: string;
   readonly attribution: "automation" | "workflow" | "agent" | "t3code" | "guest" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
-  /** Set when `attribution` is "workflow". */
+  /** The run that sent the message: "workflow" from here, "agent" from a linked environment. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
@@ -179,7 +179,9 @@ export function resolveUserMessagePresentation(message: {
   if (message.workflowRun !== undefined) {
     return {
       text: message.text,
-      attribution: "workflow",
+      // A linked environment's run sends through that environment's tools, so its brief folds as
+      // an agent's message does.
+      attribution: message.createdBy === "agent" ? "agent" : "workflow",
       scheduledTaskId: undefined,
       workflowRun: message.workflowRun,
     };

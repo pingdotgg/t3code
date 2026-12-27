@@ -8,9 +8,16 @@ import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 const CLASS_NAME = "me-1 max-w-[80%] truncate text-2xs text-muted-foreground/70";
 
 /** Names the workflow whose run sent a message, where "Sent by T3 Code" sits for server messages. */
-export function WorkflowMessageSender({ run }: { run: OrchestrationV2WorkflowOrigin }) {
+export function WorkflowMessageSender({
+  run,
+  opensRun,
+}: {
+  run: OrchestrationV2WorkflowOrigin;
+  /** False in the queue, where no client's caption opens the run. */
+  opensRun: boolean;
+}) {
   // A transcript read from elsewhere has nowhere to open the run.
-  const canOpen = use(SideThreadsOpenContext);
+  const canOpen = use(SideThreadsOpenContext) && opensRun;
   const label = (
     <T>
       Sent by workflow <Var>{run.workflow}</Var>

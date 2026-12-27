@@ -2996,7 +2996,11 @@ function renderFeedEntry(
                 <AgentMessageFoldHeader
                   environmentId={senderRef?.environmentId ?? props.environmentId}
                   senderThreadId={senderRef?.threadId}
-                  {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
+                  {...(message.linkedSender
+                    ? { senderTitle: message.linkedSender.title }
+                    : presentation.workflowRun
+                      ? { senderTitle: presentation.workflowRun.workflow }
+                      : {})}
                   summary={composerFileLinksToPlainText(
                     replaceComposerContextReferences(renderedText, (ref) => ref.label)
                       .split(/\r?\n/)
