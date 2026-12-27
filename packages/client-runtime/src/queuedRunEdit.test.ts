@@ -183,6 +183,25 @@ describe("the hold on an edited message", () => {
     }
   });
 
+  it("releases again when Cancel failed to, until the message is no longer held", async () => {
+    vi.useFakeTimers();
+    try {
+      const { registry, runs, store, holds, arrives, begin } = setup();
+      registry.mount(runs);
+      begin();
+      registry.set(runs, queued("queued", "hold-1"));
+      arrives.current = false;
+      store.end("env:thread");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(holds.slice(1)).toEqual(["release run-1 hold-1", "release run-1 hold-1"]);
+      registry.set(runs, queued());
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(holds).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for another device's hold to end instead of competing for it", () => {
     const { registry, runs, store, holds, begin } = setup(queued("queued", "other"));
     begin();

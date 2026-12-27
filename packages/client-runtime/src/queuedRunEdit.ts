@@ -143,6 +143,7 @@ export function withoutRemovedScreenshots(
 export type SetQueuedRunEditHold = (holdId: string, held: boolean) => Promise<boolean>;
 
 const HOLD_RETRY_MS = 2_000;
+const HOLD_RELEASE_ATTEMPTS = 5;
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
 /** Holds or releases one queued message through the client's own command. */
@@ -283,8 +284,20 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     });
   };
 
-  const releaseHold = (watch: ExitWatch<E>) => {
-    if (watch.hold.requested) void watch.setHold(watch.hold.id, false);
+  // The server also releases it when the connection closes, so this only outlasts a passing error.
+  const releaseHold = (watch: ExitWatch<E>, attemptsLeft = HOLD_RELEASE_ATTEMPTS) => {
+    const { hold } = watch;
+    if (!hold.requested) return;
+    void watch.setHold(hold.id, false).then((released) => {
+      if (released || attemptsLeft <= 1) return;
+      // oxlint-disable-next-line effecttsgo/global-timers -- the store is a plain registry object that runs outside an Effect fiber
+      setTimeout(() => {
+        const runs = registry.get(watch.runs);
+        const run = runs?.find((candidate) => candidate.id === watch.runId);
+        if (runs === null || (run?.status === "queued" && run.editHoldId === hold.id))
+          releaseHold(watch, attemptsLeft - 1);
+      }, HOLD_RETRY_MS);
+    });
   };
 
   const subscribe = (threadKey: string, watch: ExitWatch<E>) => {

@@ -429,6 +429,12 @@ export function recoverQueuedMessageEdit(input: {
       input.threadTarget,
       [threadDraft?.prompt.trimEnd(), recoveredDraft?.prompt].filter(Boolean).join("\n\n"),
     );
+    // The model picked in the edit comes along unless the thread draft has a pick of its own.
+    if (modelChanged && threadDraft?.modelSelectionExplicit !== true)
+      store.setModelSelection(input.threadTarget, modelSelection, {
+        explicit: true,
+        replaceOptions: true,
+      });
     discardQueuedEditDraft(input.editTarget);
   } else if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {

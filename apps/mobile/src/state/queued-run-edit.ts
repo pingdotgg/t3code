@@ -1,6 +1,10 @@
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type UploadChatAttachment,
+} from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
@@ -156,7 +160,10 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit, originalSent:
       importing ||
       edit.removedExistingAttachment === true,
     // A cleared edit has nothing to put back, so it can only be discarded.
-    fitsThreadDraft: editRestorable,
+    fitsThreadDraft:
+      editRestorable &&
+      getComposerDraftSnapshot(threadKey).attachments.length + editDraft.attachments.length <=
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   });
   if (recovery === "kept") {
     if (modelChanged)
