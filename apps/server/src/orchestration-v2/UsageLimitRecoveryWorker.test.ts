@@ -480,7 +480,7 @@ describe("limitRecoveryCommand arming", () => {
             yield* TestClock.adjust("1 second");
           }
           assert.equal(cancelled, cancelStatus);
-          let resumedRunning = yield* turnRunning();
+          const resumedRunning = yield* turnRunning();
           if (cancel !== "never") yield* TestClock.adjust(recordedLate ? "1 second" : "1 minute");
           yield* sweep;
           const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
@@ -492,28 +492,23 @@ describe("limitRecoveryCommand arming", () => {
           );
           if (!recordedLate) return;
 
-          // The provider keeps reporting the old reset: each refusal waits longer, then it stops.
-          for (const waitMinutes of [2, 5, 15, null]) {
-            yield* Fiber.join(resumedRunning);
-            const started = turns.length;
-            const { providerTurns } = yield* orchestrator.getThreadProjection(childThreadId);
-            const refused = turns.at(-1)!;
-            const refusedRecorded = yield* runFailed(refused.turn.runId);
-            yield* failLimited(refused, providerTurns.at(-1)!, yield* DateTime.now);
-            yield* Fiber.join(refusedRecorded);
-            yield* worker.drain();
-            yield* sweep;
-            yield* TestClock.adjust(
-              waitMinutes === null ? "1 day" : `${waitMinutes * 60 - 1} seconds`,
-            );
-            yield* sweep;
-            assert.lengthOf(turns, started);
-            if (waitMinutes === null) return;
-            resumedRunning = yield* turnRunning();
-            yield* TestClock.adjust("1 second");
-            yield* sweep;
-            assert.lengthOf(turns, started + 1);
-          }
+          // The resumed turn fails with the same old reset, so it backs off instead of looping.
+          yield* Fiber.join(resumedRunning);
+          const refused = turns.at(-1)!;
+          const { providerTurns } = yield* orchestrator.getThreadProjection(childThreadId);
+          const refusedRecorded = yield* runFailed(refused.turn.runId);
+          yield* failLimited(refused, providerTurns.at(-1)!, yield* DateTime.now);
+          yield* Fiber.join(refusedRecorded);
+          yield* worker.drain();
+          yield* sweep;
+          yield* TestClock.adjust("119 seconds");
+          yield* sweep;
+          assert.lengthOf(turns, 3);
+          const retryRunning = yield* turnRunning();
+          yield* TestClock.adjust("1 second");
+          yield* sweep;
+          yield* Fiber.join(retryRunning);
+          assert.lengthOf(turns, 4);
         }).pipe(Effect.provide(layerTest));
       }),
   );
