@@ -36,9 +36,11 @@ import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkBindings,
   type ClaudeAgentSdkQueryOpenInput,
+  claudeShellRecordScript,
   layerQueryRunner,
   makeClaudeDescendantPoll,
   makeLayerQueryRunner,
+  selectMacOsSessionJobs,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
 } from "./ClaudeAdapter.ts";
@@ -809,14 +811,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // A Bash call's shell leads its own group and exits at once, so its `nohup … &` job is
-  // re-parented, in the dead shell's group, before a poll records it.
+  // A Bash call's shell leads its own session, runs CLAUDE_ENV_FILE and exits at once, so its
+  // `nohup … &` job is re-parented, in the dead shell's session, before a poll records it.
   it.effect("stops a job the CLI detached before a poll saw it when the session closes", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `perl -MPOSIX -e 'setsid(); exec @ARGV' sh -c '[ -z "$CLAUDE_ENV_FILE" ] || . "$CLAUDE_ENV_FILE"; sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
       );
@@ -956,6 +958,78 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.deepStrictEqual(
         unknown.map((row) => row.pid),
         [6001],
+      );
+    }),
+  );
+
+  it.effect("stops macOS jobs by the session of the shell that started them", () =>
+    Effect.gen(function* () {
+      const rows = [
+        processRow(800, 1, 10),
+        processRow(801, 800, 11),
+        processRow(810, 1, 10),
+        processRow(820, 1, 10),
+        processRow(830, 1, 10),
+        processRow(831, 830, 10),
+        processRow(840, 1, 10),
+        // An unrelated process now runs under a pid that one of this CLI's shells had.
+        processRow(700, 1, 10),
+        processRow(701, 1, 10),
+      ];
+      const sessions = new Map([
+        [800, 500],
+        [810, 600],
+        [820, 500],
+        [830, 500],
+        [840, 999],
+        [700, 700],
+        [701, 700],
+      ]);
+      const asked: Array<ReadonlyArray<number>> = [];
+      const jobs = yield* selectMacOsSessionJobs(rows, new Set([810]), new Set([500, 700]), {
+        sessions: (pids) => {
+          asked.push(pids);
+          return Effect.succeed(sessions);
+        },
+        executables: () =>
+          Effect.succeed(
+            " 800 /bin/sleep\n 820 /Applications/My App.app/Contents/MacOS/My App\n 830 /bin/sh",
+          ),
+        listeners: () => Effect.succeed(new Set([831])),
+      });
+      // 810 carries the marker, 820 is an app, 830's tree listens, 840 is another session's.
+      assert.deepStrictEqual(
+        jobs.map((row) => row.pid),
+        [800, 801],
+      );
+      assert.deepStrictEqual(asked, [[800, 820, 830, 840, 700, 701]]);
+    }),
+  );
+
+  it.effect("records a shell only in its own CLI's file when CLIs nest", () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-claude-shells-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const outer = NodePath.join(dir, "outer's.sh");
+      const inner = NodePath.join(dir, "inner.sh");
+      NodeFS.writeFileSync(outer, claudeShellRecordScript(""));
+      NodeFS.writeFileSync(inner, claudeShellRecordScript(outer));
+      // The inner CLI inherited the outer CLI's script, which its own script still runs.
+      const shell = NodeChildProcess.spawnSync("/bin/sh", ["-c", `. "$0"; echo $$`, inner], {
+        env: { T3CODE_CLAUDE_SHELLS: NodePath.join(dir, "inner-record") },
+        encoding: "utf8",
+      });
+      const pid = shell.stdout.trim();
+      assert.deepStrictEqual(NodeFS.readdirSync(dir).toSorted(), [
+        "inner-record",
+        "inner.sh",
+        "outer's.sh",
+      ]);
+      assert.deepStrictEqual(
+        NodeFS.readFileSync(NodePath.join(dir, "inner-record"), "utf8").split("\n"),
+        [pid, pid, ""],
       );
     }),
   );
