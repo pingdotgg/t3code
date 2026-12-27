@@ -1,4 +1,5 @@
 import type * as View from "effect/ui/View";
+import { SHOWN_ENVIRONMENT, separateModelSeed } from "./separateModelSeed.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
@@ -3110,15 +3111,25 @@ export const SourceControlSettings = Html.component({
         const usable = (choice: AgentsModelChoice | null) =>
           choice !== null && models.some((option) => option.provider === choice.instanceId);
         // apps/web seeds the separate model with the one in use, skipping a text generator
-        // for review guides.
-        const fallback =
+        // for review guides, unless an environment in scope lacks it.
+        const patchOf = (value: AgentsModelChoice | null) =>
+          field === "writer" ? { writerModel: value } : { reviewGuideModel: value };
+        const preferred =
           [settings.writerModel, settings.textGenerationModel].find(usable) ??
           (models[0] ? { instanceId: models[0].provider, model: models[0].model } : null);
-        const value = enabled && fallback ? fallback : null;
-        const { commands, lacking } = planSave(
-          $,
-          field === "writer" ? { writerModel: value } : { reviewGuideModel: value },
-        );
+        const ownLabel = $.props.serverSummary?.environmentLabel ?? "";
+        const value =
+          enabled && preferred
+            ? separateModelSeed({
+                preferred,
+                models,
+                lacking: (selection) =>
+                  planSave($, patchOf(selection)).lacking.map((label) =>
+                    label === ownLabel ? SHOWN_ENVIRONMENT : label,
+                  ),
+              })
+            : null;
+        const { commands, lacking } = planSave($, patchOf(value));
         return lacking.length === 0
           ? $.run(...commands)
           : $.send(Toast.Owner, modelLackingToast(lacking, messagesFor($.reads.i18n.locale))).run(

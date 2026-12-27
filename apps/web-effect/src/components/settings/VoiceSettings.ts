@@ -1,4 +1,5 @@
 import { textDirection } from "@t3tools/shared/textDirection";
+import { separateModelSeed } from "./separateModelSeed.ts";
 import type * as View from "effect/ui/View";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -721,11 +722,15 @@ const CleanupModelControl = Html.component({
       FailedLoadModels: ($) => $.evolve({ models: [] }),
       ToggledDedicated: ($) => {
         const text = $.props.textGeneration;
+        // apps/web: from the text generation model, unless this environment no longer lists it.
         return $.emit(
           CleanupModelEvents.ChangedSelection({
             selection:
               $.props.selection === null
-                ? selectionWith(text.instanceId, text.model, text.options)
+                ? separateModelSeed({
+                    preferred: selectionWith(text.instanceId, text.model, text.options),
+                    models: $.model.models ?? [],
+                  })
                 : null,
           }),
         );
