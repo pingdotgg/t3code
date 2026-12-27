@@ -191,8 +191,9 @@ export function claudeRateLimitEventToUpdate(
           ? scopedWindow(names.overageIncluded, utilization * 100, resetsAt)
           : undefined;
     if (!window) continue;
+    // Sibling windows report usage, not permission to lift their quota holds.
     windows.push(
-      window.usedPercent === 100 && claudeOverageAllowed(info)
+      primary && window.usedPercent === 100 && claudeOverageAllowed(primary)
         ? { ...window, overageAllowed: true }
         : window,
     );
