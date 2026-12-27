@@ -102,10 +102,10 @@
   "3166aac59e03e6b1": "Committa ändringar",
   "7ff599ce2f4147af": "Grenar och worktrees",
   "4e2024a1649b5481": "Hantera worktrees",
-  "c60d52171f6b1cb1": "Issue Auto-Fix",
-  "89e4c5c259270e26": "Edit rule",
-  "03ed2b35c6f2a73f": "New rule",
-  "2fd44837c2537e74": "Test match",
+  "c60d52171f6b1cb1": "Automatisk åtgärd av ärenden",
+  "89e4c5c259270e26": "Redigera regel",
+  "03ed2b35c6f2a73f": "Ny regel",
+  "2fd44837c2537e74": "Testa matchning",
   "8ad1df9e16ad0615": "Rumslig arbetsyta",
   "0462710704f77d56": "System",
   "3ed9c97f8d57c3ee": "Tråddetaljer",
@@ -1616,8 +1616,8 @@
   "1d90e83ff6260ec8": "Godkänn ändringar automatiskt",
   "bad8d825cfbc6c4c": "Auto",
   "782f53e41d8cb118": "Full åtkomst",
-  "3edad2fe9b8fdb3d": "Interaction mode",
-  "bfe26ebd9eb97d4f": "Default",
+  "3edad2fe9b8fdb3d": "Interaktionsläge",
+  "bfe26ebd9eb97d4f": "Standard",
   "f1e1dc74eb233c16": "Plan",
   "c64ab020a8d1c210": "Modell",
   "aaefb2f83f151149": "Standard",
@@ -2096,16 +2096,16 @@
   "f0bfc2f4382b2a6c": "Ta bort det här utkastet?",
   "06e55e9e27679d55": "Dina andra granskningskommentarer behålls.",
   "dda0b75fc5854fda": "Ta bort",
-  "39dbb4270aa709b6": "Recent runs",
-  "683163098ebe1807": "No recent runs.",
+  "39dbb4270aa709b6": "Senaste körningar",
+  "683163098ebe1807": "Inga körningar den senaste tiden.",
   "7240518ec6b9bbe2": [
-    "Current tier ",
+    "Aktuell nivå: ",
     [
       "tier"
     ]
   ],
   "a0c8f70db5003d6c": [
-    "Duplicate of ",
+    "Dubblett av ",
     [
       "issue"
     ]
@@ -3588,7 +3588,7 @@
   "28877d57def7066d": "Uppdatera rapport",
   "f7d8ba2f9ab16c15": "Kopiera rapport",
   "3ec5fb24a1d31358": "Rensa",
-  "22a794ad59e5820b": "Auto-Fix",
+  "22a794ad59e5820b": "Automatisk åtgärd",
   "2175b734b4bd7172": "Rapport",
   "8250168b4848d840": "Kameraåtkomst krävs",
   "48a6fa34da982072": "Tillåt åtkomst till mikrofonen i inställningarna för att spela in video med ljud.",
@@ -4336,7 +4336,7 @@
   "e11ff5af2803aa84": "Sök trådar, även äldre",
   "c86301c5839b837a": "Fortsätt i en tråd",
   "61e1c641d5d79afa": "Ny session i en tråd",
-  "78807d2cfb173b59": "Automations",
+  "78807d2cfb173b59": "Automatiseringar",
   "ef53234e7822c472": "Anslut en miljö för att visa och skapa schemalagda uppgifter.",
   "fa68c8daf15dc314": [
     [
@@ -6225,13 +6225,13 @@
   "8deda35b623b297e": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
   "660d4592c4e9501d": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "91d4bb5c268624f3": "Uppdatera",
-  "d1d0b422c88b27eb": "Loading rules and runs…",
-  "8c1fc35d3cc3599e": "No rules yet. Create one to watch for new issues.",
-  "4bd6d5c945dae995": "Test",
+  "d1d0b422c88b27eb": "Läser in regler och körningar…",
+  "8c1fc35d3cc3599e": "Inga regler ännu. Skapa en regel för att bevaka nya ärenden.",
+  "4bd6d5c945dae995": "Testa",
   "78850f02ffe54227": "Datorn rapporterade inga volymer.",
   "760c447cb1e88e20": "Den här anslutningen tillåter inte läsning av filer.",
   "bd5351a590d4bb8b": "Diskutrymme för worktrees",
-  "14b5e1b0fa0f54d1": "Worktree graph scope",
+  "14b5e1b0fa0f54d1": "Omfattning för worktree-diagrammet",
   "4afc4bccf786214f": "Inga worktrees hittades.",
   "6597f5425ec4cf82": "Storlekar saknas",
   "c66a12d14c76927b": [
@@ -6240,20 +6240,20 @@
     ],
     " uppmätt"
   ],
-  "e9c69c753e28a171": "Clean safe worktrees?",
-  "056c1fcece84d8b2": "Remove worktrees",
-  "5bb467b76adb3866": "Some worktrees could not be removed",
+  "e9c69c753e28a171": "Vill du rensa de worktrees som kan tas bort säkert?",
+  "056c1fcece84d8b2": "Ta bort worktrees",
+  "5bb467b76adb3866": "Det gick inte att ta bort vissa worktrees",
   "f5ce05caf97b62aa": [
-    "Cleaning ",
+    "Rensar ",
     [
       "cleaning"
     ],
-    " of ",
+    " av ",
     [
       "count"
     ]
   ],
-  "c2f751897201c423": "Clean all safe",
+  "c2f751897201c423": "Rensa allt som kan tas bort säkert",
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Tidigare steg visas inte.",
   "31534e5a9b2104e4": "Ingen transkription än.",
@@ -6938,7 +6938,7 @@
   "efb476970bebe324": "Avbruten",
   "9e54267112d61252": "Övrigt",
   "4c363d865e9f082e": "Välj ett projekt",
-  "012509d191c0a91a": "Issue scope (optional)",
+  "012509d191c0a91a": "Omfattning för ärenden (valfritt)",
   "5d3ec9d6b326fe06": "Kunde inte starta felsökningen",
   "38f9abb166d8185b": [
     [
@@ -8315,57 +8315,57 @@
   "9438f05ee269d191": "Avböjd",
   "d507ee6caf81d7fd": "Stängd",
   "fd0bab34a6f7af7a": [
-    "Prefixes: ",
+    "Prefix: ",
     [
       "prefixes"
     ]
   ],
   "76c2e412079eb14a": [
-    "Title regex: ",
+    "Reguljärt uttryck för rubrik: ",
     [
       "pattern"
     ]
   ],
   "364358559e16e80e": [
-    "Body regex: ",
+    "Reguljärt uttryck för beskrivning: ",
     [
       "pattern"
     ]
   ],
   "6ff87ce34e4b1ef9": [
-    "Required: ",
+    "Obligatoriska etiketter: ",
     [
       "labels"
     ]
   ],
   "b896384c70553772": [
-    "Excluded: ",
+    "Uteslutna etiketter: ",
     [
       "labels"
     ]
   ],
   "e9c9df9eb26d56ba": [
-    "Authors: ",
+    "Författare: ",
     [
       "authors"
     ]
   ],
   "31299f62432be26a": [
-    "Debounce: ",
+    "Fördröjning: ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "a64e1ea5a9903c99": "Fallback tiers on",
-  "6bf9d5e282320db4": "Fallback tiers off",
-  "92617445df45747f": "Auto-merge on",
-  "2be6991168ebf1bc": "Auto-merge off",
-  "f2c6ecaea83c56eb": "Delete worktree after merge",
-  "becfcab8deea2c6d": "Keep worktree after merge",
-  "42a1e5d1e2e6eff3": "Connect an environment to manage Issue Auto-Fix.",
-  "eab84ef0ed16d029": "Update this environment to use Issue Auto-Fix.",
-  "0a7ae1bca9fca0da": "Read access is required to view rules and runs.",
+  "a64e1ea5a9903c99": "Reservnivåer på",
+  "6bf9d5e282320db4": "Reservnivåer av",
+  "92617445df45747f": "Automatisk merge på",
+  "2be6991168ebf1bc": "Automatisk merge av",
+  "f2c6ecaea83c56eb": "Ta bort worktree efter merge",
+  "becfcab8deea2c6d": "Behåll worktree efter merge",
+  "42a1e5d1e2e6eff3": "Anslut en miljö för att hantera automatisk åtgärd av ärenden.",
+  "eab84ef0ed16d029": "Uppdatera den här miljön för att använda automatisk åtgärd av ärenden.",
+  "0a7ae1bca9fca0da": "Du behöver läsbehörighet för att visa regler och körningar.",
   "127f416f5b8ac336": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för T3 Code.",
   "0720c6a62e83b5b4": [
     "Lokala agenter och deras verktyg använder cirka ",
@@ -8376,9 +8376,9 @@
   ],
   "4b4347a583a51a97": "Behöver dig",
   "8e87a705b94895b2": "Körs",
-  "96d6e664ee9ed6b3": "PR open",
-  "e87caef39f18c765": "Watching CI",
-  "59ae8adc37d6edc8": "Duplicate",
+  "96d6e664ee9ed6b3": "PR öppen",
+  "e87caef39f18c765": "Bevakar CI",
+  "59ae8adc37d6edc8": "Dubblett",
   "cd1f04ec5213bc69": [
     "stängde det här som ",
     [
@@ -8745,34 +8745,34 @@
       "name"
     ]
   ],
-  "be31ac3b7a2e23a3": "All drives",
+  "be31ac3b7a2e23a3": "Alla diskenheter",
   "de67944c398dd16b": [
-    "This disk only · ",
+    "Bara den här disken · ",
     [
       "mount"
     ]
   ],
-  "b0d2ab4a8e36c7ef": "AK Code storage footprint",
-  "863b4c173a0bcad8": "Partial results. Some folders or sizes are unavailable.",
+  "b0d2ab4a8e36c7ef": "Lagringsutrymme som AK Code använder",
+  "863b4c173a0bcad8": "Bara en del av resultaten visas. Vissa mappar eller storleksuppgifter är inte tillgängliga.",
   "5957605eaffb739d": [
-    "App data · ",
+    "Appdata · ",
     [
       "size"
     ]
   ],
-  "069a6c1223b558ad": "App data",
-  "f60d9ace6c90c081": "Git checkpoints are included in project sizes.",
-  "e2a09504e23bd191": "Cancel scan",
-  "3eb1902392eea5c6": "Scan storage",
+  "069a6c1223b558ad": "Appdata",
+  "f60d9ace6c90c081": "Git-kontrollpunkter ingår i projektens storlek.",
+  "e2a09504e23bd191": "Avbryt skanning",
+  "3eb1902392eea5c6": "Skanna lagringsutrymmet",
   "8024e969a1ad4374": [
     [
       "total"
     ],
-    " measured across all drives"
+    " uppmätt på alla diskenheter"
   ],
-  "283d8f3aef501152": "Projects on all drives",
+  "283d8f3aef501152": "Projekt på alla diskenheter",
   "ffeb03af26e5553f": [
-    "Projects ",
+    "Projekt ",
     [
       "size"
     ],
@@ -9266,8 +9266,8 @@
   "6e6af059eb85a88d": "Agentsvärmens körning avbröts",
   "9014158ac5a17f3b": "Agentsvärmen är klar",
   "5fd3e9d8430ef53c": "I kö",
-  "8c8d8d474465a35e": "Launching",
-  "e5ac9cc3387cf60f": "Linking",
+  "8c8d8d474465a35e": "Startar",
+  "e5ac9cc3387cf60f": "Länkar",
   "89070b90c828c15d": [
     [
       "changeRequest"
@@ -14320,7 +14320,7 @@
     " och dess ignorerade filer? Grenen, dess historik och chattarna behålls."
   ],
   "9ee71fe1b0325664": [
-    "Clean safe worktrees (",
+    "Rensa worktrees säkert (",
     [
       "count"
     ],
@@ -14331,64 +14331,64 @@
     ")"
   ],
   "1f2e079963aa2e31": [
-    "Clean safe worktrees (",
+    "Rensa worktrees säkert (",
     [
       "count"
     ],
     ")"
   ],
   "00e17b3df2dab2c3": [
-    "Remove these merged worktrees and their ignored files to reclaim about ",
+    "Vill du ta bort dessa mergade worktrees och filerna som Git ignorerar för att frigöra cirka ",
     [
       "size"
     ],
-    "? Branches and chats will be kept."
+    "? Grenar och chattar behålls."
   ],
-  "4b45916d3f05b7f6": "Remove these merged worktrees and their ignored files? Some sizes are unknown. Branches and chats will be kept.",
+  "4b45916d3f05b7f6": "Vill du ta bort dessa mergade worktrees och filerna som Git ignorerar? Vissa storlekar är okända. Grenar och chattar behålls.",
   "109644bf86b5f5a5": [
-    "Partial footprint · ",
+    "Delvis uppmätt utrymme · ",
     [
       "size"
     ]
   ],
   "e6f5deec26450b26": [
-    "Total footprint · ",
+    "Totalt använt utrymme · ",
     [
       "size"
     ]
   ],
   "cdf3eb3525d4c095": [
-    "Database ",
+    "Databas ",
     [
       "size"
     ]
   ],
   "7932b373b86c3b43": [
-    "Attachments ",
+    "Bilagor ",
     [
       "size"
     ]
   ],
   "8a1b189d6d8986bf": [
-    "Logs ",
+    "Loggar ",
     [
       "size"
     ]
   ],
   "38a925d3e8a8c3a1": [
-    "Caches ",
+    "Cache ",
     [
       "size"
     ]
   ],
   "bf68e65de4019953": [
-    "Other ",
+    "Övrigt ",
     [
       "size"
     ]
   ],
   "9fcd775addd6fad1": [
-    "Checkout ",
+    "Utcheckad kopia ",
     [
       "size"
     ],
@@ -14401,12 +14401,12 @@
       "bytes"
     ]
   ],
-  "46895e21f85707fc": "Reclaimable size unknown",
+  "46895e21f85707fc": "Okänt hur mycket utrymme som kan frigöras",
   "085ae7528ceb49df": [
     [
       "size"
     ],
-    " reclaimable"
+    " kan frigöras"
   ],
   "8b1df3f4ec754a57": [
     [
@@ -16229,7 +16229,7 @@
   "522d9cf03359e241": "Väntar",
   "f8b06e0fdc488a5b": "Försök igen för enheter som misslyckades",
   "a9085ba0260e7e7b": "Slutförd",
-  "d60b6b409d88cae5": "Merged",
+  "d60b6b409d88cae5": "Mergad",
   "8faa4d870b9d92cd": "Avbruten",
   "50961c67ff831d25": "Avbruten",
   "c7d455a844fb17d7": [
@@ -20081,7 +20081,7 @@
   "a7bcc4ed3e4e3383": "VS Code-temat har ingen ”editor.background”-färg, så det finns inget att bygga en palett från.",
   "816a5b426cba009e": "Arkiv",
   "16da8b4d8924a6a2": "Chatt",
-  "9971cd120f9cbe84": "Rule settings",
+  "9971cd120f9cbe84": "Regelinställningar",
   "e16a5f04ad34bea6": "Redigera schemalagd uppgift",
   "fc4d22d805be5987": "Konto",
   "62a91d7d9601d676": "UI-komponenter",
@@ -21683,18 +21683,18 @@
       "number"
     ]
   ],
-  "ad7f9bebed80b105": "Show more runs",
-  "267f65e7864790a7": "Unmatched · Filters did not match",
-  "151db85f67ca22f0": "Duplicate · Open thread",
-  "3945d2b586ddabd0": "Unmatched · Cooldown",
-  "2d624edf6528decf": "Matched",
-  "bb7afcb3f20d2fdd": "Read access is required to test a rule.",
-  "c9cc9b974ba16372": "Testing open issues…",
-  "7d25230f714b5a63": "This rule cannot run on this environment.",
-  "aeea1dab48443892": "No open issues.",
-  "d39e2bdd3e09ce6a": "Show more issues",
-  "faa41d205d31e781": "Basics",
-  "44a9dfb7711c23cc": "An enabled rule with no filters can start a fix for every open issue.",
+  "ad7f9bebed80b105": "Visa fler körningar",
+  "267f65e7864790a7": "Matchar inte · Filtren stämmer inte",
+  "151db85f67ca22f0": "Dubblett · Öppen tråd",
+  "3945d2b586ddabd0": "Matchar inte · Väntetid mellan körningar",
+  "2d624edf6528decf": "Matchar",
+  "bb7afcb3f20d2fdd": "Du behöver läsbehörighet för att testa en regel.",
+  "c9cc9b974ba16372": "Testar öppna ärenden…",
+  "7d25230f714b5a63": "Regeln kan inte köras i den här miljön.",
+  "aeea1dab48443892": "Inga öppna ärenden.",
+  "d39e2bdd3e09ce6a": "Visa fler ärenden",
+  "faa41d205d31e781": "Grundinställningar",
+  "44a9dfb7711c23cc": "En aktiverad regel utan filter kan starta en åtgärd för varje öppet ärende.",
   "a648ff3ea5ccb1f3": "Kunde inte kopiera",
   "3446540566683f55": "Nämn en användare",
   "1e69f6a7c7aabdb9": "Söker användare...",
@@ -22408,7 +22408,7 @@
       "baseBranch"
     ]
   ],
-  "3ca33170f56b64fb": "Measure sizes",
+  "3ca33170f56b64fb": "Mät storlekar",
   "63201fdd70d5e2c4": "Sök bland worktrees",
   "726d9b57a1dda6ad": "Visa bara mergade",
   "b1ef9d8fd20197a1": "Läser in worktrees…",
@@ -22693,37 +22693,37 @@
   "e4ae57e5f7524e2b": "Välj länkarna i navigeringen. Inställningar visas alltid. Sparas på den här enheten.",
   "36c7621ada1896ee": "Navigeringsposter",
   "d5042c871aa6729a": "Aktiverad",
-  "ef38552eaea826af": "Debounce in seconds (5–600)",
-  "e62a470baaaff0cd": "Poll interval in seconds (10–3600)",
-  "eccba5e371151227": "Target environments",
+  "ef38552eaea826af": "Fördröjning i sekunder (5–600)",
+  "e62a470baaaff0cd": "Kontrollintervall i sekunder (10–3600)",
+  "eccba5e371151227": "Målmiljöer",
   "f566eadebd5b5eba": [
-    "Saved on ",
+    "Sparad på ",
     [
       "host"
     ],
-    ". Leave all switches off to allow any environment. This rule only runs where it is saved."
+    ". Låt alla reglage vara avstängda för att tillåta alla miljöer. Regeln körs bara där den är sparad."
   ],
-  "91628fecd3877e1d": "Match issues",
-  "92d43b4fd7daa87a": "Separate prefixes, labels and authors with commas. Regular expressions use RE2 syntax.",
-  "4f954bb323fc497e": "Title prefixes",
-  "b59ed983ac20468c": "Case sensitive",
-  "cbd5959079118e98": "Title regex",
-  "303b3789ff937675": "Body regex",
-  "5f71ccaa51c9d08a": "Required labels",
-  "f154f2f99c7e2a93": "Excluded labels",
-  "b85d0f18d71298e8": "Allowed authors",
-  "59f162e927afa607": "Exclude pull requests",
-  "20013981ded00ba7": "Deduplication",
-  "45386d77633e28f7": "Check open threads",
-  "1be8b172d5444b47": "Check open issues",
-  "370945178e30edb0": "Similarity threshold (0.3–1.0)",
-  "1ea29ff9810233b5": "Comment on duplicates",
-  "4b8f6c3dbaca22c3": "Cooldown in minutes (0–10080)",
-  "8ecfaf7bde3dec75": "Max concurrent runs (1–10)",
-  "6640a045f53c5d28": "Model policy",
-  "fc81a161ad24175d": "Use provider fallback tiers",
-  "83a68f8910fd3f76": "Runtime mode",
-  "27164853a02e45f0": "Approval required",
+  "91628fecd3877e1d": "Matcha ärenden",
+  "92d43b4fd7daa87a": "Avgränsa prefix, etiketter och författare med kommatecken. Reguljära uttryck använder RE2-syntax.",
+  "4f954bb323fc497e": "Rubrikprefix",
+  "b59ed983ac20468c": "Skilj på stora och små bokstäver",
+  "cbd5959079118e98": "Reguljärt uttryck för rubrik",
+  "303b3789ff937675": "Reguljärt uttryck för beskrivning",
+  "5f71ccaa51c9d08a": "Obligatoriska etiketter",
+  "f154f2f99c7e2a93": "Uteslutna etiketter",
+  "b85d0f18d71298e8": "Tillåtna författare",
+  "59f162e927afa607": "Uteslut pull requests",
+  "20013981ded00ba7": "Dubblettkontroll",
+  "45386d77633e28f7": "Kontrollera öppna trådar",
+  "1be8b172d5444b47": "Kontrollera öppna ärenden",
+  "370945178e30edb0": "Likhetströskel (0,3–1,0)",
+  "1ea29ff9810233b5": "Kommentera dubbletter",
+  "4b8f6c3dbaca22c3": "Väntetid mellan körningar i minuter (0–10080)",
+  "8ecfaf7bde3dec75": "Max antal samtidiga körningar (1–10)",
+  "6640a045f53c5d28": "Princip för modellval",
+  "fc81a161ad24175d": "Använd prioritetsnivåer för leverantörsbyte",
+  "83a68f8910fd3f76": "Körläge",
+  "27164853a02e45f0": "Godkännande krävs",
   "e154835da5c058b1": "Testa",
   "ecea0195303bda42": "Testar…",
   "dd34523bd7749fdc": "Testet misslyckades",
@@ -25212,43 +25212,43 @@
   ],
   "a28a72ca7a62c2a7": "Kunde inte starta granskningsguiden.",
   "74676ac4a7cd9524": "Grenprefix",
-  "babcd4b974e6ebd8": "Open pull request",
-  "99bde34c8f9fb1da": "Enable PR Auto-Fix CI",
-  "d48992ddc80619e0": "Auto-merge on CI pass",
-  "205cc77213324bfe": "Merge method",
-  "d7e96722d8f11112": "Squash",
-  "c16daa997ef15f38": "Merge",
-  "a35ed3a8f81d2d76": "Rebase",
-  "4b37f77b63651dd0": "Delete branch on merge",
-  "48f8d73a6f517346": "Close issue on merge",
-  "75c31febdd7180d7": "Extra instructions",
-  "53764efa44b4bbf5": "Reconnect with permission to manage rules.",
-  "920f5fdc6a80d6e9": "Add a project to this environment first.",
-  "f63e1ba340a697c0": "Save rule",
-  "9f9f837c3b88db00": "Use a valid, safe RE2 expression for the title.",
-  "a663ea394c02a0b2": "Use a valid, safe RE2 expression for the body.",
-  "e1c434daaca35094": "Enter a rule name.",
-  "b55dd68cb27cf9eb": "Choose a project.",
-  "165252694a9d52ad": "Debounce must be 5–600 whole seconds.",
-  "e6bb486c2fce3c8e": "Poll every 10–3600 whole seconds.",
-  "90e74daaf9fe67b0": "Check the similarity threshold, cooldown and concurrent run limits.",
-  "2aea3b64b357e6b5": "Check the branch names and limit extra instructions to 16,000 characters.",
-  "401a928bae197878": "Use at most 100 entries per list and 256 characters per name.",
+  "babcd4b974e6ebd8": "Skapa pull request",
+  "99bde34c8f9fb1da": "Aktivera automatisk åtgärd av CI-fel i PR",
+  "d48992ddc80619e0": "Merga automatiskt när CI är godkänd",
+  "205cc77213324bfe": "Metod för merge",
+  "d7e96722d8f11112": "Slå ihop commits (squash)",
+  "c16daa997ef15f38": "Merga",
+  "a35ed3a8f81d2d76": "Byt bas (rebase)",
+  "4b37f77b63651dd0": "Ta bort grenen vid merge",
+  "48f8d73a6f517346": "Stäng ärendet vid merge",
+  "75c31febdd7180d7": "Ytterligare instruktioner",
+  "53764efa44b4bbf5": "Anslut igen med behörighet att hantera regler.",
+  "920f5fdc6a80d6e9": "Lägg först till ett projekt i den här miljön.",
+  "f63e1ba340a697c0": "Spara regel",
+  "9f9f837c3b88db00": "Ange ett giltigt och säkert RE2-uttryck för rubriken.",
+  "a663ea394c02a0b2": "Ange ett giltigt och säkert RE2-uttryck för beskrivningen.",
+  "e1c434daaca35094": "Ange ett regelnamn.",
+  "b55dd68cb27cf9eb": "Välj ett projekt.",
+  "165252694a9d52ad": "Ange en fördröjning på 5–600 hela sekunder.",
+  "e6bb486c2fce3c8e": "Ange ett kontrollintervall på 10–3600 hela sekunder.",
+  "90e74daaf9fe67b0": "Kontrollera likhetströskeln, väntetiden och gränsen för samtidiga körningar.",
+  "2aea3b64b357e6b5": "Kontrollera grennamnen och begränsa de extra instruktionerna till 16 000 tecken.",
+  "401a928bae197878": "Ange högst 100 poster per lista och 256 tecken per namn.",
   "1ccf87e33472f63c": [
-    "Queued or active: ",
+    "I kö eller aktiva: ",
     [
       "queued"
     ],
-    " · Duplicates: ",
+    " · Dubbletter: ",
     [
       "duplicates"
     ],
-    " · Failed or cancelled: ",
+    " · Misslyckade eller avbrutna: ",
     [
       "failed"
     ]
   ],
-  "9778bbafb13c3f48": "Check recent runs before retrying. The server did not confirm the request.",
+  "9778bbafb13c3f48": "Servern bekräftade inte begäran. Kontrollera de senaste körningarna innan du försöker igen.",
   "ea59a37d51ad7dd7": "Instruktioner för grennamngivning",
   "2bc57a197d6e6d26": "Lägg till instruktioner i namngivningsprompten.",
   "e476c7992bc7bd3e": "Återta databasutrymme",
@@ -27331,7 +27331,7 @@
   "b57c98da94af259e": "Lossa tråd",
   "b961442b275c16aa": "Lossa otillgänglig tråd",
   "74395c33a6bfab0c": "Fäst en tråd",
-  "1f80b44b84f3f9e7": "Delete rule?",
+  "1f80b44b84f3f9e7": "Vill du ta bort regeln?",
   "e4d992a3791defa9": "widget",
   "b4ed5e8267765416": [
     [

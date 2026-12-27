@@ -20285,7 +20285,7 @@
     " och dess ignorerade filer? Grenen, dess historik och chattarna behålls."
   ],
   "9ee71fe1b0325664": [
-    "Clean safe worktrees (",
+    "Rensa worktrees säkert (",
     [
       "count"
     ],
@@ -20296,21 +20296,21 @@
     ")"
   ],
   "1f2e079963aa2e31": [
-    "Clean safe worktrees (",
+    "Rensa worktrees säkert (",
     [
       "count"
     ],
     ")"
   ],
   "00e17b3df2dab2c3": [
-    "Remove these merged worktrees and their ignored files to reclaim about ",
+    "Vill du ta bort dessa mergade worktrees och filerna som Git ignorerar för att frigöra cirka ",
     [
       "size"
     ],
-    "? Branches and chats will be kept."
+    "? Grenar och chattar behålls."
   ],
-  "4b45916d3f05b7f6": "Remove these merged worktrees and their ignored files? Some sizes are unknown. Branches and chats will be kept.",
-  "6597f5425ec4cf82": "Sizes unavailable",
+  "4b45916d3f05b7f6": "Vill du ta bort dessa mergade worktrees och filerna som Git ignorerar? Vissa storlekar är okända. Grenar och chattar behålls.",
+  "6597f5425ec4cf82": "Storlekarna är inte tillgängliga",
   "b4f7b1026cc9d789": "Läser in repon...",
   "649cf2b56d20bc6c": "Repon visas här när den här tråden ändrar dem.",
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
@@ -22514,7 +22514,7 @@
   "e17631514b1249e7": "Skicka",
   "abf353ad9fc0ef97": "Okänd",
   "9fcd775addd6fad1": [
-    "Checkout ",
+    "Utcheckad kopia ",
     [
       "size"
     ],
@@ -22527,12 +22527,12 @@
       "bytes"
     ]
   ],
-  "46895e21f85707fc": "Reclaimable size unknown",
+  "46895e21f85707fc": "Okänt hur mycket utrymme som kan frigöras",
   "085ae7528ceb49df": [
     [
       "size"
     ],
-    " reclaimable"
+    " kan frigöras"
   ],
   "0765135698602fa1": "Latitud",
   "36a71e4aa21e0b7a": "Longitud",
@@ -30748,11 +30748,11 @@
   "e913ae62f3907911": "Du loggas ut från dess webbplatser. Serverns webbläsarflikar som är öppna i profilen stängs nu.",
   "7a4464dfc6c856e5": "Rensa data",
   "9c075c9ebf1380da": [
-    "Enter a value from ",
+    "Ange ett värde från ",
     [
       "min"
     ],
-    " to ",
+    " till ",
     [
       "max"
     ],
@@ -31636,23 +31636,23 @@
   "8ee7d7ae0ae8d019": "Används för nya trådar när standardmodellens leverantör har slut på användning.",
   "63e5ae80405f2664": "Återställ reservmodell till standard",
   "c190142bc3ddfe92": "Reservmodell",
-  "ae4ea6adee0a9045": "Project default",
-  "b35f3e01cce70c76": "Reset",
+  "ae4ea6adee0a9045": "Projektets standardval",
+  "b35f3e01cce70c76": "Återställ",
   "515500c6974c2640": [
     [
       "count"
     ],
-    " of ",
+    " av ",
     [
       "total"
     ],
-    " matched"
+    " matchade"
   ],
-  "c68809d1cad1b2c1": "This environment is outside the selected devices. The rule cannot run here.",
-  "0bcac6b45b843efe": "No open issues found.",
-  "5788c8b77d644c15": "Cooldown",
+  "c68809d1cad1b2c1": "Den här miljön ingår inte bland de valda enheterna. Regeln kan inte köras här.",
+  "0bcac6b45b843efe": "Inga öppna ärenden hittades.",
+  "5788c8b77d644c15": "Väntetid mellan körningar",
   "a0c8f70db5003d6c": [
-    "Duplicate of ",
+    "Dubblett av ",
     [
       "issue"
     ]
@@ -31663,25 +31663,25 @@
     ],
     " (offline)"
   ],
-  "7d3929301704c77b": "Leave all devices unchecked to run only on this device.",
-  "8d2882e2a014b4c2": "Only selected devices can run this rule. Save it on each device separately.",
-  "b8a5f0cf66a55bda": "This device is excluded. The rule won’t run here.",
-  "60bbe09b8a44e0d9": "Branch, pull request and cleanup",
-  "eb2426a00653939a": "Auto-Fix PR checks",
-  "205cc77213324bfe": "Merge method",
-  "d7e96722d8f11112": "Squash",
-  "a35ed3a8f81d2d76": "Rebase",
-  "f33ae1414fdcef6b": "Delete remote branch after merge",
-  "7844c217ff01ef6f": "Close issue after merge",
-  "75c31febdd7180d7": "Extra instructions",
-  "e6f0c97ca3b44c2f": "Optional guidance for the agent",
-  "ac16a2cf4d12fce6": "Use a valid RE2 expression without nested repetitions, up to 512 characters.",
-  "833844c231ee088f": "Edit Issue Auto-Fix rule",
-  "0d7f4e32e58f5f52": "New Issue Auto-Fix rule",
-  "c25d8b6e092fe6cb": "Each matching open issue starts a fix thread in its own worktree.",
-  "498f59a628250103": "Rule and target devices",
-  "8e637c754bf34708": "Rule name",
-  "919f720fc2ca6983": "Bug reports",
+  "7d3929301704c77b": "Lämna alla enheter omarkerade för att bara köra regeln på den här enheten.",
+  "8d2882e2a014b4c2": "Bara de valda enheterna kan köra regeln. Spara den på varje enhet för sig.",
+  "b8a5f0cf66a55bda": "Den här enheten är undantagen. Regeln kommer inte att köras här.",
+  "60bbe09b8a44e0d9": "Gren, pull request och rensning",
+  "eb2426a00653939a": "Åtgärda misslyckade PR-kontroller automatiskt",
+  "205cc77213324bfe": "Metod för merge",
+  "d7e96722d8f11112": "Slå ihop commits (squash)",
+  "a35ed3a8f81d2d76": "Byt bas (rebase)",
+  "f33ae1414fdcef6b": "Ta bort fjärrgrenen efter merge",
+  "7844c217ff01ef6f": "Stäng ärendet efter merge",
+  "75c31febdd7180d7": "Ytterligare instruktioner",
+  "e6f0c97ca3b44c2f": "Valfria instruktioner till agenten",
+  "ac16a2cf4d12fce6": "Ange ett giltigt RE2-uttryck på högst 512 tecken utan nästlade upprepningar.",
+  "833844c231ee088f": "Redigera regel för automatisk åtgärd av ärenden",
+  "0d7f4e32e58f5f52": "Ny regel för automatisk åtgärd av ärenden",
+  "c25d8b6e092fe6cb": "Varje matchande öppet ärende får en egen tråd för åtgärden i en separat worktree.",
+  "498f59a628250103": "Regel och målenheter",
+  "8e637c754bf34708": "Regelnamn",
+  "919f720fc2ca6983": "Felrapporter",
   "367731ba52fe87d8": "Ingen",
   "c79388eb51b3174d": "Reservmodellen sparades inte",
   "bd96d1be6b0a3e4e": "Nya trådar",
@@ -32578,10 +32578,10 @@
       "name"
     ]
   ],
-  "ee3624f690dee81b": "Run now",
-  "dda0b75fc5854fda": "Delete",
+  "ee3624f690dee81b": "Kör nu",
+  "dda0b75fc5854fda": "Ta bort",
   "6ee479507d6f4899": [
-    "Test matches for ",
+    "Testa matchningar för ",
     [
       "name"
     ]
@@ -32966,34 +32966,34 @@
   "422555fc3d8132fd": "Extern ström",
   "964dfac8128e3c84": "Strömsparläge",
   "d5042c871aa6729a": "Aktiverad",
-  "b1abf4956fb2adf6": "Debounce (s)",
-  "a92370ff2615ae44": "Poll interval (s)",
-  "724f5a1a933deb42": "Matching rules",
-  "b2b56fe1b7561f47": "Without filters, this rule will match every open issue in the project.",
-  "e337e17f583219cb": "Title prefixes (comma or newline separated)",
+  "b1abf4956fb2adf6": "Fördröjning (s)",
+  "a92370ff2615ae44": "Kontrollintervall (s)",
+  "724f5a1a933deb42": "Matchningsregler",
+  "b2b56fe1b7561f47": "Utan filter matchar regeln alla öppna ärenden i projektet.",
+  "e337e17f583219cb": "Rubrikprefix (avgränsa med kommatecken eller radbrytning)",
   "f0df9d3df94f6f1e": "[AUTO], [BUG], fix:",
-  "4a6c45026634a469": "Case-sensitive",
-  "59f162e927afa607": "Exclude pull requests",
-  "cbd5959079118e98": "Title regex",
-  "303b3789ff937675": "Body regex",
-  "5f71ccaa51c9d08a": "Required labels",
-  "f154f2f99c7e2a93": "Excluded labels",
-  "b85d0f18d71298e8": "Allowed authors",
-  "afad28a19459b610": "Any author",
-  "ecea0195303bda42": "Testing…",
-  "0b8d7f4b23427ecf": "Test matches",
-  "38f593db43e81ed6": "Deduplication and concurrency",
-  "45386d77633e28f7": "Check open threads",
-  "1be8b172d5444b47": "Check open issues",
-  "1e8d50036c9eaf6f": "Similarity threshold",
-  "f1e573bab33ffe22": "Cooldown (min)",
-  "0b958fd424c8274e": "Max concurrent runs",
-  "f4cb2eb78d311f35": "Comment on duplicate",
-  "7191f7be26cb79a4": "Model selection",
-  "89fc0203ea8e288c": "Use Provider Fallback tiers",
-  "d917c71f24875deb": "Use the first model with available quota in Settings → Providers → Provider fallback.",
-  "83a68f8910fd3f76": "Runtime mode",
-  "27164853a02e45f0": "Approval required",
+  "4a6c45026634a469": "Skilj på stora och små bokstäver",
+  "59f162e927afa607": "Uteslut pull requests",
+  "cbd5959079118e98": "Reguljärt uttryck för rubrik",
+  "303b3789ff937675": "Reguljärt uttryck för beskrivning",
+  "5f71ccaa51c9d08a": "Obligatoriska etiketter",
+  "f154f2f99c7e2a93": "Uteslutna etiketter",
+  "b85d0f18d71298e8": "Tillåtna författare",
+  "afad28a19459b610": "Alla författare",
+  "ecea0195303bda42": "Testar…",
+  "0b8d7f4b23427ecf": "Testa matchningar",
+  "38f593db43e81ed6": "Dubblettkontroll och samtidiga körningar",
+  "45386d77633e28f7": "Kontrollera öppna trådar",
+  "1be8b172d5444b47": "Kontrollera öppna ärenden",
+  "1e8d50036c9eaf6f": "Likhetströskel",
+  "f1e573bab33ffe22": "Väntetid mellan körningar (min)",
+  "0b958fd424c8274e": "Max antal samtidiga körningar",
+  "f4cb2eb78d311f35": "Kommentera dubbletter",
+  "7191f7be26cb79a4": "Modellval",
+  "89fc0203ea8e288c": "Använd prioritetsnivåer för leverantörsbyte",
+  "d917c71f24875deb": "Använd den första modellen med kvarvarande kvot under Inställningar → Leverantörer → Leverantörsbyte.",
+  "83a68f8910fd3f76": "Körläge",
+  "27164853a02e45f0": "Godkännande krävs",
   "e42fd25c651cf773": "Inaktiverad",
   "8d60a0a27c146cab": "Inaktiv",
   "2cca418a60f63106": "Aktiv",
@@ -33555,30 +33555,30 @@
     ]
   ],
   "5a4e206424dec9f8": [
-    "Auto-Fix · ",
+    "Automatisk åtgärd · ",
     [
       "queued"
     ],
-    " queued · ",
+    " i kö · ",
     [
       "duplicates"
     ],
-    " duplicates"
+    " dubbletter"
   ],
   "47b186bcbb5c0a7d": [
     [
       "failed"
     ],
-    " failed or cancelled"
+    " misslyckade eller avbrutna"
   ],
-  "b8c177d2a8f236c7": "View runs",
-  "1900f2b160df511c": "Auto-Fix selected",
-  "1ed56ffcffd3de6a": "Select only open issues to start Auto-Fix.",
-  "d952f9595a2d1226": "Start one worktree per issue with project defaults. Skip debounce and check for duplicates.",
-  "d48992ddc80619e0": "Auto-merge on CI pass",
-  "f2c6ecaea83c56eb": "Delete worktree after merge",
+  "b8c177d2a8f236c7": "Visa körningar",
+  "1900f2b160df511c": "Åtgärda markerade ärenden automatiskt",
+  "1ed56ffcffd3de6a": "Välj enbart öppna ärenden för att starta automatisk åtgärd.",
+  "d952f9595a2d1226": "Skapa en worktree per ärende med projektets standardinställningar. Hoppa över fördröjningen och kontrollera om det finns dubbletter.",
+  "d48992ddc80619e0": "Merga automatiskt när CI är godkänd",
+  "f2c6ecaea83c56eb": "Ta bort worktree efter merge",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "Starta automatisk åtgärd (",
     [
       "count"
     ],
@@ -35397,53 +35397,53 @@
     " ",
     "/ 30 s"
   ],
-  "b0d2ab4a8e36c7ef": "AK Code storage footprint",
+  "b0d2ab4a8e36c7ef": "Lagringsutrymme som AK Code använder",
   "8024e969a1ad4374": [
     [
       "total"
     ],
-    " measured across all drives"
+    " uppmätt på alla diskenheter"
   ],
-  "1f6b03f6dc94b9ff": "Scan app data, projects and worktrees across all drives. This can take several minutes.",
+  "1f6b03f6dc94b9ff": "Sök igenom appdata, projekt och worktrees på alla diskenheter. Det kan ta flera minuter.",
   "bd5351a590d4bb8b": "Diskutrymme för worktrees",
   "109644bf86b5f5a5": [
-    "Partial footprint · ",
+    "Delvis uppmätt utrymme · ",
     [
       "size"
     ]
   ],
   "e6f5deec26450b26": [
-    "Total footprint · ",
+    "Totalt använt utrymme · ",
     [
       "size"
     ]
   ],
   "cdf3eb3525d4c095": [
-    "Database ",
+    "Databas ",
     [
       "size"
     ]
   ],
   "7932b373b86c3b43": [
-    "Attachments ",
+    "Bilagor ",
     [
       "size"
     ]
   ],
   "8a1b189d6d8986bf": [
-    "Logs ",
+    "Loggar ",
     [
       "size"
     ]
   ],
   "38a925d3e8a8c3a1": [
-    "Caches ",
+    "Cache ",
     [
       "size"
     ]
   ],
   "bf68e65de4019953": [
-    "Other ",
+    "Övrigt ",
     [
       "size"
     ]
@@ -35513,7 +35513,7 @@
     ]
   ],
   "643ce90b70e3e880": "Worktrees",
-  "f60d9ace6c90c081": "Git checkpoints are included in project sizes.",
+  "f60d9ace6c90c081": "Git-kontrollpunkter ingår i projektens storlek.",
   "6b24800eb19dce6d": "Roterade loggar",
   "d2ec244eb75fd586": "Webbläsarartefakter",
   "a799e6d770a336e4": [
@@ -35855,8 +35855,8 @@
   "2b8dab4fb69cde56": "Hitta stora mappar och filer på den här disken. Skanningen kan ta flera minuter.",
   "e2a09504e23bd191": "Avbryt skanning",
   "48c179da7ad0221e": "Skanna igen",
-  "3eb1902392eea5c6": "Scan storage",
-  "069a6c1223b558ad": "App data",
+  "3eb1902392eea5c6": "Skanna lagringsutrymmet",
+  "069a6c1223b558ad": "Appdata",
   "4f29ac277971eb60": "Skanna disk",
   "aaf3cefaca4c809b": [
     [
@@ -37206,14 +37206,14 @@
   "8ba0ddb6979fa0a7": "Kunde inte ändra maskinvara för transkribering",
   "b39569de40146057": "Maskinvara för transkribering",
   "bad8d825cfbc6c4c": "Auto",
-  "3edad2fe9b8fdb3d": "Interaction mode",
+  "3edad2fe9b8fdb3d": "Interaktionsläge",
   "f1e1dc74eb233c16": "Plan",
-  "397ac027d972eb99": "Choose an available project.",
-  "10de01effc621631": "Check the highlighted regex fields.",
-  "abdf6bf3e85d18b5": "Check numeric ranges, filter lengths and branch names.",
-  "f63e1ba340a697c0": "Save rule",
-  "904aa7ca9cbeb638": "Existing thread",
-  "e81c62259fa0f471": "Fix thread",
+  "397ac027d972eb99": "Välj ett tillgängligt projekt.",
+  "10de01effc621631": "Kontrollera de markerade fälten för reguljära uttryck.",
+  "abdf6bf3e85d18b5": "Kontrollera talintervall, filterlängder och grennamn.",
+  "f63e1ba340a697c0": "Spara regel",
+  "904aa7ca9cbeb638": "Befintlig tråd",
+  "e81c62259fa0f471": "Tråd för åtgärden",
   "5c46bffea2df776d": "Vald GPU",
   "41672160686ac197": "Ladda ur modellen",
   "df473787d3255703": "Frigör modellens minne i miljön när den har varit inaktiv.",
@@ -37401,71 +37401,71 @@
   "a65e0a1b71d7c38a": "Lägg till ett projekt för att hantera dess worktrees.",
   "c987ec2fc859a611": "Du har inte behörighet att visa worktrees.",
   "687143a2e1c07fbe": "Worktree borttagen",
-  "8b82aa7d33e2d0b4": "Could not check worktree",
-  "d591e59cad123ed6": "The worktree is still present.",
-  "5a468e8c4387ef39": "Could not verify worktree cleanup.",
-  "7bc2983e711984e0": "Check worktree",
-  "390237a987abd64d": "Auto-Fix runs",
-  "5b2f4608917f8750": "No runs yet. Test a rule to see which open issues match.",
+  "8b82aa7d33e2d0b4": "Det gick inte att kontrollera worktree",
+  "d591e59cad123ed6": "Worktree finns kvar.",
+  "5a468e8c4387ef39": "Det gick inte att bekräfta att worktree har tagits bort.",
+  "7bc2983e711984e0": "Kontrollera worktree",
+  "390237a987abd64d": "Körningar för automatisk åtgärd",
+  "5b2f4608917f8750": "Inga körningar ännu. Testa en regel för att se vilka öppna ärenden som matchar.",
   "d9d9a3d7a0cf8739": [
     "PR #",
     [
       "number"
     ]
   ],
-  "4fd25d0be0915f38": "CI passed",
-  "eb25e783391a191f": "CI failed",
-  "042968bb6c9b7fc0": "CI pending",
+  "4fd25d0be0915f38": "CI godkänd",
+  "eb25e783391a191f": "CI misslyckades",
+  "042968bb6c9b7fc0": "Väntar på CI",
   "8ca7546ca7913e0c": [
-    "Tier ",
+    "Nivå ",
     [
       "tier"
     ]
   ],
-  "39cf002e7bdb2760": "Position in the current provider fallback order",
-  "5288b4c072720ac6": "Match open issues, skip duplicates and follow each fix through review and CI.",
-  "79c5047d077062fe": "Connect an environment that supports Issue Auto-Fix.",
+  "39cf002e7bdb2760": "Plats i den aktuella ordningen för leverantörsbyte",
+  "5288b4c072720ac6": "Hitta matchande öppna ärenden, hoppa över dubbletter och följ varje åtgärd genom granskning och CI.",
+  "79c5047d077062fe": "Anslut en miljö som stöder automatisk åtgärd av ärenden.",
   "25ba1f02b951fce2": [
-    "You don’t have permission to view rules on ",
+    "Du har inte behörighet att visa regler på ",
     [
       "device"
     ],
     "."
   ],
   "c7f3552d3a3072f1": [
-    "Prefix ",
+    "Prefix: ",
     [
       "prefix"
     ]
   ],
   "74aa402f0e80e31b": [
-    "Title /",
+    "Rubrik /",
     [
       "pattern"
     ],
     "/"
   ],
   "1db6e89ef63e33c8": [
-    "Body /",
+    "Beskrivning /",
     [
       "pattern"
     ],
     "/"
   ],
   "765e62bef74fa200": [
-    "Label ",
+    "Etikett: ",
     [
       "label"
     ]
   ],
   "36f73407dd204b7f": [
-    "Exclude ",
+    "Uteslut: ",
     [
       "label"
     ]
   ],
   "5e89af612aa57139": [
-    "Author ",
+    "Författare: ",
     [
       "author"
     ]
@@ -37475,39 +37475,39 @@
     [
       "count"
     ],
-    " filters"
+    " filter"
   ],
-  "dfcc8185b90b0998": "All open issues",
+  "dfcc8185b90b0998": "Alla öppna ärenden",
   "3b02c5983f367441": [
     [
       "seconds"
     ],
-    "s debounce"
+    " s fördröjning"
   ],
-  "d12febe10bfb8f9c": "Provider Fallback tiers",
+  "d12febe10bfb8f9c": "Prioritetsnivåer för leverantörsbyte",
   "772f75ad1bcdf277": [
-    "Delete “",
+    "Vill du ta bort ”",
     [
       "name"
     ],
-    "”? This cannot be undone."
+    "”? Det går inte att ångra."
   ],
-  "bdb7b59ac7b536af": "Could not apply rule action",
+  "bdb7b59ac7b536af": "Det gick inte att utföra åtgärden på regeln",
   "139652b5238bf754": [
-    "Queued ",
+    "Lade ",
     [
       "count"
     ],
-    " new fixes"
+    " nya åtgärder i kö"
   ],
-  "630b9356027d02cc": "Could not update run",
-  "b008c078318ceeab": "Refresh rules and runs",
-  "03ed2b35c6f2a73f": "New rule",
-  "41964cf90adf4671": "Loading rules…",
-  "fa4da3dfea8be633": "Add a project to create an Auto-Fix rule.",
-  "1eaacbee17e59977": "No Auto-Fix rules for this selection.",
+  "630b9356027d02cc": "Det gick inte att uppdatera körningen",
+  "b008c078318ceeab": "Uppdatera regler och körningar",
+  "03ed2b35c6f2a73f": "Ny regel",
+  "41964cf90adf4671": "Läser in regler…",
+  "fa4da3dfea8be633": "Lägg till ett projekt för att skapa en regel för automatisk åtgärd.",
+  "1eaacbee17e59977": "Det finns inga regler för automatisk åtgärd för det här urvalet.",
   "d2d329ea9a762565": [
-    "Selected devices (",
+    "Valda enheter (",
     [
       "count"
     ],
@@ -37533,19 +37533,19 @@
   ],
   "34d202d2cd3d01a3": "Okänd basgren",
   "0c80b53389be4040": "Du har inte behörighet att ta bort worktrees.",
-  "3ca33170f56b64fb": "Measure sizes",
+  "3ca33170f56b64fb": "Mät storlekar",
   "4afc4bccf786214f": "Inga worktrees hittades.",
-  "5bb467b76adb3866": "Some worktrees could not be removed",
-  "c0f704e894013fa0": "Worktrees cleaned",
-  "c2f751897201c423": "Clean all safe",
-  "e9c69c753e28a171": "Clean safe worktrees?",
-  "056c1fcece84d8b2": "Remove worktrees",
+  "5bb467b76adb3866": "Det gick inte att ta bort vissa worktrees",
+  "c0f704e894013fa0": "Worktrees har rensats",
+  "c2f751897201c423": "Rensa allt som kan tas bort säkert",
+  "e9c69c753e28a171": "Vill du rensa de worktrees som kan tas bort säkert?",
+  "056c1fcece84d8b2": "Ta bort worktrees",
   "f5ce05caf97b62aa": [
-    "Cleaning ",
+    "Rensar ",
     [
       "cleaning"
     ],
-    " of ",
+    " av ",
     [
       "count"
     ]
@@ -37730,16 +37730,16 @@
     ],
     " inaktiva min"
   ],
-  "8c8d8d474465a35e": "Launching",
-  "d1dd2ec7365a7434": "Linking issue",
-  "d9ad92e1f38b52d6": "Fixing",
-  "96d6e664ee9ed6b3": "PR open",
-  "e87caef39f18c765": "Watching CI",
-  "c8c39fada60bf585": "Waiting for debounce",
-  "2d624edf6528decf": "Matched",
-  "6ae9a5340c467365": "Prefix mismatch",
-  "af61e26b31979a1a": "Title regex mismatch",
-  "84c0c07575f0815f": "Other filters did not match",
+  "8c8d8d474465a35e": "Startar",
+  "d1dd2ec7365a7434": "Länkar ärende",
+  "d9ad92e1f38b52d6": "Åtgärdar",
+  "96d6e664ee9ed6b3": "PR öppen",
+  "e87caef39f18c765": "Bevakar CI",
+  "c8c39fada60bf585": "Väntar på att fördröjningen ska löpa ut",
+  "2d624edf6528decf": "Matchar",
+  "6ae9a5340c467365": "Prefixet matchar inte",
+  "af61e26b31979a1a": "Rubriken matchar inte det reguljära uttrycket",
+  "84c0c07575f0815f": "Övriga filter matchade inte",
   "36e9b6a5b074cbec": "Av på den här enheten",
   "764ba54ee0a0919d": "Av",
   "733ae453e1c6c0c0": "På för den här enheten · Inga modeller",
@@ -37971,11 +37971,11 @@
   "e3c934558953f8ae": "Delning och åtkomst",
   "cb42df13dee0dc91": "Hemligheter",
   "bc8eac5a8919c85d": "Underhåll",
-  "863b4c173a0bcad8": "Partial results. Some folders or sizes are unavailable.",
-  "283d8f3aef501152": "Projects on all drives",
-  "14b5e1b0fa0f54d1": "Worktree graph scope",
-  "be31ac3b7a2e23a3": "All drives",
-  "1d99b0d5c64884bf": "This disk only",
+  "863b4c173a0bcad8": "Bara en del av resultaten visas. Vissa mappar eller storleksuppgifter är inte tillgängliga.",
+  "283d8f3aef501152": "Projekt på alla diskenheter",
+  "14b5e1b0fa0f54d1": "Omfattning för worktree-diagrammet",
+  "be31ac3b7a2e23a3": "Alla diskenheter",
+  "1d99b0d5c64884bf": "Bara den här disken",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Om",
   "816a5b426cba009e": "Arkiv",
@@ -38159,8 +38159,8 @@
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
-  "c60d52171f6b1cb1": "Issue Auto-Fix",
-  "07f1c5a03f9d78c6": "auto-fix issues automation prefix regex dedupe auto-merge worktree provider fallback",
+  "c60d52171f6b1cb1": "Automatisk åtgärd av ärenden",
+  "07f1c5a03f9d78c6": "automatisk åtgärd ärenden automatisering prefix reguljärt uttryck dubbletter automatisk merge worktree leverantörsbyte auto-fix issues automation prefix regex dedupe auto-merge provider fallback",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
   "152ac21fae301582": "importera mcp servrar claude codex grok cursor kiro antigravity konfiguration",
   "9218dce2812c9f0d": "tillåt inaktivera aktivera öppna styr förhandsvisning verktyg sessioner projekt åsidosätt",

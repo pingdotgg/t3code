@@ -25477,7 +25477,7 @@
     " вместе с игнорируемыми файлами? Ветка, её история и чаты сохранятся."
   ],
   "9ee71fe1b0325664": [
-    "Clean safe worktrees (",
+    "Безопасная очистка рабочих деревьев (",
     [
       "count"
     ],
@@ -25488,21 +25488,21 @@
     ")"
   ],
   "1f2e079963aa2e31": [
-    "Clean safe worktrees (",
+    "Безопасная очистка рабочих деревьев (",
     [
       "count"
     ],
     ")"
   ],
   "00e17b3df2dab2c3": [
-    "Remove these merged worktrees and their ignored files to reclaim about ",
+    "Удалить эти рабочие деревья после слияния вместе с файлами, которые Git игнорирует, и освободить около ",
     [
       "size"
     ],
-    "? Branches and chats will be kept."
+    "? Ветки и чаты сохранятся."
   ],
-  "4b45916d3f05b7f6": "Remove these merged worktrees and their ignored files? Some sizes are unknown. Branches and chats will be kept.",
-  "6597f5425ec4cf82": "Sizes unavailable",
+  "4b45916d3f05b7f6": "Удалить эти рабочие деревья после слияния вместе с файлами, которые Git игнорирует? Размер некоторых деревьев неизвестен. Ветки и чаты сохранятся.",
+  "6597f5425ec4cf82": "Данные о размере недоступны",
   "b4f7b1026cc9d789": "Загрузка репозиториев...",
   "649cf2b56d20bc6c": "Репозитории появятся здесь, когда этот тред их изменит.",
   "712008dc3d24f18f": "У этого треда пока нет рабочих деревьев репозиториев.",
@@ -27880,11 +27880,11 @@
   "e17631514b1249e7": "Отправить",
   "abf353ad9fc0ef97": "Неизвестно",
   "9fcd775addd6fad1": [
-    "Checkout ",
+    "Рабочая копия ",
     [
       "size"
     ],
-    " · Worktrees (",
+    " · Рабочие деревья (",
     [
       "count"
     ],
@@ -27893,12 +27893,12 @@
       "bytes"
     ]
   ],
-  "46895e21f85707fc": "Reclaimable size unknown",
+  "46895e21f85707fc": "Неизвестно, сколько места можно освободить",
   "085ae7528ceb49df": [
     [
       "size"
     ],
-    " reclaimable"
+    " можно освободить"
   ],
   "0765135698602fa1": "Широта",
   "36a71e4aa21e0b7a": "Долгота",
@@ -37410,11 +37410,11 @@
   "e913ae62f3907911": "Вы выйдете из аккаунтов на его сайтах. Вкладки серверного браузера, открытые в этом профиле, закроются сейчас.",
   "7a4464dfc6c856e5": "Очистить данные",
   "9c075c9ebf1380da": [
-    "Enter a value from ",
+    "Введите значение от ",
     [
       "min"
     ],
-    " to ",
+    " до ",
     [
       "max"
     ],
@@ -38359,23 +38359,23 @@
   "8ee7d7ae0ae8d019": "Используется для новых тредов, когда у провайдера модели по умолчанию закончился лимит.",
   "63e5ae80405f2664": "Сбросить резервную модель к значению по умолчанию",
   "c190142bc3ddfe92": "Резервная модель",
-  "ae4ea6adee0a9045": "Project default",
-  "b35f3e01cce70c76": "Reset",
+  "ae4ea6adee0a9045": "По умолчанию для проекта",
+  "b35f3e01cce70c76": "Сбросить",
   "515500c6974c2640": [
     [
       "count"
     ],
-    " of ",
+    " из ",
     [
       "total"
     ],
-    " matched"
+    " совпало"
   ],
-  "c68809d1cad1b2c1": "This environment is outside the selected devices. The rule cannot run here.",
-  "0bcac6b45b843efe": "No open issues found.",
-  "5788c8b77d644c15": "Cooldown",
+  "c68809d1cad1b2c1": "Это окружение не входит в список выбранных устройств. Здесь нельзя запустить правило.",
+  "0bcac6b45b843efe": "Открытых задач не найдено.",
+  "5788c8b77d644c15": "Пауза между запусками",
   "a0c8f70db5003d6c": [
-    "Duplicate of ",
+    "Дубликат задачи ",
     [
       "issue"
     ]
@@ -38384,27 +38384,27 @@
     [
       "id"
     ],
-    " (offline)"
+    " (не в сети)"
   ],
-  "7d3929301704c77b": "Leave all devices unchecked to run only on this device.",
-  "8d2882e2a014b4c2": "Only selected devices can run this rule. Save it on each device separately.",
-  "b8a5f0cf66a55bda": "This device is excluded. The rule won’t run here.",
-  "60bbe09b8a44e0d9": "Branch, pull request and cleanup",
-  "eb2426a00653939a": "Auto-Fix PR checks",
-  "205cc77213324bfe": "Merge method",
-  "d7e96722d8f11112": "Squash",
-  "a35ed3a8f81d2d76": "Rebase",
-  "f33ae1414fdcef6b": "Delete remote branch after merge",
-  "7844c217ff01ef6f": "Close issue after merge",
-  "75c31febdd7180d7": "Extra instructions",
-  "e6f0c97ca3b44c2f": "Optional guidance for the agent",
-  "ac16a2cf4d12fce6": "Use a valid RE2 expression without nested repetitions, up to 512 characters.",
-  "833844c231ee088f": "Edit Issue Auto-Fix rule",
-  "0d7f4e32e58f5f52": "New Issue Auto-Fix rule",
-  "c25d8b6e092fe6cb": "Each matching open issue starts a fix thread in its own worktree.",
-  "498f59a628250103": "Rule and target devices",
-  "8e637c754bf34708": "Rule name",
-  "919f720fc2ca6983": "Bug reports",
+  "7d3929301704c77b": "Чтобы запускать правило только на этом устройстве, не отмечайте ни одного устройства.",
+  "8d2882e2a014b4c2": "Правило можно запускать только на выбранных устройствах. Сохраните его на каждом устройстве отдельно.",
+  "b8a5f0cf66a55bda": "Это устройство исключено. Правило не будет здесь запускаться.",
+  "60bbe09b8a44e0d9": "Ветка, пул-реквест и очистка",
+  "eb2426a00653939a": "Автоисправление ошибок проверок PR",
+  "205cc77213324bfe": "Способ слияния",
+  "d7e96722d8f11112": "Объединить коммиты (squash)",
+  "a35ed3a8f81d2d76": "Перебазировать",
+  "f33ae1414fdcef6b": "Удалить удалённую ветку после слияния",
+  "7844c217ff01ef6f": "Закрыть задачу после слияния",
+  "75c31febdd7180d7": "Дополнительные инструкции",
+  "e6f0c97ca3b44c2f": "Необязательные указания для агента",
+  "ac16a2cf4d12fce6": "Введите корректное выражение RE2 длиной до 512 символов без вложенных повторений.",
+  "833844c231ee088f": "Изменить правило автоисправления задач",
+  "0d7f4e32e58f5f52": "Новое правило автоисправления задач",
+  "c25d8b6e092fe6cb": "Для каждой подходящей открытой задачи создаётся тред с исправлением в отдельном рабочем дереве.",
+  "498f59a628250103": "Правило и целевые устройства",
+  "8e637c754bf34708": "Название правила",
+  "919f720fc2ca6983": "Отчёты об ошибках",
   "367731ba52fe87d8": "Нет",
   "c79388eb51b3174d": "Резервная модель не сохранена",
   "bd96d1be6b0a3e4e": "Новые треды",
@@ -39355,10 +39355,10 @@
       "name"
     ]
   ],
-  "ee3624f690dee81b": "Run now",
-  "dda0b75fc5854fda": "Delete",
+  "ee3624f690dee81b": "Запустить сейчас",
+  "dda0b75fc5854fda": "Удалить",
   "6ee479507d6f4899": [
-    "Test matches for ",
+    "Проверить совпадения для правила ",
     [
       "name"
     ]
@@ -39807,34 +39807,34 @@
   "422555fc3d8132fd": "Внешнее питание",
   "964dfac8128e3c84": "Режим энергосбережения",
   "d5042c871aa6729a": "Включён",
-  "b1abf4956fb2adf6": "Debounce (s)",
-  "a92370ff2615ae44": "Poll interval (s)",
-  "724f5a1a933deb42": "Matching rules",
-  "b2b56fe1b7561f47": "Without filters, this rule will match every open issue in the project.",
-  "e337e17f583219cb": "Title prefixes (comma or newline separated)",
+  "b1abf4956fb2adf6": "Задержка запуска (с)",
+  "a92370ff2615ae44": "Интервал опроса (с)",
+  "724f5a1a933deb42": "Условия отбора",
+  "b2b56fe1b7561f47": "Без фильтров под это правило попадут все открытые задачи проекта.",
+  "e337e17f583219cb": "Префиксы заголовка (через запятую или с новой строки)",
   "f0df9d3df94f6f1e": "[AUTO], [BUG], fix:",
-  "4a6c45026634a469": "Case-sensitive",
-  "59f162e927afa607": "Exclude pull requests",
-  "cbd5959079118e98": "Title regex",
-  "303b3789ff937675": "Body regex",
-  "5f71ccaa51c9d08a": "Required labels",
-  "f154f2f99c7e2a93": "Excluded labels",
-  "b85d0f18d71298e8": "Allowed authors",
-  "afad28a19459b610": "Any author",
-  "ecea0195303bda42": "Testing…",
-  "0b8d7f4b23427ecf": "Test matches",
-  "38f593db43e81ed6": "Deduplication and concurrency",
-  "45386d77633e28f7": "Check open threads",
-  "1be8b172d5444b47": "Check open issues",
-  "1e8d50036c9eaf6f": "Similarity threshold",
-  "f1e573bab33ffe22": "Cooldown (min)",
-  "0b958fd424c8274e": "Max concurrent runs",
-  "f4cb2eb78d311f35": "Comment on duplicate",
-  "7191f7be26cb79a4": "Model selection",
-  "89fc0203ea8e288c": "Use Provider Fallback tiers",
-  "d917c71f24875deb": "Use the first model with available quota in Settings → Providers → Provider fallback.",
-  "83a68f8910fd3f76": "Runtime mode",
-  "27164853a02e45f0": "Approval required",
+  "4a6c45026634a469": "Учитывать регистр",
+  "59f162e927afa607": "Исключить пул-реквесты",
+  "cbd5959079118e98": "Регулярное выражение для заголовка",
+  "303b3789ff937675": "Регулярное выражение для описания",
+  "5f71ccaa51c9d08a": "Обязательные метки",
+  "f154f2f99c7e2a93": "Исключаемые метки",
+  "b85d0f18d71298e8": "Разрешённые авторы",
+  "afad28a19459b610": "Любой автор",
+  "ecea0195303bda42": "Проверка…",
+  "0b8d7f4b23427ecf": "Проверить совпадения",
+  "38f593db43e81ed6": "Поиск дубликатов и параллельные запуски",
+  "45386d77633e28f7": "Проверять открытые треды",
+  "1be8b172d5444b47": "Проверять открытые задачи",
+  "1e8d50036c9eaf6f": "Порог сходства",
+  "f1e573bab33ffe22": "Пауза между запусками (мин)",
+  "0b958fd424c8274e": "Максимум одновременных запусков",
+  "f4cb2eb78d311f35": "Комментировать дубликаты",
+  "7191f7be26cb79a4": "Выбор модели",
+  "89fc0203ea8e288c": "Использовать уровни переключения провайдеров",
+  "d917c71f24875deb": "Использовать первую модель с доступной квотой в разделе «Настройки → Провайдеры → Переключение провайдеров».",
+  "83a68f8910fd3f76": "Режим выполнения",
+  "27164853a02e45f0": "Требуется подтверждение",
   "e42fd25c651cf773": "Выключен",
   "8d60a0a27c146cab": "Простой",
   "2cca418a60f63106": "Активен",
@@ -40472,30 +40472,30 @@
     ]
   ],
   "5a4e206424dec9f8": [
-    "Auto-Fix · ",
+    "Автоисправление · ",
     [
       "queued"
     ],
-    " queued · ",
+    " в очереди · ",
     [
       "duplicates"
     ],
-    " duplicates"
+    " дубликатов"
   ],
   "47b186bcbb5c0a7d": [
     [
       "failed"
     ],
-    " failed or cancelled"
+    " — сбой или отмена"
   ],
-  "b8c177d2a8f236c7": "View runs",
-  "1900f2b160df511c": "Auto-Fix selected",
-  "1ed56ffcffd3de6a": "Select only open issues to start Auto-Fix.",
-  "d952f9595a2d1226": "Start one worktree per issue with project defaults. Skip debounce and check for duplicates.",
-  "d48992ddc80619e0": "Auto-merge on CI pass",
-  "f2c6ecaea83c56eb": "Delete worktree after merge",
+  "b8c177d2a8f236c7": "Посмотреть запуски",
+  "1900f2b160df511c": "Автоисправление выбранных задач",
+  "1ed56ffcffd3de6a": "Чтобы начать автоисправление, выберите только открытые задачи.",
+  "d952f9595a2d1226": "Создать для каждой задачи отдельное рабочее дерево с настройками проекта по умолчанию. Пропустить задержку запуска и проверить наличие дубликатов.",
+  "d48992ddc80619e0": "Автослияние после успешного прохождения CI",
+  "f2c6ecaea83c56eb": "Удалить рабочее дерево после слияния",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "Запустить автоисправление (",
     [
       "count"
     ],
@@ -42374,53 +42374,53 @@
     " ",
     "/ 30 с"
   ],
-  "b0d2ab4a8e36c7ef": "AK Code storage footprint",
+  "b0d2ab4a8e36c7ef": "Использование дискового пространства AK Code",
   "8024e969a1ad4374": [
     [
       "total"
     ],
-    " measured across all drives"
+    " — измерено на всех дисках"
   ],
-  "1f6b03f6dc94b9ff": "Scan app data, projects and worktrees across all drives. This can take several minutes.",
+  "1f6b03f6dc94b9ff": "Проверить данные приложения, проекты и рабочие деревья на всех дисках. Это может занять несколько минут.",
   "bd5351a590d4bb8b": "Место на диске для рабочих деревьев",
   "109644bf86b5f5a5": [
-    "Partial footprint · ",
+    "Учтено частично · ",
     [
       "size"
     ]
   ],
   "e6f5deec26450b26": [
-    "Total footprint · ",
+    "Всего занято · ",
     [
       "size"
     ]
   ],
   "cdf3eb3525d4c095": [
-    "Database ",
+    "База данных ",
     [
       "size"
     ]
   ],
   "7932b373b86c3b43": [
-    "Attachments ",
+    "Вложения ",
     [
       "size"
     ]
   ],
   "8a1b189d6d8986bf": [
-    "Logs ",
+    "Журналы ",
     [
       "size"
     ]
   ],
   "38a925d3e8a8c3a1": [
-    "Caches ",
+    "Кэш ",
     [
       "size"
     ]
   ],
   "bf68e65de4019953": [
-    "Other ",
+    "Прочее ",
     [
       "size"
     ]
@@ -42491,7 +42491,7 @@
     ]
   ],
   "643ce90b70e3e880": "Рабочие деревья",
-  "f60d9ace6c90c081": "Git checkpoints are included in project sizes.",
+  "f60d9ace6c90c081": "Размер проектов включает контрольные точки Git.",
   "6b24800eb19dce6d": "Ротированные логи",
   "d2ec244eb75fd586": "Артефакты браузера",
   "a799e6d770a336e4": [
@@ -42883,8 +42883,8 @@
   "2b8dab4fb69cde56": "Найдите большие папки и файлы на этом диске. Сканирование может занять несколько минут.",
   "e2a09504e23bd191": "Отменить сканирование",
   "48c179da7ad0221e": "Сканировать снова",
-  "3eb1902392eea5c6": "Scan storage",
-  "069a6c1223b558ad": "App data",
+  "3eb1902392eea5c6": "Сканировать хранилище",
+  "069a6c1223b558ad": "Данные приложения",
   "4f29ac277971eb60": "Сканировать диск",
   "aaf3cefaca4c809b": [
     "В этой папке ",
@@ -44420,14 +44420,14 @@
   "8ba0ddb6979fa0a7": "Не удалось изменить оборудование для расшифровки",
   "b39569de40146057": "Оборудование для расшифровки",
   "bad8d825cfbc6c4c": "Авто",
-  "3edad2fe9b8fdb3d": "Interaction mode",
-  "f1e1dc74eb233c16": "Plan",
-  "397ac027d972eb99": "Choose an available project.",
-  "10de01effc621631": "Check the highlighted regex fields.",
-  "abdf6bf3e85d18b5": "Check numeric ranges, filter lengths and branch names.",
-  "f63e1ba340a697c0": "Save rule",
-  "904aa7ca9cbeb638": "Existing thread",
-  "e81c62259fa0f471": "Fix thread",
+  "3edad2fe9b8fdb3d": "Режим взаимодействия",
+  "f1e1dc74eb233c16": "План",
+  "397ac027d972eb99": "Выберите доступный проект.",
+  "10de01effc621631": "Проверьте выделенные поля с регулярными выражениями.",
+  "abdf6bf3e85d18b5": "Проверьте диапазоны чисел, длину фильтров и названия веток.",
+  "f63e1ba340a697c0": "Сохранить правило",
+  "904aa7ca9cbeb638": "Существующий тред",
+  "e81c62259fa0f471": "Тред с исправлением",
   "5c46bffea2df776d": "Выбранный GPU",
   "41672160686ac197": "Выгружать модель",
   "df473787d3255703": "Освобождать память модели в окружении после простоя.",
@@ -44613,113 +44613,113 @@
   "a65e0a1b71d7c38a": "Добавьте проект для управления его рабочими деревьями.",
   "c987ec2fc859a611": "У вас нет прав на просмотр рабочих деревьев.",
   "687143a2e1c07fbe": "Рабочее дерево удалено",
-  "8b82aa7d33e2d0b4": "Could not check worktree",
-  "d591e59cad123ed6": "The worktree is still present.",
-  "5a468e8c4387ef39": "Could not verify worktree cleanup.",
-  "7bc2983e711984e0": "Check worktree",
-  "390237a987abd64d": "Auto-Fix runs",
-  "5b2f4608917f8750": "No runs yet. Test a rule to see which open issues match.",
+  "8b82aa7d33e2d0b4": "Не удалось проверить рабочее дерево",
+  "d591e59cad123ed6": "Рабочее дерево всё ещё существует.",
+  "5a468e8c4387ef39": "Не удалось проверить, удалено ли рабочее дерево.",
+  "7bc2983e711984e0": "Проверить рабочее дерево",
+  "390237a987abd64d": "Запуски автоисправления",
+  "5b2f4608917f8750": "Запусков пока нет. Проверьте правило, чтобы узнать, какие открытые задачи ему соответствуют.",
   "d9d9a3d7a0cf8739": [
     "PR #",
     [
       "number"
     ]
   ],
-  "4fd25d0be0915f38": "CI passed",
-  "eb25e783391a191f": "CI failed",
-  "042968bb6c9b7fc0": "CI pending",
+  "4fd25d0be0915f38": "CI пройден",
+  "eb25e783391a191f": "Ошибка CI",
+  "042968bb6c9b7fc0": "Ожидание CI",
   "8ca7546ca7913e0c": [
-    "Tier ",
+    "Уровень ",
     [
       "tier"
     ]
   ],
-  "39cf002e7bdb2760": "Position in the current provider fallback order",
-  "5288b4c072720ac6": "Match open issues, skip duplicates and follow each fix through review and CI.",
-  "79c5047d077062fe": "Connect an environment that supports Issue Auto-Fix.",
+  "39cf002e7bdb2760": "Позиция в текущей очереди переключения провайдеров",
+  "5288b4c072720ac6": "Находите подходящие открытые задачи, пропускайте дубликаты и следите за проверкой каждого исправления на ревью и в CI.",
+  "79c5047d077062fe": "Подключите окружение с поддержкой автоисправления задач.",
   "25ba1f02b951fce2": [
-    "You don’t have permission to view rules on ",
+    "У вас нет прав на просмотр правил на устройстве «",
     [
       "device"
     ],
-    "."
+    "»."
   ],
   "c7f3552d3a3072f1": [
-    "Prefix ",
+    "Префикс: ",
     [
       "prefix"
     ]
   ],
   "74aa402f0e80e31b": [
-    "Title /",
+    "Заголовок /",
     [
       "pattern"
     ],
     "/"
   ],
   "1db6e89ef63e33c8": [
-    "Body /",
+    "Описание /",
     [
       "pattern"
     ],
     "/"
   ],
   "765e62bef74fa200": [
-    "Label ",
+    "Метка: ",
     [
       "label"
     ]
   ],
   "36f73407dd204b7f": [
-    "Exclude ",
+    "Исключить: ",
     [
       "label"
     ]
   ],
   "5e89af612aa57139": [
-    "Author ",
+    "Автор: ",
     [
       "author"
     ]
   ],
   "a2a8ab50c41b7017": [
-    "+",
+    "Ещё ",
     [
       "count"
     ],
-    " filters"
+    " фильтров"
   ],
-  "dfcc8185b90b0998": "All open issues",
+  "dfcc8185b90b0998": "Все открытые задачи",
   "3b02c5983f367441": [
     [
       "seconds"
     ],
-    "s debounce"
+    " с задержки запуска"
   ],
-  "d12febe10bfb8f9c": "Provider Fallback tiers",
+  "d12febe10bfb8f9c": "Уровни переключения провайдеров",
   "772f75ad1bcdf277": [
-    "Delete “",
+    "Удалить «",
     [
       "name"
     ],
-    "”? This cannot be undone."
+    "»? Это действие нельзя отменить."
   ],
-  "bdb7b59ac7b536af": "Could not apply rule action",
+  "bdb7b59ac7b536af": "Не удалось выполнить действие с правилом",
   "139652b5238bf754": [
-    "Queued ",
+    "В очередь добавлено ",
     [
       "count"
     ],
-    " new fixes"
+    " новых исправлений"
   ],
-  "630b9356027d02cc": "Could not update run",
-  "b008c078318ceeab": "Refresh rules and runs",
-  "03ed2b35c6f2a73f": "New rule",
-  "41964cf90adf4671": "Loading rules…",
-  "fa4da3dfea8be633": "Add a project to create an Auto-Fix rule.",
-  "1eaacbee17e59977": "No Auto-Fix rules for this selection.",
+  "630b9356027d02cc": "Не удалось обновить данные запуска",
+  "b008c078318ceeab": "Обновить правила и запуски",
+  "03ed2b35c6f2a73f": "Новое правило",
+  "41964cf90adf4671": "Загрузка правил…",
+  "fa4da3dfea8be633": "Добавьте проект, чтобы создать правило автоисправления.",
+  "1eaacbee17e59977": "Для выбранных параметров нет правил автоисправления.",
   "d2d329ea9a762565": [
-    "Selected devices (",
+    "Выбранные устройства (",
     [
       "count"
     ],
@@ -44745,19 +44745,19 @@
   ],
   "34d202d2cd3d01a3": "Базовая ветка неизвестна",
   "0c80b53389be4040": "У вас нет прав на удаление рабочих деревьев.",
-  "3ca33170f56b64fb": "Measure sizes",
+  "3ca33170f56b64fb": "Измерить размеры",
   "4afc4bccf786214f": "Рабочие деревья не найдены.",
-  "5bb467b76adb3866": "Some worktrees could not be removed",
-  "c0f704e894013fa0": "Worktrees cleaned",
-  "c2f751897201c423": "Clean all safe",
-  "e9c69c753e28a171": "Clean safe worktrees?",
-  "056c1fcece84d8b2": "Remove worktrees",
+  "5bb467b76adb3866": "Не удалось удалить некоторые рабочие деревья",
+  "c0f704e894013fa0": "Рабочие деревья удалены",
+  "c2f751897201c423": "Удалить всё, что можно безопасно убрать",
+  "e9c69c753e28a171": "Выполнить безопасную очистку рабочих деревьев?",
+  "056c1fcece84d8b2": "Удалить рабочие деревья",
   "f5ce05caf97b62aa": [
-    "Cleaning ",
+    "Удаление: ",
     [
       "cleaning"
     ],
-    " of ",
+    " из ",
     [
       "count"
     ]
@@ -44982,16 +44982,16 @@
     ],
     " мин простоя"
   ],
-  "8c8d8d474465a35e": "Launching",
-  "d1dd2ec7365a7434": "Linking issue",
-  "d9ad92e1f38b52d6": "Fixing",
-  "96d6e664ee9ed6b3": "PR open",
-  "e87caef39f18c765": "Watching CI",
-  "c8c39fada60bf585": "Waiting for debounce",
-  "2d624edf6528decf": "Matched",
-  "6ae9a5340c467365": "Prefix mismatch",
-  "af61e26b31979a1a": "Title regex mismatch",
-  "84c0c07575f0815f": "Other filters did not match",
+  "8c8d8d474465a35e": "Запуск",
+  "d1dd2ec7365a7434": "Привязка задачи",
+  "d9ad92e1f38b52d6": "Исправление",
+  "96d6e664ee9ed6b3": "PR открыт",
+  "e87caef39f18c765": "Отслеживание CI",
+  "c8c39fada60bf585": "Ожидание отложенного запуска",
+  "2d624edf6528decf": "Совпадение",
+  "6ae9a5340c467365": "Префикс не совпадает",
+  "af61e26b31979a1a": "Заголовок не соответствует регулярному выражению",
+  "84c0c07575f0815f": "Остальные фильтры не подошли",
   "36e9b6a5b074cbec": "На этом устройстве выключено",
   "764ba54ee0a0919d": "Выкл.",
   "733ae453e1c6c0c0": "На этом устройстве включено · Нет моделей",
@@ -45223,11 +45223,11 @@
   "e3c934558953f8ae": "Общий доступ",
   "cb42df13dee0dc91": "Секреты",
   "bc8eac5a8919c85d": "Обслуживание",
-  "863b4c173a0bcad8": "Partial results. Some folders or sizes are unavailable.",
-  "283d8f3aef501152": "Projects on all drives",
-  "14b5e1b0fa0f54d1": "Worktree graph scope",
-  "be31ac3b7a2e23a3": "All drives",
-  "1d99b0d5c64884bf": "This disk only",
+  "863b4c173a0bcad8": "Показана часть результатов. Некоторые папки или данные об их размере недоступны.",
+  "283d8f3aef501152": "Проекты на всех дисках",
+  "14b5e1b0fa0f54d1": "Область охвата графика рабочих деревьев",
+  "be31ac3b7a2e23a3": "Все диски",
+  "1d99b0d5c64884bf": "Только этот диск",
   "65be55ab7a5695a0": "Эксперименты",
   "b9048fe222bb7936": "О приложении",
   "816a5b426cba009e": "Архив",
@@ -45411,8 +45411,8 @@
   "4789486105d5b4aa": "модель api api-ключ openai openrouter anthropic ollama lm studio своя конечная точка base url заголовки тредов сообщения коммитов",
   "ba742ef27be1950e": "Интервал проверки состояния",
   "17705d2a5c2f4986": "обновить доступность версии состояние входа модели фоновые проверки секунды выкл",
-  "c60d52171f6b1cb1": "Issue Auto-Fix",
-  "07f1c5a03f9d78c6": "auto-fix issues automation prefix regex dedupe auto-merge worktree provider fallback",
+  "c60d52171f6b1cb1": "Автоисправление задач",
+  "07f1c5a03f9d78c6": "автоисправление задачи автоматизация префикс регулярное выражение дубликаты автослияние рабочее дерево переключение провайдеров auto-fix issues automation prefix regex dedupe auto-merge worktree provider fallback",
   "d0a704131bf21945": "инструменты tools mcp сервер добавить изменить удалить войти выйти oauth шлюз коннектор токен отозвать",
   "152ac21fae301582": "импорт mcp серверы claude codex grok cursor kiro antigravity конфигурация",
   "9218dce2812c9f0d": "разрешить отключить включить открыть управлять предпросмотр инструменты сеансы переопределение проекта",

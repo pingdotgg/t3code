@@ -17814,32 +17814,32 @@
     " 경로를 Git에서 무시하는 파일까지 포함해 삭제할까요? 브랜치와 기록, 채팅은 그대로 유지됩니다."
   ],
   "9ee71fe1b0325664": [
-    "Clean safe worktrees (",
+    "워크트리 안전 정리(",
     [
       "count"
     ],
-    " · ",
+    "개 · ",
     [
       "size"
     ],
     ")"
   ],
   "1f2e079963aa2e31": [
-    "Clean safe worktrees (",
+    "워크트리 안전 정리(",
     [
       "count"
     ],
-    ")"
+    "개)"
   ],
   "00e17b3df2dab2c3": [
-    "Remove these merged worktrees and their ignored files to reclaim about ",
+    "병합된 워크트리와 Git에서 무시하는 파일을 삭제하여 약 ",
     [
       "size"
     ],
-    "? Branches and chats will be kept."
+    "의 공간을 확보할까요? 브랜치와 채팅은 유지됩니다."
   ],
-  "4b45916d3f05b7f6": "Remove these merged worktrees and their ignored files? Some sizes are unknown. Branches and chats will be kept.",
-  "6597f5425ec4cf82": "Sizes unavailable",
+  "4b45916d3f05b7f6": "병합된 워크트리와 Git에서 무시하는 파일을 삭제할까요? 일부 항목의 크기는 알 수 없습니다. 브랜치와 채팅은 유지됩니다.",
+  "6597f5425ec4cf82": "크기를 확인할 수 없음",
   "b4f7b1026cc9d789": "저장소 불러오는 중...",
   "649cf2b56d20bc6c": "이 스레드가 저장소를 변경하면 여기에 표시됩니다.",
   "712008dc3d24f18f": "이 스레드에는 아직 저장소 워크트리가 없습니다.",
@@ -19955,25 +19955,25 @@
   "e17631514b1249e7": "보내기",
   "abf353ad9fc0ef97": "알 수 없음",
   "9fcd775addd6fad1": [
-    "Checkout ",
+    "체크아웃 ",
     [
       "size"
     ],
-    " · Worktrees (",
+    " · 워크트리(",
     [
       "count"
     ],
-    ") ",
+    "개) ",
     [
       "bytes"
     ]
   ],
-  "46895e21f85707fc": "Reclaimable size unknown",
+  "46895e21f85707fc": "확보 가능한 공간을 알 수 없음",
   "085ae7528ceb49df": [
     [
       "size"
     ],
-    " reclaimable"
+    " 확보 가능"
   ],
   "0765135698602fa1": "위도",
   "36a71e4aa21e0b7a": "경도",
@@ -27527,15 +27527,15 @@
   "e913ae62f3907911": "해당 사이트에서 로그아웃됩니다. 이 프로필로 열린 서버 브라우저 탭은 지금 닫힙니다.",
   "7a4464dfc6c856e5": "데이터 지우기",
   "9c075c9ebf1380da": [
-    "Enter a value from ",
+    "값은 ",
     [
       "min"
     ],
-    " to ",
+    " 이상 ",
     [
       "max"
     ],
-    "."
+    " 이하로 입력하세요."
   ],
   "a7c420e54506ca34": "이슈 트래커",
   "6098c24bf1ab71d1": "이슈 트래커를 불러올 수 없습니다",
@@ -28394,23 +28394,23 @@
   "8ee7d7ae0ae8d019": "기본 모델의 제공자 사용량이 소진되었을 때 새 스레드에 사용됩니다.",
   "63e5ae80405f2664": "대체 모델 기본값으로 재설정",
   "c190142bc3ddfe92": "대체 모델",
-  "ae4ea6adee0a9045": "Project default",
-  "b35f3e01cce70c76": "Reset",
+  "ae4ea6adee0a9045": "프로젝트 기본값",
+  "b35f3e01cce70c76": "초기화",
   "515500c6974c2640": [
     [
       "count"
     ],
-    " of ",
+    " / ",
     [
       "total"
     ],
-    " matched"
+    "개 일치"
   ],
-  "c68809d1cad1b2c1": "This environment is outside the selected devices. The rule cannot run here.",
-  "0bcac6b45b843efe": "No open issues found.",
-  "5788c8b77d644c15": "Cooldown",
+  "c68809d1cad1b2c1": "이 환경은 선택한 기기에 포함되지 않아 여기서는 규칙을 실행할 수 없습니다.",
+  "0bcac6b45b843efe": "열린 이슈를 찾을 수 없습니다.",
+  "5788c8b77d644c15": "재실행 대기 시간",
   "a0c8f70db5003d6c": [
-    "Duplicate of ",
+    "중복 원본: ",
     [
       "issue"
     ]
@@ -28419,27 +28419,27 @@
     [
       "id"
     ],
-    " (offline)"
+    "(오프라인)"
   ],
-  "7d3929301704c77b": "Leave all devices unchecked to run only on this device.",
-  "8d2882e2a014b4c2": "Only selected devices can run this rule. Save it on each device separately.",
-  "b8a5f0cf66a55bda": "This device is excluded. The rule won’t run here.",
-  "60bbe09b8a44e0d9": "Branch, pull request and cleanup",
-  "eb2426a00653939a": "Auto-Fix PR checks",
-  "205cc77213324bfe": "Merge method",
-  "d7e96722d8f11112": "Squash",
-  "a35ed3a8f81d2d76": "Rebase",
-  "f33ae1414fdcef6b": "Delete remote branch after merge",
-  "7844c217ff01ef6f": "Close issue after merge",
-  "75c31febdd7180d7": "Extra instructions",
-  "e6f0c97ca3b44c2f": "Optional guidance for the agent",
-  "ac16a2cf4d12fce6": "Use a valid RE2 expression without nested repetitions, up to 512 characters.",
-  "833844c231ee088f": "Edit Issue Auto-Fix rule",
-  "0d7f4e32e58f5f52": "New Issue Auto-Fix rule",
-  "c25d8b6e092fe6cb": "Each matching open issue starts a fix thread in its own worktree.",
-  "498f59a628250103": "Rule and target devices",
-  "8e637c754bf34708": "Rule name",
-  "919f720fc2ca6983": "Bug reports",
+  "7d3929301704c77b": "이 기기에서만 실행하려면 모든 기기를 선택 해제하세요.",
+  "8d2882e2a014b4c2": "선택한 기기에서만 이 규칙을 실행할 수 있습니다. 각 기기에 따로 저장하세요.",
+  "b8a5f0cf66a55bda": "이 기기는 제외되어 여기서는 규칙이 실행되지 않습니다.",
+  "60bbe09b8a44e0d9": "브랜치, 풀 리퀘스트 및 정리",
+  "eb2426a00653939a": "PR 검사 실패 자동 수정",
+  "205cc77213324bfe": "병합 방식",
+  "d7e96722d8f11112": "스쿼시",
+  "a35ed3a8f81d2d76": "리베이스",
+  "f33ae1414fdcef6b": "병합 후 원격 브랜치 삭제",
+  "7844c217ff01ef6f": "병합 후 이슈 닫기",
+  "75c31febdd7180d7": "추가 지침",
+  "e6f0c97ca3b44c2f": "에이전트에 전달할 지침(선택 사항)",
+  "ac16a2cf4d12fce6": "중첩된 반복이 없는 유효한 RE2 정규식을 512자 이내로 입력하세요.",
+  "833844c231ee088f": "이슈 자동 수정 규칙 편집",
+  "0d7f4e32e58f5f52": "새 이슈 자동 수정 규칙",
+  "c25d8b6e092fe6cb": "조건에 맞는 열린 이슈마다 별도의 워크트리에서 수정 스레드를 시작합니다.",
+  "498f59a628250103": "규칙 및 대상 기기",
+  "8e637c754bf34708": "규칙 이름",
+  "919f720fc2ca6983": "버그 제보",
   "367731ba52fe87d8": "없음",
   "c79388eb51b3174d": "대체 모델이 저장되지 않았습니다",
   "bd96d1be6b0a3e4e": "새 스레드",
@@ -29300,10 +29300,10 @@
     ],
     " 사용"
   ],
-  "ee3624f690dee81b": "Run now",
-  "dda0b75fc5854fda": "Delete",
+  "ee3624f690dee81b": "지금 실행",
+  "dda0b75fc5854fda": "삭제",
   "6ee479507d6f4899": [
-    "Test matches for ",
+    "일치 조건 테스트: ",
     [
       "name"
     ]
@@ -29651,34 +29651,34 @@
   "422555fc3d8132fd": "외부 전원",
   "964dfac8128e3c84": "저전력 모드",
   "d5042c871aa6729a": "사용",
-  "b1abf4956fb2adf6": "Debounce (s)",
-  "a92370ff2615ae44": "Poll interval (s)",
-  "724f5a1a933deb42": "Matching rules",
-  "b2b56fe1b7561f47": "Without filters, this rule will match every open issue in the project.",
-  "e337e17f583219cb": "Title prefixes (comma or newline separated)",
+  "b1abf4956fb2adf6": "디바운스(초)",
+  "a92370ff2615ae44": "폴링 간격(초)",
+  "724f5a1a933deb42": "일치 조건",
+  "b2b56fe1b7561f47": "필터가 없으면 프로젝트의 모든 열린 이슈가 이 규칙과 일치합니다.",
+  "e337e17f583219cb": "제목 접두사(쉼표 또는 줄바꿈으로 구분)",
   "f0df9d3df94f6f1e": "[AUTO], [BUG], fix:",
-  "4a6c45026634a469": "Case-sensitive",
-  "59f162e927afa607": "Exclude pull requests",
-  "cbd5959079118e98": "Title regex",
-  "303b3789ff937675": "Body regex",
-  "5f71ccaa51c9d08a": "Required labels",
-  "f154f2f99c7e2a93": "Excluded labels",
-  "b85d0f18d71298e8": "Allowed authors",
-  "afad28a19459b610": "Any author",
-  "ecea0195303bda42": "Testing…",
-  "0b8d7f4b23427ecf": "Test matches",
-  "38f593db43e81ed6": "Deduplication and concurrency",
-  "45386d77633e28f7": "Check open threads",
-  "1be8b172d5444b47": "Check open issues",
-  "1e8d50036c9eaf6f": "Similarity threshold",
-  "f1e573bab33ffe22": "Cooldown (min)",
-  "0b958fd424c8274e": "Max concurrent runs",
-  "f4cb2eb78d311f35": "Comment on duplicate",
-  "7191f7be26cb79a4": "Model selection",
-  "89fc0203ea8e288c": "Use Provider Fallback tiers",
-  "d917c71f24875deb": "Use the first model with available quota in Settings → Providers → Provider fallback.",
-  "83a68f8910fd3f76": "Runtime mode",
-  "27164853a02e45f0": "Approval required",
+  "4a6c45026634a469": "대소문자 구분",
+  "59f162e927afa607": "풀 리퀘스트 제외",
+  "cbd5959079118e98": "제목 정규식",
+  "303b3789ff937675": "본문 정규식",
+  "5f71ccaa51c9d08a": "필수 라벨",
+  "f154f2f99c7e2a93": "제외할 라벨",
+  "b85d0f18d71298e8": "허용할 작성자",
+  "afad28a19459b610": "모든 작성자",
+  "ecea0195303bda42": "테스트 중…",
+  "0b8d7f4b23427ecf": "일치 조건 테스트",
+  "38f593db43e81ed6": "중복 제거 및 동시 실행",
+  "45386d77633e28f7": "열린 스레드 확인",
+  "1be8b172d5444b47": "열린 이슈 확인",
+  "1e8d50036c9eaf6f": "유사도 기준값",
+  "f1e573bab33ffe22": "재실행 대기 시간(분)",
+  "0b958fd424c8274e": "최대 동시 실행 수",
+  "f4cb2eb78d311f35": "중복 이슈에 댓글 작성",
+  "7191f7be26cb79a4": "모델 선택",
+  "89fc0203ea8e288c": "제공자 대체 우선순위 사용",
+  "d917c71f24875deb": "설정 → 제공자 → 제공자 대체에서 사용 한도가 남아 있는 첫 번째 모델을 사용합니다.",
+  "83a68f8910fd3f76": "실행 모드",
+  "27164853a02e45f0": "승인 필요",
   "e42fd25c651cf773": "사용 안 함",
   "8d60a0a27c146cab": "유휴",
   "2cca418a60f63106": "활성",
@@ -30204,34 +30204,34 @@
     ]
   ],
   "5a4e206424dec9f8": [
-    "Auto-Fix · ",
+    "자동 수정 · 대기 ",
     [
       "queued"
     ],
-    " queued · ",
+    "건 · 중복 ",
     [
       "duplicates"
     ],
-    " duplicates"
+    "건"
   ],
   "47b186bcbb5c0a7d": [
     [
       "failed"
     ],
-    " failed or cancelled"
+    "건 실패 또는 취소"
   ],
-  "b8c177d2a8f236c7": "View runs",
-  "1900f2b160df511c": "Auto-Fix selected",
-  "1ed56ffcffd3de6a": "Select only open issues to start Auto-Fix.",
-  "d952f9595a2d1226": "Start one worktree per issue with project defaults. Skip debounce and check for duplicates.",
-  "d48992ddc80619e0": "Auto-merge on CI pass",
-  "f2c6ecaea83c56eb": "Delete worktree after merge",
+  "b8c177d2a8f236c7": "실행 기록 보기",
+  "1900f2b160df511c": "선택한 이슈 자동 수정",
+  "1ed56ffcffd3de6a": "자동 수정을 시작하려면 열린 이슈만 선택하세요.",
+  "d952f9595a2d1226": "프로젝트 기본 설정으로 이슈마다 워크트리를 하나씩 만듭니다. 디바운스를 건너뛰고 중복을 확인합니다.",
+  "d48992ddc80619e0": "CI 통과 시 자동 병합",
+  "f2c6ecaea83c56eb": "병합 후 워크트리 삭제",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "자동 수정 시작(",
     [
       "count"
     ],
-    ")"
+    "개)"
   ],
   "93b04434101c9bf1": "모든 스레드 검색...",
   "541e21fa1e96b792": "예약된 작업이 완전하지 않습니다",
@@ -32006,53 +32006,53 @@
     " ",
     "/ 30초"
   ],
-  "b0d2ab4a8e36c7ef": "AK Code storage footprint",
+  "b0d2ab4a8e36c7ef": "AK Code 저장 공간 사용량",
   "8024e969a1ad4374": [
     [
       "total"
     ],
-    " measured across all drives"
+    " 측정됨(모든 드라이브 합계)"
   ],
-  "1f6b03f6dc94b9ff": "Scan app data, projects and worktrees across all drives. This can take several minutes.",
+  "1f6b03f6dc94b9ff": "모든 드라이브에서 앱 데이터, 프로젝트, 워크트리를 스캔합니다. 몇 분 정도 걸릴 수 있습니다.",
   "bd5351a590d4bb8b": "워크트리 사용 공간",
   "109644bf86b5f5a5": [
-    "Partial footprint · ",
+    "일부 사용량 · ",
     [
       "size"
     ]
   ],
   "e6f5deec26450b26": [
-    "Total footprint · ",
+    "총 사용량 · ",
     [
       "size"
     ]
   ],
   "cdf3eb3525d4c095": [
-    "Database ",
+    "데이터베이스 ",
     [
       "size"
     ]
   ],
   "7932b373b86c3b43": [
-    "Attachments ",
+    "첨부 파일 ",
     [
       "size"
     ]
   ],
   "8a1b189d6d8986bf": [
-    "Logs ",
+    "로그 ",
     [
       "size"
     ]
   ],
   "38a925d3e8a8c3a1": [
-    "Caches ",
+    "캐시 ",
     [
       "size"
     ]
   ],
   "bf68e65de4019953": [
-    "Other ",
+    "기타 ",
     [
       "size"
     ]
@@ -32121,7 +32121,7 @@
     " 늘리기"
   ],
   "643ce90b70e3e880": "워크트리",
-  "f60d9ace6c90c081": "Git checkpoints are included in project sizes.",
+  "f60d9ace6c90c081": "프로젝트 크기에는 Git 체크포인트가 포함됩니다.",
   "6b24800eb19dce6d": "순환된 로그",
   "d2ec244eb75fd586": "브라우저 아티팩트",
   "a799e6d770a336e4": [
@@ -32438,8 +32438,8 @@
   "2b8dab4fb69cde56": "이 디스크에서 용량이 큰 폴더와 파일을 찾습니다. 스캔에 몇 분 정도 걸릴 수 있습니다.",
   "e2a09504e23bd191": "스캔 취소",
   "48c179da7ad0221e": "다시 스캔",
-  "3eb1902392eea5c6": "Scan storage",
-  "069a6c1223b558ad": "App data",
+  "3eb1902392eea5c6": "저장 공간 스캔",
+  "069a6c1223b558ad": "앱 데이터",
   "4f29ac277971eb60": "디스크 스캔",
   "aaf3cefaca4c809b": [
     "이 폴더에 ",
@@ -33736,14 +33736,14 @@
   "8ba0ddb6979fa0a7": "받아쓰기 하드웨어를 변경할 수 없습니다",
   "b39569de40146057": "받아쓰기 하드웨어",
   "bad8d825cfbc6c4c": "자동",
-  "3edad2fe9b8fdb3d": "Interaction mode",
-  "f1e1dc74eb233c16": "Plan",
-  "397ac027d972eb99": "Choose an available project.",
-  "10de01effc621631": "Check the highlighted regex fields.",
-  "abdf6bf3e85d18b5": "Check numeric ranges, filter lengths and branch names.",
-  "f63e1ba340a697c0": "Save rule",
-  "904aa7ca9cbeb638": "Existing thread",
-  "e81c62259fa0f471": "Fix thread",
+  "3edad2fe9b8fdb3d": "상호작용 모드",
+  "f1e1dc74eb233c16": "계획",
+  "397ac027d972eb99": "사용 가능한 프로젝트를 선택하세요.",
+  "10de01effc621631": "강조 표시된 정규식 입력란을 확인하세요.",
+  "abdf6bf3e85d18b5": "숫자 범위, 필터 길이, 브랜치 이름을 확인하세요.",
+  "f63e1ba340a697c0": "규칙 저장",
+  "904aa7ca9cbeb638": "기존 스레드",
+  "e81c62259fa0f471": "수정 스레드",
   "5c46bffea2df776d": "선택한 GPU",
   "41672160686ac197": "모델 언로드",
   "df473787d3255703": "모델이 유휴 상태로 있으면 환경에서 모델 메모리를 해제합니다.",
@@ -33930,117 +33930,117 @@
   "a65e0a1b71d7c38a": "워크트리를 관리하려면 프로젝트를 추가하세요.",
   "c987ec2fc859a611": "워크트리를 볼 권한이 없습니다.",
   "687143a2e1c07fbe": "워크트리 삭제됨",
-  "8b82aa7d33e2d0b4": "Could not check worktree",
-  "d591e59cad123ed6": "The worktree is still present.",
-  "5a468e8c4387ef39": "Could not verify worktree cleanup.",
-  "7bc2983e711984e0": "Check worktree",
-  "390237a987abd64d": "Auto-Fix runs",
-  "5b2f4608917f8750": "No runs yet. Test a rule to see which open issues match.",
+  "8b82aa7d33e2d0b4": "워크트리를 확인하지 못했습니다",
+  "d591e59cad123ed6": "워크트리가 아직 남아 있습니다.",
+  "5a468e8c4387ef39": "워크트리 삭제 여부를 확인하지 못했습니다.",
+  "7bc2983e711984e0": "워크트리 확인",
+  "390237a987abd64d": "자동 수정 실행 기록",
+  "5b2f4608917f8750": "아직 실행 기록이 없습니다. 규칙을 테스트하여 어떤 열린 이슈가 일치하는지 확인하세요.",
   "d9d9a3d7a0cf8739": [
     "PR #",
     [
       "number"
     ]
   ],
-  "4fd25d0be0915f38": "CI passed",
-  "eb25e783391a191f": "CI failed",
-  "042968bb6c9b7fc0": "CI pending",
+  "4fd25d0be0915f38": "CI 통과",
+  "eb25e783391a191f": "CI 실패",
+  "042968bb6c9b7fc0": "CI 대기 중",
   "8ca7546ca7913e0c": [
-    "Tier ",
+    "우선순위 ",
     [
       "tier"
     ]
   ],
-  "39cf002e7bdb2760": "Position in the current provider fallback order",
-  "5288b4c072720ac6": "Match open issues, skip duplicates and follow each fix through review and CI.",
-  "79c5047d077062fe": "Connect an environment that supports Issue Auto-Fix.",
+  "39cf002e7bdb2760": "현재 제공자 대체 순서에서의 위치",
+  "5288b4c072720ac6": "조건에 맞는 열린 이슈를 찾고 중복을 건너뛴 뒤 각 수정의 리뷰와 CI 진행 상황을 추적합니다.",
+  "79c5047d077062fe": "이슈 자동 수정을 지원하는 환경에 연결하세요.",
   "25ba1f02b951fce2": [
-    "You don’t have permission to view rules on ",
+    "다음 기기의 규칙을 볼 권한이 없습니다: ",
     [
       "device"
     ],
     "."
   ],
   "c7f3552d3a3072f1": [
-    "Prefix ",
+    "접두사: ",
     [
       "prefix"
     ]
   ],
   "74aa402f0e80e31b": [
-    "Title /",
+    "제목 /",
     [
       "pattern"
     ],
     "/"
   ],
   "1db6e89ef63e33c8": [
-    "Body /",
+    "본문 /",
     [
       "pattern"
     ],
     "/"
   ],
   "765e62bef74fa200": [
-    "Label ",
+    "라벨: ",
     [
       "label"
     ]
   ],
   "36f73407dd204b7f": [
-    "Exclude ",
+    "제외: ",
     [
       "label"
     ]
   ],
   "5e89af612aa57139": [
-    "Author ",
+    "작성자: ",
     [
       "author"
     ]
   ],
   "a2a8ab50c41b7017": [
-    "+",
+    "외 ",
     [
       "count"
     ],
-    " filters"
+    "개 필터"
   ],
-  "dfcc8185b90b0998": "All open issues",
+  "dfcc8185b90b0998": "모든 열린 이슈",
   "3b02c5983f367441": [
     [
       "seconds"
     ],
-    "s debounce"
+    "초 디바운스"
   ],
-  "d12febe10bfb8f9c": "Provider Fallback tiers",
+  "d12febe10bfb8f9c": "제공자 대체 우선순위",
   "772f75ad1bcdf277": [
-    "Delete “",
+    "‘",
     [
       "name"
     ],
-    "”? This cannot be undone."
+    "’을(를) 삭제할까요? 이 작업은 되돌릴 수 없습니다."
   ],
-  "bdb7b59ac7b536af": "Could not apply rule action",
+  "bdb7b59ac7b536af": "규칙 작업을 수행하지 못했습니다",
   "139652b5238bf754": [
-    "Queued ",
+    "새 수정 ",
     [
       "count"
     ],
-    " new fixes"
+    "건을 대기열에 추가했습니다"
   ],
-  "630b9356027d02cc": "Could not update run",
-  "b008c078318ceeab": "Refresh rules and runs",
-  "03ed2b35c6f2a73f": "New rule",
-  "41964cf90adf4671": "Loading rules…",
-  "fa4da3dfea8be633": "Add a project to create an Auto-Fix rule.",
-  "1eaacbee17e59977": "No Auto-Fix rules for this selection.",
+  "630b9356027d02cc": "실행 정보를 업데이트하지 못했습니다",
+  "b008c078318ceeab": "규칙 및 실행 기록 새로 고침",
+  "03ed2b35c6f2a73f": "새 규칙",
+  "41964cf90adf4671": "규칙 불러오는 중…",
+  "fa4da3dfea8be633": "자동 수정 규칙을 만들려면 프로젝트를 추가하세요.",
+  "1eaacbee17e59977": "현재 선택 항목에 해당하는 자동 수정 규칙이 없습니다.",
   "d2d329ea9a762565": [
-    "Selected devices (",
+    "선택한 기기(",
     [
       "count"
     ],
-    ")"
+    "대)"
   ],
   "d4e4ce83f0ea9296": "워크트리를 삭제할 수 없습니다",
   "f3e02bc6e6de138f": "워크트리 저장 공간 그래프",
@@ -34062,19 +34062,19 @@
   ],
   "34d202d2cd3d01a3": "기준 브랜치 알 수 없음",
   "0c80b53389be4040": "워크트리를 삭제할 권한이 없습니다.",
-  "3ca33170f56b64fb": "Measure sizes",
+  "3ca33170f56b64fb": "크기 측정",
   "4afc4bccf786214f": "워크트리를 찾을 수 없습니다.",
-  "5bb467b76adb3866": "Some worktrees could not be removed",
-  "c0f704e894013fa0": "Worktrees cleaned",
-  "c2f751897201c423": "Clean all safe",
-  "e9c69c753e28a171": "Clean safe worktrees?",
-  "056c1fcece84d8b2": "Remove worktrees",
+  "5bb467b76adb3866": "일부 워크트리를 삭제하지 못했습니다",
+  "c0f704e894013fa0": "워크트리를 정리했습니다",
+  "c2f751897201c423": "안전하게 삭제할 수 있는 항목 모두 정리",
+  "e9c69c753e28a171": "안전하게 삭제할 수 있는 워크트리를 정리할까요?",
+  "056c1fcece84d8b2": "워크트리 삭제",
   "f5ce05caf97b62aa": [
-    "Cleaning ",
+    "정리 중: ",
     [
       "cleaning"
     ],
-    " of ",
+    " / ",
     [
       "count"
     ]
@@ -34239,16 +34239,16 @@
     ],
     "분 후 중지"
   ],
-  "8c8d8d474465a35e": "Launching",
-  "d1dd2ec7365a7434": "Linking issue",
-  "d9ad92e1f38b52d6": "Fixing",
-  "96d6e664ee9ed6b3": "PR open",
-  "e87caef39f18c765": "Watching CI",
-  "c8c39fada60bf585": "Waiting for debounce",
-  "2d624edf6528decf": "Matched",
-  "6ae9a5340c467365": "Prefix mismatch",
-  "af61e26b31979a1a": "Title regex mismatch",
-  "84c0c07575f0815f": "Other filters did not match",
+  "8c8d8d474465a35e": "시작 중",
+  "d1dd2ec7365a7434": "이슈 연결 중",
+  "d9ad92e1f38b52d6": "수정 중",
+  "96d6e664ee9ed6b3": "PR 열림",
+  "e87caef39f18c765": "CI 모니터링 중",
+  "c8c39fada60bf585": "디바운스 대기 중",
+  "2d624edf6528decf": "일치",
+  "6ae9a5340c467365": "접두사 불일치",
+  "af61e26b31979a1a": "제목 정규식 불일치",
+  "84c0c07575f0815f": "다른 필터 조건과 일치하지 않음",
   "36e9b6a5b074cbec": "이 기기에서 꺼짐",
   "764ba54ee0a0919d": "꺼짐",
   "733ae453e1c6c0c0": "이 기기에서 켜짐 · 모델 없음",
@@ -34477,11 +34477,11 @@
   "e3c934558953f8ae": "공유 및 액세스",
   "cb42df13dee0dc91": "시크릿",
   "bc8eac5a8919c85d": "유지 관리",
-  "863b4c173a0bcad8": "Partial results. Some folders or sizes are unavailable.",
-  "283d8f3aef501152": "Projects on all drives",
-  "14b5e1b0fa0f54d1": "Worktree graph scope",
-  "be31ac3b7a2e23a3": "All drives",
-  "1d99b0d5c64884bf": "This disk only",
+  "863b4c173a0bcad8": "일부 결과만 표시됩니다. 일부 폴더 또는 크기를 확인할 수 없습니다.",
+  "283d8f3aef501152": "모든 드라이브의 프로젝트",
+  "14b5e1b0fa0f54d1": "워크트리 그래프 표시 범위",
+  "be31ac3b7a2e23a3": "모든 드라이브",
+  "1d99b0d5c64884bf": "이 디스크만",
   "65be55ab7a5695a0": "실험 기능",
   "b9048fe222bb7936": "정보",
   "816a5b426cba009e": "보관",
@@ -34665,8 +34665,8 @@
   "4789486105d5b4aa": "모델 API API 키 OpenAI OpenRouter Anthropic Ollama LM Studio 사용자 지정 엔드포인트 기본 URL 스레드 제목 커밋 메시지",
   "ba742ef27be1950e": "상태 확인 간격",
   "17705d2a5c2f4986": "새로 고침 가용성 버전 인증 상태 모델 백그라운드 검사 초 끔",
-  "c60d52171f6b1cb1": "Issue Auto-Fix",
-  "07f1c5a03f9d78c6": "auto-fix issues automation prefix regex dedupe auto-merge worktree provider fallback",
+  "c60d52171f6b1cb1": "이슈 자동 수정",
+  "07f1c5a03f9d78c6": "자동 수정 이슈 자동화 접두사 정규식 중복 제거 자동 병합 워크트리 제공자 대체 auto-fix issues automation prefix regex dedupe auto-merge worktree provider fallback",
   "d0a704131bf21945": "도구 tools mcp 서버 추가 편집 삭제 로그인 로그아웃 oauth 게이트웨이 커넥터 토큰 해지",
   "152ac21fae301582": "가져오기 mcp 서버 claude codex grok cursor kiro antigravity 설정",
   "9218dce2812c9f0d": "허용 끄기 켜기 열기 조작 미리 보기 도구 세션 프로젝트 재정의",
