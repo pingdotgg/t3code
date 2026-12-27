@@ -246,6 +246,7 @@ describe("iOS key protocol", () => {
           ctrlKey: held.includes("Control"),
           altKey: held.includes("Alt"),
           metaKey: held.includes("Meta"),
+          isComposing: held.includes("Composing"),
           getModifierState: (name: string) => held.includes(name),
         } as KeyboardEvent,
         phase,
@@ -382,9 +383,9 @@ describe("iOS key protocol", () => {
       vi.stubGlobal("navigator", { platform: "Linux x86_64" });
       expect(tap("BracketLeft", "Dead")).toEqual([]);
       expect(key("down", "KeyB", "b")).toEqual([]);
-      client.sendAccentedText("^b");
-      expect(readPackets()).toEqual(["+2f", "-2f", "+2c", "-2c", "+5"]);
-      expect(key("up", "KeyB", "b")).toEqual(["-5"]);
+      client.typeText("^b");
+      expect(readPackets()).toEqual(["+2f", "-2f", "+2c", "-2c", "+5", "-5"]);
+      expect(key("up", "KeyB", "b")).toEqual([]);
 
       vi.stubGlobal("navigator", { platform: "MacIntel" });
       for (const typed of ["\u00ea", "e"]) {
@@ -398,6 +399,10 @@ describe("iOS key protocol", () => {
         ]);
         key("up", "KeyE", "e");
       }
+      tap("BracketLeft", "Dead");
+      expect(tap("KeyB", "^b")).toEqual([]);
+      expect(tap("KeyE", "\u00ea", ["Composing"])).toEqual([]);
+      expect(tap("Backspace", "Backspace", ["Composing"])).toEqual([]);
       tap("BracketLeft", "Dead");
       expect(tap("Backspace", "Backspace")).toEqual(["+2a", "-2a"]);
       key("down", "AltLeft", "Alt", ["Alt"]);

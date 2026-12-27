@@ -7,7 +7,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
@@ -39,8 +39,13 @@ const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>,
 );
 const CONTROLS_RAIL_WIDTH = 56;
 
-// Firefox on Linux reports a dead key's accent only as text typed into an editable element.
-const NEEDS_TEXT_FIELD = /Linux.*Firefox\//.test(navigator.userAgent);
+// iPads also call themselves Macs.
+const IS_MAC = isMacPlatform(navigator.platform) && navigator.maxTouchPoints === 0;
+// These browsers report a dead key's accent only as text typed into an editable element.
+const NEEDS_TEXT_FIELD = IS_MAC || /Linux.*Firefox\//.test(navigator.userAgent);
+// macOS opens its accent popup over a focused text field once a held key repeats, which is 225 ms
+// after the key press at the fastest. No event comes before that first repeat.
+const LEAVE_TEXT_FIELD_AFTER_MS = 150;
 
 /** Whether a key event is for the device rather than for a control drawn over it. */
 const isDeviceKeyEvent = (event: React.SyntheticEvent<HTMLElement>) =>
@@ -195,6 +200,11 @@ export function DeviceStreamView(props: {
   };
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
   const textFieldRef = useRef<HTMLTextAreaElement>(null);
+  const heldCharacter = useRef<{ code: string; timer: number; leftTextField: boolean }>(null);
+  const forgetHeldCharacter = () => {
+    clearTimeout(heldCharacter.current?.timer);
+    heldCharacter.current = null;
+  };
   const screenLabel =
     props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`;
 
@@ -351,12 +361,15 @@ export function DeviceStreamView(props: {
         role="application"
         aria-label={screenLabel}
         onFocus={(event) => {
-          if (event.target === event.currentTarget)
+          if (event.target === event.currentTarget && !heldCharacter.current?.leftTextField)
             textFieldRef.current?.focus({ focusVisible: false });
         }}
         onBlur={(event) => {
-          if (event.relatedTarget === null || event.relatedTarget !== textFieldRef.current)
-            client?.releaseKeys();
+          const next = event.relatedTarget;
+          if (next !== null && (next === event.currentTarget || next === textFieldRef.current))
+            return;
+          forgetHeldCharacter();
+          client?.releaseKeys();
         }}
         onKeyDown={(event) => {
           if (!isDeviceKeyEvent(event) || !client || !inputState.connected) return;
@@ -368,10 +381,24 @@ export function DeviceStreamView(props: {
           ) {
             return;
           }
+          if (IS_MAC && !event.repeat && !event.metaKey && event.key.length === 1) {
+            forgetHeldCharacter();
+            const host = event.currentTarget;
+            const held = {
+              code: event.code,
+              leftTextField: false,
+              timer: window.setTimeout(() => {
+                held.leftTextField = true;
+                host.focus();
+              }, LEAVE_TEXT_FIELD_AFTER_MS),
+            };
+            heldCharacter.current = held;
+          }
           if (client.sendKey(event.nativeEvent, "down")) event.preventDefault();
         }}
         onKeyPress={(event) => {
-          if (!isDeviceKeyEvent(event)) return;
+          // The text field types what `sendKey` left to it.
+          if (event.target !== event.currentTarget) return;
           if (client?.sendKey(event.nativeEvent, "press")) event.preventDefault();
         }}
         onPaste={(event) => {
@@ -382,6 +409,11 @@ export function DeviceStreamView(props: {
         onKeyUp={(event) => {
           if (!isDeviceKeyEvent(event)) return;
           client?.sendKey(event.nativeEvent, "up");
+          // A key held with Cmd gets no keyup of its own.
+          const held = heldCharacter.current;
+          if (!held || (event.code !== held.code && event.key !== "Meta")) return;
+          forgetHeldCharacter();
+          if (held.leftTextField) textFieldRef.current?.focus({ focusVisible: false });
         }}
       >
         {NEEDS_TEXT_FIELD ? (
@@ -393,7 +425,11 @@ export function DeviceStreamView(props: {
             onInput={(event) => {
               const { isComposing, inputType, data } = event.nativeEvent as InputEvent;
               if (isComposing) return;
-              if (inputType === "insertText" && data) client?.sendAccentedText(data);
+              if (inputType === "insertText" && data) client?.typeText(data);
+              event.currentTarget.value = "";
+            }}
+            onCompositionEnd={(event) => {
+              client?.typeText(event.data);
               event.currentTarget.value = "";
             }}
           />

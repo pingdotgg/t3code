@@ -328,8 +328,8 @@ export interface DeviceStreamClient {
   readonly sendTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
   /** Whether to cancel the event. A key that takes a dead key's accent must reach `keypress`. */
   readonly sendKey: (event: KeyboardEvent, phase: "down" | "press" | "up") => boolean;
-  /** For browsers that report a dead key's accent as text input instead of `keypress`. */
-  readonly sendAccentedText: (text: string) => void;
+  /** Types text that a browser gave to a text field instead of to `sendKey`. */
+  readonly typeText: (text: string) => void;
   /** Releases held keys. Call it when focus leaves the device, since their keyup goes elsewhere. */
   readonly releaseKeys: () => void;
   /** Android only: iOS input is HID key codes, which cannot carry arbitrary text. */
@@ -1509,7 +1509,10 @@ export function createDeviceStreamClient(
       if (deadKeyBefore) accentedKey = event;
       return true;
     }
-    if (!deadKeyBefore || [...event.key].length !== 1 || isKeyChord(event)) return false;
+    // The key can be the accent and the letter together, as in "^b".
+    const isNamedKey = /^[A-Z]\w+$/.test(event.key);
+    const isTextFieldInput = event.isComposing || (event.keyCode === 229 && !isNamedKey);
+    if (!isTextFieldInput && (!deadKeyBefore || isNamedKey || isKeyChord(event))) return false;
     accentedKey = event;
     return true;
   };
@@ -1545,6 +1548,25 @@ export function createDeviceStreamClient(
     if (character.length === 1 && !isShortcut) {
       send(JSON.stringify({ type: "text", text: character }));
     }
+  };
+
+  const sendText = (text: string) => {
+    if (avcc) return;
+    let chunk = "";
+    let chunkBytes = 0;
+    let sentChunks = 0;
+    for (const character of text) {
+      const characterBytes = utf8ByteLength(character.codePointAt(0)!);
+      if (chunkBytes + characterBytes > ANDROID_MAX_TEXT_BYTES) {
+        send(JSON.stringify({ type: "text", text: chunk }));
+        if (++sentChunks >= ANDROID_MAX_TEXT_CHUNKS) return;
+        chunk = "";
+        chunkBytes = 0;
+      }
+      chunk += character;
+      chunkBytes += characterBytes;
+    }
+    if (chunk.length > 0) send(JSON.stringify({ type: "text", text: chunk }));
   };
 
   const rawPoint = (x: number, y: number) => {
@@ -1628,28 +1650,12 @@ export function createDeviceStreamClient(
       sendKeyDown(event, event.key);
       return true;
     },
-    sendAccentedText: (text) => {
-      if (accentedKey) for (const character of text) sendKeyDown(accentedKey, character);
+    typeText: (text) => {
+      if (!avcc) sendText(text);
+      else if (iosKeyboardLayout) iosKeyboard.typeText(text, iosKeyboardLayout);
     },
     releaseKeys: iosKeyboard.releaseAll,
-    sendText: (text) => {
-      if (avcc) return;
-      let chunk = "";
-      let chunkBytes = 0;
-      let sentChunks = 0;
-      for (const character of text) {
-        const characterBytes = utf8ByteLength(character.codePointAt(0)!);
-        if (chunkBytes + characterBytes > ANDROID_MAX_TEXT_BYTES) {
-          send(JSON.stringify({ type: "text", text: chunk }));
-          if (++sentChunks >= ANDROID_MAX_TEXT_CHUNKS) return;
-          chunk = "";
-          chunkBytes = 0;
-        }
-        chunk += character;
-        chunkBytes += characterBytes;
-      }
-      if (chunk.length > 0) send(JSON.stringify({ type: "text", text: chunk }));
-    },
+    sendText,
     pressButton: (pressed) => {
       const now = Date.now();
       const doubleHome = pressed === "home" && now - lastHomePress < HOME_DOUBLE_TAP_MS;

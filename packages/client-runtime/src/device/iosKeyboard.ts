@@ -105,6 +105,17 @@ export function createIosKeyboard(
     };
     return new Set([...(key.shift ? sides(SHIFT) : []), ...(key.option ? sides(OPTION) : [])]);
   };
+  /** A key that another browser key already holds down types nothing until it goes up. */
+  const releaseRepeated = (usage: number) => {
+    if (down.has(usage)) release(usage);
+  };
+  const tap = (usage: number, modifiers: ReadonlySet<number>) => {
+    releaseRepeated(usage);
+    releaseUnpressed();
+    setModifiers(modifiers);
+    press(usage);
+    releaseUnpressed();
+  };
 
   return {
     /** `layout` is null when keys must go by position. */
@@ -128,20 +139,25 @@ export function createIosKeyboard(
           : usage === null
             ? []
             : [{ usage, modifiers: held }];
+      const [stroke] = strokes;
       // macOS browsers fire no keyup for a key pressed while Cmd is held.
-      const isHeldDown = strokes.length === 1 && !event.metaKey;
-      if (!isHeldDown) pressed.delete(event.code);
-      for (const stroke of strokes) {
-        const isRepeat = isHeldDown && pressed.get(event.code) === stroke.usage;
-        // A key that another browser key already holds down types nothing until it goes up.
-        if (down.has(stroke.usage) && !isRepeat) release(stroke.usage);
-        if (isHeldDown) pressed.set(event.code, stroke.usage);
-        releaseUnpressed();
-        setModifiers(stroke.modifiers);
-        press(stroke.usage);
-        if (!isHeldDown) releaseUnpressed();
+      if (!stroke || strokes.length > 1 || event.metaKey) {
+        pressed.delete(event.code);
+        for (const { usage, modifiers } of strokes) tap(usage, modifiers);
+        setModifiers(held);
+        return;
       }
-      if (!isHeldDown) setModifiers(held);
+      if (pressed.get(event.code) !== stroke.usage) releaseRepeated(stroke.usage);
+      pressed.set(event.code, stroke.usage);
+      releaseUnpressed();
+      setModifiers(stroke.modifiers);
+      press(stroke.usage);
+    },
+    typeText: (text: string, layout: KeyboardLayout) => {
+      if (!isOpen()) return;
+      for (const character of text)
+        for (const key of layout.keysFor(character)) tap(key.usage, modifiersFor(key));
+      setModifiers(held);
     },
     keyUp: (event: KeyboardEvent, usage: number | null) => {
       if (isModifierUsage(usage)) {
