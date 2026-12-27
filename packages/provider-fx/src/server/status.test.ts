@@ -210,6 +210,10 @@ describe("checkFxProviderStatus", () => {
       assert.equal(draft.status, "ready");
       assert.deepEqual(draft.auth, { status: "authenticated", label: "chatgpt subscription" });
       assert.deepEqual(
+        draft.slashCommands.map((command) => command.name),
+        ["compact"],
+      );
+      assert.deepEqual(
         draft.models.map((model) => [model.slug, model.name, model.subProvider]),
         [
           ["default", "Default (gpt-5.5)", undefined],
