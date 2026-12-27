@@ -1,6 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  hasServerNativeName,
+  serverNativeNames,
   repositoryLabel,
   type ScopedProjectRef,
 } from "@t3tools/contracts/environment";
@@ -133,14 +133,11 @@ export function createEnvironmentProjectAtoms(input: {
         if (!identity?.serverPath) continue;
         const host = identity.canonicalKey.split("/")[0]!;
         serverPaths.set(host, identity.serverPath);
-        // An SSH checkout in a group called like the path: its name is not a web name.
-        const name = identity.displayName;
-        if (
-          name &&
-          hasServerNativeName(identity) &&
-          startsLikeServerPath(name, identity.serverPath)
-        ) {
-          serverPaths.set(`${host}/${name.toLowerCase()}`, identity.serverPath);
+        // An SSH remote in a group called like the path: its name is not a web name.
+        for (const name of serverNativeNames(identity)) {
+          if (startsLikeServerPath(name, identity.serverPath)) {
+            serverPaths.set(`${host}/${name.toLowerCase()}`, identity.serverPath);
+          }
         }
       }
       const next = [...serverPaths].flat();

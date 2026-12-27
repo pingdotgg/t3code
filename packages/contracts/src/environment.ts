@@ -364,8 +364,27 @@ export function repositoryLabel(repository: string, serverPath: string | undefin
 const WEB_REMOTE = /^https?:/iu;
 
 /** Whether `identity` is named by its SSH remote: the server's own name, which has no path. */
-export function hasServerNativeName(identity: RepositoryIdentity): boolean {
+function hasServerNativeName(identity: RepositoryIdentity): boolean {
   return !WEB_REMOTE.test(identity.locator.remoteUrl);
+}
+
+/**
+ * The names on `identity`'s server that its SSH remotes give: its own, and that of a fork's origin,
+ * whose issues are filed under it.
+ */
+export function serverNativeNames(identity: RepositoryIdentity): ReadonlyArray<string> {
+  const names: Array<string> = [];
+  if (identity.displayName && hasServerNativeName(identity)) names.push(identity.displayName);
+  const { origin } = identity;
+  const [originHost, ...originPath] = origin?.canonicalKey.split("/") ?? [];
+  if (
+    origin?.remoteUrl !== undefined &&
+    !WEB_REMOTE.test(origin.remoteUrl) &&
+    originHost === identity.canonicalKey.split("/")[0]
+  ) {
+    names.push(origin.displayName ?? originPath.join("/"));
+  }
+  return names;
 }
 
 /** The repository's own name for people. */

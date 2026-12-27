@@ -96,6 +96,26 @@ effectIt.effect("names a repository without the path its own server is mounted b
             serverPath: "gitlab",
           },
         },
+        {
+          ...v2Project,
+          id: ProjectId.make("fork"),
+          repositoryIdentity: {
+            canonicalKey: "code.example.test/parent/app",
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "git@code.example.test:parent/app.git",
+            },
+            displayName: "parent/app",
+            serverPath: "gitlab",
+            // A fork's issues are filed under its origin, which nothing else here names.
+            origin: {
+              canonicalKey: "code.example.test/gitlab/fork/app",
+              remoteUrl: "git@code.example.test:gitlab/fork/app.git",
+              displayName: "gitlab/fork/app",
+            },
+          },
+        },
       ],
     });
     const label = registry.get(projects.repositoryLabelAtom(environmentId));
@@ -106,6 +126,7 @@ effectIt.effect("names a repository without the path its own server is mounted b
     expect(label("gitlab.com", "gitlab/team/app")).toBe("gitlab/team/app");
     // An SSH checkout in a group called like the path is named by the server, not a web address.
     expect(label("code.example.test", "gitlab/native/app")).toBe("gitlab/native/app");
+    expect(label("code.example.test", "gitlab/fork/app")).toBe("gitlab/fork/app");
 
     // A repository tracked in another folder is on a host that no project's identity names.
     const reply = (repository: string, webName: string) =>

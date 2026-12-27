@@ -2156,14 +2156,12 @@ const make = Effect.gen(function* () {
         const error = configured
           ? null
           : (forHost.find((result) => result.error !== null)?.error ?? null);
-        const capabilities = projects.find((project) => project.host === host)?.api.capabilities;
-        const mounted = projects.find(
-          ({ host: projectHost, project }) =>
-            projectHost === host && project.repositoryIdentity?.serverPath !== undefined,
-        );
+        // Every checkout on a host names its path, so the first one answers for it.
+        const onHost = projects.find((project) => project.host === host);
+        const capabilities = onHost?.api.capabilities;
         return {
           host,
-          ...(mounted === undefined ? {} : serverPathOf(mounted)),
+          ...(onHost === undefined ? {} : serverPathOf(onHost)),
           kind: forHost[0]!.kind,
           searchesOnHost: capabilities?.search ?? false,
           actions: capabilities?.actions ?? [],
