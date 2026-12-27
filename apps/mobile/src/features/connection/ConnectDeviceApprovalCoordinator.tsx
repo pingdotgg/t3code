@@ -1,6 +1,7 @@
 import { useMessages, getMessages, msg, plural, part, type M } from "gt-react-native";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
+  knownConnectDeviceKeys,
   mergeUnseenConnectDevices,
   unseenConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
@@ -122,19 +123,24 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
     const m = await getMessages();
     const seen = await loadSeenThrough();
     if (seen === null) return answer("done");
+    const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
+    const watched = [...announcedHosts].map(([environmentId, host]) => ({
+      environmentId,
+      label: host.label,
+      announce: host.announce,
+      devices: host.devices,
+      seenThrough: seen[environmentId],
+      ...unseenConnectDevices(host.devices, seen[environmentId], ownDeviceKey),
+    }));
+    const knownKeys = knownConnectDeviceKeys(watched, ownDeviceKey);
     const notice = mergeUnseenConnectDevices(
-      [...announcedHosts].flatMap(([environmentId, host]) =>
-        host.announce
-          ? [
-              {
-                environmentId,
-                label: host.label,
-                ...unseenConnectDevices(host.devices, seen[environmentId]),
-              },
-            ]
-          : [],
-      ),
+      watched.filter((host) => host.announce),
+      { knownProofKeyThumbprints: knownKeys },
     );
+    const quiet = watched.filter(
+      (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
+    );
+    if (quiet.length > 0) await markConnectDevicesSeen(quiet);
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices.map(({ client: device }) =>
       describeConnectDevice(device, m),
@@ -208,7 +214,8 @@ function NewConnectDeviceWatcher(props: {
     // The host went away while preferences loaded.
     if (seen === null || announcedHosts.get(props.environmentId)?.devices !== current) return;
     const seenThrough = seen[props.environmentId];
-    const { unseen, newest } = unseenConnectDevices(current, seenThrough);
+    const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
+    const { unseen, newest } = unseenConnectDevices(current, seenThrough, ownDeviceKey);
     if (!props.announce || unseen.length === 0) {
       if (seenThrough !== newest) {
         await markConnectDevicesSeen([{ environmentId: props.environmentId, newest }]);

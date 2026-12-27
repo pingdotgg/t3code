@@ -2,7 +2,11 @@ import type { AuthConnectDevice } from "@t3tools/contracts/auth";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergeUnseenConnectDevices, unseenConnectDevices } from "./connectDeviceNotices.ts";
+import {
+  knownConnectDeviceKeys,
+  mergeUnseenConnectDevices,
+  unseenConnectDevices,
+} from "./connectDeviceNotices.ts";
 
 const device = (proofKeyThumbprint: string, approvedAt: number): AuthConnectDevice => ({
   proofKeyThumbprint,
@@ -41,5 +45,41 @@ describe("mergeUnseenConnectDevices", () => {
       { proofKeyThumbprint: "phone", client: { deviceType: "mobile", label: "T3 Code Mobile" } },
       { proofKeyThumbprint: "laptop" },
     ]);
+  });
+
+  it("ignores this client's own key and devices already seen on another host", () => {
+    const macMini = device("mac-mini", 1_000);
+    const phone = device("phone", 1_500);
+    const windows = device("windows", 2_000);
+    const phoneOnWindows = device("phone", 2_500);
+
+    expect(unseenConnectDevices([macMini], 0, "mac-mini")).toEqual({
+      unseen: [],
+      newest: 1_000,
+    });
+
+    const knownKeys = knownConnectDeviceKeys(
+      [
+        { devices: [phone, windows], seenThrough: 1_500 },
+        { devices: [macMini, phoneOnWindows], seenThrough: 1_000 },
+      ],
+      "mac-mini",
+    );
+    const merged = mergeUnseenConnectDevices(
+      [
+        {
+          label: "Mac Mini",
+          ...unseenConnectDevices([phone, windows], 1_500, "mac-mini"),
+        },
+        {
+          label: "Windows",
+          ...unseenConnectDevices([macMini, phoneOnWindows], 1_000, "mac-mini"),
+        },
+      ],
+      { knownProofKeyThumbprints: knownKeys },
+    );
+
+    expect(merged.hosts.map((host) => host.label)).toEqual(["Mac Mini"]);
+    expect(merged.devices).toEqual([{ proofKeyThumbprint: "windows" }]);
   });
 });

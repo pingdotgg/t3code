@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
+  knownConnectDeviceKeys,
   mergeUnseenConnectDevices,
   unseenConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
@@ -144,19 +145,24 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
     // Every host's watcher registers in the same commit; merge after all of them have.
     await Promise.resolve();
     const seen = readSeenThrough();
+    const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
+    const watched = [...announcedHosts].map(([environmentId, host]) => ({
+      environmentId,
+      label: host.label,
+      announce: host.announce,
+      devices: host.devices,
+      seenThrough: seen[environmentId],
+      ...unseenConnectDevices(host.devices, seen[environmentId], ownDeviceKey),
+    }));
+    const knownKeys = knownConnectDeviceKeys(watched, ownDeviceKey);
     const notice = mergeUnseenConnectDevices(
-      [...announcedHosts].flatMap(([environmentId, host]) =>
-        host.announce
-          ? [
-              {
-                environmentId,
-                label: host.label,
-                ...unseenConnectDevices(host.devices, seen[environmentId]),
-              },
-            ]
-          : [],
-      ),
+      watched.filter((host) => host.announce),
+      { knownProofKeyThumbprints: knownKeys },
     );
+    const quiet = watched.filter(
+      (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
+    );
+    if (quiet.length > 0) await markConnectDevicesSeen(quiet);
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices.map(({ client: device }) => describeConnectDevice(device));
     if (!firstHost || firstDevice === undefined) return answer("done");
@@ -232,7 +238,8 @@ function NewConnectDeviceWatcher(props: {
     void (async () => {
       announcedHosts.set(environmentId, { label: environmentLabel, announce, devices });
       const seenThrough = readSeenThrough()[environmentId];
-      const { unseen, newest } = unseenConnectDevices(devices, seenThrough);
+      const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
+      const { unseen, newest } = unseenConnectDevices(devices, seenThrough, ownDeviceKey);
       if (!announce || unseen.length === 0) {
         if (seenThrough !== newest) await markConnectDevicesSeen([{ environmentId, newest }]);
         return;

@@ -8,6 +8,7 @@ import {
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  knownConnectDeviceKeys,
   mergeUnseenConnectDevices,
   unseenConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
@@ -107,6 +108,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
   const access = useAtomValue(
     accessChangesAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
   );
+  const ownDeviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
   const shown = useRef<{ toastId: string; renderedKey: string } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes an imperative toastManager toast to match devices this client has not announced
@@ -118,7 +120,14 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       const devices = event?.type === "snapshot" ? event.payload.connectDevices : undefined;
       return devices === undefined
         ? []
-        : [{ ...host, ...unseenConnectDevices(devices, seen[host.environmentId]) }];
+        : [
+            {
+              ...host,
+              devices,
+              seenThrough: seen[host.environmentId],
+              ...unseenConnectDevices(devices, seen[host.environmentId], ownDeviceKey),
+            },
+          ];
     });
     const markSeen = (targets: Readonly<typeof watched>) =>
       writeLocalStorageValue(
@@ -135,7 +144,11 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
         {},
         ConnectDevicesSeenThrough,
       );
-    const notice = mergeUnseenConnectDevices(watched.filter((host) => !host.approvalRequired));
+    const knownKeys = knownConnectDeviceKeys(watched, ownDeviceKey);
+    const notice = mergeUnseenConnectDevices(
+      watched.filter((host) => !host.approvalRequired),
+      { knownProofKeyThumbprints: knownKeys },
+    );
     const quiet = watched.filter(
       (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
     );
