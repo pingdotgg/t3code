@@ -467,7 +467,9 @@ export function filterKeybindingRows(
 ): ReadonlyArray<KeybindingRow> {
   const textQuery = foldSearchText(query.trim());
   if (textQuery.length === 0) return rows;
-  if (textQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
+  if (textQuery === "+") {
+    return rows.filter((row) => !row.isUnassigned && row.binding?.shortcut.key === "+");
+  }
   const matches = (text: string) => foldSearchText(text).includes(textQuery);
   const matchesUnassigned = matches(
     resolve(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
@@ -481,15 +483,16 @@ export function filterKeybindingRows(
   // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
   if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
   return rows.filter((row) => {
+    const hasAssignedBinding = !row.isUnassigned && row.binding !== null;
     return (
       matches(row.command) ||
       matches(commandLabel(row.command, resolve)) ||
-      matches(row.key) ||
-      ((row.isUnassigned || row.binding === null) && matchesUnassigned) ||
-      (row.binding !== null &&
-        (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
+      (hasAssignedBinding &&
+        (matches(row.key) ||
+          matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
           shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
-      matches(row.when) ||
+      ((row.isUnassigned || row.binding === null) && matchesUnassigned) ||
+      (!row.isUnassigned && matches(row.when)) ||
       (!row.isUnassigned && !row.when && matchesAlways) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))

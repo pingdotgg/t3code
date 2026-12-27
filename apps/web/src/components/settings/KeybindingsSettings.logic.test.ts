@@ -39,18 +39,38 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["chat.new"]);
   });
 
-  it("finds disabled and never-bound shortcuts by their Unassigned label", () => {
+  it("finds disabled and never-bound shortcuts by their Unassigned label without matching hidden defaults", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
         { command: "commandPalette.toggle", key: "mod+k", when: "false" },
+        { command: "preview.zoomIn", key: "mod++", when: "false" },
+        { command: "chat.newLocal", key: "mod+alt+y", when: "false" },
+        { command: "chat.find", key: "mod++" },
         { command: "chat.new", key: "mod+shift+o" },
       ]),
       "Linux x86_64",
     );
+    const commandsFor = (query: string) =>
+      filterKeybindingRows(rows, query, undefined, "Linux x86_64").map((row) => row.command);
+
     const unassigned = filterKeybindingRows(rows, "unassigned", undefined, "Linux x86_64");
     expect(unassigned.map((row) => row.command)).toContain("commandPalette.toggle");
+    expect(unassigned.map((row) => row.command)).toContain("preview.zoomIn");
     expect(unassigned.some((row) => row.binding === null)).toBe(true);
     expect(unassigned.map((row) => row.command)).not.toContain("chat.new");
+    expect(unassigned.map((row) => row.command)).not.toContain("chat.newLocal");
+
+    expect(commandsFor("Command Palette: Toggle")).toEqual(["commandPalette.toggle"]);
+    expect(commandsFor("commandPalette.toggle")).toEqual(["commandPalette.toggle"]);
+    expect(commandsFor("Custom")).toContain("commandPalette.toggle");
+
+    expect(commandsFor("Ctrl+K")).toEqual([]);
+    expect(commandsFor("mod+k")).toEqual([]);
+    expect(commandsFor("false")).toEqual(["chat.newLocal"]);
+    expect(commandsFor("Ctrl+Alt+Y")).toEqual(["chat.newLocal"]);
+    expect(commandsFor("+")).toEqual(["chat.find"]);
+    expect(commandsFor("Ctrl++")).toEqual(["chat.find"]);
+    expect(commandsFor("Ctrl+Shift+O")).toEqual(["chat.new"]);
   });
 
   it("finds shortcuts with no condition by their Always label", () => {
