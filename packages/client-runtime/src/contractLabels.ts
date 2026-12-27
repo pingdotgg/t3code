@@ -9,6 +9,7 @@ import {
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
 import {
+  CHECKPOINT_TOO_LARGE_NOTICE,
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
@@ -48,6 +49,17 @@ const RUN_STOP_REASON_LABELS: Readonly<Record<string, string>> = {
 export function runStopReasonLabel(reason: string, resolve: M = mSource): string {
   const label = RUN_STOP_REASON_LABELS[reason];
   return label === undefined ? reason : resolve(label);
+}
+
+/** Other notices are the server's or an agent's own words and show as written. */
+export function systemNoticeLabel(message: string, resolve: M = mSource): string {
+  return message === CHECKPOINT_TOO_LARGE_NOTICE
+    ? resolve(
+        msg(
+          "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
+        ),
+      )
+    : message;
 }
 
 const PROJECT_CLONE_STAGE_LABELS: Record<ProjectCloneStage, string | Msg> = {
@@ -255,6 +267,9 @@ const INSTALL_HINTS = [
   msg`Install the GitLab command-line tool (${{ cli: "`glab`" }}) from ${{ url: "https://gitlab.com/gitlab-org/cli" }} or your package manager (for example ${{ command: "`brew install glab`" }}).`,
   msg`Install the Azure command-line tools (${{ cli: "`az`" }}), then enable Azure DevOps support with ${{ command: "`az extension add --name azure-devops`" }}.`,
   msg("Add a Bitbucket token in Settings → Source control & issues."),
+  msg(
+    "Add your Bitbucket server URL and an HTTP access token in Settings → Source control & issues.",
+  ),
   msg`Install the Origin CLI with ${{ install: "`curl -fsSL https://downloads.cursor.com/origin/install.sh | sh`" }}, then run ${{ login: "`origin auth login`" }}.`,
   msg`Install ${{ fj: "`fj`" }} 0.6 or later from ${{ fjUrl: "https://codeberg.org/forgejo-contrib/forgejo-cli" }} and run ${{ fjLogin: "`fj --host <server-url> auth add-token`" }}, or install ${{ gt: "`gt`" }} 2.0 or later from ${{ gtUrl: "https://gitea.com/gitea/cli" }} and run ${{ gtLogin: "`gt auth login --host <server-url>`" }} for each Forgejo or Gitea server.`,
   msg`Install the GitCafe CLI with ${{ install: "`bun install -g @gitcafe/cli`" }}, then run ${{ login: "`cafe auth login --host https://git.cafe/api`" }}, save a token in Settings, or set ${{ variable: "CAFE_TOKEN" }} on the server.`,

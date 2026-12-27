@@ -59,7 +59,9 @@ restarts never depend on npm cache eviction or a moving tag.
    connection opened earlier keeps the old one. If a process keeps the database open, restore
    into a new file and rename it into place, so that process keeps the old files. Copy in place
    without the lock only when nothing shows another process: SQLite cannot lock the file at all
-   (a full disk, not a database), or on Windows, where the lock is untested. Keep that snapshot
+   (a full disk, not a database), or on Windows, where the lock is untested. A restore that runs
+   out of space waits and retries inside the launcher: exiting would use up the service manager's
+   restart limit and leave the service down after space is freed. Keep that snapshot
    through service restarts in case the old version cannot open the restore. Mark it `.retained`
    only after recording the outcome.
    The next valid update request reclaims it even if a reinstall cleared the update record.

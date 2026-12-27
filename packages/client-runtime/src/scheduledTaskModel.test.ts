@@ -94,4 +94,24 @@ describe("scheduledTaskDefaultModel", () => {
       model: "listed",
     });
   });
+
+  it("skips a saved default the user hid, unless it is a custom model", () => {
+    const withSavedDefault = (isCustom: boolean) =>
+      ({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultModelSelection: { instanceId: codex, model: "hidden" },
+          providerModelPreferences: { [codex]: { hiddenModels: ["hidden"], modelOrder: [] } },
+        },
+        providers: [
+          provider(claude, [{ slug: "other-provider", isDefault: true }]),
+          provider(codex, [
+            { slug: "hidden", isCustom },
+            { slug: "listed", isDefault: true },
+          ]),
+        ],
+      }) as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
+    expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
+  });
 });

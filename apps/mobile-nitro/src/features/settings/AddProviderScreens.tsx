@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  environmentFormFixedNote,
-  environmentFormProblem,
-} from "@t3tools/client-runtime/environment-form";
+import { environmentFormProblem } from "@t3tools/client-runtime/environment-form";
 import {
   applyNewProviderInstance,
   chooseAcpAgent,
@@ -60,9 +57,9 @@ import {
   showAddProviderSignIn,
   updateAddProvider,
 } from "./addProviderEditor.ts";
-import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
+import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
+import { FormEnvironments } from "./FormEnvironments.tsx";
 import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
 import { acpAgentSearchAtom, useProviderAccounts } from "./providers.ts";
 import { AccentSwatches } from "./ProviderScreen.tsx";
@@ -134,7 +131,7 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     }
     const { routes } = navigation.getState();
     const pages = routes
-      .slice(routes.findIndex(({ name }) => name === "AddProvider"))
+      .filter(({ name }) => name.startsWith("AddProvider"))
       .map(({ name, params }) => [name, params] as AddProviderPage);
     void askToCloseAddProvider(id, pages, question, view?.title ?? "", m);
   });
@@ -203,36 +200,16 @@ export function AddProviderEnvironmentsScreen() {
 }
 
 function EnvironmentChoices({ view, form, saving, change }: StepProps) {
-  const m = useMessages();
-  const { targets } = view;
-  const fixedNote = environmentFormFixedNote(targets);
   return (
-    <GroupedSection
-      title={m(msg("Environments"))}
-      separated
-      problem={environmentFormProblem(targets, form.attempted && !saving, m)}
-      {...(fixedNote === null ? {} : { footer: m(fixedNote) })}
-    >
-      {targets.listed.map((entry) => {
-        const { environment, picked, saved, blocked } = entry;
-        const note = newProviderEnvironmentNote(view, entry);
-        return (
-          <ChoiceRow
-            key={environment.environmentId}
-            title={environment.label}
-            icon={MACHINE_SYMBOLS[environment.machine]}
-            {...(note === null ? {} : { description: m(note) })}
-            dimmed={blocked !== null}
-            selected={saved || picked}
-            // One that can't take it can still be let go of.
-            disabled={saving || saved || (blocked !== null && !picked)}
-            onPress={() =>
-              change((current) => toggleNewProviderEnvironment(current, environment.environmentId))
-            }
-          />
-        );
-      })}
-    </GroupedSection>
+    <FormEnvironments
+      targets={view.targets}
+      attempted={form.attempted}
+      saving={saving}
+      note={(entry) => newProviderEnvironmentNote(view, entry)}
+      onToggle={(environmentId) =>
+        change((current) => toggleNewProviderEnvironment(current, environmentId))
+      }
+    />
   );
 }
 
@@ -485,7 +462,7 @@ function ProviderDetails(
           <GroupedSection
             key="id"
             problem={problems.has("id") ? (view.idProblem ?? undefined) : undefined}
-            footer={m(msg("Letters, digits, '-', or '_'."))}
+            footer={m(msg("How settings files refer to this provider. It can't be changed later."))}
           >
             <FieldRow
               key={`id:${followed}:${fixed}`}
@@ -528,9 +505,6 @@ function ProviderDetails(
               separated
               title={m(msg("Environment variables"))}
               problem={form.attempted ? [...view.variableProblems.values()][0] : undefined}
-              footer={m(
-                msg("Sensitive values are stored separately and never returned to the app."),
-              )}
             >
               {view.listedVariables.map(({ id: variableId, form: typed }) => (
                 <GroupedRow
@@ -733,6 +707,7 @@ export function AddProviderSignInScreen() {
                 environmentId={environmentId}
                 environmentLabel={label}
                 {...(status === null ? title : {})}
+                always
                 provider={account}
               />
             ),
