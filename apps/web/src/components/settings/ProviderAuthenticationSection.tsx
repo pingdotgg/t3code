@@ -433,10 +433,11 @@ export function ProviderAuthenticationSection({
             <AlertDescription>
               <p className="m-0">
                 <T>
-                  Claude instances that use this config directory share one sign-in and auto-memory.
-                  Signing in, changing accounts, or signing out here affects every instance that
-                  uses it. Set a different <code>CLAUDE_CONFIG_DIR</code> path in this instance's
-                  settings to use a separate account.
+                  These Claude instances share a config folder and auto-memory. Signing in,
+                  switching accounts, or signing out can affect other instances that share the same
+                  credentials. On macOS, leaving Config folder blank can use a different Keychain
+                  entry than explicitly setting it to the default path. Use a unique config folder
+                  to keep accounts separate.
                 </T>
               </p>
             </AlertDescription>

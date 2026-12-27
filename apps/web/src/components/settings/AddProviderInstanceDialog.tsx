@@ -650,9 +650,9 @@ export function AddProviderInstanceDialog({
                       <AlertDescription>
                         <p className="m-0">
                           <T>
-                            By default, Claude instances use the same config directory and share one
-                            sign-in and auto-memory. Enter a different{" "}
-                            <code>CLAUDE_CONFIG_DIR</code> path to use a separate account.
+                            Claude instances use the same config folder by default and may share a
+                            sign-in. For a separate account, open Advanced and enter a unique path
+                            in Config folder.
                           </T>
                         </p>
                       </AlertDescription>

@@ -9476,12 +9476,8 @@
   "918e0fc512a9f13b": "No se pudo enviar la entrada a la terminal de inicio de sesión del proveedor.",
   "663df6ba60de573b": "Abrir documentación",
   "78a1a02732fc74e8": "Cerrar sesión",
-  "d91d67b41f5515ab": ["De forma predeterminada, las instancias de Claude usan el mismo directorio de configuración y comparten una sesión y la memoria automática. Para usar una cuenta separada, introduce una ruta distinta para", " ", { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" }, "."],
-  "1c9949da16504d63": [
-    "Las instancias de Claude que usan este directorio de configuración comparten una misma sesión y la memoria automática. Iniciar sesión, cambiar de cuenta o cerrar sesión aquí afecta a todas las instancias que lo usan. Configura una ruta de ",
-    { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" },
-    " distinta en los ajustes de esta instancia para usar una cuenta separada."
-  ],
+  "1c619f12bcd07806": "Las instancias de Claude usan la misma carpeta de configuración de forma predeterminada y pueden compartir el inicio de sesión. Para usar otra cuenta, abre «Avanzado» e introduce una ruta exclusiva en «Carpeta de configuración».",
+  "9774fed74cfda2ab": "Estas instancias de Claude comparten la carpeta de configuración y la memoria automática. Iniciar sesión, cambiar de cuenta o cerrar sesión puede afectar a otras instancias con las mismas credenciales. En macOS, dejar «Carpeta de configuración» en blanco puede usar una entrada del llavero distinta de la que se usa al indicar la ruta predeterminada. Usa una carpeta de configuración exclusiva para cada cuenta.",
   "cc3ba9e67fbfaf2b": ["Introduce el código", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "en tu navegador."],
   "a11d2816a2b3106c": "Cargando la terminal de inicio de sesión…",
   "b2f7638eb3def111": "Si la última página de localhost no carga, pega aquí su URL completa.",
