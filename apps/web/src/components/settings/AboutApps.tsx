@@ -1,3 +1,4 @@
+import t3CodeIconUrl from "../../../../../assets/prod/t3-black-web-apple-touch-180.png";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -8,7 +9,7 @@ import { installBetterT3Update, useBetterT3Update } from "../../state/betterT3Up
 import { Switch } from "../ui/switch";
 import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { BetterT3Mark } from "../BetterT3Mark";
-import { T3AppIcon } from "../T3AppIcon";
+import { T3Wordmark } from "../T3Wordmark";
 import { Button, InlineButton } from "../ui/button";
 import { KbdShortcut } from "../ui/kbd";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -52,6 +53,10 @@ function CopyableVersion({ value, label }: { readonly value: string; readonly la
   );
 }
 
+const CardWordmark = () => (
+  <T3Wordmark role="img" aria-label="T3" className="h-[1cap] w-auto shrink-0 text-foreground" />
+);
+
 function AppCard({
   id,
   mark,
@@ -63,7 +68,7 @@ function AppCard({
 }: {
   readonly id?: string | undefined;
   readonly mark: ReactNode;
-  readonly name: string;
+  readonly name: ReactNode;
   readonly description: ReactNode;
   readonly version: ReactNode;
   readonly note?: ReactNode;
@@ -82,7 +87,9 @@ function AppCard({
           {mark}
         </span>
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold tracking-tight text-foreground">{name}</h2>
+          <h2 className="flex items-baseline gap-1.5 text-xl font-medium tracking-tight text-muted-foreground">
+            {name}
+          </h2>
           <div className="flex min-w-0 items-baseline gap-1.5 text-xs text-muted-foreground">
             {version}
           </div>
@@ -129,7 +136,13 @@ function BetterT3Card() {
   return (
     <AppCard
       mark={<BetterT3Mark className="size-full" />}
-      name={BETTER_T3_NAME}
+      name={
+        <>
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+          {"Better"}
+          <CardWordmark />
+        </>
+      }
       description={<T>The interface you are looking at: a calmer T3 Code for the Mac.</T>}
       version={
         BETTER_T3_BUILD ? (
@@ -235,8 +248,14 @@ export function AboutApps({
       <div className="grid gap-3 @min-[34rem]/about:grid-cols-2">
         <AppCard
           id={id}
-          mark={<T3AppIcon className="size-full rounded-xl" />}
-          name="T3 Code"
+          mark={<img src={t3CodeIconUrl} alt="" className="size-full rounded-xl" />}
+          name={
+            <>
+              <CardWordmark />
+              {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+              {"Code"}
+            </>
+          }
           description={<T>The app itself: its server, your threads, and your agents.</T>}
           version={
             <>
