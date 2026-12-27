@@ -99,7 +99,7 @@ import {
   findModelOption,
   isModelSelectionUnavailable,
 } from "../modelPicker/modelOptions.ts";
-import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
@@ -505,7 +505,13 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
   return (
     <Pressable
       onPress={() => openModelPicker(props.threadRef)}
-      accessibilityTitle={props.compact ? title : undefined}
+      accessibilityTitle={
+        !props.compact
+          ? undefined
+          : summary.badge?.showBadge
+            ? `${title}, ${summary.badge.displayName}`
+            : title
+      }
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -519,7 +525,16 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
       }}
     >
       {summary.driver === null ? null : (
-        <ProviderIcon driver={summary.driver} iconUrl={summary.iconUrl} size={16} />
+        <ProviderInstanceIcon
+          driver={summary.driver}
+          iconUrl={summary.iconUrl}
+          displayName={summary.badge?.displayName ?? ""}
+          accentColor={summary.badge?.accentColor}
+          badgeText={summary.badge?.initials}
+          showBadge={summary.badge?.showBadge === true}
+          surfaceColor={theme.composerSurface}
+          size={16}
+        />
       )}
       {props.compact ? null : (
         <Text

@@ -86,7 +86,7 @@ import {
   optionDescriptors,
   withOption,
 } from "./modelOptions.ts";
-import { ProviderIcon } from "./ProviderIcon.tsx";
+import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 export type DraftModelPickerTarget = {
@@ -176,6 +176,7 @@ export function useModelSummary(ref: ThreadRef) {
   return {
     driver: current?.driver ?? null,
     iconUrl: current?.providerIconUrl ?? null,
+    badge: current?.providerBadge,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
     effortLabel: getProviderOptionCurrentLabel(effort, selection),
   };
@@ -187,9 +188,15 @@ type RailRowMap = {
     readonly title: string;
     readonly driver: string | null;
     readonly iconUrl: string | null;
+    readonly badge: ModelOption["providerBadge"];
     readonly selected: boolean;
   };
 };
+
+const isSameBadge = (left: ModelOption["providerBadge"], right: ModelOption["providerBadge"]) =>
+  left?.showBadge === right?.showBadge &&
+  left?.initials === right?.initials &&
+  left?.accentColor === right?.accentColor;
 
 type MainRowMap = {
   header: {
@@ -265,9 +272,14 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
-          <ProviderIcon
+          <ProviderInstanceIcon
             driver={props.driver}
             iconUrl={props.iconUrl}
+            displayName={props.title}
+            accentColor={props.badge?.accentColor}
+            badgeText={props.badge?.initials}
+            showBadge={props.badge?.showBadge === true}
+            surfaceColor={props.selected ? theme.groupedCard : theme.screen}
             size={24}
             opacity={props.selected ? 1 : 0.72}
           />
@@ -339,9 +351,14 @@ function ModelRowView(props: MainRowMap["model"]) {
           }}
         >
           {props.showProvider ? (
-            <ProviderIcon
+            <ProviderInstanceIcon
               driver={props.option.driver}
               iconUrl={props.option.providerIconUrl}
+              displayName={props.option.providerLabel}
+              accentColor={props.option.providerBadge?.accentColor}
+              badgeText={props.option.providerBadge?.initials}
+              showBadge={props.option.providerBadge?.showBadge === true}
+              surfaceColor={props.selected ? theme.groupedCard : theme.screen}
               size={20}
             />
           ) : null}
@@ -841,6 +858,7 @@ function ModelPickerContent() {
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
             left.data.iconUrl === right.data.iconUrl &&
+            isSameBadge(left.data.badge, right.data.badge) &&
             left.data.selected === right.data.selected,
         },
       }),
@@ -860,6 +878,7 @@ function ModelPickerContent() {
             left.data.option.label === right.data.option.label &&
             left.data.option.providerLabel === right.data.option.providerLabel &&
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
+            isSameBadge(left.data.option.providerBadge, right.data.option.providerBadge) &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
             left.data.option.notice === right.data.option.notice &&
@@ -910,6 +929,7 @@ function ModelPickerContent() {
         title: m(msg({ context: "section heading for favorite models" })`Favorites`),
         driver: null,
         iconUrl: null,
+        badge: undefined,
         selected: rail === "favorites",
       },
     },
@@ -921,6 +941,7 @@ function ModelPickerContent() {
         title: group.providerLabel,
         driver: group.driver as string | null,
         iconUrl: group.providerIconUrl,
+        badge: group.providerBadge,
         selected: rail === group.providerKey,
       },
     })),
