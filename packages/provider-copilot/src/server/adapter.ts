@@ -401,6 +401,8 @@ const refusesSandbox = ({ cause }: CopilotSdkError) =>
     `${errorText(cause)} ${JSON.stringify(typeof cause === "object" && cause !== null && "data" in cause ? cause.data : "")}`,
   );
 
+const MISSING_AUTH = "Session was not created with authentication info or custom provider";
+
 function turnFailure(
   data: CopilotEventOf<"session.error">["data"],
   now: DateTime.Utc,
@@ -408,8 +410,7 @@ function turnFailure(
   // Copilot reports a missing login as a generic model resolution error on the first prompt.
   if (
     data.errorCode === "no_account" ||
-    (data.errorType === "query" &&
-      data.message.includes("Session was not created with authentication info or custom provider"))
+    (data.errorType === "query" && data.message.includes(MISSING_AUTH))
   ) {
     return makeProviderFailure({
       class: "permission_error",
@@ -2451,6 +2452,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             session.switchModel(copilotModel(selection), {
               ...inference,
               ...(isAuto && !keepsTier ? { autoTier } : {}),
+            }),
+          ).pipe(
+            Effect.mapError((error) => {
+              const { operation, reason, cause } = error;
+              return isAuto &&
+                reason === "request_failed" &&
+                errorText(cause).includes(MISSING_AUTH)
+                ? new CopilotSdkError({ operation, reason: "not_signed_in", cause })
+                : error;
             }),
           );
           if (isAuto) state.choseTier = chosenTier !== undefined;
