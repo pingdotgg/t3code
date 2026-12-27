@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { createDeferredNavigation } from "./deferred-navigation";
+import type { RootStackNavigation } from "../../lib/root-stack-reset";
+import { openSettings } from "../settings/settings-navigation";
+import { createDeferredNavigation, threadSelectionDeferral } from "./deferred-navigation";
 
 describe("workspace mutation navigation", () => {
   it("keeps only the latest selection until all checkouts settle", async () => {
@@ -32,5 +34,21 @@ describe("workspace mutation navigation", () => {
     checkout.reject(new Error("Checkout failed"));
     await checkout.promise.catch(() => undefined);
     expect(selected).toBe(true);
+  });
+
+  // regression: #57773 a Settings page tapped while native Back popped another opened with no Back
+  it("opens a Settings page tapped during native Back only after the pop ends", async () => {
+    const opened: string[] = [];
+    const navigation = {
+      dispatch: ({ payload }) => void opened.push(payload?.routes.at(-1)?.name ?? ""),
+      getParent: () => undefined,
+      getState: () => ({ key: "root", index: 0, routes: [{ key: "home", name: "Home" }] }) as never,
+    } satisfies RootStackNavigation;
+    threadSelectionDeferral.hold(true);
+    openSettings(navigation, "SettingsThreadRows");
+    expect(opened).toEqual([]);
+    threadSelectionDeferral.hold(false);
+    await Promise.resolve();
+    expect(opened).toEqual(["SettingsThreadRows"]);
   });
 });
