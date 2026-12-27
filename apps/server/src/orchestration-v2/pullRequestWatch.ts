@@ -192,12 +192,8 @@ function isRoutineBotUpdate(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
-// A dismissed review keeps its text, so the state is part of what was said.
 const remarkDigest = (remark: PullRequestComment) =>
-  NodeCrypto.createHash("sha256")
-    .update(`${remark.reviewState ?? ""}\n${remark.body}`)
-    .digest("base64url")
-    .slice(0, 16);
+  NodeCrypto.createHash("sha256").update(remark.body).digest("base64url").slice(0, 16);
 
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
@@ -424,18 +420,26 @@ export function evaluatePullRequestWatch(
     );
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
-  // Hosts restamp a remark saved without changes. After a push the same words are a new verdict.
+  // Hosts restamp a comment saved without changes. After a push the same words are a new verdict.
+  // Only status comments are saved that way; a vote can reuse its ID without being an edit.
   const reportedBefore = headMoved ? [] : (watch.reportedRemarks ?? []);
-  const digests = new Map<string, string>();
+  const digests = new Map<string, string | null>();
   const actionable = fresh.filter((remark) => {
-    if (isRoutineBotUpdate(remark, watch.reportedPreMergeFailures)) return false;
+    const routine = isRoutineBotUpdate(remark, watch.reportedPreMergeFailures);
+    if (remark.kind !== "issue-comment") return !routine;
+    // A routine update in between makes a return to the reported text news again.
+    digests.set(remark.id, null);
+    if (routine) return false;
     const digest = remarkDigest(remark);
     digests.set(remark.id, digest);
-    return reportedBefore.find((reported) => reported.id === remark.id)?.digest !== digest;
+    return (
+      remark.editedAt == null ||
+      reportedBefore.find((reported) => reported.id === remark.id)?.digest !== digest
+    );
   });
   const reportedRemarks = [
     ...reportedBefore.filter((reported) => !digests.has(reported.id)),
-    ...Array.from(digests, ([id, digest]) => ({ id, digest })),
+    ...Array.from(digests, ([id, digest]) => (digest === null ? [] : [{ id, digest }])).flat(),
   ].slice(-REPORTED_REMARKS);
   for (const remark of actionable) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;

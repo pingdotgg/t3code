@@ -109,7 +109,7 @@ export const ThreadPullRequestWatch = Schema.Struct({
     Schema.Struct({ remarkId: TrimmedNonEmptyString, digest: TrimmedNonEmptyString }),
   ),
   /**
-   * Text digests of the remarks last reported on this head, newest last, so saving one again
+   * Text digests of the comments last reported on this head, newest last, so saving one again
    * without changing it is not news.
    */
   reportedRemarks: Schema.optional(

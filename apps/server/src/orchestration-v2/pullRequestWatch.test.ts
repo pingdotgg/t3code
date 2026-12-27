@@ -855,7 +855,10 @@ describe("evaluatePullRequestWatch", () => {
   });
 
   it("reports edits after the watermark once and counts them toward the wake limit", () => {
-    const old = remark("greptile[bot]", "2026-10-02T11:00:00Z");
+    const old: PullRequestComment = {
+      ...remark("greptile[bot]", "2026-10-02T11:00:00Z"),
+      kind: "issue-comment",
+    };
     const watching = watch({
       headSha: "aaaaaaaaaa",
       remarkIds: [old.id],
@@ -887,6 +890,18 @@ describe("evaluatePullRequestWatch", () => {
       { ...resaved, editedAt: "2026-10-02T12:09:00Z" },
     ]);
     assert.equal(pushed.changes.filter((change) => change.kind === "remarks").length, 1);
+    // Bitbucket gives each vote of a reviewer the same ID, so a renewed approval is not an edit.
+    const vote: PullRequestComment = {
+      ...remark("reviewer", "2026-10-02T12:10:00Z", ""),
+      id: "1:reviewer",
+      kind: "review",
+      reviewState: "approved",
+    };
+    const voted = evaluatePullRequestWatch(quiet.next, detail(), [vote]);
+    const again = { ...vote, createdAt: "2026-10-02T12:11:00Z" };
+    assert.deepEqual(evaluatePullRequestWatch(voted.next, detail(), [again]).changes, [
+      { kind: "remarks", remarks: [again] },
+    ]);
   });
 
   it("does not treat a failed check read as a rerun", () => {
@@ -1010,6 +1025,18 @@ ${button}`,
     const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
     assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
+
+    // A second review on the same commit ends on the text already reported.
+    const rerunning = {
+      ...codexSummary("running", null, "🔄 Running"),
+      editedAt: "2026-10-02T12:07:00Z",
+    };
+    const rerun = evaluatePullRequestWatch(result.next, detail(), [rerunning]);
+    assert.deepEqual(rerun.changes, []);
+    const recompleted = { ...completed, editedAt: "2026-10-02T12:08:00Z" };
+    assert.deepEqual(evaluatePullRequestWatch(rerun.next, detail(), [recompleted]).changes, [
+      { kind: "remarks", remarks: [recompleted] },
+    ]);
   });
 
   it("reports a CodeRabbit limit notice only when its failed checks are news", () => {
