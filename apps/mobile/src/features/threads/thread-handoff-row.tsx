@@ -20,7 +20,7 @@ import type {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -107,13 +107,14 @@ export function ThreadMovedDivider(props: {
   );
 }
 
-/** A same-harness model or effort change, under the message that made it. Shows only what changed. */
+/** Only the choices that changed with this message. */
 export function ThreadModelSwitchNote(props: {
   environmentId: EnvironmentId;
   modelSwitch: OrchestrationV2ModelSwitch;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
-  const label = resolveModelSwitchLabel(props.modelSwitch, providers);
+  const m = useMessages();
+  const label = resolveModelSwitchLabel(props.modelSwitch, providers, m);
   if (label === null) return null;
   return <Text className="mt-1 pr-0.5 text-right text-xs text-foreground-muted">{label}</Text>;
 }

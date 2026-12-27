@@ -182,14 +182,15 @@ export function ThreadMovedDivider(props: {
   );
 }
 
-/** A same-harness model or effort change, under the message that made it. Shows only what changed. */
+/** Only the choices that changed with this message. */
 export function ThreadModelSwitchNote(props: {
   readonly environmentId: EnvironmentId;
   readonly modelSwitch: OrchestrationV2ModelSwitch;
 }) {
   const theme = useTheme();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
-  const label = resolveModelSwitchLabel(props.modelSwitch, providers);
+  const m = useMessages();
+  const label = resolveModelSwitchLabel(props.modelSwitch, providers, m);
   if (label === null) return null;
   return (
     <Text fontSize={12} color={theme.muted} textAlign="end" layout={MODEL_SWITCH_NOTE_LAYOUT}>

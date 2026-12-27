@@ -8,13 +8,16 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
+  getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
+import { mSource, msg, type M } from "gt-i18n";
 
-import { isReasoningSelect } from "./modelTraits.ts";
+import { getDescriptorStringValue, isReasoningSelect, serviceTierSpeed } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";
 import type { ThreadStructure } from "./state/models.ts";
+import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
 export type HandoffTimelineRun = Pick<
@@ -109,70 +112,122 @@ function latestRunModelBefore(
   return latest?.modelSelection.model;
 }
 
+type SwitchLabels = { readonly from: string; readonly to: string };
+
 export interface ModelSwitchChange {
   readonly modelChanged: boolean;
-  /** Effort labels, set only when the effort changed. */
-  readonly effort: { readonly from: string; readonly to: string } | null;
+  readonly effort: SwitchLabels | null;
+  readonly provider?: SwitchLabels;
+  readonly speed?: SwitchLabels;
 }
 
-/**
- * What a recorded model switch visibly changed, or null when it changed neither the model nor the
- * effort. The composer omits an untouched effort, so an unset effort reads as the model's default.
- */
+function distinctLabels(from: string, to: string, fromId: string, toId: string): SwitchLabels {
+  return from === to ? { from: fromId, to: toId } : { from, to };
+}
+
+/** Compare the choices on the two runs, including defaults the composer left implicit. */
 export function resolveModelSwitchChange(
   { from, to }: OrchestrationV2ModelSwitch,
   providers: ReadonlyArray<ServerProvider>,
+  resolve: M = mSource,
 ): ModelSwitchChange | null {
-  const modelsOf = (selection: ModelSelection) =>
-    providers.find((provider) => provider.instanceId === selection.instanceId)?.models;
-  const fromEffort = resolveEffort(from, modelsOf(from));
-  const toEffort = resolveEffort(to, modelsOf(to));
+  const source = providers.find((provider) => provider.instanceId === from.instanceId);
+  const target = providers.find((provider) => provider.instanceId === to.instanceId);
   const modelChanged = from.model !== to.model;
+  const provider =
+    from.instanceId !== to.instanceId
+      ? distinctLabels(
+          source ? resolveProviderInstanceDisplayName(source) : from.instanceId,
+          target ? resolveProviderInstanceDisplayName(target) : to.instanceId,
+          from.instanceId,
+          to.instanceId,
+        )
+      : null;
+  const fromModel = source?.models.find((model) => model.slug === from.model);
+  const toModel = target?.models.find((model) => model.slug === to.model);
+  const fallback =
+    modelChanged || provider
+      ? undefined
+      : { value: DEFAULT_VARIANT_CHOICE_ID, label: resolve(msg("Default")) };
+  const fromEffort = resolveEffort(from, fromModel, resolve) ?? fallback;
+  const toEffort = resolveEffort(to, toModel, resolve) ?? fallback;
   const effort =
     fromEffort && toEffort && fromEffort.value !== toEffort.value
-      ? { from: fromEffort.label, to: toEffort.label }
+      ? distinctLabels(fromEffort.label, toEffort.label, fromEffort.value, toEffort.value)
       : null;
-  return modelChanged || effort ? { modelChanged, effort } : null;
+  const fromSpeed = resolveSpeed(from, fromModel, resolve);
+  const toSpeed = resolveSpeed(to, toModel, resolve);
+  const speed =
+    fromSpeed.value !== toSpeed.value
+      ? distinctLabels(fromSpeed.label, toSpeed.label, fromSpeed.value, toSpeed.value)
+      : null;
+  if (!modelChanged && !provider && !effort && !speed) return null;
+  return { modelChanged, effort, ...(provider ? { provider } : {}), ...(speed ? { speed } : {}) };
 }
 
-/**
- * The note under the message that switched models, such as `GPT-5 → Mini` or `Medium → High`,
- * or null when the switch changed nothing visible.
- */
+/** The note on the first message that used the new selection. */
 export function resolveModelSwitchLabel(
   modelSwitch: OrchestrationV2ModelSwitch,
   providers: ReadonlyArray<ServerProvider>,
+  resolve: M = mSource,
   displayModelName: (model: ServerProviderModel, provider: ServerProvider | undefined) => string = (
     model,
     provider,
   ) => resolveModelShortName(model, provider?.driver) ?? model.name,
 ): string | null {
-  const change = resolveModelSwitchChange(modelSwitch, providers);
+  const change = resolveModelSwitchChange(modelSwitch, providers, resolve);
   if (change === null) return null;
   const nameOf = (selection: ModelSelection) => {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     const model = provider?.models.find((candidate) => candidate.slug === selection.model);
     return model ? displayModelName(model, provider) : selection.model;
   };
-  const describe = (selection: ModelSelection, effort: string | undefined) =>
-    [change.modelChanged ? nameOf(selection) : null, effort].filter(Boolean).join(" ");
-  return `${describe(modelSwitch.from, change.effort?.from)} → ${describe(modelSwitch.to, change.effort?.to)}`;
+  const { from, to } = modelSwitch;
+  const model = change.modelChanged
+    ? distinctLabels(nameOf(from), nameOf(to), from.model, to.model)
+    : null;
+  const describe = (side: "from" | "to") =>
+    [change.provider?.[side], model?.[side], change.effort?.[side], change.speed?.[side]]
+      .filter(Boolean)
+      .join(" ");
+  return `${describe("from")} → ${describe("to")}`;
+}
+
+function resolveSpeed(
+  selection: ModelSelection,
+  model: ServerProviderModel | undefined,
+  resolve: M,
+) {
+  const descriptor = model?.capabilities?.optionDescriptors?.find(({ id }) => id === "serviceTier");
+  const tier = descriptor?.type === "select" ? descriptor : null;
+  const fast = getModelSelectionBooleanOptionValue(selection, "fastMode");
+  const id =
+    getModelSelectionStringOptionValue(selection, "serviceTier") ??
+    (fast === undefined ? getDescriptorStringValue(tier) : fast ? "fast" : "default") ??
+    "default";
+  const choice = tier?.options.find((option) => option.id === id);
+  const speed = serviceTierSpeed(choice ?? { id, label: id });
+  const value = speed ?? id;
+  if (choice) return { value, label: choice.label };
+  if (value === "fast") return { value, label: resolve(msg({ context: "speed tier" })`Fast`) };
+  if (value === "default")
+    return { value, label: resolve(msg({ context: "speed tier" })`Standard`) };
+  return { value, label: value === "ultrafast" ? resolve(msg("Ultrafast")) : value };
 }
 
 /** The composer's reasoning control for the model; stated values only when the catalog lacks it. */
 function resolveEffort(
   selection: ModelSelection,
-  models: ReadonlyArray<ServerProviderModel> | undefined,
+  model: ServerProviderModel | undefined,
+  resolve: M,
 ): { readonly value: string; readonly label: string } | undefined {
-  const model = models?.find((candidate) => candidate.slug === selection.model);
-  if (model === undefined) {
+  const descriptor = model?.capabilities?.optionDescriptors?.find(isReasoningSelect);
+  if (descriptor === undefined) {
     const value = REASONING_EFFORT_OPTION_IDS.map((id) =>
       getModelSelectionStringOptionValue(selection, id),
     ).find((candidate) => candidate !== undefined);
-    return value === undefined ? undefined : { value, label: statedEffortLabel(value) };
+    return value === undefined ? undefined : { value, label: statedEffortLabel(value, resolve) };
   }
-  const descriptor = model.capabilities?.optionDescriptors?.find(isReasoningSelect);
-  if (descriptor === undefined) return undefined;
   const value =
     getModelSelectionStringOptionValue(selection, descriptor.id) ??
     getProviderOptionCurrentValue(descriptor, selection);
@@ -180,9 +235,10 @@ function resolveEffort(
   return {
     value,
     label:
-      descriptor.options.find((option) => option.id === value)?.label ?? statedEffortLabel(value),
+      descriptor.options.find((option) => option.id === value)?.label ??
+      statedEffortLabel(value, resolve),
   };
 }
 
-const statedEffortLabel = (value: string) =>
-  value === DEFAULT_VARIANT_CHOICE_ID ? "Default" : value;
+const statedEffortLabel = (value: string, resolve: M) =>
+  value === DEFAULT_VARIANT_CHOICE_ID ? resolve(msg("Default")) : value;

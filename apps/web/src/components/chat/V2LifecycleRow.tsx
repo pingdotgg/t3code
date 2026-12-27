@@ -821,16 +821,17 @@ export function FreshSessionRow() {
 
 const noSwitchProviders = Atom.make(EMPTY_SERVER_PROVIDERS);
 
-/** A same-harness model or effort change. Shows only what changed. */
+/** Only the choices that changed with this message. */
 export function useModelSwitchNote(
   environmentId: EnvironmentId,
   modelSwitch: OrchestrationV2ModelSwitch | undefined,
 ) {
+  const m = useMessages();
   const providers = useAtomValue(
     modelSwitch ? providersIgnoringCheckedAtAtom(environmentId) : noSwitchProviders,
   );
   if (!modelSwitch) return null;
-  const label = resolveModelSwitchLabel(modelSwitch, providers, (model, provider) =>
+  const label = resolveModelSwitchLabel(modelSwitch, providers, m, (model, provider) =>
     getTriggerDisplayModelName(model, provider?.driver),
   );
   if (label === null) return null;
