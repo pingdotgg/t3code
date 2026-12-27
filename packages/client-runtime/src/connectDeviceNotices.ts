@@ -1,5 +1,7 @@
 import type { AuthConnectDevice } from "@t3tools/contracts/auth";
 
+const MAX_ACKNOWLEDGED_CONNECT_DEVICE_KEYS = 500;
+
 /**
  * T3 Connect device keys first seen on a host after `seenThrough`, a host-clock watermark each
  * client keeps for itself so a session the relay minted cannot mark its own arrival as read.
@@ -23,66 +25,34 @@ export function unseenConnectDevices(
 }
 
 /**
- * Keys this client already knows about: its own key plus any key already acknowledged on a watched
- * host. Uninitialized hosts (`seenThrough === undefined`) are skipped so their first baseline
- * snapshot cannot hide an unacknowledged device on another host.
+ * Keys that may suppress duplicate notices across hosts: this client's own key plus keys the user
+ * already acknowledged. Automatic first-load baselines are deliberately excluded so initializing a
+ * newly watched host never hides a genuinely new device on another host.
  */
 export function knownConnectDeviceKeys(
-  hosts: ReadonlyArray<{
-    readonly devices: ReadonlyArray<AuthConnectDevice>;
-    readonly seenThrough: number | undefined;
-  }>,
+  acknowledgedKeys: ReadonlyArray<string>,
   ownProofKeyThumbprint?: string | null,
 ): ReadonlySet<string> {
-  const known = new Set<string>();
+  const known = new Set<string>(acknowledgedKeys);
   if (ownProofKeyThumbprint) known.add(ownProofKeyThumbprint);
-  for (const { devices, seenThrough } of hosts) {
-    if (seenThrough === undefined) continue;
-    for (const device of devices) {
-      if (device.approvedAt.epochMilliseconds <= seenThrough) {
-        known.add(device.proofKeyThumbprint);
-      }
-    }
-  }
   return known;
 }
 
-/**
- * Splits non-announced hosts whose watermark changed into hosts safe to persist immediately
- * (`quiet`) and uninitialized hosts (`deferred`) whose first snapshot includes a device currently
- * pending announcement on another host.
- */
-export function partitionQuietConnectHosts<
-  Host extends {
-    readonly devices: ReadonlyArray<AuthConnectDevice>;
-    readonly seenThrough: number | undefined;
-    readonly newest: number;
-  },
->(
-  watched: ReadonlyArray<Host>,
-  notice: {
-    readonly hosts: ReadonlyArray<Host>;
-    readonly devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>;
-  },
-): {
-  readonly quiet: ReadonlyArray<Host>;
-  readonly deferred: ReadonlyArray<Host>;
-} {
-  const announcedKeys = new Set(notice.devices.map((device) => device.proofKeyThumbprint));
-  const quiet: Array<Host> = [];
-  const deferred: Array<Host> = [];
-  for (const host of watched) {
-    if (notice.hosts.includes(host) || host.seenThrough === host.newest) continue;
-    if (
-      host.seenThrough === undefined &&
-      host.devices.some((device) => announcedKeys.has(device.proofKeyThumbprint))
-    ) {
-      deferred.push(host);
-    } else {
-      quiet.push(host);
-    }
+/** Appends newly acknowledged proof key thumbprints while keeping the persisted list bounded. */
+export function mergeAcknowledgedConnectDeviceKeys(
+  existing: ReadonlyArray<string>,
+  added: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>,
+): ReadonlyArray<string> {
+  if (added.length === 0) return existing;
+  const next = new Set(existing);
+  for (const { proofKeyThumbprint } of added) {
+    next.delete(proofKeyThumbprint);
+    next.add(proofKeyThumbprint);
   }
-  return { quiet, deferred };
+  const merged = [...next];
+  return merged.length > MAX_ACKNOWLEDGED_CONNECT_DEVICE_KEYS
+    ? merged.slice(-MAX_ACKNOWLEDGED_CONNECT_DEVICE_KEYS)
+    : merged;
 }
 
 /**

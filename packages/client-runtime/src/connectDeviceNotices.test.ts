@@ -4,8 +4,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   knownConnectDeviceKeys,
+  mergeAcknowledgedConnectDeviceKeys,
   mergeUnseenConnectDevices,
-  partitionQuietConnectHosts,
   unseenConnectDevices,
 } from "./connectDeviceNotices.ts";
 
@@ -48,7 +48,7 @@ describe("mergeUnseenConnectDevices", () => {
     ]);
   });
 
-  it("ignores this client's own key and devices already seen on another host", () => {
+  it("ignores this client's own key and devices the user already acknowledged on another host", () => {
     const macMini = device("mac-mini", 1_000);
     const phone = device("phone", 1_500);
     const windows = device("windows", 2_000);
@@ -59,13 +59,8 @@ describe("mergeUnseenConnectDevices", () => {
       newest: 1_000,
     });
 
-    const knownKeys = knownConnectDeviceKeys(
-      [
-        { devices: [phone, windows], seenThrough: 1_500 },
-        { devices: [macMini, phoneOnWindows], seenThrough: 1_000 },
-      ],
-      "mac-mini",
-    );
+    const acknowledged = mergeAcknowledgedConnectDeviceKeys([], [phone]);
+    const knownKeys = knownConnectDeviceKeys(acknowledged, "mac-mini");
     const merged = mergeUnseenConnectDevices(
       [
         {
@@ -84,43 +79,32 @@ describe("mergeUnseenConnectDevices", () => {
     expect(merged.devices).toEqual([{ proofKeyThumbprint: "windows" }]);
   });
 
-  it("preserves a pending warning on an existing host when a newly watched host initializes with the same key", () => {
-    const phone = device("phone", 1_500);
-    const stranger = device("stranger", 2_000);
-    const strangerOnNewHost = device("stranger", 2_100);
-    const quietHostDevice = device("existing", 1_200);
+  it("does not let an automatic baseline on a new host suppress a new device on another host or hide later arrivals", () => {
+    const xOnB = device("device-x", 2_100);
+    const xOnA = device("device-x", 2_000);
+    const yOnB = device("device-y", 2_200);
 
-    const watched = [
-      {
-        label: "Host A",
-        devices: [phone, stranger],
-        seenThrough: 1_500 as number | undefined,
-        ...unseenConnectDevices([phone, stranger], 1_500, "own"),
-      },
-      {
-        label: "Host B",
-        devices: [phone, strangerOnNewHost],
-        seenThrough: undefined as number | undefined,
-        ...unseenConnectDevices([phone, strangerOnNewHost], undefined, "own"),
-      },
-      {
-        label: "Host C",
-        devices: [quietHostDevice],
-        seenThrough: undefined as number | undefined,
-        ...unseenConnectDevices([quietHostDevice], undefined, "own"),
-      },
-    ];
+    // Host B baselines X automatically on first load without adding X to acknowledged keys.
+    const hostBFirst = unseenConnectDevices([xOnB], undefined, "own");
+    expect(hostBFirst).toEqual({ unseen: [], newest: 2_100 });
+    const acknowledged: ReadonlyArray<string> = [];
 
-    const knownKeys = knownConnectDeviceKeys(watched, "own");
-    expect(knownKeys.has("stranger")).toBe(false);
-    expect(knownKeys.has("phone")).toBe(true);
+    // Host A receives X later and still announces it because B's baseline was not acknowledged.
+    const hostA = unseenConnectDevices([xOnA], 1_500, "own");
+    const noticeForA = mergeUnseenConnectDevices([{ label: "Host A", ...hostA }], {
+      knownProofKeyThumbprints: knownConnectDeviceKeys(acknowledged, "own"),
+    });
+    expect(noticeForA.hosts.map((host) => host.label)).toEqual(["Host A"]);
+    expect(noticeForA.devices).toEqual([{ proofKeyThumbprint: "device-x" }]);
 
-    const notice = mergeUnseenConnectDevices(watched, { knownProofKeyThumbprints: knownKeys });
-    expect(notice.hosts.map((host) => host.label)).toEqual(["Host A"]);
-    expect(notice.devices).toEqual([{ proofKeyThumbprint: "stranger" }]);
-
-    const { quiet, deferred } = partitionQuietConnectHosts(watched, notice);
-    expect(quiet.map((host) => host.label)).toEqual(["Host C"]);
-    expect(deferred.map((host) => host.label)).toEqual(["Host B"]);
+    // Host B kept its baseline at 2100, so device Y arriving at 2200 is still announced.
+    const hostBSecond = unseenConnectDevices([xOnB, yOnB], hostBFirst.newest, "own");
+    expect(hostBSecond).toEqual({ unseen: [yOnB], newest: 2_200 });
+    const afterAckX = mergeAcknowledgedConnectDeviceKeys(acknowledged, noticeForA.devices);
+    const noticeForB = mergeUnseenConnectDevices([{ label: "Host B", ...hostBSecond }], {
+      knownProofKeyThumbprints: knownConnectDeviceKeys(afterAckX, "own"),
+    });
+    expect(noticeForB.hosts.map((host) => host.label)).toEqual(["Host B"]);
+    expect(noticeForB.devices).toEqual([{ proofKeyThumbprint: "device-y" }]);
   });
 });

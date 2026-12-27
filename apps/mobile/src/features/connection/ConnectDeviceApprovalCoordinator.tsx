@@ -2,8 +2,8 @@ import { useMessages, getMessages, msg, plural, part, type M } from "gt-react-na
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
   knownConnectDeviceKeys,
+  mergeAcknowledgedConnectDeviceKeys,
   mergeUnseenConnectDevices,
-  partitionQuietConnectHosts,
   unseenConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -85,13 +85,19 @@ const announcedHosts = new Map<
   }
 >();
 
-const loadSeenThrough = async () => {
+const loadSeenState = async () => {
   const preferences = await loadPreferences().catch(() => null);
-  return preferences === null ? null : (preferences.connectDevicesSeenThrough ?? {});
+  return preferences === null
+    ? null
+    : {
+        seenThrough: preferences.connectDevicesSeenThrough ?? {},
+        acknowledgedKeys: preferences.connectDevicesAcknowledgedKeys ?? [],
+      };
 };
 
 const markConnectDevicesSeen = (
   hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
+  acknowledgedDevices: ReadonlyArray<{ readonly proofKeyThumbprint: string }> = [],
 ) =>
   updatePreferences((current) => ({
     connectDevicesSeenThrough: {
@@ -103,6 +109,14 @@ const markConnectDevicesSeen = (
         ]),
       ),
     },
+    ...(acknowledgedDevices.length > 0
+      ? {
+          connectDevicesAcknowledgedKeys: mergeAcknowledgedConnectDeviceKeys(
+            current.connectDevicesAcknowledgedKeys ?? [],
+            acknowledgedDevices,
+          ),
+        }
+      : {}),
   })).catch(() => undefined);
 
 const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>) => {
@@ -122,25 +136,29 @@ const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyT
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
     const m = await getMessages();
-    const seen = await loadSeenThrough();
-    if (seen === null) return answer("done");
+    const state = await loadSeenState();
+    if (state === null) return answer("done");
+    const { seenThrough: seen, acknowledgedKeys } = state;
     const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
     const watched = [...announcedHosts].map(([environmentId, host]) => ({
       environmentId,
       label: host.label,
       announce: host.announce,
-      devices: host.devices,
-      seenThrough: seen[environmentId],
       ...unseenConnectDevices(host.devices, seen[environmentId], ownDeviceKey),
     }));
-    const knownKeys = knownConnectDeviceKeys(watched, ownDeviceKey);
+    const approvedByHand = watched.filter((host) => !host.announce).flatMap((host) => host.unseen);
+    const knownKeys = knownConnectDeviceKeys(
+      mergeAcknowledgedConnectDeviceKeys(acknowledgedKeys, approvedByHand),
+      ownDeviceKey,
+    );
     const notice = mergeUnseenConnectDevices(
       watched.filter((host) => host.announce),
       { knownProofKeyThumbprints: knownKeys },
     );
-    const { quiet, deferred } = partitionQuietConnectHosts(watched, notice);
-    if (quiet.length > 0) await markConnectDevicesSeen(quiet);
-    const acknowledgeTargets = [...notice.hosts, ...deferred];
+    const quiet = watched.filter(
+      (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
+    );
+    if (quiet.length > 0) await markConnectDevicesSeen(quiet, approvedByHand);
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices.map(({ client: device }) =>
       describeConnectDevice(device, m),
@@ -175,14 +193,14 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
         {
           text: m(msg({ context: "button, look at a device before deciding about it" })`Review`),
           onPress: () => {
-            void markConnectDevicesSeen(acknowledgeTargets).then(() => answer("done"));
+            void markConnectDevicesSeen(notice.hosts, notice.devices).then(() => answer("done"));
             reviewDevices(notice.devices);
           },
         },
         {
           text: m(msg("OK")),
           onPress: () => {
-            void markConnectDevicesSeen(acknowledgeTargets).then(() => answer("done"));
+            void markConnectDevicesSeen(notice.hosts, notice.devices).then(() => answer("done"));
           },
         },
       ],
@@ -210,35 +228,18 @@ function NewConnectDeviceWatcher(props: {
       announce: props.announce,
       devices: current,
     });
-    const seen = await loadSeenThrough();
+    const state = await loadSeenState();
     // The host went away while preferences loaded.
-    if (seen === null || announcedHosts.get(props.environmentId)?.devices !== current) return;
-    const seenThrough = seen[props.environmentId];
+    if (state === null || announcedHosts.get(props.environmentId)?.devices !== current) return;
+    const seenThrough = state.seenThrough[props.environmentId];
     const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
     const { unseen, newest } = unseenConnectDevices(current, seenThrough, ownDeviceKey);
     if (!props.announce || unseen.length === 0) {
       if (seenThrough !== newest) {
-        const hasPendingOverlap =
-          seenThrough === undefined &&
-          [...announcedHosts].some(
-            ([otherId, other]) =>
-              otherId !== props.environmentId &&
-              other.announce &&
-              seen[otherId] !== undefined &&
-              unseenConnectDevices(other.devices, seen[otherId], ownDeviceKey).unseen.some((item) =>
-                current.some((device) => device.proofKeyThumbprint === item.proofKeyThumbprint),
-              ),
-          );
-        if (hasPendingOverlap) {
-          newDeviceNotices.offer([
-            {
-              pairingLinkId: `${props.environmentId}:${newest}`,
-              environmentId: props.environmentId,
-            },
-          ]);
-        } else {
-          await markConnectDevicesSeen([{ environmentId: props.environmentId, newest }]);
-        }
+        await markConnectDevicesSeen(
+          [{ environmentId: props.environmentId, newest }],
+          !props.announce ? unseen : [],
+        );
       }
       return;
     }
