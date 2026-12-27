@@ -833,6 +833,32 @@ describe("DesktopUpdates", () => {
       }),
   );
 
+  // regression: #20103 Squirrel.Mac renamed the app on a channel switch and could not relaunch it
+  it.effect("keeps the installed macOS app name when installing an update", () => {
+    const harness = makeHarness();
+    const statePath = `/tmp/t3-desktop-updates-home-${process.pid}/Library/Caches/com.t3tools.t3code.ShipIt/ShipItState.plist`;
+    const staged = {
+      targetBundleURL: "file:///Applications/T3%20Code%20(Nightly).app/",
+      launchAfterInstallation: false,
+    };
+    harness.files.set(statePath, JSON.stringify({ ...staged, useUpdateBundleName: true }));
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.install;
+        assert.equal(harness.quitAndInstalls(), 1);
+        assert.deepEqual(JSON.parse(harness.files.get(statePath) ?? ""), {
+          ...staged,
+          useUpdateBundleName: false,
+        });
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("keeps windows and restarts backends when quitAndInstall fails", () => {
     const harness = makeHarness({
       quitAndInstall: Effect.fail(
