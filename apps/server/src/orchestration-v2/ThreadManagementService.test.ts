@@ -1068,6 +1068,55 @@ it.effect(
 );
 
 it.effect(
+  "waitForThread untilOutput returns the result a restart's rerun submitted after a later message",
+  () =>
+    Effect.gen(function* () {
+      const { threads, sink, recovery, now, thread, providerThreadId, awaiting, later } =
+        yield* awaitedCommandBeforeLaterRun;
+      const outputSchema = { required: ["built"] };
+      yield* sink.write({
+        events: [runEvent("run:asked", "run.updated", { ...awaiting, outputSchema })],
+      });
+      yield* recovery.reconcile("startup");
+      const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+        ordinal: 3,
+        providerThreadId,
+        restartContinuationOfRunId: later.id,
+        outputSchema,
+        output: { value: { built: true }, submittedAt: DateTime.formatIso(now) },
+      });
+      yield* sink.commitCommand({
+        commandId: CommandId.make("continued"),
+        threadId: thread.id,
+        commandType: "message.dispatch",
+        acceptedAt: now,
+        events: [runEvent("run:continuation", "run.created", continuation)],
+        effects: [],
+        cancelUnsettledEffects: {
+          effectTypes: ["provider-runtime.continue"],
+          reason: "The continuation ran.",
+        },
+      });
+
+      const waiter = yield* threads
+        .waitForThread({
+          threadId: thread.id,
+          projectId: thread.projectId,
+          runId: awaiting.id,
+          untilOutput: true,
+          timeoutMs: 1000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(1000);
+      const waited = yield* Fiber.join(waiter);
+      expect({ timedOut: waited.timedOut, output: waited.run?.output?.value }).toEqual({
+        timedOut: false,
+        output: { built: true },
+      });
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
   "waitForThread answers for a finished run while a restart reruns an earlier run's command",
   () =>
     Effect.gen(function* () {
