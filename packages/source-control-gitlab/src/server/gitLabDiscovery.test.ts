@@ -88,7 +88,10 @@ it.effect.each([
       if (expected === "authenticated") {
         assert.deepStrictEqual(item.auth.account, Option.some("gitlab-user"));
       }
-    }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(SpawnExecutableResolution, onPath),
+    ),
 );
 
 it.effect("sends the environment token only to glab's default host while probing", () =>
