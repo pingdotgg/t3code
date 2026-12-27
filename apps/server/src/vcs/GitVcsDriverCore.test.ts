@@ -14,6 +14,7 @@ import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -9392,8 +9393,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           const submoduleRepo = yield* makeTmpDir("git-submodule-");
           yield* initRepoWithCommit(submoduleRepo);
-          yield* writeTextFile(submoduleRepo, ".gitattributes", "* text eol=lf\n");
+          yield* writeTextFile(submoduleRepo, ".gitattributes", "* text eol=lf\n*.bin binary\n");
           yield* writeTextFile(submoduleRepo, "SHARED.md", "# shared\n");
+          // Enough incompressible history for borrowing it to be worthwhile.
+          const random = yield* SecureRandom.SecureRandom;
+          yield* fileSystem.writeFile(
+            pathService.join(submoduleRepo, "history.bin"),
+            yield* random.randomBytes(4 * 1024 * 1024),
+          );
           yield* git(submoduleRepo, ["add", "."]);
           yield* git(submoduleRepo, ["commit", "-m", "shared"]);
 

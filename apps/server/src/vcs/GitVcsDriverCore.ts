@@ -169,6 +169,9 @@ const RANGE_COMMIT_SUMMARY_MAX_OUTPUT_BYTES = 19_000;
 const RANGE_DIFF_SUMMARY_MAX_OUTPUT_BYTES = 19_000;
 const RANGE_DIFF_PATCH_MAX_OUTPUT_BYTES = 59_000;
 const REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES = 120_000;
+// Each borrowed clone runs its own update and repack. For a history of a few MiB that can take
+// longer than cloning normally, so many small submodules would slow worktree creation down.
+const SUBMODULE_REFERENCE_MIN_PACK_BYTES = 4 * 1024 * 1024;
 const REVIEW_METADATA_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 // Temporary-index git add scales poorly (50k files took ~30 s); report incomplete totals above this cap.
 const REVIEW_UNTRACKED_MAX_FILES = 5_000;
@@ -10754,12 +10757,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (!candidate || /[\r\n]/.test(candidate)) return;
     const objects = path.join(candidate, "objects");
     if (path.relative(objects, yield* fileSystem.realPath(objects)) !== "") return;
+    const packDir = path.join(objects, "pack");
+    const packFiles = yield* fileSystem.readDirectory(packDir);
+    if (packFiles.some((file) => file.endsWith(".promisor"))) return;
+    const packSizes = yield* Effect.forEach(
+      packFiles.filter((file) => file.endsWith(".pack")),
+      (file) => fileSystem.stat(path.join(packDir, file)),
+    );
+    if (
+      packSizes.reduce((total, { size }) => total + Number(size), 0) <
+      SUBMODULE_REFERENCE_MIN_PACK_BYTES
+    )
+      return;
     if (
       (yield* fileSystem.exists(path.join(candidate, "shallow"))) ||
       (yield* fileSystem.exists(path.join(objects, "info", "alternates"))) ||
-      (yield* fileSystem.readDirectory(path.join(objects, "pack"))).some((file) =>
-        file.endsWith(".promisor"),
-      )
+      (yield* readConfigValue(worktreePath, "submodule.alternateLocation"))
     )
       return;
     const url = yield* readConfigValue(worktreePath, `submodule.${name}.url`);
@@ -11042,14 +11055,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (Result.isFailure(checkout)) return yield* checkout.failure;
         // Reference just this top-level clone. The normal update below handles
         // nested modules and any paths for which a local copy is unavailable.
-        if (
-          admin &&
-          marker &&
-          referenceSource &&
-          !(yield* readConfigValue(repositoryPath, "submodule.alternateLocation").pipe(
-            Effect.orElseSucceed(() => "no"),
-          ))
-        ) {
+        if (admin && marker && referenceSource) {
           for (const { state, submodulePath, submoduleDir } of states) {
             const name = names.get(submodulePath);
             if (state !== "absent" || !name) continue;
