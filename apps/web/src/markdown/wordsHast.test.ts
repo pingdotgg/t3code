@@ -484,6 +484,13 @@ describe("wordsHast", () => {
     expect(wordsHtml("## Energy $E=mc^2$", { math: true })).toContain(
       'id="user-content-energy-emc2"',
     );
+    // Text after `\\[` makes it inline, where a lone `=` would underline a heading.
+    const split = wordsHtml("\\[ x_a\n=\ny_b \\]\n\n\\[Note] Identity\n=\nEnd with `\\]`.", {
+      math: true,
+    });
+    expect(split.match(/<svg /g)).toHaveLength(1);
+    expect(split.match(/<h1/g)).toHaveLength(1);
+    expect(split).toContain(">\\]</code>");
     for (const [source, expected] of [
       ["$x^2$", '<p dir="ltr">$x^2$</p>'],
       ["$$\n\\frac{a}{b}\n$$", '<p dir="ltr">$$\n\\frac{a}{b}\n$$</p>'],
