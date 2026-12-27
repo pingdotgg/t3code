@@ -639,7 +639,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private var chipsNeedMeasuredWidth = false
   /// Chips that arrived during an IME composition; applied once it commits.
   private var deferredChips: (text: String, chips: [ComposerChip], directions: String)?
-  private struct Paragraph: Decodable {
+  private struct Paragraph: Decodable, ComposerParagraphRange {
     let start: Int
     let end: Int
     let direction: String
@@ -1107,14 +1107,12 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     guard !isApplyingDocument else { return }
     let state = currentState()
     textView.resolveComposerFirstLetter(edit: composerEdit.range) { lineStart, direction in
-      if direction == .natural { return clearDirections && paragraphs.isEmpty ? paragraphStyle(.natural) : nil }
       if paragraphs.isEmpty {
         guard direction == .rightToLeft || clearDirections else { return nil }
         clearDirections = true
       } else {
         let offset = self.textView.sourceOffset(forDisplayOffset: lineStart)
-        if let paragraph = paragraphs.last(where: { $0.start <= offset }),
-           paragraph.block == "body" || (paragraph.block == "end" && offset < paragraph.end) { return nil }
+        if composerEdit.isInBlock(paragraphs, sourceOffset: offset, lineStart: lineStart) { return nil }
       }
       return paragraphStyle(direction)
     }

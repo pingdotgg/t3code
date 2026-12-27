@@ -108,7 +108,7 @@ do {
   replacement.editor.insertText("Hello")
   check(replacement.editor.caretRect(for: replacement.editor.endOfDocument).minX < replacement.bounds.midX, "Replacement waited for JS")
 
-  for paste in ["https://example.com", "Hello שלום עולם טוב"] {
+  for paste in ["https://example.com", "Hello שלום עולם טוב", "Hi\u{2014}שלום\u{2014}עולם"] {
     let pasted = paragraphEditor("שלום\n", caret: 5, ranges: [hebrew, ["start": 5, "end": 5, "direction": "rtl"]])
     pasted.editor.insertText(paste)
     let pastedStyle = pasted.editor.textStorage.attribute(.paragraphStyle, at: 5, effectiveRange: nil) as? NSParagraphStyle
@@ -127,6 +127,11 @@ do {
     let caret = view.editor.caretRect(for: view.editor.endOfDocument)
     check((caret.minX > view.bounds.midX) == closed, "Only a closed fence should release the next paragraph")
   }
+
+  let inherited = paragraphEditor("שלום\n12 ", caret: 8, ranges: [hebrew, ["start": 5, "end": 8, "direction": "rtl"]])
+  inherited.editor.insertText("H")
+  inherited.editor.deleteBackward()
+  check(inherited.editor.caretRect(for: inherited.editor.endOfDocument).minX > inherited.bounds.midX, "Deletion lost inherited RTL")
 
   let view = paragraphEditor("12 ", caret: 3, ranges: [])
   view.editor.insertText("נ")

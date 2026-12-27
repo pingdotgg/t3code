@@ -27,7 +27,7 @@ private struct ComposerSelectionPayload: Decodable, Equatable {
   let end: Int
 }
 
-private struct ComposerParagraphDirectionPayload: Decodable {
+private struct ComposerParagraphDirectionPayload: Decodable, ComposerParagraphRange {
   enum Direction: String, Decodable {
     case ltr
     case rtl
@@ -1521,14 +1521,12 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     }
     let draft = textView.serializedText()
     textView.resolveComposerFirstLetter(edit: composerEdit.range) { lineStart, direction in
-      if direction == .natural { return clearParagraphStyles && paragraphDirections.isEmpty ? paragraphStyle(.natural) : nil }
       if paragraphDirections.isEmpty {
         guard direction == .rightToLeft || clearParagraphStyles else { return nil }
         clearParagraphStyles = true
       } else {
         let offset = self.textView.sourceOffset(forDisplayOffset: lineStart)
-        if let paragraph = paragraphDirections.last(where: { $0.start <= offset }),
-           paragraph.block == "body" || (paragraph.block == "end" && offset < paragraph.end) { return nil }
+        if composerEdit.isInBlock(paragraphDirections, sourceOffset: offset, lineStart: lineStart) { return nil }
       }
       return paragraphStyle(direction)
     }
