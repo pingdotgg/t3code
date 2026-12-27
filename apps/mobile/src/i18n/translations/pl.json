@@ -2580,7 +2580,7 @@
   "b5140c5243da2f01": [["term", "select", { "cr": "Powiązane zgłoszenia zmian", "mr": "Powiązane merge requesty", "other": "Powiązane pull requesty" }]],
   "e74b637152a098bd": [["term", "select", { "cr": "Powiąż zgłoszenie zmiany", "mr": "Powiąż merge request", "other": "Powiąż pull request" }]],
   "62c7726581979402": [["term", "select", { "cr": "Brak powiązanych zgłoszeń zmian.", "mr": "Brak powiązanych merge requestów.", "other": "Brak powiązanych pull requestów." }]],
-  "62f99ca5873199c0": [["open"], " otwartych · ", ["linked"], " powiązanych"],
+  "62f99ca5873199c0": ["Otwarte: ", ["open"], " · powiązane: ", ["linked"]],
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
   "6e1ce29c65b7790b": [["count", "plural", { "one": [["count"], " powiązany"], "few": [["count"], " powiązane"], "many": [["count"], " powiązanych"], "other": [["count"], " powiązanych"] }]],
   "3d82cd0e788330e4": [["count", "plural", { "=1": "Pokaż urządzenie", "other": ["Pokaż urządzenia (", ["count"], ")"] }]],
@@ -3765,10 +3765,10 @@
       "started",
       "plural",
       {
-        "few": ["Rozpoczęto ", ["started"], " przewodniki przeglądu, ", ["failed"], " nieudanych"],
-        "many": ["Rozpoczęto ", ["started"], " przewodników przeglądu, ", ["failed"], " nieudanych"],
-        "one": ["Rozpoczęto ", ["started"], " przewodnik przeglądu, ", ["failed"], " nieudanych"],
-        "other": ["Rozpoczęto ", ["started"], " przewodników przeglądu, ", ["failed"], " nieudanych"]
+        "few": ["Rozpoczęto ", ["started"], " przewodniki przeglądu, nie udało się: ", ["failed"]],
+        "many": ["Rozpoczęto ", ["started"], " przewodników przeglądu, nie udało się: ", ["failed"]],
+        "one": ["Rozpoczęto ", ["started"], " przewodnik przeglądu, nie udało się: ", ["failed"]],
+        "other": ["Rozpoczęto ", ["started"], " przewodników przeglądu, nie udało się: ", ["failed"]]
       }
     ]
   ],
@@ -3777,10 +3777,10 @@
       "started",
       "plural",
       {
-        "few": ["Próbowano rozpocząć ", ["started"], " przewodniki przeglądu, ", ["failed"], " nieudanych"],
-        "many": ["Próbowano rozpocząć ", ["started"], " przewodników przeglądu, ", ["failed"], " nieudanych"],
-        "one": ["Próbowano rozpocząć ", ["started"], " przewodnik przeglądu, ", ["failed"], " nieudanych"],
-        "other": ["Próbowano rozpocząć ", ["started"], " przewodników przeglądu, ", ["failed"], " nieudanych"]
+        "few": ["Próbowano rozpocząć ", ["started"], " przewodniki przeglądu, nie udało się: ", ["failed"]],
+        "many": ["Próbowano rozpocząć ", ["started"], " przewodników przeglądu, nie udało się: ", ["failed"]],
+        "one": ["Próbowano rozpocząć ", ["started"], " przewodnik przeglądu, nie udało się: ", ["failed"]],
+        "other": ["Próbowano rozpocząć ", ["started"], " przewodników przeglądu, nie udało się: ", ["failed"]]
       }
     ]
   ],
@@ -4453,8 +4453,8 @@
   "806f44c2bf6a1aa6": "Narzędzia T3 Code",
   "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
-  "1f18ce565b54190e": [["count", "plural", { "few": ["Uruchomiono ", ["count"], " subagenty"], "many": ["Uruchomiono ", ["count"], " subagentów"], "one": ["Uruchomiono ", ["count"], " subagent"], "other": ["Uruchomiono ", ["count"], " subagentów"] }]],
-  "8dcc303435fdb484": [["count", "plural", { "few": ["Wykonano ", ["count"], " subagenty"], "many": ["Wykonano ", ["count"], " subagentów"], "one": ["Wykonano ", ["count"], " subagent"], "other": ["Wykonano ", ["count"], " subagentów"] }]],
+  "1f18ce565b54190e": [["count", "plural", { "few": ["Uruchomiono ", ["count"], " subagenty"], "many": ["Uruchomiono ", ["count"], " subagentów"], "one": ["Uruchomiono ", ["count"], " subagenta"], "other": ["Uruchomiono ", ["count"], " subagentów"] }]],
+  "8dcc303435fdb484": [["count", "plural", { "few": ["Wykonano ", ["count"], " subagenty"], "many": ["Wykonano ", ["count"], " subagentów"], "one": ["Wykonano ", ["count"], " subagenta"], "other": ["Wykonano ", ["count"], " subagentów"] }]],
   "a70213a92747bc79": [["count", "plural", { "few": [["count"], " działają"], "many": [["count"], " działa"], "one": [["count"], " działa"], "other": [["count"], " działa"] }]],
   "5cd31e4a180d5252": [["count", "plural", { "few": [["count"], " gotowe"], "many": [["count"], " gotowych"], "one": [["count"], " gotowy"], "other": [["count"], " gotowych"] }]],
   "b68af0dcf56ec1c2": [["count", "plural", { "few": [["count"], " nieudane"], "many": [["count"], " nieudanych"], "one": [["count"], " nieudany"], "other": [["count"], " nieudanych"] }]],

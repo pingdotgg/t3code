@@ -2957,8 +2957,8 @@
   "f9caec72d5132aad": "Użycie",
   "ba8e8fdf3b1af88d": [["label"], ": ", ["description"], " Tego nie można cofnąć."],
   "749971a0806cfceb": "Brak zgromadzonych kredytów resetu",
-  "aabca63ff16b7016": [["count"], " zgromadzone · wygasa za ", ["expires"]],
-  "3ad4d91af683023d": [["count"], " zgromadzone"],
+  "aabca63ff16b7016": [["count", "plural", { "few": [["count"], " zgromadzone · wygasa za ", ["expires"]], "many": [["count"], " zgromadzonych · wygasa za ", ["expires"]], "one": [["count"], " zgromadzony · wygasa za ", ["expires"]], "other": [["count"], " zgromadzonych · wygasa za ", ["expires"]] }]],
+  "3ad4d91af683023d": [["count", "plural", { "few": [["count"], " zgromadzone"], "many": [["count"], " zgromadzonych"], "one": [["count"], " zgromadzony"], "other": [["count"], " zgromadzonych"] }]],
   "b0c838db2850912e": [
     [
       "count",
@@ -9409,7 +9409,7 @@
   "eec4e084a65c44de": [["machines", "plural", { "few": [0, " komputery"], "many": [0, " komputerów"], "one": [0, " komputer"], "other": [0, " komputerów"] }]],
   "8018c1cc94c3763d": [["reachable", "plural", { "=0": "Brak osiągalnych", "few": [0, " osiągalne"], "many": [0, " osiągalnych"], "one": [0, " osiągalny"], "other": [0, " osiągalnych"] }]],
   "c75066b2c89ad52a": "Zwiń te komputery",
-  "c739cd986a3705a2": ["Pokaż pierwsze ", ["shown"], " komputerów na mapie"],
+  "c739cd986a3705a2": [["shown", "plural", { "few": ["Pokaż pierwsze ", ["shown"], " komputery na mapie"], "many": ["Pokaż pierwszych ", ["shown"], " komputerów na mapie"], "one": ["Pokaż pierwszy ", ["shown"], " komputer na mapie"], "other": ["Pokaż pierwszych ", ["shown"], " komputerów na mapie"] }]],
   "eb48fab0ac9f351e": "Pokaż każdy komputer na mapie",
   "f91a794e86e68a9f": ["i ", ["count"], " więcej"],
   "830c623f2e58d249": "znane tylko z powiązania",
@@ -11541,8 +11541,8 @@
   "d2ec244eb75fd586": "Artefakty przeglądarki",
   "a799e6d770a336e4": ["zwolniono ", ["size"]],
   "13e7faef464f6529": [["omitted", "plural", { "few": [["environment"], ": jeszcze ", ["count"], " wyniki."], "many": [["environment"], ": jeszcze ", ["count"], " wyników."], "one": [["environment"], ": jeszcze ", ["count"], " wynik."], "other": [["environment"], ": jeszcze ", ["count"], " wyników."] }]],
-  "6281b40ab653c771": [["removed"], " usunięte, ", ["kept"], " zachowane, ", ["failed"], " nieudane"],
-  "4892f236ea587340": [["removed"], " usunięte, ", ["kept"], " zachowane"],
+  "6281b40ab653c771": ["Usunięte: ", ["removed"], ", zachowane: ", ["kept"], ", nieudane: ", ["failed"]],
+  "4892f236ea587340": ["Usunięte: ", ["removed"], ", zachowane: ", ["kept"]],
   "a34c210fdd0ac8e8": [
     [
       "count",
@@ -13038,7 +13038,7 @@
   "cf89c8609f7d9be1": "Pytania",
   "ddb4eff81475fcdd": "Zamknięte gdzie indziej",
   "53df0600313b6fc3": [["count", "plural", { "one": [["count"], " uruchomienie"], "few": [["count"], " uruchomienia"], "many": [["count"], " uruchomień"], "other": [["count"], " uruchomienia"] }]],
-  "6e273cbecdaed47a": [["count"], " czeka na ciebie"],
+  "6e273cbecdaed47a": [["count", "plural", { "few": [["count"], " czekają na ciebie"], "many": [["count"], " czeka na ciebie"], "one": [["count"], " czeka na ciebie"], "other": [["count"], " czeka na ciebie"] }]],
   "eea200a1bede92b3": [["count", "plural", { "few": [["count"], " oczekują"], "many": [["count"], " oczekuje"], "one": [["count"], " oczekuje"], "other": [["count"], " oczekuje"] }]],
   "417e75621733422e": [["count"], " z odpowiedzią"],
   "63b544ca065ab8d5": "Ukryj pominięte",
