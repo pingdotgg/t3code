@@ -233,6 +233,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Compact idle threads"),
     msg({ context: "settings field, the program a provider runs" })`Command`,
     msg("Display name"),
+    msg("Config folder"),
+    msg("Account folder"),
     msg("Name"),
     msg({ context: "settings search keyword" })`provider accounts`,
     "codex",

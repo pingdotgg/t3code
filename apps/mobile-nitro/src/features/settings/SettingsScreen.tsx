@@ -437,6 +437,8 @@ function settingsSections(input: {
             msg("Native sessions"),
             msg({ context: "settings field, the program a provider runs" })`Command`,
             msg("Display name"),
+            msg("Config folder"),
+            msg("Account folder"),
             msg("Name"),
             msg("Automatic updates"),
             msg("Status checks"),
