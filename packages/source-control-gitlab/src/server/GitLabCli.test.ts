@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -32,6 +33,63 @@ function processOutput(stdout: string): SourceControlHost.SourceControlProcessOu
 afterEach(() => {
   mockedRun.mockReset();
 });
+
+/**
+ * A GitLab at `code.example.com` that knows `projects` by their API names, and the glab settings
+ * for it. Returns the service and every glab call made, as its arguments or its GraphQL project.
+ */
+const gitLabBelowPath = (settings: Record<string, string>, projects: ReadonlyArray<string>) => {
+  const calls: Array<string> = [];
+  return GitLabCli.make.pipe(
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) => {
+            const [command, target = "", key = ""] = input.args;
+            if (command === "config") {
+              calls.push(`config ${key}`);
+              return Effect.succeed(processOutput(`${settings[key] ?? ""}\n`));
+            }
+            if (target === "graphql") {
+              const { fullPath } = JSON.parse(input.stdin ?? "").variables;
+              calls.push(`graphql ${fullPath}`);
+              return Effect.succeed(
+                processOutput(
+                  JSON.stringify({
+                    data: {
+                      currentUser: { username: "me" },
+                      project: projects.includes(fullPath) ? { id: fullPath } : null,
+                    },
+                  }),
+                ),
+              );
+            }
+            const repo = input.args.indexOf("--repo") + 1;
+            const name =
+              repo > 0
+                ? input.args[repo]!.replace("code.example.com/", "")
+                : decodeURIComponent(target.split("/")[1]!);
+            calls.push(input.args.join(" "));
+            return projects.includes(name)
+              ? Effect.succeed(processOutput(JSON.stringify({ path_with_namespace: name })))
+              : Effect.fail(
+                  new VcsProcessExitError({
+                    operation: "GitLabCli.execute",
+                    command: "glab",
+                    cwd: input.cwd,
+                    exitCode: 1,
+                    detail: "404 Project Not Found",
+                    failureKind: "not-found",
+                  }),
+                );
+          },
+        },
+      }),
+    ),
+    Effect.map((glab) => ({ glab, calls })),
+  );
+};
+const HOST = { cwd: "/repo", host: "code.example.com" };
 
 layer("GitLabCli.layer", (it) => {
   it.effect("parses merge request view output", () =>
@@ -371,5 +429,92 @@ layer("GitLabCli.layer", (it) => {
 
         assert.deepStrictEqual(environments, [withheld]);
       }),
+  );
+
+  it.effect.each([
+    { setting: "subfolder", settings: { subfolder: "/gitlab/" } },
+    { setting: "api_host", settings: { api_host: "code.example.com/gitlab" } },
+  ])("reads a project GitLab did not find as a web name below glab's $setting", ({ settings }) =>
+    Effect.gen(function* () {
+      const { glab, calls } = yield* gitLabBelowPath(settings, ["team/app"]);
+      const read = glab.execute({
+        ...HOST,
+        args: ["api", "projects/gitlab%2Fteam%2Fapp/merge_requests/7?per_page=1"],
+      });
+
+      assert.include((yield* read).stdout, "team/app");
+      yield* read;
+
+      // The second read names the project as the first one found it, with no settings read.
+      assert.deepStrictEqual(calls, [
+        "api projects/gitlab%2Fteam%2Fapp/merge_requests/7?per_page=1",
+        "config subfolder",
+        "config api_host",
+        "api projects/team%2Fapp/merge_requests/7?per_page=1",
+        "api projects/team%2Fapp/merge_requests/7?per_page=1",
+      ]);
+    }),
+  );
+
+  it.effect("reads a GraphQL project that came back null, and a `--repo`, as web names", () =>
+    Effect.gen(function* () {
+      const { glab, calls } = yield* gitLabBelowPath({ subfolder: "gitlab" }, ["team/app"]);
+      const stdin = JSON.stringify({ query: "{}", variables: { fullPath: "gitlab/team/app" } });
+
+      const answer = yield* glab.execute({ ...HOST, args: ["api", "graphql"], stdin });
+      yield* glab.execute({ ...HOST, args: ["mr", "close", "7", "--repo", "gitlab/team/app"] });
+
+      assert.include(answer.stdout, '"id":"team/app"');
+      assert.deepStrictEqual(calls, [
+        "graphql gitlab/team/app",
+        "config subfolder",
+        "config api_host",
+        "graphql team/app",
+        "mr close 7 --repo code.example.com/team/app",
+      ]);
+    }),
+  );
+
+  // An SSH remote names `gitlab/team/app` as the API does; its web name is `gitlab/gitlab/team/app`.
+  it.effect("sends a name GitLab finds as it is, without reading glab's settings", () =>
+    Effect.gen(function* () {
+      const { glab, calls } = yield* gitLabBelowPath({ subfolder: "gitlab" }, [
+        "team/app",
+        "gitlab/team/app",
+      ]);
+
+      const answer = yield* glab.execute({
+        ...HOST,
+        args: ["api", "projects/gitlab%2Fteam%2Fapp"],
+      });
+
+      assert.include(answer.stdout, "gitlab/team/app");
+      assert.deepStrictEqual(calls, ["api projects/gitlab%2Fteam%2Fapp"]);
+    }),
+  );
+
+  it.effect.each([
+    { case: "the server has no path", settings: {}, name: "group/team/app" },
+    { case: "the name is not below the path", settings: { subfolder: "gitlab" }, name: "a/b/c" },
+    { case: "only a project would be left", settings: { subfolder: "gitlab" }, name: "gitlab/a" },
+    {
+      case: "the path is another server's",
+      settings: { api_host: "api.example.com/gitlab" },
+      name: "gitlab/team/app",
+    },
+  ])("reports a missing project once when $case", ({ settings, name }) =>
+    Effect.gen(function* () {
+      const { glab, calls } = yield* gitLabBelowPath(settings, ["a", "b/c", "team/app"]);
+
+      const result = yield* Effect.result(
+        glab.execute({ ...HOST, args: ["api", `projects/${encodeURIComponent(name)}`] }),
+      );
+
+      assert.strictEqual(result._tag, "Failure");
+      assert.lengthOf(
+        calls.filter((call) => call.startsWith("api")),
+        1,
+      );
+    }),
   );
 });

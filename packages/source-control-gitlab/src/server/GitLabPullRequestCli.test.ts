@@ -1421,7 +1421,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       );
 
       expect(mockedExecute).toHaveBeenCalledTimes(3);
-      const target = { projectPath: "acme/web", iid: "7" };
+      const target = { fullPath: "acme/web", iid: "7" };
       const setReviewers = JSON.parse(callAt(1).stdin ?? "");
       expect(setReviewers.query).toContain("operationMode: APPEND");
       expect(setReviewers.variables).toEqual({ ...target, reviewers: ["bilal"] });

@@ -272,14 +272,15 @@ export class GitLabMutationRefusedError extends Schema.TaggedError<GitLabMutatio
   }
 }
 
-const SET_SELF_AS_REVIEWER_MUTATION = `mutation($projectPath: ID!, $iid: String!, $reviewers: [String!]!) {
+// The variable is `fullPath` as in every query: `GitLabCli.execute` finds the project by it.
+const SET_SELF_AS_REVIEWER_MUTATION = `mutation($fullPath: ID!, $iid: String!, $reviewers: [String!]!) {
   mergeRequestSetReviewers(
-    input: { projectPath: $projectPath, iid: $iid, reviewerUsernames: $reviewers, operationMode: APPEND }
+    input: { projectPath: $fullPath, iid: $iid, reviewerUsernames: $reviewers, operationMode: APPEND }
   ) { errors }
 }`;
 
-const REQUEST_CHANGES_MUTATION = `mutation($projectPath: ID!, $iid: String!) {
-  mergeRequestRequestChanges(input: { projectPath: $projectPath, iid: $iid }) { errors }
+const REQUEST_CHANGES_MUTATION = `mutation($fullPath: ID!, $iid: String!) {
+  mergeRequestRequestChanges(input: { projectPath: $fullPath, iid: $iid }) { errors }
 }`;
 
 export class GitLabBranchDeletionRefusedError extends Schema.TaggedError<GitLabBranchDeletionRefusedError>()(
@@ -3168,7 +3169,7 @@ export const make = Effect.gen(function* () {
       if (input.verdict === "request-changes") {
         // GitLab keeps the verdict on the reviewer, so the viewer joins the reviewers first.
         const viewer = yield* viewerUsername(input);
-        const target = { projectPath: input.repository, iid: String(input.number) };
+        const target = { fullPath: input.repository, iid: String(input.number) };
         yield* graphqlMutation({
           cwd: input.cwd,
           host: input.host,

@@ -1,5 +1,8 @@
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
@@ -17,6 +20,7 @@ import {
 } from "@t3tools/contracts/vcs";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
@@ -30,6 +34,14 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
+/** An API route below a project named by its encoded path rather than its id. */
+const PROJECT_ROUTE = /^projects\/([^/?]+%2F[^/?]+)/iu;
+/** GraphQL answers a project it cannot find with a null at the start of `data`, not an error. */
+const GRAPHQL_MISS = /"(?:project|mergeRequest\w+)"\s*:\s*null/u;
+const WEB_NAME_CAPACITY = 256;
+const decodeGraphqlRequest = decodeJsonResult(
+  Schema.Struct({ query: Schema.String, variables: Schema.Record(Schema.String, Schema.Unknown) }),
+);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
 
@@ -535,11 +547,76 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
+type ExecuteInput = Parameters<GitLabCli["Service"]["execute"]>[0];
+
+const isNotFoundError = (error: GitLabCliError) =>
+  error._tag === "GitLabCliCommandError" &&
+  isVcsProcessExitError(error.cause) &&
+  error.cause.failureKind === "not-found";
+
+/** `team/app` for the web name `gitlab/team/app` below `/gitlab`. A project has a group above it. */
+function withoutServerPath(name: string, serverPath: string): string {
+  if (serverPath === "" || !name.toLowerCase().startsWith(`${serverPath.toLowerCase()}/`)) {
+    return name;
+  }
+  const rest = name.slice(serverPath.length + 1);
+  return rest.includes("/") ? rest : name;
+}
+
+/** The project a command names by its path, and the same command naming it otherwise. */
+function namedProject(input: ExecuteInput): {
+  readonly name: string;
+  readonly rename: (name: string, host: string) => ExecuteInput;
+} | null {
+  const { args, stdin } = input;
+  const withArg = (index: number, value: string) => ({
+    ...input,
+    args: args.map((arg, position) => (position === index ? value : arg)),
+  });
+  if (args[0] === "mr") {
+    const index = args.indexOf("--repo") + 1;
+    const name = args[index];
+    return index === 0 || name === undefined
+      ? null
+      : // Without the host, glab takes a first part that is called like one for it.
+        { name, rename: (renamed, host) => withArg(index, `${host}/${renamed}`) };
+  }
+  if (args[0] !== "api") return null;
+  const index = args.findIndex((arg) => PROJECT_ROUTE.test(arg));
+  if (index !== -1) {
+    const arg = args[index]!;
+    const route = PROJECT_ROUTE.exec(arg)!;
+    try {
+      return {
+        name: decodeURIComponent(route[1]!),
+        rename: (renamed) =>
+          withArg(index, `projects/${encodeURIComponent(renamed)}${arg.slice(route[0].length)}`),
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (stdin === undefined || !args.includes("graphql")) return null;
+  const request = decodeGraphqlRequest(stdin);
+  if (Result.isFailure(request)) return null;
+  const { query, variables } = request.success;
+  return typeof variables.fullPath !== "string"
+    ? null
+    : {
+        name: variables.fullPath,
+        rename: (fullPath) => ({
+          ...input,
+          stdin: JSON.stringify({ query, variables: { ...variables, fullPath } }),
+        }),
+      };
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const defaultGitLabHost = defaultHost(environment);
   const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
 
@@ -611,13 +688,76 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  const execute: GitLabCli["Service"]["execute"] = (input) =>
+  const runCommand: GitLabCli["Service"]["execute"] = (input) =>
     run(input, (error) =>
       GitLabCliCommandError.fromVcsError(
         { operation: "execute", command: "glab", cwd: input.cwd },
         error,
       ),
     );
+
+  // glab needs the path a server is mounted below (`gitlab` for `https://host/gitlab`) for every
+  // request, so its settings have it: no request to the server is needed to learn it.
+  const serverPaths = yield* Cache.makeWith(
+    Effect.fnUntraced(function* (host: string) {
+      const setting = (key: string) =>
+        // Inside a checkout, glab would add that checkout's own settings.
+        runCommand({ cwd: homeDirectory, host, args: ["config", "get", key, "--host", host] }).pipe(
+          Effect.map(({ stdout }) => stdout.trim()),
+        );
+      const [subfolder, apiHost] = yield* Effect.all([setting("subfolder"), setting("api_host")], {
+        concurrency: 2,
+      });
+      // Before glab 1.87 only `api_host` could have the path. It can also name another server.
+      const hostname = (value: string) => hostOf(value).replace(/:\d+$/, "");
+      const path =
+        subfolder !== "" || hostname(apiHost) !== hostname(host)
+          ? subfolder
+          : apiHost.replace(/^(?:[a-z]+:\/\/)?[^/]*/iu, "");
+      return path.replace(/^\/+|\/+$/gu, "");
+    }),
+    {
+      capacity: 64,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(15) : Duration.zero),
+    },
+  );
+
+  /** Web names that GitLab only found without its path, by `host/name`, with the name it took. */
+  const apiNames = new Map<string, string>();
+
+  // A link names a project as its web address does, which starts with the path a GitLab is
+  // mounted below; the API does not know that name. A remote over SSH has the API's name, and a
+  // group can be called like the path, so a name is first sent as it is. Only one that GitLab did
+  // not find is read as a web name, which keeps glab's settings out of every request that works.
+  const execute: GitLabCli["Service"]["execute"] = Effect.fnUntraced(function* (input) {
+    const host = (input.host ?? input.callerNamedHost)?.toLowerCase();
+    if (host === undefined || hostOf(host) === "gitlab.com") return yield* runCommand(input);
+    const isMiss = (
+      result: Result.Result<SourceControlHost.SourceControlProcessOutput, GitLabCliError>,
+    ) =>
+      Result.isFailure(result)
+        ? isNotFoundError(result.failure)
+        : input.args.includes("graphql") && GRAPHQL_MISS.test(result.success.stdout.slice(0, 512));
+    if (apiNames.size > 0) {
+      const project = namedProject(input);
+      const apiName = apiNames.get(`${host}/${project?.name.toLowerCase()}`);
+      if (project && apiName !== undefined) return yield* runCommand(project.rename(apiName, host));
+    }
+    const result = yield* Effect.result(runCommand(input));
+    if (!isMiss(result)) return yield* Effect.fromResult(result);
+    const project = namedProject(input);
+    if (project === null || project.name.split("/").length < 3)
+      return yield* Effect.fromResult(result);
+    const serverPath = yield* Cache.get(serverPaths, host).pipe(Effect.orElseSucceed(() => ""));
+    const apiName = withoutServerPath(project.name, serverPath);
+    if (apiName === project.name) return yield* Effect.fromResult(result);
+    const found = yield* Effect.result(runCommand(project.rename(apiName, host)));
+    if (!isMiss(found)) {
+      if (apiNames.size >= WEB_NAME_CAPACITY) apiNames.delete(apiNames.keys().next().value!);
+      apiNames.set(`${host}/${project.name.toLowerCase()}`, apiName);
+    }
+    return yield* Effect.fromResult(found);
+  });
 
   const executeMergeRequest = (input: {
     readonly cwd: string;
