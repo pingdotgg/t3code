@@ -213,6 +213,7 @@ const LOCAL_FAILURE_CODES = {
   branch_checked_out_in_worktree: "PullRequestGitBranchCheckedOutInWorktree",
   config_locked: "PullRequestGitConfigLocked",
   host_key_unverified: "PullRequestGitHostKeyUnverified",
+  identity_unknown: "PullRequestGitIdentityUnknown",
   not_a_repository: "PullRequestGitNotARepository",
   path_already_exists: "PullRequestGitPathAlreadyExists",
   push_hook_failed: "PullRequestGitPushHookFailed",
