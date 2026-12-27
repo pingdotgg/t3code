@@ -63,6 +63,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
@@ -4046,6 +4047,48 @@ describe("AcpAdapter", () => {
           "failed",
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #66999 agents that start MCP servers with only the given env break Winsock
+  it.effect("gives both T3 stdio bridges SystemRoot on Windows", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const threadId = ThreadId.make("thread-acp-windows-bridge");
+      const endpoint = "http://127.0.0.1:43123/mcp";
+      yield* setMcpSession({
+        id: "windows-bridge",
+        threadId,
+        instanceId,
+        endpoint,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("routed"),
+              transport: { type: "http", url: `${endpoint}/up/routed`, headers: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      });
+      const acp = yield* openAcpHarness({ instanceId, threadId });
+      const systemRoots = (acp.controller().attachedInput().mcpServers ?? []).map((server) => [
+        server.name,
+        "env" in server && Array.isArray(server.env)
+          ? (server.env as ReadonlyArray<{ name: string; value: string }>).find(
+              ({ name }) => name.toUpperCase() === "SYSTEMROOT",
+            )?.value
+          : undefined,
+      ]);
+      assert.deepEqual(systemRoots, [
+        ["t3-code", "C:\\Windows"],
+        ["routed", "C:\\Windows"],
+      ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
+      Effect.provide(layerTest),
+    ),
   );
 
   it.effect("negotiates and executes optional native session forks through the ACP runtime", () =>
