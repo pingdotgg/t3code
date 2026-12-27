@@ -7,6 +7,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { GuestShareId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
@@ -57,7 +58,10 @@ function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown,
 export function useStopGuestSharing(onStopped?: () => void) {
   const m = useMessages();
   const [busy, setBusy] = useState(false);
-  const stopSharing = async ({ environmentId, threadId }: ScopedThreadRef) => {
+  const stopSharing = async (
+    { environmentId, threadId }: ScopedThreadRef,
+    shareId: GuestShareId,
+  ) => {
     if (busy) return;
     const confirmed = await confirm({
       title: m(msg("Stop sharing?")),
@@ -70,7 +74,7 @@ export function useStopGuestSharing(onStopped?: () => void) {
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.closeGuestShare,
-      { environmentId, input: { threadId } },
+      { environmentId, input: { threadId, shareId } },
       { reportFailure: false },
     );
     setBusy(false);
@@ -136,7 +140,7 @@ export function ThreadGuestShareBar(props: {
         tone="text"
         compact
         disabled={busy || !props.canOperateThread}
-        onPress={() => void stopSharing(threadRef)}
+        onPress={() => void stopSharing(threadRef, share.id)}
       />
     </View>
   );

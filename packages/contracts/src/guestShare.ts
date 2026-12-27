@@ -69,6 +69,7 @@ export const GuestShareListResult = Schema.Struct({
   shares: Schema.Array(
     Schema.Struct({
       threadId: ThreadId,
+      shareId: GuestShareId,
       title: Schema.String,
       guestName: ThreadGuestShare.fields.guestName,
     }),

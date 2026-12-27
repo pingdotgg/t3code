@@ -20,14 +20,15 @@ export function SharedThreadsSection(props: { readonly environmentId: Environmen
   const supported =
     useEnvironmentServerConfig(environmentId)?.environment.capabilities.guestShareList === true;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { data, refresh } = useEnvironmentQuery(
+  const { data, error, refresh } = useEnvironmentQuery(
     supported ? serverEnvironment.guestShares({ environmentId, input: {} }) : null,
   );
   const { stopSharing, busy } = useStopGuestSharing(refresh);
-  if (data === null || data.shares.length === 0) return null;
+  if (error === null && !data?.shares.length) return null;
   return (
     <SettingsSection title={gt`Shared threads`}>
-      {data.shares.map(({ threadId, title, guestName }) => (
+      {error === null ? null : <Text className="p-4 text-sm text-danger-foreground">{error}</Text>}
+      {(error === null ? data?.shares : null)?.map(({ threadId, shareId, title, guestName }) => (
         <View key={threadId} className="flex-row items-center gap-3 p-4">
           <View className="min-w-0 flex-1 gap-0.5">
             <Text numberOfLines={1} className="text-base text-foreground">
@@ -41,7 +42,7 @@ export function SharedThreadsSection(props: { readonly environmentId: Environmen
             label={gt`Stop sharing`}
             tone="text"
             disabled={busy || !canOperate}
-            onPress={() => stopSharing(scopeThreadRef(environmentId, threadId))}
+            onPress={() => stopSharing(scopeThreadRef(environmentId, threadId), shareId)}
           />
         </View>
       ))}

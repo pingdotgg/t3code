@@ -2276,6 +2276,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:guest-share:list",
       tag: WS_METHODS.guestShareList,
       staleTimeMs: 0,
+      idleTtlMs: 0,
       refreshIntervalMs: 30_000,
     }),
     // Off the config lane: answering a card must not queue behind settings

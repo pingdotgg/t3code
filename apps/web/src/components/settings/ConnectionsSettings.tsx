@@ -195,6 +195,8 @@ const CLIENTS_FALLBACKS = {
 const ENVIRONMENT_FALLBACKS = {
   ...CLIENTS_FALLBACKS,
   [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
+  // Hidden while nothing is shared.
+  "shared-threads": "connections-environment",
 };
 
 function AccessSettings() {

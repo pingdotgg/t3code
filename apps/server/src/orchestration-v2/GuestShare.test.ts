@@ -157,7 +157,7 @@ it.effect("lists a shared thread, used or not, until its link expires or is clos
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const { listGuestShares } = yield* ProjectionStore.ProjectionStoreV2;
-    const listed = { threadId, title: "Review me" };
+    const listed = { threadId, shareId, title: "Review me" };
     assert.deepEqual(yield* listGuestShares(), [{ ...listed, guestName: null }]);
     yield* TestClock.adjust("24 hours");
     assert.deepEqual(yield* listGuestShares(), []);
@@ -179,11 +179,21 @@ it.effect("lists a shared thread, used or not, until its link expires or is clos
       guestName: "Sam",
     });
     yield* TestClock.adjust("23 hours");
-    assert.deepEqual(yield* listGuestShares(), [{ ...listed, guestName: "Sam" }]);
+    assert.deepEqual(yield* listGuestShares(), [
+      { ...listed, shareId: reopened, guestName: "Sam" },
+    ]);
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-replaced"),
+      threadId,
+      shareId,
+    });
+    assert.lengthOf(yield* listGuestShares(), 1);
     yield* orchestrator.dispatch({
       type: "thread.guest-share.close",
       commandId: CommandId.make("close"),
       threadId,
+      shareId: reopened,
     });
     assert.deepEqual(yield* listGuestShares(), []);
   }).pipe(Effect.provide(layerTest)),
