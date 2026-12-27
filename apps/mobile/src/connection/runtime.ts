@@ -62,8 +62,8 @@ const layerProvidedClientConnection = layerClientState.pipe(
       ...serverConfigOptions,
       // Halves idle pings.
       pingInterval: "10 seconds",
-      // On a weak mobile signal a reply can take longer than the usual 5 s.
-      pingReplyGrace: "10 seconds",
+      // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
+      pingTimeout: "20 seconds",
     }),
   ),
   Layer.provideMerge(

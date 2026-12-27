@@ -69,7 +69,7 @@ import * as Persistence from "../platform/persistence.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
-const DEFAULT_PING_REPLY_GRACE = Duration.seconds(5);
+const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
 const MIN_COALESCED_PING_IDLE_NANOS = Duration.toNanosUnsafe("1 second");
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
@@ -90,7 +90,6 @@ function withIdleOnlyClientPings(
   options: {
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
-    readonly pingReplyGrace: Duration.Duration;
     readonly onPingTimeout: () => void;
     readonly pingCohort: PingCohort;
   },
@@ -103,11 +102,8 @@ function withIdleOnlyClientPings(
   const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
   const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
   // A delayed first tick still needs time for a reply, but a longer idle interval
-  // must not extend the 15s silence deadline by another full interval after sleep.
-  const probeReplyWindowNanos = minBigInt(
-    intervalNanos,
-    Duration.toNanosUnsafe(options.pingReplyGrace),
-  );
+  // must not extend the silence deadline by another full interval after sleep.
+  const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
   // Sockets that just received a frame stay quiet while other idle sockets share the burst.
   const minCoalescedIdleNanos = minBigInt(intervalNanos / 4n, MIN_COALESCED_PING_IDLE_NANOS);
   return Socket.make({
@@ -328,14 +324,14 @@ export interface RpcSessionOptions {
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
   readonly pingInterval?: Duration.Input;
-  /** Least time a ping gets for its reply, up to `pingInterval`. */
-  readonly pingReplyGrace?: Duration.Input;
+  /** Silence that drops the socket once a ping went unanswered. Defaults to `PING_TIMEOUT`. */
+  readonly pingTimeout?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
 
 export type ServerConfigSubscriptionDefaults = Omit<
   RpcSessionOptions,
-  "pingInterval" | "pingReplyGrace" | "onInitialConfig"
+  "pingInterval" | "pingTimeout" | "onInitialConfig"
 >;
 
 /** Config subscription options the connection's sessions were opened with. */
@@ -411,8 +407,6 @@ function serverConfigReplayEvents(
 }
 
 const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
-const PING_TIMEOUT_DURATION = Duration.fromInputUnsafe(PING_TIMEOUT);
-const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 
 function mapSessionRpcError(
   error: InitialConfigError | ProbeError | ServerConfigSubscriptionError | ConnectionAttemptError,
@@ -508,10 +502,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     options.pingInterval === undefined
       ? DEFAULT_PING_INTERVAL
       : Duration.fromInputUnsafe(options.pingInterval);
-  const pingReplyGrace =
-    options.pingReplyGrace === undefined
-      ? DEFAULT_PING_REPLY_GRACE
-      : Duration.fromInputUnsafe(options.pingReplyGrace);
+  const pingTimeout = Duration.fromInputUnsafe(options.pingTimeout ?? PING_TIMEOUT);
   const pingCohort: PingCohort = new Set();
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
@@ -561,7 +552,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             )
           : pingTimedOut
             ? translatableDetail(
-                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,
+                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(Duration.toSeconds(pingTimeout)) }}s.`,
                 UNRESPONSIVE_HOST_HINT,
               )
             : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
@@ -602,8 +593,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
-          pingTimeout: PING_TIMEOUT_DURATION,
-          pingReplyGrace,
+          pingTimeout,
           onPingTimeout: () => {
             pingTimedOut = true;
           },
