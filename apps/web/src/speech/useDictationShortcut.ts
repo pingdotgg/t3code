@@ -1,5 +1,6 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
@@ -26,6 +27,8 @@ type SpeechActions = {
   available: boolean;
   setup?: { open: boolean };
   state: VoiceInputState;
+  starting?: boolean;
+  status?: EnvironmentSpeechStatus | null;
   start(): Promise<void>;
   stop(): Promise<void>;
   bindRecording(): { stop(): Promise<void>; cancel(): void };
@@ -59,12 +62,15 @@ type ShortcutInput = {
 type ShortcutTargets = Map<symbol, () => ShortcutInput>;
 const targetsByWindow = new WeakMap<Window, ShortcutTargets>();
 
+// Rechecking a missing model leaves the chord to the focused editor, or to another press. A first
+// check keeps it: transcription elsewhere would wait for the same answer.
+function canStartDictation({ starting, state, status }: SpeechActions) {
+  return state.phase === "idle" || state.phase === "error" || Boolean(starting && status);
+}
+
 function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
   const entries = [...targets];
-  const busy = entries.find(([, read]) => {
-    const phase = read().speech.state.phase;
-    return phase !== "idle" && phase !== "error";
-  });
+  const busy = entries.find(([, read]) => !canStartDictation(read().speech));
   if (busy) return busy[0] === id;
   const focused =
     entries.find(([, read]) => read().ownsFocus?.()) ??
@@ -249,7 +255,7 @@ export function useDictationShortcut(input: ShortcutInput) {
         }),
       });
       if (command !== "composer.dictation") return;
-      const canStart = speech.state.phase === "idle" || speech.state.phase === "error";
+      const canStart = canStartDictation(speech);
       if (canStart && (!speech.available || disabled)) return;
       event.preventDefault();
       event.stopPropagation();

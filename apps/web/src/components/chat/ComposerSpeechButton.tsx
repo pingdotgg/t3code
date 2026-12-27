@@ -223,7 +223,7 @@ export function ComposerSpeechControls(
   );
 }
 
-/** First-use setup, from the press to the end of its model download, with its cancel. */
+/** A press that is still starting, or a first-use model download, with its cancel. */
 function ComposerSpeechSetupProgress(props: {
   status: string | null;
   cancelLabel: string;
@@ -325,7 +325,7 @@ export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void):
 export function ComposerSpeechNotice(props: {
   state: VoiceInputState;
   download: DownloadProgress;
-  /** A first press is still finding out whether this machine needs a model. */
+  /** A press is still choosing between a recording and a model download. */
   starting: boolean;
   disabled?: boolean;
   onStart(): void;

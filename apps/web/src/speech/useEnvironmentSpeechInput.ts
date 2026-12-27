@@ -310,9 +310,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
   const startRequestRef = useRef(0);
-  const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
-    null,
-  );
+  const grantedPressRef = useRef<{
+    readonly owner: string;
+    readonly settle: () => void;
+    grantId?: string | null;
+    prepared?: PreparedConnection | null;
+  } | null>(null);
+  const checkingRequestRef = useRef<number | null>(null);
   // Ends a granted press that will not start, so whoever awaits `start()` stops waiting.
   const dropGrantedPress = (owner?: string) => {
     const press = grantedPressRef.current;
@@ -320,6 +324,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     grantedPressRef.current = null;
     setStartingOwner(null);
     press.settle();
+  };
+  // Ends a press that is still starting. Bumping `startRequestRef` instead would also end a model
+  // setup that press already led to.
+  const dropStartingPress = () => {
+    checkingRequestRef.current = null;
+    dropGrantedPress();
+    setStartingOwner(null);
   };
   const latestSetupRef = useRef(setup);
   const latest = {
@@ -338,6 +349,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       setSetup(INITIAL_SETUP);
       setStartingOwner(null);
     }
+    // Another editor has the microphone, so a press still waiting here will not start.
+    if (busyElsewhere && startingOwner !== null) dropStartingPress();
     latestRef.current = latest;
     latestSetupRef.current = setup;
   });
@@ -727,10 +740,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (!statusKnown || (currentStatus?.supported && currentStatus.state === "missing-model")) {
       // Setup must remain usable without opening the microphone.
       setStartingOwner(owner);
+      checkingRequestRef.current = request;
       const pressedAt = performance.now();
       const target = destinationSession.getSnapshot().target;
       const probeCurrent = () =>
-        stillCurrent() && destinationSession.getSnapshot().target === target;
+        stillCurrent() &&
+        checkingRequestRef.current === request &&
+        destinationSession.getSnapshot().target === target;
       const latestStatus = await probeSpeechStatus(prepared, statusKnown).catch(
         (error: unknown) => {
           if (probeCurrent()) {
@@ -749,8 +765,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       await handleStatus(latestStatus);
       if (!latestStatus.supported || latestStatus.state === "missing-model" || !probeCurrent())
         return;
-      // A slow check may still lead to setup, but never to a late recording.
-      if (performance.now() - pressedAt > GRANT_RESUME_WINDOW_MS) return;
+      // A slow first check may still lead to setup, but never to a late recording.
+      if (!statusKnown && performance.now() - pressedAt > GRANT_RESUME_WINDOW_MS) return;
     }
 
     await destinationSession.start(
@@ -763,7 +779,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   useEffect(() => {
     const press = grantedPressRef.current;
     if (!press) return;
-    const canResume = press.owner === input.ownerKey && !input.disabled && !rawAudio;
+    // The press waits for the grant it added, then for that grant's connection. Losing either
+    // ends it.
+    press.grantId ??= grantId;
+    press.prepared ??= prepared;
+    const canResume =
+      press.owner === input.ownerKey &&
+      press.grantId === grantId &&
+      press.prepared === prepared &&
+      !input.disabled &&
+      !rawAudio;
     // The status probe decides between recording and the model download, so the press waits for it.
     if (
       canResume &&
@@ -804,7 +829,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     (startingOwner === input.ownerKey || (inlineSetup && !setup.downloading));
   return {
     available:
-      (rawAudio || destinationReady) &&
+      (rawAudio || destinationReady || starting) &&
       !busyElsewhere &&
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
@@ -887,9 +912,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         cancel: () => bound()?.cancel(),
       };
     }),
+    dropStartingPress: useStableCallback(dropStartingPress),
     cancel: useStableCallback(() => {
-      dropGrantedPress();
-      setStartingOwner(null);
+      dropStartingPress();
       if (!rawAudio) {
         startRequestRef.current += 1;
         setSetup(INITIAL_SETUP);

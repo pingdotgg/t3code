@@ -3187,6 +3187,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, sendIntent))
     ) {
       event?.preventDefault();
+      // A recording would hold this answer back.
+      speechInput.dropStartingPress();
       return false;
     }
     if (notifyIfDraftWorkPending(attachmentTargetKey, m)) {
@@ -3250,6 +3252,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    // A mic press still starting must not record into the next message. An open question leaves this
+    // draft unsent.
+    if (hasMessageToSend && !activePendingProgress) speechInput.dropStartingPress();
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();

@@ -44,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   canDictate: new Set<string>(),
   prepared: new Map<string, unknown>(),
   primaryEnvironmentId: "primary-env",
+  localHost: false,
   statusRequests: [] as string[],
   statusUnavailable: false,
   statusGate: null as Promise<void> | null,
@@ -87,7 +88,10 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
-vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
+vi.mock("../state/clientHostEnvironment", () => ({
+  useIsClientHostEnvironment: (id: string | null) =>
+    mocks.localHost && id === mocks.primaryEnvironmentId,
+}));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
 }));
@@ -272,6 +276,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
   chooseTranscriptCleanup(false);
   mocks.primaryEnvironmentId = "primary-env";
+  mocks.localHost = false;
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.voiceCapable = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.offline.clear();
@@ -619,8 +624,12 @@ it.each([
   expect(mocks.voice.setup.step).toBe(landedState === "installed" && !error ? 1 : 0);
 });
 
-it("shows a cancellable start while a press re-checks speech support, then never records late", async () => {
-  setup({ destination: "env-a" });
+it.each([
+  ["a first press on this machine", null],
+  ["a press that re-checks a missing model", "env-a"],
+])("keeps a cancellable mic during %s, then never records late", async (_press, destination) => {
+  setup({ destination });
+  mocks.localHost = true;
   mocks.modelState = "missing-model";
   await using _screen = await render(<Probe />);
   let release = () => {};
