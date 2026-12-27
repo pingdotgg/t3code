@@ -324,6 +324,8 @@ interface ThreadState {
   model: ModelRef | undefined;
   /** Locally ended but possibly live; consume its next execution end without settling a new turn. */
   unsettled: boolean;
+  /** The latest turn, if the user stopped it. A steering interrupt leaves background subagents running. */
+  stoppedTurn: ActiveTurn | undefined;
   /** A late first start belongs to the failed prompt; only a subsequent start proves a lost end. */
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
@@ -1143,6 +1145,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       active: undefined,
       model: undefined,
       unsettled: false,
+      stoppedTurn: undefined,
       unsettledStarted: false,
       starts: 0,
       directory,
@@ -2965,6 +2968,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           terminal.status === "completed" ? "completed" : "interrupted",
         );
       }
+      if (state.stoppedTurn === turn) yield* stopLateLaunches(state);
+      else state.stoppedTurn = undefined;
       for (const call of endsBackground ? runningCalls(state) : Array.from(state.calls.values())) {
         if (!endsBackground && (call.turn !== turn || call.background)) continue;
         yield* settleCall(call, terminal.status === "completed" ? "completed" : terminal.status);
@@ -3714,6 +3719,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const aborted = event.data.error.type === "aborted";
           const call = state.calls.get(event.data.id);
           if (call !== undefined) {
+            const root = rootOf(state);
+            // OpenCode can keep a child running after Stop aborts the call that launched it.
+            if (
+              aborted &&
+              call.child !== undefined &&
+              root.active !== undefined &&
+              root.active === root.stoppedTurn
+            ) {
+              call.stopped = true;
+              yield* stopLateChildren(root, [[call.child.sessionId, state]]);
+            }
             return yield* settleCall(
               call,
               aborted ? "interrupted" : "failed",
@@ -4406,6 +4422,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (strayCaller !== undefined) {
           strays.set(event.data.sessionID, strayCaller);
           return;
+        }
+        // A stopped turn can settle before the events of its last launches arrive.
+        const parent = threads.get(event.data.parentID);
+        if (parent?.unsettled === true && parent.stoppedTurn !== undefined) {
+          return yield* stopLateChildren(rootOf(parent), [[event.data.sessionID, parent]]);
         }
         const owner = ownerOf(event.data.parentID);
         if (owner !== undefined) {
@@ -6027,6 +6048,37 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         { discard: true },
       );
 
+    const stopLateChildren = Effect.fnUntraced(function* (
+      thread: ThreadState,
+      children: Iterable<readonly [childId: string, caller: ThreadState]>,
+    ) {
+      for (const [childId, caller] of children) {
+        caller.stoppedChildren.add(childId);
+        strays.set(childId, caller);
+      }
+      yield* Effect.forkIn(stopStrays(thread), sessionScope, { startImmediately: true });
+    });
+
+    // The agent can launch subagents until its turn ends, after `stopBackground` listed the running ones.
+    const stopLateLaunches = Effect.fnUntraced(function* (state: ThreadState) {
+      const late = new Map<string, ThreadState>();
+      for (const call of runningCalls(state)) {
+        // While unsettled, the event that marks a call as background can still be on its way.
+        if (call.stopped || !(call.background || state.unsettled)) continue;
+        call.stopped = true;
+        if (call.child !== undefined) late.set(call.child.sessionId, call.state);
+        yield* settleCall(call, "interrupted");
+      }
+      for (const [childId, info] of announced) {
+        const caller = sessionsOf(state).find((session) => session.sessionId === info.parentID);
+        if (caller === undefined || caller.stoppedChildren.has(childId)) continue;
+        announced.delete(childId);
+        childOwners.delete(childId);
+        late.set(childId, caller);
+      }
+      if (late.size > 0) yield* stopLateChildren(state, late);
+    });
+
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
     const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
       const wake = state.wakes.at(-1);
@@ -6888,7 +6940,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (state === undefined) return;
           const turn = state.active;
           // User Stop must end background children and their report execution; steering leaves them running.
-          if (interruptInput.requestRuntimeRestart === true) yield* stopBackground(state);
+          if (interruptInput.requestRuntimeRestart === true) {
+            if (turn?.providerTurn.id === interruptInput.providerTurnId) state.stoppedTurn = turn;
+            yield* stopBackground(state).pipe(
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  if (turn?.interruptAttempts === 0) state.stoppedTurn = undefined;
+                }),
+              ),
+            );
+          }
           if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
             return;
           }
@@ -6899,6 +6960,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             turn.interruptAttempts -= 1;
             if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
               turn.interrupted = false;
+              state.stoppedTurn = undefined;
             }
           };
           const reply = yield* client.session

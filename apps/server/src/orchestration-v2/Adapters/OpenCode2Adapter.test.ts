@@ -1636,6 +1636,105 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "stops a background subagent whose session appears while Stop interrupts the turn",
+    () =>
+      Effect.gen(function* () {
+        const launch = subagentStart(SESSION, "call-background", CHILD, "Sleep");
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...launch.slice(0, 2),
+          out("session.interrupt", { sessionID: SESSION }),
+          ...launch.slice(2),
+          returnedRunning(),
+          execStart(CHILD),
+          reply("session.interrupt", { interrupted: true }),
+          execInt(),
+          ...interruptSeq(CHILD),
+          execInt(CHILD),
+        ]);
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.prompt === "work");
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        assert.deepEqual(
+          harness.subagents().map((each) => each.status),
+          ["interrupted"],
+        );
+      }),
+  );
+
+  it.effect.each([false, true])(
+    "stops a background subagent whose events arrive after Stop settled the turn (attached=%s)",
+    (attached) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["late"]);
+        const launch = subagentStart(SESSION, "call-background", CHILD, "Sleep", false);
+        const late = [...launch, returnedRunning()].slice(attached ? 4 : 0);
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...(attached ? launch : []),
+            ...interruptSeq(SESSION, false),
+            ...activeSeq(),
+            ...(attached ? interruptSeq(CHILD) : []),
+            ...late.map((entry, index) => (index === 0 ? { ...entry, label: "late" } : entry)),
+            ...(attached ? [] : interruptSeq(CHILD)),
+            execOk(),
+            ...stoppedWake,
+            modelSel(SESSION, "last-event"),
+          ],
+          { replayGate: gate },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.awaitStarted();
+        if (attached)
+          yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.childThreadId !== null);
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        gate.release("late");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/last-event",
+        );
+      }),
+  );
+
+  it.effect("stops a background subagent that outlives the launch Stop aborted", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        out("session.interrupt", { sessionID: SESSION }),
+        ...subagentStart(SESSION, "call-background", CHILD, "Sleep", false),
+        reply("session.interrupt", { interrupted: true }),
+        ev(
+          "session.tool.failed",
+          {
+            ...toolOf(SESSION, "call-background"),
+            error: { type: "aborted", message: "Tool execution interrupted" },
+            metadata: { sessionID: CHILD, status: "running" },
+            executed: true,
+          },
+          undefined,
+          2,
+        ),
+        ...interruptSeq(CHILD),
+        execInt(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.awaitStarted();
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.deepEqual(
+        harness.subagents().map((each) => each.status),
+        ["interrupted"],
+      );
+    }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
