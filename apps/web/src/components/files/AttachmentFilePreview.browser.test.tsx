@@ -1459,6 +1459,43 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   }
 });
 
+it("keeps a standalone HTML file mounted when its exact-file grant renews", async () => {
+  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+  const preview = (mutation: string, refreshRevision = 0) => (
+    <WorkspaceBrowserPreview
+      environmentId={EnvironmentId.make("test")}
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      draft={false}
+      workspaceRoot="/repo"
+      absolutePath="/outside/report.html"
+      title="Report"
+      workspaceMutationId={mutation}
+      refreshRevision={refreshRevision}
+    />
+  );
+  using _timers = fakeTimers();
+  vi.setSystemTime(0);
+  const grant = (name: string, minutes: number) =>
+    assetUrlState.mockReturnValue({
+      _tag: "Success",
+      url: `data:text/html,${name}`,
+      expiresAt: minutes * 60_000,
+      fileRevision: "one",
+    });
+  grant("original", 60);
+  await using screen = await render(preview("first"));
+  const opened = screen.container.querySelector("iframe");
+  expect(opened).not.toBeNull();
+  grant("renewed", 90);
+  await screen.rerender(preview("second"));
+  await act(() => vi.advanceTimersByTime(59 * 60_000));
+  expect(screen.container.querySelector("iframe")).toBe(opened);
+  expect(opened?.getAttribute("src")).toMatch(/^data:text\/html,original/);
+
+  await screen.rerender(preview("second", 1));
+  expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,renewed/);
+});
+
 it("keeps an unchanged workspace HTML page loaded across commands and renews its grant", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   const preview = (mutation: string) => (
@@ -1493,20 +1530,18 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   expect(shownSrc(screen)).toMatch(/^data:text\/html,original/);
   expect(refresh).not.toHaveBeenCalled();
 
-  // Adopt the newer grant without discarding the page's in-memory state.
+  // Its grant is about to expire, so the page moves to the URL minted since.
   await act(() => vi.advanceTimersByTime(59 * 60_000));
-  expect(screen.container.querySelector("iframe")).toBe(opened);
-  expect(shownSrc(screen)).toMatch(/^data:text\/html,original/);
+  expect(shownSrc(screen)).toMatch(/^data:text\/html,renewed/);
   expect(refresh).not.toHaveBeenCalled();
 
-  // The next renewal still runs on the newer grant's schedule.
+  // With no command since, the page asks for a fresh URL itself and moves to it.
   refresh.mockResolvedValue(null);
   await act(() => vi.advanceTimersByTime(30 * 60_000));
   expect(refresh).toHaveBeenCalledTimes(1);
   minted("data:text/html,renewed-again", "one", expiresAt + 90 * 60_000);
   await screen.rerender(preview("third"));
-  expect(screen.container.querySelector("iframe")).toBe(opened);
-  expect(shownSrc(screen)).toMatch(/^data:text\/html,original/);
+  expect(shownSrc(screen)).toMatch(/^data:text\/html,renewed-again/);
 
   minted("data:text/html,edited", "two", expiresAt + 90 * 60_000);
   await screen.rerender(preview("fourth"));

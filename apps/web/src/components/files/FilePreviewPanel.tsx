@@ -382,11 +382,14 @@ export function WorkspaceBrowserPreview(props: {
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
+  // Only exact-file grants exclude sibling assets. Workspace pages need a fresh base URL
+  // for relative requests after expiry, even when the HTML itself is unchanged.
+  const standaloneHtml = !pdf && resource._tag === "media-file";
   const latestRevision =
-    !pdf && fileRevision !== undefined
+    standaloneHtml && fileRevision !== undefined
       ? withRefreshRevision(fileRevision, props.refreshRevision ?? 0)
       : (fileRevision ?? assetRevision);
-  // Renew the grant for future loads without replacing the mounted document and losing form input.
+  // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
   const grantEnding = frame !== null && endingGrant === frame.url;
@@ -444,10 +447,11 @@ export function WorkspaceBrowserPreview(props: {
     );
   }
   const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
+  const renewal = standaloneHtml ? "" : frame?.renewAt;
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
-      documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.reconnects}`}`}
+      documentKey={`${documentId}:${revision}${pdf ? "" : `:${renewal}:${frame?.reconnects}`}`}
       documentId={documentId}
       reconnects={reconnects}
       title={props.title}
