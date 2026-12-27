@@ -53,9 +53,12 @@ import {
 import { appAtomRegistry } from "./atom-registry";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
+  cancellingCreationMessageIdsAtom,
   clearPendingThreadCreationOutcome,
+  isPendingThreadCreationCancelling,
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
+  startingCreationMessageIds,
 } from "./pending-thread-creation";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
@@ -470,13 +473,16 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
 
 /**
  * Hands an undeliverable message back to its draft with the reason. "blocked" means the draft
- * cannot take it yet (attachment cap); "deferred" means an editor or newer write owns it.
+ * cannot take it yet (attachment cap); "deferred" means an editor, a deletion or a newer write owns it.
  */
 export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejectedMessage")(
   function* (queuedMessage: QueuedThreadMessage, message: string, blockedByBackgroundWork = false) {
     const draftKey = recoveryDraftKey(queuedMessage);
     const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
-    const editing = () => isEditingQueuedMessage(queuedMessage.messageId);
+    // A local deletion owns the message like an editor does: restoring would outlive the delete.
+    const editing = () =>
+      isEditingQueuedMessage(queuedMessage.messageId) ||
+      isPendingThreadCreationCancelling(queuedMessage.messageId);
     // Until the queue drops the message, a failure undoes the merge, keeping concurrent edits.
     let rollback: { readonly snapshot: ComposerDraft; readonly merged: ComposerDraft } | null =
       null;
@@ -700,6 +706,7 @@ const deliveryInputsAtom = Atom.make((get) => {
   }
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
+    cancellingCreationMessageIds: get(cancellingCreationMessageIdsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     shellStatuses: get(threadOutboxShellStatusesAtom),
     threads: get(environmentThreadShells.threadShellsAtom),
@@ -1259,7 +1266,9 @@ export function createThreadOutboxDelivery(): {
         startFromOrigin: false,
       };
     }
+    if (isPendingThreadCreationCancelling(persistedMessage.messageId)) return;
     launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
+    startingCreationMessageIds.add(persistedMessage.messageId);
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: buildProjectThreadStartTurnInput(
@@ -1304,7 +1313,11 @@ export function createThreadOutboxDelivery(): {
         },
         m,
       ),
-    });
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => startingCreationMessageIds.delete(persistedMessage.messageId)),
+      ),
+    );
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
     const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn", m);
     if (failure?.action === "retry") {
@@ -1334,6 +1347,7 @@ export function createThreadOutboxDelivery(): {
   ): ThreadDeliveryStep {
     const {
       editingQueuedMessageIds,
+      cancellingCreationMessageIds,
       shellStatuses,
       threads,
       projects,
@@ -1362,7 +1376,7 @@ export function createThreadOutboxDelivery(): {
         ),
       };
     }
-    if (editingQueuedMessageIds[messageId]) {
+    if (editingQueuedMessageIds[messageId] || cancellingCreationMessageIds[messageId]) {
       return { _tag: "Wait" };
     }
     const blockedRecovery = blockedRecoveries.get(messageId);

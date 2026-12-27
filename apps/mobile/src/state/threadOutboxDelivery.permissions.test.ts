@@ -177,14 +177,20 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
 import { usePendingTaskListActions } from "../features/home/usePendingTaskListActions";
 import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
-import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
+import {
+  cancellingCreationMessageIdsAtom,
+  clearPendingThreadCreationCancelling,
+  isPendingThreadCreationCancelling,
+  markPendingThreadCreationCancelling,
+  pendingThreadCreationOutcomesAtom,
+} from "./pending-thread-creation";
 import { environmentSession } from "./session";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
@@ -272,6 +278,7 @@ beforeEach(() => {
   appAtomRegistry.set(state.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
+  appAtomRegistry.set(cancellingCreationMessageIdsAtom, {});
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   for (const command of [
     state.start,
@@ -499,6 +506,57 @@ describe("queued task launches", () => {
       appAtomRegistry.get(pendingThreadCreationOutcomesAtom)["secondary:new-thread"]?.kind,
     ).toBeUndefined();
   });
+
+  it.each([
+    ["finishes", undefined, "Keep this draft separate", 1],
+    ["fails", new Error("Too large"), "Keep this draft separate\nMy dictated idea", 0],
+  ])(
+    "neither launches nor restores a task whose upload %s until every deletion lets go",
+    async (_label, uploadError, releasedDraft, launches) => {
+      setOperateGrant("secondary", true);
+      const queued = queuedTask();
+      const uploading = Promise.withResolvers<void>();
+      const upload = Promise.withResolvers<void>();
+      state.prepare.mockImplementation(() =>
+        Effect.gen(function* () {
+          uploading.resolve();
+          yield* Effect.promise(() => upload.promise);
+          if (uploadError) return yield* Effect.fail(uploadError);
+          return {
+            status: "ready",
+            attachments: [],
+            draftAttachments: [],
+            pendingAttachmentIds: [],
+          };
+        }),
+      );
+      await state.manager.enqueue(queued);
+      const held = runDrain();
+      await uploading.promise;
+      markPendingThreadCreationCancelling(queued.messageId);
+      markPendingThreadCreationCancelling(queued.messageId);
+      upload.resolve();
+      await held;
+      clearPendingThreadCreationCancelling(queued.messageId);
+      expect(isPendingThreadCreationCancelling(queued.messageId)).toBe(true);
+      expect(sendingMessageIds()).toEqual([]);
+      expect(state.start).not.toHaveBeenCalled();
+      expect(state.draftText).toBe("Keep this draft separate");
+      expect(remaining()).toEqual([queued]);
+
+      const released = Promise.withResolvers<void>();
+      const unsubscribe = appAtomRegistry.subscribe(
+        state.manager.queuedMessagesByThreadKeyAtom,
+        () => {
+          if (remaining().length === 0) released.resolve();
+        },
+      );
+      clearPendingThreadCreationCancelling(queued.messageId);
+      await released.promise.finally(unsubscribe);
+      expect(state.start).toHaveBeenCalledTimes(launches);
+      expect(state.draftText).toBe(releasedDraft);
+    },
+  );
 
   /** The server creates the thread, but the launch reply is lost; the thread then shows up. */
   async function loseLaunchReply(queued: QueuedThreadMessage, edit?: string): Promise<void> {

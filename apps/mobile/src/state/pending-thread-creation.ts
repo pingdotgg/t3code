@@ -3,6 +3,7 @@ import type { LocalThreadMessage } from "@t3tools/client-runtime/work-log/thread
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { pendingThreadCreationShell as sharedPendingThreadCreationShell } from "@t3tools/client-runtime/state/thread-outbox";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
 import { mSource } from "gt-react-native";
@@ -93,6 +94,36 @@ export function resolvePendingThreadCreation(input: {
 export const pendingThreadCreationOutcomesAtom = Atom.make<
   Readonly<Record<string, PendingThreadCreationOutcome>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:outcomes"));
+
+/** How many local deletions hold each creation; delivery waits while any does. */
+export const cancellingCreationMessageIdsAtom = Atom.make<
+  Readonly<Partial<Record<MessageId, number>>>
+>({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:cancelling"));
+
+/** Creations whose `startTurn` is on the wire, so only the server can say what became of them. */
+export const startingCreationMessageIds = new Set<MessageId>();
+
+export function markPendingThreadCreationCancelling(messageId: MessageId): void {
+  const current = appAtomRegistry.get(cancellingCreationMessageIdsAtom);
+  appAtomRegistry.set(cancellingCreationMessageIdsAtom, {
+    ...current,
+    [messageId]: (current[messageId] ?? 0) + 1,
+  });
+}
+
+export function clearPendingThreadCreationCancelling(messageId: MessageId): void {
+  const { [messageId]: claims = 0, ...rest } = appAtomRegistry.get(
+    cancellingCreationMessageIdsAtom,
+  );
+  appAtomRegistry.set(
+    cancellingCreationMessageIdsAtom,
+    claims > 1 ? { ...rest, [messageId]: claims - 1 } : rest,
+  );
+}
+
+export function isPendingThreadCreationCancelling(messageId: MessageId): boolean {
+  return appAtomRegistry.get(cancellingCreationMessageIdsAtom)[messageId] !== undefined;
+}
 
 export function recordPendingThreadCreationOutcome(outcome: PendingThreadCreationOutcome): void {
   const key = scopedThreadKey(outcome.message.environmentId, outcome.message.threadId);

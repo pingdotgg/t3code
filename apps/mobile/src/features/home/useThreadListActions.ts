@@ -1,8 +1,15 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  canCancelPendingThreadCreation,
+  deleteQueuedThreadCreation,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -29,6 +36,16 @@ import {
   steadyShellsHoldingAtom,
   threadEnvironment,
 } from "../../state/threads";
+import {
+  clearPendingThreadCreationCancelling,
+  clearPendingThreadCreationOutcome,
+  markPendingThreadCreationCancelling,
+  pendingThreadCreationOutcomesAtom,
+  startingCreationMessageIds,
+} from "../../state/pending-thread-creation";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { threadOutboxManager, type QueuedThreadMessage } from "../../state/thread-outbox";
+import { removeThreadOutboxMessage } from "../../state/thread-outbox-removal";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -112,10 +129,108 @@ function checkThreadOperationPermission(
 }
 
 function causeErrorText(cause: Cause.Cause<unknown>, fallback: string, m: M): string {
-  const error = Cause.squash(cause);
+  return errorText(Cause.squash(cause), fallback, m);
+}
+
+function errorText(error: unknown, fallback: string, m: M): string {
   return error instanceof Error
     ? (errorDisplayMessage(error, m) ?? (error.message.trim() || fallback))
     : fallback;
+}
+
+/**
+ * Queued messages of a launching thread whose creation can still be cancelled. Returns null once the
+ * server lists the thread, creation was delivered, or while `startTurn` is on the wire.
+ */
+function findLocalPendingCreation(
+  thread: EnvironmentThreadShell,
+): ReadonlyArray<QueuedThreadMessage> | null {
+  const key = scopedThreadKey(thread.environmentId, thread.id);
+  const queued = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[key];
+  const creation = queued?.find((message) => message.creation !== undefined);
+  const canCancel = canCancelPendingThreadCreation({
+    serverShellExists: appAtomRegistry
+      .get(environmentThreadShells.threadShellsAtom)
+      .some((row) => row.id === thread.id && row.environmentId === thread.environmentId),
+    creationDelivered:
+      appAtomRegistry.get(pendingThreadCreationOutcomesAtom)[key]?.kind === "delivered",
+    hasQueuedCreation: creation !== undefined,
+    startInFlight: creation !== undefined && startingCreationMessageIds.has(creation.messageId),
+  });
+  return canCancel && queued ? queued : null;
+}
+
+function acquirePendingThreadCreationCancellation(
+  queued: ReadonlyArray<QueuedThreadMessage>,
+): () => void {
+  const creationMessageIds = queued
+    .filter((message) => message.creation !== undefined)
+    .map((message) => message.messageId);
+  for (const messageId of creationMessageIds) markPendingThreadCreationCancelling(messageId);
+  return () => {
+    for (const messageId of creationMessageIds) clearPendingThreadCreationCancelling(messageId);
+  };
+}
+
+async function withPendingThreadCreationCancellation<T>(
+  queued: ReadonlyArray<QueuedThreadMessage>,
+  run: () => Promise<T>,
+): Promise<T> {
+  const release = acquirePendingThreadCreationCancellation(queued);
+  try {
+    return await run();
+  } finally {
+    release();
+  }
+}
+
+async function removeLocalPendingCreation(
+  thread: EnvironmentThreadShell,
+  queued: ReadonlyArray<QueuedThreadMessage>,
+): Promise<void> {
+  const key = scopedThreadKey(thread.environmentId, thread.id);
+  // The creation goes first: a failure part way must not leave it to launch without its follow-ups.
+  const ordered = [
+    ...queued.filter((message) => message.creation !== undefined),
+    ...queued.filter((message) => message.creation === undefined),
+  ];
+  for (const message of ordered) {
+    await removeThreadOutboxMessage(message);
+  }
+  clearPendingThreadCreationOutcome(key);
+}
+
+/** Deletes a launching thread whose creation the caller holds; returns why it failed, or null. */
+async function deletePendingCreation(
+  m: M,
+  thread: EnvironmentThreadShell,
+  queued: ReadonlyArray<QueuedThreadMessage>,
+  deleteMutation: (input: {
+    readonly environmentId: EnvironmentThreadShell["environmentId"];
+    readonly input: { readonly threadId: EnvironmentThreadShell["id"] };
+  }) => Promise<AtomCommandResult<unknown, unknown>>,
+): Promise<string | null> {
+  const { environmentId, id: threadId } = thread;
+  try {
+    await deleteQueuedThreadCreation({
+      registry: appAtomRegistry,
+      threadLinkMetadata: orchestrationEnvironment.threadLinkMetadata,
+      environmentId,
+      threadId,
+      deleteOnServer: async () => {
+        if (!hasThreadOperationPermission(thread)) {
+          throw new Error(m(msg("This connection cannot change threads.")));
+        }
+        const result = await deleteMutation({ environmentId, input: { threadId } });
+        if (result._tag === "Failure") throw Cause.squash(result.cause);
+        refreshArchivedThreadsForEnvironment(environmentId);
+      },
+      removeLocally: () => removeLocalPendingCreation(thread, queued),
+    });
+    return null;
+  } catch (error) {
+    return errorText(error, m(ACTION_FAILURES.delete), m);
+  }
 }
 
 function deduplicateLiveThreads(
@@ -165,7 +280,11 @@ function useThreadActionExecutor(
     onSucceeded?: (value: unknown) => void,
   ) => {
     const triage = action === "settle" || action === "unsettle";
-    if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, action), triage))
+    const localQueued = action === "delete" ? findLocalPendingCreation(thread) : null;
+    if (
+      localQueued === null &&
+      !checkThreadOperationPermission(m, thread, actionFailureTitle(m, action), triage)
+    )
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
     // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
@@ -177,6 +296,26 @@ function useThreadActionExecutor(
     latestPendingActions.current.set(key, pending);
     selectionHaptic();
     const succeeded = await (async () => {
+      if (localQueued !== null) {
+        // Acquire cancellation synchronously before awaiting row dismissal so delivery cannot
+        // dispatch `startTurn` while the dismissal animation runs.
+        const failure = await withPendingThreadCreationCancellation(localQueued, () => {
+          onStarted?.();
+          return withThreadDismissal(
+            key,
+            () => deletePendingCreation(m, thread, localQueued, deleteMutation),
+            (reason) => reason === null,
+          );
+        });
+        if (failure !== null) {
+          Dialog.alert(actionFailureTitle(m, "delete"), failure);
+          return false;
+        }
+        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        clearComposerDraft(key);
+        onCompleted?.("delete", thread);
+        return true;
+      }
       if (
         (action === "settle" || action === "unsettle") &&
         !environmentConfigLoaded(thread.environmentId)
@@ -256,7 +395,11 @@ function confirmThreadDeletion(
   executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
   thread: EnvironmentThreadShell,
 ) {
-  if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return;
+  if (
+    findLocalPendingCreation(thread) === null &&
+    !checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))
+  )
+    return;
   const title = m(msg("Delete thread?"));
   const message = m(
     msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
@@ -267,7 +410,7 @@ function confirmThreadDeletion(
     confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
     onConfirm: () => {
-      void executeAction("delete", thread);
+      void executeAction("delete", liveThread(thread));
     },
   });
 }
@@ -1629,7 +1772,12 @@ export function useThreadListActions(): {
       onSettled?.(new Set());
       return;
     }
-    if (!targets.every((thread) => hasThreadOperationPermission(thread))) {
+    if (
+      !targets.every(
+        (thread) =>
+          findLocalPendingCreation(thread) !== null || hasThreadOperationPermission(thread),
+      )
+    ) {
       Dialog.alert(
         actionFailureTitle(m, "delete"),
         m(msg("This connection cannot change threads.")),
@@ -1682,20 +1830,47 @@ export function useThreadListActions(): {
         void (async () => {
           const liveTargets = deduplicateLiveThreads(targets);
           const failures: string[] = [];
-          const permitted: EnvironmentThreadShell[] = [];
+          const permitted: Array<{
+            readonly thread: EnvironmentThreadShell;
+            readonly localQueued: ReadonlyArray<QueuedThreadMessage> | null;
+            readonly releaseCancellation?: () => void;
+          }> = [];
           for (const thread of liveTargets) {
-            if (!hasThreadOperationPermission(thread)) {
+            const localQueued = findLocalPendingCreation(thread);
+            if (localQueued === null && !hasThreadOperationPermission(thread)) {
               failures.push(m(msg("This connection cannot change threads.")));
               continue;
             }
-            permitted.push(thread);
+            permitted.push({
+              thread,
+              localQueued,
+              ...(localQueued === null
+                ? {}
+                : { releaseCancellation: acquirePendingThreadCreationCancellation(localQueued) }),
+            });
           }
           if (permitted.length > 0) selectionHaptic();
           const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
           if (permitted.length > 0) {
             await Promise.all(
-              permitted.map(async (thread) => {
+              permitted.map(async ({ thread, localQueued, releaseCancellation }) => {
                 const key = scopedThreadKey(thread.environmentId, thread.id);
+                if (localQueued !== null) {
+                  const failure = await deletePendingCreation(
+                    m,
+                    thread,
+                    localQueued,
+                    deleteMutation,
+                  ).finally(() => releaseCancellation?.());
+                  if (failure !== null) {
+                    failures.push(failure);
+                    return;
+                  }
+                  for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+                  clearComposerDraft(key);
+                  deletedKeys.add(key);
+                  return;
+                }
                 const result = await deleteMutation({
                   environmentId: thread.environmentId,
                   input: { threadId: thread.id },
