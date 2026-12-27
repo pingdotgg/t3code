@@ -3885,11 +3885,19 @@ describe("PiAdapter", () => {
       fake.setCompacting(true);
       yield* fake.emit(pi.compactStart());
       yield* awaitItem(harness, "compaction");
-      yield* turn.steer("Steer during compaction");
+      const messageId = yield* turn.steer("Steer during compaction");
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId,
+        status: "pending",
+      });
       fake.setCompacting(false);
       const compactionEnded = fake.allRequests().length;
       yield* fake.emit(pi.compactEnd());
       assert.equal((yield* fake.takeRequest("prompt"))["message"], "Steer during compaction");
+      assert.deepInclude(
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status !== "pending"),
+        { messageId, status: "completed" },
+      );
 
       fake.queueState(IDLE_STATE_PATCH);
       yield* fake.emitAll(pi.agentStart, pi.settled());
