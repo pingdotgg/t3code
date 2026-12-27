@@ -151,10 +151,29 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f4d5510e6 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..997c6751177848a133c1ed05b4f3cc8e81bd613c 100644
 --- a/react.js
 +++ b/react.js
-@@ -5975,6 +5975,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -2309,6 +2309,7 @@ function getScrollRequestTracker(ctx) {
+ }
+ 
+ // src/core/doMaintainScrollAtEnd.ts
++var WHEEL_SEQUENCE_END_MS = 500;
+ function reissueClampedNativeEndScroll(ctx) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+@@ -2414,7 +2415,9 @@ function doMaintainScrollAtEnd(ctx, options) {
+       } else {
+         state.maintainingScrollAtEnd = activeState;
+         const scrollPromise = getScrollRequestTracker(ctx).runNowIfIdle(
+-          () => ctx.scrollToEnd({ animated: maintainScrollAtEnd.animated })
++          // T3 patch: a wheel gesture that began before this follow cannot be canceled and would fight
++          // its animation, so jump until the gesture is over.
++          () => ctx.scrollToEnd({ animated: maintainScrollAtEnd.animated && !(Date.now() - state.lastUncancelableWheelTime < WHEEL_SEQUENCE_END_MS) })
+         );
+         void scrollPromise.then(() => {
+           if (state.maintainingScrollAtEnd === activeState && !state.scrollingTo && !state.pendingScrollResolve) {
+@@ -5975,6 +5978,9 @@ function sortDOMElements(container, indexByElement) {
        stableElements.add(elements[focusedIndex]);
      }
    }
@@ -164,7 +183,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
    for (let targetPos = 0; targetPos < items.length; targetPos++) {
      const element = items[targetPos][0];
      if (!stableElements.has(element)) {
-@@ -5998,6 +6001,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5998,6 +6004,9 @@ function sortDOMElements(container, indexByElement) {
    if (focused && focused !== focusRoot.activeElement && focused.isConnected) {
      focused.focus({ preventScroll: true });
    }
@@ -174,7 +193,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
  }
  function findLIS(arr) {
    const n = arr.length;
-@@ -6415,7 +6421,8 @@ function useOnLayoutSync({
+@@ -6415,7 +6424,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -184,7 +203,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = React3.useCallback(
-@@ -6448,7 +6455,7 @@ function useOnLayoutSync({
+@@ -6448,7 +6458,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
@@ -193,7 +212,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
        var _a4, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6466,7 +6473,30 @@ function useOnLayoutSync({
+@@ -6466,7 +6476,30 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -225,68 +244,29 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7396,6 +7426,13 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+@@ -7396,6 +7429,12 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
        }
        return false;
      };
 +    // T3 patch: a wheel toward the end adds nothing to an animated end follow, and the browser's
 +    // own wheel scroll would start from an older offset and pull the list back up.
-+    const followsEndAnimated = () => {
-+      const { endFollowInterrupted, props } = ctx.state;
-+      return !horizontal && !endFollowInterrupted && !!(props.maintainScrollAtEnd && props.maintainScrollAtEnd.animated) && !!peek$(ctx, "isFollowingEnd");
++    const isWheelIntoEndFollow = (event) => {
++      const { endFollowInterrupted, maintainingScrollAtEnd, pendingMaintainScrollAtEnd, props } = ctx.state;
++      return !horizontal && !event.shiftKey && event.deltaY > 0 && Math.abs(event.deltaX) <= event.deltaY && !!(props.maintainScrollAtEnd && props.maintainScrollAtEnd.animated) && !endFollowInterrupted && !!peek$(ctx, "isFollowingEnd") && (!!maintainingScrollAtEnd || !!pendingMaintainScrollAtEnd || getCurrentScrollOffset() >= getMaxScrollOffset() - 1) && ownsScrollInput(event.target, resolveScrollableNode(scrollRef.current, externalTarget), horizontal, 1);
 +    };
-+    const isWheelIntoEndFollow = (event) => event.cancelable && event.deltaY > 0 && Math.abs(event.deltaX) <= event.deltaY && followsEndAnimated() && (!!ctx.state.maintainingScrollAtEnd || !!ctx.state.pendingMaintainScrollAtEnd || getCurrentScrollOffset() >= getMaxScrollOffset() - 1) && ownsScrollInput(event.target, resolveScrollableNode(scrollRef.current, externalTarget), horizontal, 1);
      let wheelGesture;
      let wheelAccepted = false;
      let wheelStartedNested = false;
-@@ -7425,7 +7462,9 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+@@ -7425,6 +7464,8 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
            !wheelGesture.isNew && (!wheelStartedNested || wheelAccepted),
            true
          ) || wheelAccepted;
-+        if (!event.defaultPrevented && isWheelIntoEndFollow(event)) event.preventDefault();
++        if (!event.defaultPrevented && !event.cancelable && !event.shiftKey && delta > 0) ctx.state.lastUncancelableWheelTime = Date.now();
++        else if (!event.defaultPrevented && isWheelIntoEndFollow(event)) event.preventDefault();
        }
-+      if (!wheelPassive && resetWheelTimer === void 0) updateWheelPassive();
      };
      let lastTouch;
-     let touchAccepted = false;
-@@ -7489,15 +7528,23 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
-       wheelPassive = passive;
-     };
-     target.addEventListener("wheel", captureWheel, { capture: true, passive: true });
--    setWheelPassive(!peek$(ctx, "isScrollActive"));
--    const unlistenScrollActive = listen$(ctx, "isScrollActive", (active) => {
-+    // T3 patch: once a wheel gesture starts on a passive listener none of its events can be
-+    // canceled, so stay cancelable while following, not only while a follow scroll runs.
-+    const updateWheelPassive = () => {
-       clearTimeout(resetWheelTimer);
--      if (active) {
-+      resetWheelTimer = void 0;
-+      if (peek$(ctx, "isScrollActive") || followsEndAnimated()) {
-         setWheelPassive(false);
-       } else if (!wheelPassive) {
--        resetWheelTimer = setTimeout(() => setWheelPassive(true), WHEEL_PASSIVE_RESTORE_MS);
-+        resetWheelTimer = setTimeout(() => {
-+          resetWheelTimer = void 0;
-+          setWheelPassive(true);
-+        }, WHEEL_PASSIVE_RESTORE_MS);
-       }
--    });
-+    };
-+    setWheelPassive(!peek$(ctx, "isScrollActive") && !followsEndAnimated());
-+    const unlistenScrollActive = listen$(ctx, "isScrollActive", updateWheelPassive);
-+    const unlistenFollowingEnd = listen$(ctx, "isFollowingEnd", updateWheelPassive);
-     target.addEventListener("touchstart", onTouchStart, { passive: true });
-     target.addEventListener("touchmove", onTouchMove, { passive: true });
-     target.addEventListener("keydown", onKeyDown);
-@@ -7506,6 +7553,7 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
-     target.addEventListener("pointercancel", onPointerRelease);
-     return () => {
-       unlistenScrollActive();
-+      unlistenFollowingEnd();
-       if (ctx.state) cancelNativeScrollToStart(ctx);
-       clearTimeout(resetWheelTimer);
-       target.removeEventListener("wheel", captureWheel, true);
-@@ -7842,10 +7890,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7842,10 +7883,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -299,7 +279,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
    return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7922,6 +7970,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7922,6 +7963,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -316,7 +296,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
    const updateFooterSize = React3.useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7976,7 +8034,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7976,7 +8027,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -325,7 +305,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3__namespace.createElement(
-@@ -8000,7 +8058,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8000,7 +8051,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -334,7 +314,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
-@@ -8909,7 +8967,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8909,7 +8960,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -348,7 +328,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9024,7 +9087,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9024,7 +9080,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -361,10 +341,29 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..390d926d898176a16ebf7afd5eb8082f
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2ca2e8c326 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..51cb0610cdc14843850cb699e658f34725061ecf 100644
 --- a/react.mjs
 +++ b/react.mjs
-@@ -5954,6 +5954,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -2288,6 +2288,7 @@ function getScrollRequestTracker(ctx) {
+ }
+ 
+ // src/core/doMaintainScrollAtEnd.ts
++var WHEEL_SEQUENCE_END_MS = 500;
+ function reissueClampedNativeEndScroll(ctx) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+@@ -2393,7 +2394,9 @@ function doMaintainScrollAtEnd(ctx, options) {
+       } else {
+         state.maintainingScrollAtEnd = activeState;
+         const scrollPromise = getScrollRequestTracker(ctx).runNowIfIdle(
+-          () => ctx.scrollToEnd({ animated: maintainScrollAtEnd.animated })
++          // T3 patch: a wheel gesture that began before this follow cannot be canceled and would fight
++          // its animation, so jump until the gesture is over.
++          () => ctx.scrollToEnd({ animated: maintainScrollAtEnd.animated && !(Date.now() - state.lastUncancelableWheelTime < WHEEL_SEQUENCE_END_MS) })
+         );
+         void scrollPromise.then(() => {
+           if (state.maintainingScrollAtEnd === activeState && !state.scrollingTo && !state.pendingScrollResolve) {
+@@ -5954,6 +5957,9 @@ function sortDOMElements(container, indexByElement) {
        stableElements.add(elements[focusedIndex]);
      }
    }
@@ -374,7 +373,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
    for (let targetPos = 0; targetPos < items.length; targetPos++) {
      const element = items[targetPos][0];
      if (!stableElements.has(element)) {
-@@ -5977,6 +5980,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5977,6 +5983,9 @@ function sortDOMElements(container, indexByElement) {
    if (focused && focused !== focusRoot.activeElement && focused.isConnected) {
      focused.focus({ preventScroll: true });
    }
@@ -384,7 +383,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
  }
  function findLIS(arr) {
    const n = arr.length;
-@@ -6394,7 +6400,8 @@ function useOnLayoutSync({
+@@ -6394,7 +6403,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -394,7 +393,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = useCallback(
-@@ -6427,7 +6434,7 @@ function useOnLayoutSync({
+@@ -6427,7 +6437,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
@@ -403,7 +402,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
        var _a4, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6445,7 +6452,30 @@ function useOnLayoutSync({
+@@ -6445,7 +6455,30 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -435,68 +434,29 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7375,6 +7405,13 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+@@ -7375,6 +7408,12 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
        }
        return false;
      };
 +    // T3 patch: a wheel toward the end adds nothing to an animated end follow, and the browser's
 +    // own wheel scroll would start from an older offset and pull the list back up.
-+    const followsEndAnimated = () => {
-+      const { endFollowInterrupted, props } = ctx.state;
-+      return !horizontal && !endFollowInterrupted && !!(props.maintainScrollAtEnd && props.maintainScrollAtEnd.animated) && !!peek$(ctx, "isFollowingEnd");
++    const isWheelIntoEndFollow = (event) => {
++      const { endFollowInterrupted, maintainingScrollAtEnd, pendingMaintainScrollAtEnd, props } = ctx.state;
++      return !horizontal && !event.shiftKey && event.deltaY > 0 && Math.abs(event.deltaX) <= event.deltaY && !!(props.maintainScrollAtEnd && props.maintainScrollAtEnd.animated) && !endFollowInterrupted && !!peek$(ctx, "isFollowingEnd") && (!!maintainingScrollAtEnd || !!pendingMaintainScrollAtEnd || getCurrentScrollOffset() >= getMaxScrollOffset() - 1) && ownsScrollInput(event.target, resolveScrollableNode(scrollRef.current, externalTarget), horizontal, 1);
 +    };
-+    const isWheelIntoEndFollow = (event) => event.cancelable && event.deltaY > 0 && Math.abs(event.deltaX) <= event.deltaY && followsEndAnimated() && (!!ctx.state.maintainingScrollAtEnd || !!ctx.state.pendingMaintainScrollAtEnd || getCurrentScrollOffset() >= getMaxScrollOffset() - 1) && ownsScrollInput(event.target, resolveScrollableNode(scrollRef.current, externalTarget), horizontal, 1);
      let wheelGesture;
      let wheelAccepted = false;
      let wheelStartedNested = false;
-@@ -7404,7 +7441,9 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+@@ -7404,6 +7443,8 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
            !wheelGesture.isNew && (!wheelStartedNested || wheelAccepted),
            true
          ) || wheelAccepted;
-+        if (!event.defaultPrevented && isWheelIntoEndFollow(event)) event.preventDefault();
++        if (!event.defaultPrevented && !event.cancelable && !event.shiftKey && delta > 0) ctx.state.lastUncancelableWheelTime = Date.now();
++        else if (!event.defaultPrevented && isWheelIntoEndFollow(event)) event.preventDefault();
        }
-+      if (!wheelPassive && resetWheelTimer === void 0) updateWheelPassive();
      };
      let lastTouch;
-     let touchAccepted = false;
-@@ -7468,15 +7507,23 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
-       wheelPassive = passive;
-     };
-     target.addEventListener("wheel", captureWheel, { capture: true, passive: true });
--    setWheelPassive(!peek$(ctx, "isScrollActive"));
--    const unlistenScrollActive = listen$(ctx, "isScrollActive", (active) => {
-+    // T3 patch: once a wheel gesture starts on a passive listener none of its events can be
-+    // canceled, so stay cancelable while following, not only while a follow scroll runs.
-+    const updateWheelPassive = () => {
-       clearTimeout(resetWheelTimer);
--      if (active) {
-+      resetWheelTimer = void 0;
-+      if (peek$(ctx, "isScrollActive") || followsEndAnimated()) {
-         setWheelPassive(false);
-       } else if (!wheelPassive) {
--        resetWheelTimer = setTimeout(() => setWheelPassive(true), WHEEL_PASSIVE_RESTORE_MS);
-+        resetWheelTimer = setTimeout(() => {
-+          resetWheelTimer = void 0;
-+          setWheelPassive(true);
-+        }, WHEEL_PASSIVE_RESTORE_MS);
-       }
--    });
-+    };
-+    setWheelPassive(!peek$(ctx, "isScrollActive") && !followsEndAnimated());
-+    const unlistenScrollActive = listen$(ctx, "isScrollActive", updateWheelPassive);
-+    const unlistenFollowingEnd = listen$(ctx, "isFollowingEnd", updateWheelPassive);
-     target.addEventListener("touchstart", onTouchStart, { passive: true });
-     target.addEventListener("touchmove", onTouchMove, { passive: true });
-     target.addEventListener("keydown", onKeyDown);
-@@ -7485,6 +7532,7 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
-     target.addEventListener("pointercancel", onPointerRelease);
-     return () => {
-       unlistenScrollActive();
-+      unlistenFollowingEnd();
-       if (ctx.state) cancelNativeScrollToStart(ctx);
-       clearTimeout(resetWheelTimer);
-       target.removeEventListener("wheel", captureWheel, true);
-@@ -7821,10 +7869,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7821,10 +7862,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -509,7 +469,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
    return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7901,6 +7949,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7901,6 +7942,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -526,7 +486,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
    const updateFooterSize = useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7955,7 +8013,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7955,7 +8006,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -535,7 +495,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3.createElement(
-@@ -7979,7 +8037,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7979,7 +8030,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -544,7 +504,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
-@@ -8888,7 +8946,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8888,7 +8939,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -558,7 +518,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f0713e2637d0b37563a9f3f90f976c2c
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9003,7 +9066,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9003,7 +9059,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
