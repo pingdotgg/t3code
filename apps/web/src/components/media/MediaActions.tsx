@@ -215,9 +215,7 @@ export function MediaActions({
       }
 
       menuOpen.current = true;
-      // Async, so `.finally` also sees an immediate throw. The React Compiler rejects try/finally.
-      const openMenu = async () => api.contextMenu.show(items, position, menuSource);
-      const action = await openMenu().finally(() => {
+      const action = await api.contextMenu.show(items, position, menuSource).finally(() => {
         menuOpen.current = false;
       });
       if (!action) return;

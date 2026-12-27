@@ -188,11 +188,7 @@ it.each(["workspace-file"] as const)(
 );
 
 it("opens again after a failed menu and while a save is still running", async () => {
-  state.showMenu
-    .mockImplementationOnce(() => {
-      throw new Error("menu unavailable");
-    })
-    .mockResolvedValue("save");
+  state.showMenu.mockRejectedValueOnce(new Error("menu unavailable")).mockResolvedValue("save");
   state.download.mockReturnValue(new Promise(() => {}));
   const failed = new Promise<void>((resolve) => (state.menuFinished = resolve));
 
