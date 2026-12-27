@@ -413,7 +413,9 @@ function CustomAnswerField(props: {
               ? m(msg("Type your answer"))
               : m(msg("Or type a custom answer"))
           }
-          onBeforeTextChange={(edit) => (dictating ? edit.text : edit.proposedText)}
+          // When a composing word ends, `edit.text` is from before that word; refusing with it would
+          // delete what was typed just before dictation started.
+          onBeforeTextChange={(edit) => (dictating ? nativeText.current : edit.proposedText)}
           onTextChanged={(change) => {
             if (replacing.current) {
               replacing.current = change.markedTextRange !== undefined;
