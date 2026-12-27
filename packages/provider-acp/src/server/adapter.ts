@@ -3120,6 +3120,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         >(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Map<object, ActiveAcpTurn>();
+        // Turns whose native session a rewind dropped. Their open prompts still hold the process.
+        const rewoundTurns = new WeakSet<ActiveAcpTurn>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -10363,7 +10365,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if ((yield* Ref.get(activeTurn)) !== null) return;
             if ((yield* Ref.get(activeSessionId)) !== null) return;
             if (threadId !== runtimeThreadId) return;
-            if (yield* sessionHasPendingBackgroundWork) return;
+            if (yield* freshSessionLosesWork(threadId)) return;
             const { mcpSignature, terminalEnvSignature, terminalEnv } =
               yield* readPrewarmSignatures(threadId);
             itemIdentityVersion = 2;
@@ -13575,12 +13577,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }),
         );
 
-        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
+        const readPendingBackgroundWork = Effect.fnUntraced(function* (ignoreRewound: boolean) {
           const active = yield* Ref.get(activeTurn);
           const activeForegroundTurn = active !== null && !active.finalized;
           // An active non-finalized turn's own prompt is foreground work, not background work;
           // prompts that outlive their turn (or belong to another turn) still hold the session.
           for (const owner of pendingWirePrompts.values()) {
+            if (ignoreRewound && rewoundTurns.has(owner)) continue;
             if (owner !== active || owner.finalized) return true;
           }
           // Releasing the session cancels unanswered approvals and questions.
@@ -13629,6 +13632,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return false;
         });
+        const sessionHasPendingBackgroundWork = readPendingBackgroundWork(false);
+        // The same thread's fresh session reuses the process, so a rewound prompt keeps running.
+        const freshSessionLosesWork = (threadId: ThreadId | null) =>
+          Effect.suspend(() => readPendingBackgroundWork(threadId === runtimeThreadId));
         const sessionRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: options.instanceId,
           driver,
@@ -13656,10 +13663,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
-          // (includeSubagents) keep the session-wide answer they used before this probe existed.
+          // (includeSubagents) ask what a fresh session would lose.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
             options?.includeSubagents === true
-              ? sessionHasPendingBackgroundWork
+              ? freshSessionLosesWork(providerThread.appThreadId)
               : Effect.sync(() =>
                   [...trailingTranscriptDrains].some(
                     (subagent) =>
@@ -13676,9 +13683,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (threadInput.forceNewNativeThread || (yield* Ref.get(activeSessionId)) === null)
                   ) {
                     const currentTurn = yield* Ref.get(activeTurn);
-                    const pendingWork = yield* (
-                      sessionRuntime.hasPendingBackgroundWork ?? Effect.succeed(false)
-                    );
+                    const pendingWork = yield* freshSessionLosesWork(threadInput.threadId);
                     if (currentTurn !== null || pendingWork)
                       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                         driver,
@@ -14453,6 +14458,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   rootForegroundWork = undefined;
                   agentRequests.clear();
                   nativeChildren.clear();
+                  for (const owner of pendingWirePrompts.values()) rewoundTurns.add(owner);
                   if (!keepPrewarmed) {
                     yield* Ref.set(prewarmedSession, null);
                     yield* Ref.set(activeSessionId, null);

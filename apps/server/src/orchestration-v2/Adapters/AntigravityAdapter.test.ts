@@ -3703,6 +3703,8 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
 
       assert.equal(agy.spawnCount(), 1);
       assert.equal(agy.controller().cancels(), 0);
+      // Idle cleanup reads this, and would end the command with the process.
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerSession)),
   );
 
