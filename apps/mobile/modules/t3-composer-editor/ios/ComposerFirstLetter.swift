@@ -7,20 +7,27 @@ protocol ComposerParagraphRange {
   var start: Int { get }
   var end: Int { get }
   var block: String? { get }
+  var writingDirection: NSWritingDirection { get }
 }
 
 // The caret has already collapsed by textViewDidChange. Net length misses replacements.
 final class ComposerEdit: NSObject, NSTextStorageDelegate {
   private(set) var range = NSRange()
 
-  func isInBlock(_ paragraphs: [some ComposerParagraphRange], sourceOffset: Int, lineStart: Int) -> Bool {
-    guard let index = paragraphs.lastIndex(where: { $0.start <= sourceOffset }) else { return false }
-    let paragraph = paragraphs[index]
-    if paragraph.block == "end" { return sourceOffset < paragraph.end }
-    guard paragraph.block == "body" else { return false }
-    // A replacement or a new line above the opening fence can inherit its stale offset.
-    let continuation = index > 0 && paragraphs[index - 1].block == "body"
-    return continuation || lineStart != range.location || sourceOffset > paragraph.start
+  func proseDirection(
+    _ resolved: NSWritingDirection?, in paragraphs: [some ComposerParagraphRange],
+    sourceOffset: Int, lineStart: Int
+  ) -> NSWritingDirection? {
+    if let index = paragraphs.lastIndex(where: { $0.start <= sourceOffset }) {
+      let paragraph = paragraphs[index]
+      if paragraph.block == "end" && sourceOffset < paragraph.end { return nil }
+      if paragraph.block == "body" {
+        // A replacement or a new line above the opening fence can inherit its stale offset.
+        let continuation = index > 0 && paragraphs[index - 1].block == "body"
+        if resolved == nil || continuation || lineStart != range.location || sourceOffset > paragraph.start { return nil }
+      }
+    }
+    return resolved ?? paragraphs.last(where: { $0.start < sourceOffset && $0.block == nil })?.writingDirection ?? .leftToRight
   }
 
   func textStorage(
@@ -34,7 +41,7 @@ final class ComposerEdit: NSObject, NSTextStorageDelegate {
 extension UITextView {
   // insertText can bypass shouldChangeTextIn. Resolve a single word before UIKit
   // draws it with the previous paragraph's alignment while waiting for the JS echo.
-  func resolveComposerFirstLetter(edit: NSRange, styleFor: (Int, NSWritingDirection) -> NSParagraphStyle?) {
+  func resolveComposerFirstLetter(edit: NSRange, styleFor: (Int, NSWritingDirection?) -> NSParagraphStyle?) {
     let caret = selectedRange.location
     guard markedTextRange == nil, selectedRange.length == 0,
           NSMaxRange(edit) == caret, caret <= textStorage.length else { return }
@@ -44,9 +51,9 @@ extension UITextView {
     let line = draft.paragraphRange(for: edit)
     guard line.length > 0 else { return }
     let first = draft.rangeOfCharacter(from: composerLetters, options: [], range: line)
-    let direction: NSWritingDirection
+    let direction: NSWritingDirection?
     if first.location == NSNotFound {
-      direction = precedingDirection(in: draft, before: line.location)
+      direction = nil
     } else {
       let remaining = NSRange(location: caret, length: NSMaxRange(line) - caret)
       guard NSLocationInRange(first.location, edit),
@@ -64,9 +71,9 @@ extension UITextView {
     }
   }
 
-  private func precedingDirection(in draft: NSString, before start: Int) -> NSWritingDirection {
+  func precedingDirection(before start: Int) -> NSWritingDirection {
     guard start > 0 else { return .natural }
-    let previous = draft.paragraphRange(for: NSRange(location: start - 1, length: 1))
+    let previous = (textStorage.string as NSString).paragraphRange(for: NSRange(location: start - 1, length: 1))
     let style = textStorage.attribute(.paragraphStyle, at: previous.location, effectiveRange: nil) as? NSParagraphStyle
     return style?.baseWritingDirection ?? .natural
   }

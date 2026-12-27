@@ -128,6 +128,18 @@ do {
     check((caret.minX > view.bounds.midX) == closed, "Only a closed fence should release the next paragraph")
   }
 
+  let afterCode = paragraphEditor("שלום\n```\na\n```\n", caret: 15, ranges: [
+    hebrew, ["start": 5, "end": 9, "direction": "ltr", "block": "body"],
+    ["start": 9, "end": 11, "direction": "ltr", "block": "body"],
+    ["start": 11, "end": 15, "direction": "ltr", "block": "end"],
+    ["start": 15, "end": 15, "direction": "rtl"],
+  ])
+  afterCode.editor.insertText("1")
+  check(afterCode.editor.caretRect(for: afterCode.editor.endOfDocument).minX > afterCode.bounds.midX, "Number inherited the code fence")
+  afterCode.editor.insertText("H")
+  afterCode.editor.deleteBackward()
+  check(afterCode.editor.caretRect(for: afterCode.editor.endOfDocument).minX > afterCode.bounds.midX, "Deletion inherited the code fence")
+
   let inherited = paragraphEditor("שלום\n12 ", caret: 8, ranges: [hebrew, ["start": 5, "end": 8, "direction": "rtl"]])
   inherited.editor.insertText("H")
   inherited.editor.deleteBackward()

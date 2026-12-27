@@ -644,6 +644,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     let end: Int
     let direction: String
     let block: String?
+    var writingDirection: NSWritingDirection { direction == "rtl" ? .rightToLeft : .leftToRight }
   }
   private var paragraphs: [Paragraph] = []
   private var styledText = ""
@@ -996,7 +997,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       for paragraph in paragraphs where paragraph.end > paragraph.start {
         let range = displayRange(start: paragraph.start, end: paragraph.end)
         guard range.length > 0, NSMaxRange(range) <= storage.length else { continue }
-        let style = paragraphStyle(paragraph.direction == "rtl" ? .rightToLeft : .leftToRight)
+        let style = paragraphStyle(paragraph.writingDirection)
         var effective = NSRange()
         let existing = storage.attribute(.paragraphStyle, at: range.location,
           longestEffectiveRange: &effective, in: range) as? NSParagraphStyle
@@ -1017,7 +1018,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       let caret = textView.sourceOffset(forDisplayOffset: textView.selectedRange.location)
       if styledText.utf16.elementsEqual(textView.serializedText().utf16),
         let paragraph = paragraphs.last(where: { $0.start <= caret }) {
-        attributes[.paragraphStyle] = paragraphStyle(paragraph.direction == "rtl" ? .rightToLeft : .leftToRight)
+        attributes[.paragraphStyle] = paragraphStyle(paragraph.writingDirection)
       } else if let current = textView.typingAttributes[.paragraphStyle] {
         attributes[.paragraphStyle] = current
       }
@@ -1106,13 +1107,18 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   func textViewDidChange(_ textView: UITextView) {
     guard !isApplyingDocument else { return }
     let state = currentState()
-    textView.resolveComposerFirstLetter(edit: composerEdit.range) { lineStart, direction in
+    textView.resolveComposerFirstLetter(edit: composerEdit.range) { lineStart, resolved in
+      let direction: NSWritingDirection
       if paragraphs.isEmpty {
+        direction = resolved ?? self.textView.precedingDirection(before: lineStart)
         guard direction == .rightToLeft || clearDirections else { return nil }
         clearDirections = true
       } else {
         let offset = self.textView.sourceOffset(forDisplayOffset: lineStart)
-        if composerEdit.isInBlock(paragraphs, sourceOffset: offset, lineStart: lineStart) { return nil }
+        guard let prose = composerEdit.proseDirection(
+          resolved, in: paragraphs, sourceOffset: offset, lineStart: lineStart
+        ) else { return nil }
+        direction = prose
       }
       return paragraphStyle(direction)
     }
