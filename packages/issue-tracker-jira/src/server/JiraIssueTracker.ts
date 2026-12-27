@@ -413,9 +413,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           { concurrency: 5 },
         );
         const summary = toSummary(issue, origin, page.total);
-        const histories = input.brief
-          ? (issue.changelog?.histories ?? [])
-          : yield* jira.getChangelog(issue);
+        const recent = issue.changelog?.histories ?? [];
+        const histories = input.brief ? recent : yield* jira.getChangelog(issue);
         return {
           ...summary,
           body: adfToMarkdown(issue.fields.description),
@@ -436,7 +435,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             ? { commentAudiences: true }
             : {}),
           commentsCursor: page.total > page.comments.length ? String(page.comments.length) : null,
-          events: toEvents(histories),
+          events: toEvents(histories ?? recent),
+          ...(histories === null ? { eventsIncomplete: true } : {}),
           linkedPullRequests: [],
         };
       }),

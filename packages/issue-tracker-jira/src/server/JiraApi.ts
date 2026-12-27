@@ -59,6 +59,12 @@ const History = Schema.Struct({
 });
 export type JiraHistory = typeof History.Type;
 
+const ChangelogPage = Schema.Struct({
+  values: Schema.Array(History),
+  startAt: Schema.optional(Schema.Number),
+  isLast: Schema.optional(Schema.Boolean),
+});
+
 const IssueProject = Schema.Struct({
   key: Schema.String,
   projectTypeKey: Schema.optional(Schema.String),
@@ -83,6 +89,7 @@ const Issue = Schema.Struct({
   changelog: Schema.optional(
     Schema.Struct({
       histories: Schema.Array(History),
+      maxResults: Schema.optional(Schema.Number),
       total: Schema.optional(Schema.Number),
     }),
   ),
@@ -200,8 +207,8 @@ export class JiraApi extends Context.Service<
     >;
     /** With the description, the transitions the account may make, and the most recent changes. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
-    /** Every change, newest first. Only the issue's own recent ones when the rest cannot be read. */
-    readonly getChangelog: (issue: JiraIssue) => Effect.Effect<ReadonlyArray<JiraHistory>>;
+    /** Every change, newest first. Null if the caller must fall back to the issue's recent changes. */
+    readonly getChangelog: (issue: JiraIssue) => Effect.Effect<ReadonlyArray<JiraHistory> | null>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -255,7 +262,7 @@ export class JiraApi extends Context.Service<
 >()("@t3tools/issue-tracker-jira/server/JiraApi") {}
 
 export const make = Effect.gen(function* () {
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const host = yield* IssueTrackerHost.IssueTrackerHost;
 
   const storedSite = (operation: string) =>
@@ -273,8 +280,12 @@ export const make = Effect.gen(function* () {
     response: HttpClientResponse.HttpClientResponse,
   ): Effect.fn.Return<never, IssueTrackerError> {
     const now = yield* Clock.currentTimeMillis;
-    const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
-    const said = Option.match(decodeErrorBody(body), {
+    // The fallback never shows Jira's refusal. Don't wait for its body or capture it in traces.
+    const details =
+      operation === "getChangelog"
+        ? Option.none()
+        : yield* response.text.pipe(Effect.map(decodeErrorBody), Effect.orElseSucceed(Option.none));
+    const said = Option.match(details, {
       onNone: () => undefined,
       onSome: (error) =>
         [...(error.errorMessages ?? []), ...Object.values(error.errors ?? {}), error.message]
@@ -337,14 +348,15 @@ export const make = Effect.gen(function* () {
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response);
       }
-      // A write answers 204 with no body; `Schema.Void` reads nothing.
-      if (response.status === 204) return undefined as S["Type"];
+      // Only a write with no response body can succeed without decoding its result.
+      if (response.status === 204 && request.method !== "GET") return undefined as S["Type"];
       return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
         Effect.mapError((cause) =>
           fail(operation, "failed", "Jira returned an unexpected body.", { cause }),
         ),
       );
     }).pipe(
+      Effect.scoped,
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable(error) : error)),
     );
@@ -425,43 +437,55 @@ export const make = Effect.gen(function* () {
     recent: ReadonlyArray<JiraHistory>,
   ) {
     const known = new Set(recent.map((entry) => entry.id));
-    const older: JiraHistory[] = [];
+    // Count distinct changes so an overlapping page cannot push the offset past an unseen one.
+    const older = new Map<string, JiraHistory>();
     while (true) {
-      const { values } = yield* send(
-        "getChangelog",
-        Schema.Struct({ values: Schema.Array(History) }),
-        {
-          method: "GET",
-          path: `/rest/api/3/issue/${encodeURIComponent(key)}/changelog`,
-          query: { startAt: older.length, maxResults: PAGE },
-        },
-      );
+      const startAt = older.size;
+      const page = yield* send("getChangelog", ChangelogPage, {
+        method: "GET",
+        path: `/rest/api/3/issue/${encodeURIComponent(key)}/changelog`,
+        query: { startAt, maxResults: PAGE },
+      });
+      if (page.startAt !== undefined && page.startAt > startAt) {
+        return yield* fail("getChangelog", "failed", "Jira skipped a page of changes.");
+      }
       // Past the first known change come only known ones and edits made since the issue was read.
-      const met = values.findIndex((entry) => known.has(entry.id));
-      older.push(...(met === -1 ? values : values.slice(0, met)));
-      if (met !== -1 || values.length === 0) return older.toReversed();
+      for (const entry of page.values) {
+        if (known.has(entry.id)) return Array.from(older.values()).reverse();
+        older.set(entry.id, entry);
+      }
+      const atEnd = page.isLast ?? page.values.length === 0;
+      if (atEnd && known.size === 0 && older.size > 0) return Array.from(older.values()).reverse();
+      if (atEnd || older.size === startAt) {
+        return yield* fail(
+          "getChangelog",
+          "failed",
+          "Jira stopped paging before the two histories met.",
+        );
+      }
     }
   });
 
-  // The issue carries its newest changes and the changelog endpoint pages from the oldest, so
-  // read forward until the two meet. Jira documents `total` as the size of the page, so a full
-  // page may have more behind it whatever `total` says. A failure here must not keep the issue
-  // itself from opening.
-  const getChangelog: JiraApi["Service"]["getChangelog"] = (issue) => {
-    const recent = issue.changelog?.histories ?? [];
-    if (recent.length < PAGE && (issue.changelog?.total ?? 0) <= recent.length) {
-      return Effect.succeed(recent);
-    }
-    return olderChanges(issue.key, recent).pipe(
-      Effect.timeout(REQUEST_TIMEOUT),
-      Effect.map((older) => [...recent, ...older]),
-      Effect.catch((error) =>
-        Effect.logWarning("could not read older Jira changes", {
-          reason: Cause.isTimeoutError(error) ? "timeout" : error.reason,
-        }).pipe(Effect.as(recent)),
-      ),
-    );
-  };
+  // The issue carries the newest changes. A full expansion can have older changes behind it
+  // even when its total matches the page size. Keep the issue readable if fetching them fails.
+  const getChangelog: JiraApi["Service"]["getChangelog"] = Effect.fn("JiraApi.getChangelog")(
+    function* (issue) {
+      const recent = issue.changelog?.histories ?? [];
+      const limit = Math.min(issue.changelog?.maxResults || PAGE, PAGE);
+      if (recent.length < limit && (issue.changelog?.total ?? 0) <= recent.length) {
+        return recent;
+      }
+      return yield* olderChanges(issue.key, recent).pipe(
+        Effect.timeout(REQUEST_TIMEOUT),
+        Effect.map((older) => [...recent, ...older]),
+        Effect.catch((error) =>
+          Effect.logWarning("could not read older Jira changes", {
+            reason: Cause.isTimeoutError(error) ? "timeout" : error.reason,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+    },
+  );
 
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
     send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {

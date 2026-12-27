@@ -212,6 +212,7 @@ describe("JiraIssueTracker", () => {
 
   it.effect("reads an issue with the moves its workflow offers and what the account may do", () =>
     Effect.gen(function* () {
+      let denyOlder = false;
       const { tracker } = fakeJira({
         "GET /rest/api/3/myself": () => JULIUS,
         "GET /rest/api/3/issue/ENG-7": ({ query }) => {
@@ -250,8 +251,9 @@ describe("JiraIssueTracker", () => {
             },
           );
         },
-        // Pages from the oldest change, here one at a time, up to the one the issue carries.
+        // The second page repeats the first change. Stop at the change the issue carries.
         "GET /rest/api/3/issue/ENG-7/changelog": ({ query }) => {
+          if (denyOlder) return Response.json({ errorMessages: ["Forbidden"] }, { status: 403 });
           const startAt = Number(query.get("startAt"));
           return {
             values: ["older-0", "older-1", "h1", "since"]
@@ -261,7 +263,7 @@ describe("JiraIssueTracker", () => {
                 created: `2026-07-01T1${index}:00:00.000+0000`,
                 items: [{ field: "status", toString: id }],
               }))
-              .slice(startAt, startAt + 1),
+              .slice(Math.max(0, startAt - 1), startAt + 1),
           };
         },
         "GET /rest/api/3/issue/ENG-7/comment": ({ query }) => {
@@ -333,6 +335,12 @@ describe("JiraIssueTracker", () => {
         ["state-changed", "older-1"],
         ["state-changed", "older-0"],
       ]);
+      expect(detail.eventsIncomplete).toBeUndefined();
+
+      denyOlder = true;
+      const partial = yield* api.getIssue({ ...target, key: "eng-7" });
+      expect(partial.eventsIncomplete).toBe(true);
+      expect(partial.events).toEqual(detail.events.slice(0, -2));
     }),
   );
 
