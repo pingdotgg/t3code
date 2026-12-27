@@ -7916,8 +7916,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ? stop.failedBefore
             : undefined;
         };
-        // Buffered idle outcomes must not settle a resumed child again.
+        // Notices that must not settle a subagent: ones already applied that a wake replays, and ones
+        // sent while it only waits.
         const appliedSubagentOutcomes = new WeakSet<SDKMessage>();
+        // Claude Code also reports a background subagent as completed when it only waits for work it
+        // started, then resumes it. By task id, the notice each waiting subagent sent.
+        const waitingSubagentNotices = new Map<
+          string,
+          Extract<SDKMessage, { readonly subtype: "task_notification" }>
+        >();
         // A forked skill's frames arrive only after its task_notification; hold that until they are in.
         const forkedSkillToolUseIdsByTaskId = new Map<string, string>();
         const heldForkedSkillNotifications = new Map<string, SDKMessage>();
@@ -10473,8 +10480,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     )
                   : undefined));
           const model = input.model ?? priorTask?.model ?? null;
+          // A subagent that only waited never left its run, which may be the only one still listening.
           const movesToCurrentRun =
-            input.reopen === true && input.status === "running" && existingSubagent !== undefined;
+            input.reopen === true &&
+            input.status === "running" &&
+            existingSubagent !== undefined &&
+            !waitingSubagentNotices.has(input.taskId);
           const task = {
             ...(priorTask ?? {
               id: nodeId,
@@ -10576,6 +10587,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (!accepted) return;
           if (isReopen) workflowStops.delete(input.taskId);
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
+          if (input.reopen === true || input.status !== "running") {
+            waitingSubagentNotices.delete(input.taskId);
+          }
           if (existingSubagent !== undefined && input.status !== "running") {
             const openCalls = [...subagentToolCalls.values()].filter(
               (toolCall) => toolCall.threadId === existingSubagent.childThreadId,
@@ -12720,17 +12734,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               input.closedQuery.subagentsFromEarlierProcesses.has(subagent)
             )
               continue;
-            const latestLifecycle = input.buffered?.findLast(
-              (
-                message,
-              ): message is Extract<
-                SDKMessage,
-                { readonly subtype: "task_started" | "task_notification" }
-              > =>
-                message.type === "system" &&
-                (message.subtype === "task_started" || message.subtype === "task_notification") &&
-                message.task_id === taskId,
-            );
+            const latestLifecycle =
+              input.buffered?.findLast(
+                (
+                  message,
+                ): message is Extract<
+                  SDKMessage,
+                  { readonly subtype: "task_started" | "task_notification" }
+                > =>
+                  message.type === "system" &&
+                  (message.subtype === "task_started" || message.subtype === "task_notification") &&
+                  message.task_id === taskId,
+              ) ?? waitingSubagentNotices.get(taskId);
             const completion =
               latestLifecycle?.subtype === "task_notification" ? latestLifecycle : undefined;
             yield* updateClaudeSubagentNode({
@@ -13049,7 +13064,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 (started?.type === "system" && started.subtype === "task_started"
                   ? started.description
                   : undefined),
-              outcome: claudeTaskOutcome(message.status),
+              outcome:
+                waitingSubagentNotices.get(message.task_id) === message
+                  ? "updated"
+                  : claudeTaskOutcome(message.status),
               childThreadId: registered?.childThreadId,
             });
           }
@@ -13591,7 +13609,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 null)
               : parentToolUseIdFromSdkMessage(message);
           const taskId =
-            message.type === "system" && message.subtype === "task_progress"
+            message.type === "system" &&
+            (message.subtype === "task_progress" ||
+              (message.subtype === "task_started" && waitingSubagentNotices.has(message.task_id)))
               ? message.task_id
               : parentToolUseId === null
                 ? undefined
@@ -13842,6 +13862,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             return;
           }
+          // Stopping a waiting subagent sends no task_notification.
+          if (
+            message.type === "system" &&
+            message.subtype === "task_updated" &&
+            message.patch.status === "killed"
+          ) {
+            const notice = waitingSubagentNotices.get(message.task_id);
+            const turn =
+              (yield* Ref.get(activeTurn)) ??
+              settledTurnByNativeThread.get(liveQuery.nativeThreadId);
+            if (notice !== undefined && turn !== undefined) {
+              yield* updateClaudeSubagentNode({
+                context: turn,
+                taskId: message.task_id,
+                nativeOutcome: notice,
+                status: "cancelled",
+              });
+              return;
+            }
+          }
           const context =
             (yield* Ref.get(activeTurn)) ??
             (yield* settledTurnForSubagentFrame(liveQuery.nativeThreadId, message));
@@ -13924,7 +13964,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const canApplyOutcome =
                 subagentStopOutcomes.has(message.task_id) ||
                 (!hasBufferedStart && registered?.task.workflow === undefined);
-              if (registered !== undefined && settled !== undefined && canApplyOutcome) {
+              if (
+                registered !== undefined &&
+                settled !== undefined &&
+                canApplyOutcome &&
+                !appliedSubagentOutcomes.has(message)
+              ) {
                 yield* discardBufferedSubagentStarts(
                   liveQuery.nativeThreadId,
                   message.task_id,
@@ -15169,7 +15214,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* recordWakeReport(liveQuery.nativeThreadId, message.task_id, {
                   kind: "subagent",
                   label: registered?.task.title ?? undefined,
-                  outcome: claudeTaskOutcome(message.status),
+                  outcome:
+                    waitingSubagentNotices.get(message.task_id) === message
+                      ? "updated"
+                      : claudeTaskOutcome(message.status),
                   childThreadId: registered?.childThreadId,
                 });
               }
@@ -17644,7 +17692,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       foregroundLaunchedSubagentTaskIds.delete(message.task_id);
                     }
                   } else if (message.type === "system" && message.subtype === "task_notification") {
-                    foregroundLaunchedSubagentTaskIds.delete(message.task_id);
+                    const launchedInForeground = foregroundLaunchedSubagentTaskIds.delete(
+                      message.task_id,
+                    );
+                    const roster = rosterForNativeThread(
+                      yield* Ref.get(pendingBackgroundTasksByNativeThread),
+                      context.nativeThreadId,
+                    );
+                    // Decided on arrival: by the time a wake replays it, the work may have ended.
+                    if (
+                      message.status === "completed" &&
+                      !launchedInForeground &&
+                      [...roster.values()].some((task) => task.parentTaskId === message.task_id)
+                    ) {
+                      appliedSubagentOutcomes.add(message);
+                      waitingSubagentNotices.set(message.task_id, message);
+                    }
                   }
                   if (
                     message.type !== "system" ||
