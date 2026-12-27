@@ -56,7 +56,7 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
 }
 
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
-function foldLine(raw: string, linePen: Pen) {
+function foldLine(raw: string, linePen: Pen, maxChars = Infinity) {
   // Trailing returns may be part of a split CRLF. Only a later write makes them a redraw.
   let end = raw.length;
   while (end > 0 && raw[end - 1] === "\r") end -= 1;
@@ -86,7 +86,7 @@ function foldLine(raw: string, linePen: Pen) {
     else if (token === "\b") column = Math.max(0, column - 1);
     else if (token === "\t") {
       const next = column + TAB_WIDTH - (column % TAB_WIDTH);
-      if (next - characters.length <= MAX_COLUMN) column = next;
+      column = Math.min(next, characters.length + MAX_COLUMN);
     } else if (final !== undefined) {
       const count = Math.max(1, Number(param));
       const target =
@@ -114,10 +114,15 @@ function foldLine(raw: string, linePen: Pen) {
   // Erasing from the end changes no text, but keeps later tabs on the redraw path after replay.
   let cursor = `${ESC}[K`;
   if (offset > 0 && offset <= MAX_COLUMN && column > MAX_COLUMN) {
-    // A cursor-forward escape would clip this gap. Replay the tabs and any backspaces instead.
-    const stop = Math.ceil(column / TAB_WIDTH);
-    cursor += "\t".repeat(stop - Math.floor(characters.length / TAB_WIDTH));
-    cursor += "\b".repeat(stop * TAB_WIDTH - column);
+    // Cursor-forward would clip this gap. Replay it from the end of the retained text,
+    // since cutting the start of the line shifts its tab stops.
+    const width =
+      text.length > maxChars
+        ? [...keepTail(text, maxChars).text.replace(SGR, "")].length
+        : characters.length;
+    const stop = Math.ceil((width + offset) / TAB_WIDTH);
+    cursor += "\t".repeat(stop - Math.floor(width / TAB_WIDTH));
+    cursor += "\b".repeat(Math.min(stop * TAB_WIDTH - width, MAX_COLUMN) - offset);
   } else if (offset !== 0) {
     cursor = column === 0 ? "\r" : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
   }
@@ -127,6 +132,7 @@ function foldLine(raw: string, linePen: Pen) {
 function foldTerminalOutput(
   raw: string,
   linePen: Pen,
+  maxChars = Infinity,
 ): Pick<TerminalOutputState, "text" | "pending" | "linePen"> {
   const controlled = raw.replace(CONTROLS, simplifyControl);
   const end = controlled.includes(ESC) ? controlled.search(UNFINISHED_ESCAPE) : controlled.length;
@@ -147,7 +153,7 @@ function foldTerminalOutput(
     text += `${folded.text}\n`;
     pen = folded.pen;
   }
-  const folded = foldLine(last, pen);
+  const folded = foldLine(last, pen, maxChars);
   return {
     text: text + folded.text,
     pending: (last.endsWith("\r") ? "\r" : folded.cursor) + pending,
@@ -203,6 +209,7 @@ export function appendTerminalOutput(
   const folded = foldTerminalOutput(
     state.text.slice(settled) + state.pending + chunk,
     state.linePen,
+    maxChars,
   );
   const full = state.text.slice(0, settled) + folded.text;
   const { text, truncated } = keepTail(full, maxChars);
@@ -238,7 +245,11 @@ export class TerminalOutputBuffer {
   }
 
   append(chunk: string): void {
-    const folded = foldTerminalOutput(this.line + this.pending + chunk, this.linePen);
+    const folded = foldTerminalOutput(
+      this.line + this.pending + chunk,
+      this.linePen,
+      this.maxChars,
+    );
     const lineStart = folded.text.lastIndexOf("\n") + 1;
     this.recent += folded.text.slice(0, lineStart);
     this.line = folded.text.slice(lineStart);

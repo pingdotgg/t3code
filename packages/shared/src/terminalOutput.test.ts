@@ -87,6 +87,7 @@ describe("appendTerminalOutput", () => {
     expect(state.text).toMatch(/^line \d+\n/u);
     expect(state.text.endsWith("line 1999\n")).toBe(true);
     expect(feed(["abcdefgh\nij\nklmnop"], 8).text).toBe("klmnop");
+    expect(feed(["\r" + "x".repeat(257) + "\t", "Z"], 256).text).toBe("x".repeat(248) + "       Z");
     expect(feed(["\u001b[31mred\n", "still red\n", "and here"], 10).text).toBe(
       "\u001b[0;31mand here",
     );
