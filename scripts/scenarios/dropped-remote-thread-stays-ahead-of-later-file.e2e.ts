@@ -79,6 +79,18 @@ test(
       release.resolve();
       await expect(chips).toHaveCount(2);
       await app.screenshot("draft-with-both-attached");
+      const chipLabels = await browser.evaluate(() =>
+        [
+          ...document.querySelectorAll(
+            '[data-chat-composer-form] [aria-label^="File attachment, "]',
+          ),
+        ].map((chip) =>
+          chip.getAttribute("aria-label")!.includes("later.txt")
+            ? "later.txt"
+            : "thread transcript",
+        ),
+      );
+      expect(chipLabels).toEqual(["thread transcript", "later.txt"]);
       const savedFiles = () =>
         browser.evaluate(() =>
           Object.entries(localStorage)

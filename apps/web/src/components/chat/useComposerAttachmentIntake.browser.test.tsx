@@ -5,6 +5,8 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
+import { inlineContextReferenceReplacement } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
@@ -641,6 +643,7 @@ it.each([
   const limit = 1024 * 1024;
   const fallback = deferred<void>();
   const archive = oversizedFile("archive.7z", PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1);
+  const promptRef = { current: "" };
   let intake!: Intake;
   await using _screen = await render(
     <Harness
@@ -657,7 +660,7 @@ it.each([
         attachmentDraftTarget: target,
         fileStagingLimit: PROVIDER_SEND_TURN_MAX_FILE_BYTES + limit,
         indirectUploadRoute: null,
-        promptRef: { current: "" },
+        promptRef,
         composerImagesRef: { current: [] },
         composerFilesRef: { current: [] },
         composerEditorRef: { current: null },
@@ -668,7 +671,13 @@ it.each([
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
         removeComposerImageFromDraft: () => {},
-        insertAttachmentReferences: () => false,
+        insertAttachmentReferences: (references, selection) => {
+          const prompt = promptRef.current;
+          const end = { start: prompt.length, end: prompt.length };
+          const edit = inlineContextReferenceReplacement(prompt, selection ?? end, references);
+          promptRef.current = prompt.slice(0, edit.start) + edit.text + prompt.slice(edit.end);
+          return true;
+        },
         createLocalFileFallbackPathResolver: () => (file) =>
           file === archive ? "/Users/test/Downloads/archive.7z" : null,
         insertLocalFileFallbackPaths: async (entries) => {
@@ -700,6 +709,8 @@ it.each([
     name,
     "later.txt",
   ]);
+  const chips = collectComposerContextReferences(promptRef.current).map(({ label }) => label);
+  expect(chips.slice(-2)).toEqual([name, "later.txt"]);
 });
 
 it("adds a pasted file whose held match was removed while a path fallback ran", async () => {

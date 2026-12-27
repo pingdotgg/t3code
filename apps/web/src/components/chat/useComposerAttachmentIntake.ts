@@ -45,6 +45,10 @@ import {
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
+import {
+  collectComposerContextReferences,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
@@ -124,7 +128,7 @@ export function useComposerAttachmentIntake(input: {
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
-    selection?: { start: number; end: number },
+    selection?: { start: number; end: number; keepsCaret?: boolean },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
   ) => boolean;
@@ -365,38 +369,71 @@ export function useComposerAttachmentIntake(input: {
       const storedIds = new Set(addedIds);
       return batch.filter((file) => storedIds.has(file.id));
     };
-    // The rest of the selection is already in the draft, so each file goes ahead of what followed it.
-    const storeLateFiles = (
-      batch: ComposerFileAttachment[],
-      addOptions?: { readonly allowDuplicates: boolean },
-    ) =>
-      batch.flatMap((file) => {
-        const index = selectionIndexes.get(file.id) ?? files.length;
-        const following = selectionAddedIds.filter(
-          (id) => (selectionIndexes.get(id) ?? files.length) > index,
-        );
-        return storeFiles([file], {
-          ...addOptions,
-          addition: { ...addition, later: new Set([...addition.later, ...following]) },
-        });
-      });
+    // Inserting a chip through the prompt resets the editor's document, so no captured position
+    // survives a later attachment. Its chip in the prompt marks the place instead.
+    const beforeFirstChip = (ids: ReadonlySet<string>) => {
+      if (ids.size === 0) return undefined;
+      const contextIds = new Set(
+        [...ids].flatMap((id) => [
+          toKindScopedComposerContextId("file", id),
+          toKindScopedComposerContextId("image", id),
+        ]),
+      );
+      const chip = collectComposerContextReferences(promptRef.current).find(({ contextId }) =>
+        contextIds.has(contextId),
+      );
+      return chip && { start: chip.start, end: chip.start, keepsCaret: true };
+    };
     const insertFileReferences = (
       storedFiles: ComposerFileAttachment[],
+      later: ReadonlySet<string>,
       selection?: { start: number; end: number },
     ) => {
       if (storedFiles.length > 0) {
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),
-            selection,
+            beforeFirstChip(later) ?? selection,
             undefined,
             options?.focus,
           ) || insertedAny;
       }
     };
+    // The rest of the selection is already in the draft, so each file goes ahead of what followed
+    // it. Files with the same place are stored together.
+    const addLateFiles = (
+      batch: ComposerFileAttachment[],
+      lateOptions: {
+        readonly allowDuplicates?: boolean;
+        readonly selection?: { start: number; end: number } | undefined;
+        readonly insertChips: boolean;
+      },
+    ) => {
+      const groups: { later: Set<string>; files: ComposerFileAttachment[] }[] = [];
+      for (const file of batch) {
+        const index = selectionIndexes.get(file.id) ?? files.length;
+        const following = selectionAddedIds.filter(
+          (id) => (selectionIndexes.get(id) ?? files.length) > index,
+        );
+        const later = new Set([...addition.later, ...following]);
+        const group = groups.at(-1);
+        if (group?.later.size === later.size) group.files.push(file);
+        else groups.push({ later, files: [file] });
+      }
+      return groups.flatMap((group) => {
+        const storedFiles = storeFiles(group.files, {
+          ...(lateOptions.allowDuplicates ? { allowDuplicates: true } : {}),
+          addition: { ...addition, later: group.later },
+        });
+        if (lateOptions.insertChips) {
+          insertFileReferences(storedFiles, group.later, lateOptions.selection);
+        }
+        return storedFiles;
+      });
+    };
     if (acceptedFiles.length > 0) {
       const storedFiles = storeFiles(acceptedFiles, { addition });
-      insertFileReferences(storedFiles, options?.selection);
+      insertFileReferences(storedFiles, addition.later, options?.selection);
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
         toastManager.add({
@@ -445,9 +482,7 @@ export function useComposerAttachmentIntake(input: {
           }
           if (drop) continue;
           // Another paste may have taken the last slot during the read.
-          const storedFiles = storeLateFiles([file], { allowDuplicates: true });
-          insertFileReferences(storedFiles);
-          if (storedFiles.length === 0) {
+          if (addLateFiles([file], { allowDuplicates: true, insertChips: true }).length === 0) {
             setThreadError(threadId, attachmentLimitError);
             storedAll = false;
           }
@@ -492,13 +527,14 @@ export function useComposerAttachmentIntake(input: {
         if (uploads.length > 0 && fallbackResult.draftLeft) {
           // The draft store appends the chips to this draft's own prompt. The editor shows
           // another draft, so nothing is inserted there.
-          storeLateFiles(uploads);
+          addLateFiles(uploads, { insertChips: false });
         } else if (uploads.length > 0) {
           // The paste-time range is stale once the prompt changed during path conversion.
-          insertFileReferences(
-            storeLateFiles(uploads),
-            insertedAny || promptRef.current !== promptBeforeInsert ? undefined : selection,
-          );
+          addLateFiles(uploads, {
+            selection:
+              insertedAny || promptRef.current !== promptBeforeInsert ? undefined : selection,
+            insertChips: true,
+          });
         }
         if (failure !== undefined) {
           setThreadError(threadId, failure);
