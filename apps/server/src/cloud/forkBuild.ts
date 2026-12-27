@@ -1,94 +1,19 @@
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as CliError from "effect/cli/CliError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { ForkError } from "./forkHome.ts";
 import { pinnedRuntimeVersionsDir } from "./pinnedRuntime.ts";
 
-/** Marks a T3 home that `t3 fork` builds from a repository instead of downloading releases. */
-const FORK_FILE = "fork.json";
-const ForkFile = Schema.fromJsonString(Schema.Struct({ repository: Schema.NonEmptyString }));
-const decodeForkFile = Schema.decodeUnknownEffect(ForkFile);
-const encodeForkFile = Schema.encodeEffect(ForkFile);
 const decodeManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
 );
-
-export class ForkBuildError extends Schema.TaggedError<ForkBuildError>()("ForkBuildError", {
-  reason: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
-}) {
-  override get message(): string {
-    return this.reason;
-  }
-
-  override get [CliError.userMessage]() {
-    return this.message;
-  }
-}
-
-export const isForkBuild = (version: string) => /^\d+\.\d+\.\d+-fork\./.test(version);
-
-/** The repository `baseDir` is built from; undefined when it follows releases. */
-export const readForkRepository = Effect.fn("cloud.fork_build.read_repository")(function* (
-  baseDir: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const file = path.join(baseDir, FORK_FILE);
-  return yield* Effect.gen(function* () {
-    if (!(yield* fs.exists(file))) return undefined;
-    return (yield* decodeForkFile(yield* fs.readFileString(file))).repository;
-  }).pipe(
-    Effect.mapError((cause) => new ForkBuildError({ reason: `Could not read ${file}.`, cause })),
-  );
-});
-
-/** Makes `baseDir` follow `repository`, or releases when it is undefined. */
-export const followRepository = Effect.fn("cloud.fork_build.follow_repository")(function* (
-  baseDir: string,
-  repository: string | undefined,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const filePath = path.join(baseDir, FORK_FILE);
-  yield* (
-    repository === undefined
-      ? fs.remove(filePath, { force: true })
-      : encodeForkFile({ repository }).pipe(
-          Effect.flatMap((contents) => writeFileStringAtomically({ filePath, contents })),
-        )
-  ).pipe(
-    Effect.mapError(
-      (cause) => new ForkBuildError({ reason: `Could not change ${filePath}.`, cause }),
-    ),
-  );
-});
-
-export const RELEASE_REFUSAL =
-  "This T3 home runs a fork of T3 Code. On its machine, run `t3 update` to build the fork's newest commit, or `t3 fork --reset` to go back to releases.";
-
-/**
- * Why a release must not take over `baseDir`; undefined when it follows releases. Migrations
- * cannot tell: a fork can change what it stores without adding one.
- */
-export const releaseRefusal = Effect.fn("cloud.fork_build.release_refusal")(function* (
-  baseDir: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  return yield* fs.exists(path.join(baseDir, FORK_FILE)).pipe(
-    Effect.orElseSucceed(() => true),
-    Effect.map((onFork) => (onFork ? RELEASE_REFUSAL : undefined)),
-  );
-});
 
 /**
  * The newest commit of `repository`'s default branch: its version, and the build that makes its
@@ -105,7 +30,7 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
   const typed = input.repository.trim();
   const repository = /^[^/\s:@\\]+\.[^/\s:@\\]+\//.test(typed) ? `https://${typed}` : typed;
   if (withoutRemoteUrlCredentials(repository) !== repository) {
-    return yield* new ForkBuildError({
+    return yield* new ForkError({
       reason:
         "Remove the login from the repository URL. t3 uses your Git credential helper or SSH agent.",
     });
@@ -128,7 +53,7 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
       effect.pipe(
         Effect.mapError(
           (cause) =>
-            new ForkBuildError({
+            new ForkError({
               reason: `\`${command} ${args[0]}\` failed; its output is above. Nothing was switched. A fork build needs Git, Vite+ (vp), and Rust (cargo) on this machine, and a fork that is up to date with T3 Code.`,
               cause,
             }),
@@ -145,7 +70,7 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
       fs.makeTempDirectoryScoped({ directory: versionsDir, prefix: ".staging-fork-" }),
     ),
     Effect.mapError(
-      (cause) => new ForkBuildError({ reason: `Could not write to ${versionsDir}.`, cause }),
+      (cause) => new ForkError({ reason: `Could not write to ${versionsDir}.`, cause }),
     ),
   );
   yield* run(
@@ -167,14 +92,14 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
       Effect.filterOrFail((result) => result.code === 0),
       Effect.map((result) => result.stdout.trim()),
       Effect.mapError(
-        (cause) => new ForkBuildError({ reason: `${repository} is not a fork of T3 Code.`, cause }),
+        (cause) => new ForkError({ reason: `${repository} is not a fork of T3 Code.`, cause }),
       ),
     );
   const [commit = "", committedAt] = (yield* git("log", "-1", "--format=%H %ct")).split(" ");
   const manifest = yield* git("show", "HEAD:apps/server/package.json").pipe(
     Effect.flatMap(decodeManifest),
     Effect.mapError(
-      (cause) => new ForkBuildError({ reason: `${repository} is not a fork of T3 Code.`, cause }),
+      (cause) => new ForkError({ reason: `${repository} is not a fork of T3 Code.`, cause }),
     ),
   );
   // Commits of a fork often share a manifest version. The commit time orders them, and the same
@@ -201,7 +126,7 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
     return yield* fs.readDirectory(outputDir).pipe(
       Effect.flatMap(([file = ""]) => fs.readFile(path.join(outputDir, file))),
       Effect.mapError(
-        (cause) => new ForkBuildError({ reason: "The fork's build made no archive.", cause }),
+        (cause) => new ForkError({ reason: "The fork's build made no archive.", cause }),
       ),
     );
   });

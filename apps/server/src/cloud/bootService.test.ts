@@ -18,7 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProcessRunner from "../processRunner.ts";
 import { restoreMarkerPath, serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
-import { followRepository } from "./forkBuild.ts";
+import { followRepository } from "./forkHome.ts";
 import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { runServicePreflight } from "./servicePreflight.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";

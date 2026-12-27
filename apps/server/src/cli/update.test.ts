@@ -17,7 +17,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as BootService from "../cloud/bootService.ts";
-import { followRepository, readForkRepository } from "../cloud/forkBuild.ts";
+import { followRepository, readForkRepository } from "../cloud/forkHome.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
   pinnedRuntimePaths,

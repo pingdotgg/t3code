@@ -29,13 +29,13 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import { fetchFork } from "../cloud/forkBuild.ts";
 import {
-  fetchFork,
   followRepository,
-  type ForkBuildError,
+  type ForkError,
   readForkRepository,
   RELEASE_REFUSAL,
-} from "../cloud/forkBuild.ts";
+} from "../cloud/forkHome.ts";
 import {
   ensurePinnedRuntimeInstalled,
   findPosixLaunchers,
@@ -508,7 +508,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly assumeYes: boolean;
   readonly githubToken?: string | undefined;
   /** Builds `requestedVersion` on this machine; without it a release is downloaded. */
-  readonly archive?: Effect.Effect<Uint8Array, ForkBuildError>;
+  readonly archive?: Effect.Effect<Uint8Array, ForkError>;
   /** Runs once the target passed its checks, before anything points at it. */
   readonly beforeSwitch?: ReturnType<typeof followRepository>;
 }) {
@@ -605,7 +605,9 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ? serviceVersion
       : currentVersion;
 
-  if (executableCurrent && serviceCurrent) {
+  // A reset still has to check the database: only the fork's record says whose data it is.
+  const resets = input.archive === undefined && input.beforeSwitch !== undefined;
+  if (executableCurrent && serviceCurrent && !resets) {
     yield* input.beforeSwitch ?? Effect.void;
     yield* Console.log(
       serviceVersion !== undefined
@@ -627,15 +629,16 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       Effect.orElseSucceed(() => false),
     );
 
+  const serviceOnly = executableCurrent && !serviceCurrent;
   progress.heading(
-    executableCurrent && restartPending
+    serviceOnly && restartPending
       ? `The background service is still running the version before ${targetVersion} (${targetChannel}).`
-      : executableCurrent
+      : serviceOnly
         ? `Updating the background service ${serviceVersion ?? "(unknown version)"} -> ${targetVersion} (${targetChannel}).`
         : alreadyOnDisk
           ? "Switching T3 Code"
           : "Updating T3 Code",
-    executableCurrent
+    serviceOnly
       ? ""
       : `${currentVersion} → ${targetVersion}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
   );

@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { followRepository } from "../cloud/forkHome.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -23,6 +24,25 @@ const makeRecordingSqliteClientLayer = () => {
   });
   return { opened, layer };
 };
+
+it.effect("a release does not open the database of a home that runs a fork", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-fork-" });
+    yield* followRepository(baseDir, "https://example.com/you/t3code");
+    for (const layer of [SqlitePersistence.layerConfig, SqlitePersistence.layerCliConfig]) {
+      const config = yield* ServerConfig.ServerConfig.pipe(
+        Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+      );
+      const error = yield* Effect.service(SqlClient.SqlClient).pipe(
+        Effect.provide(layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+        Effect.flip,
+      );
+      expect(error.message).toContain("runs a fork");
+      expect(yield* fs.exists(config.dbPath)).toBe(false);
+    }
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
 
 it.effect("upgrades an existing database on a read-write worker connection", () =>
   Effect.gen(function* () {

@@ -51,7 +51,7 @@ import {
 } from "./pinnedRuntime.ts";
 import { readAlwaysOn } from "./alwaysOn.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
-import { releaseRefusal } from "./forkBuild.ts";
+import { homeMismatch } from "./forkHome.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import {
@@ -200,7 +200,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       ? new ServerSelfUpdateError({ reason })
       : new ServerSelfUpdateError({ reason, cause });
 
-  const forkRefusal = releaseRefusal(serverConfig.baseDir).pipe(
+  const forkRefusal = homeMismatch(serverConfig.baseDir, EVERY_UPDATE_TARGET).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );

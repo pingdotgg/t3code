@@ -3,6 +3,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -859,7 +860,8 @@ const buildLocalArchive = Effect.fn("buildLocalArchive")(function* (input: {
     resourceMonitorDir: Option.some(monitorDir),
     notarySubmissionFile: Option.none(),
     local: true,
-  });
+    // Signs ad hoc: release credentials in the shell must not send a fork to Apple or Azure.
+  }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
   // Boots it in a throwaway home, so a commit that cannot start never replaces a working server.
   yield* run(process.execPath, [
     "scripts/smoke-cli-archive.ts",

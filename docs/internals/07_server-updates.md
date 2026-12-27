@@ -76,11 +76,14 @@ home follows a fork, and it changes only after the target passed its preflight.
   never has to know how another commit is built. Changing that command's name or flags breaks every
   installed `t3 fork`.
 - Migrations alone do not protect a fork's data: a fork can change what it stores without adding
-  one. So a release refuses the home itself, at server start, service install, and in the fork
-  server's update RPC and staging. Clients learn it from a refusal for every target.
-- A service child is exempt at server start. The launcher runs what this machine selected, and
-  between the record and the new selection that is still the old release. Refusing it there would
-  leave no server when a switch fails.
+  one. So a release refuses the home itself, and a fork build refuses a home that follows releases.
+  The check sits where the server and every CLI command open the database, and again at service
+  install and in the server's update RPC and staging. Clients learn it from a refusal for every
+  target.
+- A service child skips that check. The launcher runs what this machine selected, and between the
+  record and the new selection that is still the old build. Refusing it there would leave no server
+  when a switch fails. For the same reason a reset clears the record before it installs the
+  service: the release's own install would refuse otherwise, and it already passed its preflight.
 - Fork versions are `<core>-fork.<commit time>+<commit>`. Commits often share a manifest version;
   the time orders them for the launcher, which only moves forward. The web client reports the core
   alone, because it offers its own version to older hosts.

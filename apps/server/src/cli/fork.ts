@@ -7,7 +7,7 @@ import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { followRepository, readForkRepository } from "../cloud/forkBuild.ts";
+import { followRepository, isForkBuild, readForkRepository } from "../cloud/forkHome.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { layerUpdate, runForkUpdate, runUpdate, updatePaths } from "./update.ts";
 
@@ -38,7 +38,15 @@ export const forkCommand = Command.make("fork", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
+      const repository = yield* readForkRepository(config.baseDir);
       if (flags.reset) {
+        // A fork's t3 without the record is a reset that stopped halfway.
+        if (repository === undefined && !isForkBuild(packageJson.version)) {
+          yield* Console.log(
+            "This T3 home already follows T3 Code releases. Run `t3 update` to move to a newer one.",
+          );
+          return;
+        }
         return yield* runUpdate({
           ...updatePaths(config),
           channel: "stable",
@@ -61,7 +69,6 @@ export const forkCommand = Command.make("fork", {
           assumeYes: flags.yes,
         });
       }
-      const repository = yield* readForkRepository(config.baseDir);
       yield* Console.log(
         repository === undefined
           ? `This T3 home follows T3 Code releases (t3 ${packageJson.version}).`

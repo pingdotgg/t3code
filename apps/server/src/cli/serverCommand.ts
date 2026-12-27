@@ -8,14 +8,8 @@ import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as CliError from "effect/cli/CliError";
-import * as Migrator from "effect/sql/Migrator";
 
-import packageJson from "../../package.json" with { type: "json" };
-import { isForkBuild, releaseRefusal } from "../cloud/forkBuild.ts";
-import {
-  awaitServiceLauncherStop,
-  resolveServiceLauncherMode,
-} from "../cloud/serviceLauncherClient.ts";
+import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -40,16 +34,6 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
     return "This build cannot use the database's migration history.";
   }
 }
-
-// The service runs what this machine selected, which stays a release until a switch to a fork ends.
-const refuseReleaseOnFork = Effect.fn("cli.server.refuse_release_on_fork")(function* (
-  baseDir: string,
-) {
-  if (isForkBuild(packageJson.version) || (yield* resolveServiceLauncherMode()).managed) return;
-  const message = yield* releaseRefusal(baseDir);
-  if (message !== undefined)
-    return yield* new Migrator.MigrationError({ kind: "BadState", message });
-});
 
 // Untraced: a span that lasts the whole process would parent everything the server does.
 const runServerCommand = Effect.fnUntraced(function* (
@@ -82,15 +66,12 @@ const runServerCommand = Effect.fnUntraced(function* (
         "Project paths cannot end in whitespace. Rename the folder or start T3 Code from another directory.",
     });
   }
-  const run = Effect.andThen(
-    refuseReleaseOnFork(config.baseDir),
-    Effect.raceFirst(
-      DatabaseMaintenance.withReclaimOnExit(
-        config,
-        runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
-      ),
-      awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
+  const run = Effect.raceFirst(
+    DatabaseMaintenance.withReclaimOnExit(
+      config,
+      runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
     ),
+    awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
   );
   if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
   return yield* stopOnLauncherLoss(run).pipe(

@@ -154,6 +154,11 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   const net = yield* NetService.NetService;
   const port = yield* net.findAvailablePort(47700);
   const home = path.join(scratch, "home");
+  if (/-fork\./.test(input.expectVersion)) {
+    // A fork build only serves a home that `t3 fork` marked.
+    yield* fs.makeDirectory(home);
+    yield* fs.writeFileString(path.join(home, "fork.json"), "{}");
+  }
   const server = yield* spawner.spawn(
     ChildProcess.make(
       executable,

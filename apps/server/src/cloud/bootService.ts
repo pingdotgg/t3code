@@ -20,7 +20,7 @@ import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { isForkBuild, releaseRefusal } from "./forkBuild.ts";
+import { homeMismatch } from "./forkHome.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -1589,12 +1589,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     });
     yield* refuseOtherBaseDir;
-    const reason = isForkBuild(input.cliVersion)
-      ? undefined
-      : yield* releaseRefusal(input.baseDir).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, path),
-        );
+    const reason = yield* homeMismatch(input.baseDir, input.cliVersion).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     if (reason !== undefined) {
       return yield* new PinnedRuntimePreflightBlockedError({ version: input.cliVersion, reason });
     }
