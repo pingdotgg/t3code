@@ -3,6 +3,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  isNativeMaintenanceCommand,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -16,7 +17,6 @@ import type {
 
 import * as ServerSettings from "../serverSettings.ts";
 import { originalTaskId } from "./captain.ts";
-import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,

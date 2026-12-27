@@ -34,11 +34,11 @@ In the sidebar, a captain's card has one line in its own words about where the w
 
 When a thread needs something only you can give, it shows up above the message box in the captain's chat: a question with its choices, an approval, a secret or a sign-in. Your answer goes straight to the thread, so you never have to open it. A sign-in shows what to do instead, and you finish it outside T3 Code. The captain answers the questions it can settle itself. When it needs a decision of its own from you, that shows up in the same place while it keeps working. Pick an answer, or just write back: writing anything else closes its question.
 
-Its threads show only in the captain's thread details (**Agents** on a phone), with the ones that need you first and the model each one runs on. When they all run on the same model, it is named once at the top. Open one to read along, or click its pull request to review it. To change what a thread does, tell the captain: **Ask the captain** in an open thread takes you to its chat.
+Its threads show only in the captain's thread details (**Agents** on a phone), with the ones that need you first and the model each one runs on. When they all run on the same model, it is named once at the top. Open one to read along, or click its pull request to review it. To change what a thread does, tell the captain, or write to the thread yourself: its message box works like any other. The captain hears what you wrote there with the next message it gets. **Ask the captain** in an open thread takes you to its chat.
 
 To hand a captain a thread you already have, drag the thread onto the captain in the sidebar, or right-click it (long-press on a phone) and choose **Move to captain**. It keeps its history and goes on with its work, and the captain hears about it with the next message it gets. To take a thread back, right-click it in the captain's thread details (long-press under **Agents** on a phone) and choose **Remove from captain**. You can take back threads the captain started, too.
 
 - The eye button in the thread details shows the work a captain keeps out of the chat.
 - The stop button stops the captain and every thread it runs.
 - **Stop being captain** turns it back into a normal thread and shows everything it did.
-- When you delete a captain or it stops being one, the threads you moved to it come back to your sidebar.
+- When you archive or delete a captain, or it stops being one, the threads you moved to it come back to your sidebar.

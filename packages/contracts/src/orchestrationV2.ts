@@ -790,6 +790,31 @@ interface CompactionMessageFields {
   readonly idleCompaction?: OrchestrationV2IdleCompaction | undefined;
 }
 
+/** A command the provider runs itself, so no agent reads or answers it. */
+export function isNativeMaintenanceCommand(message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<unknown>;
+}): boolean {
+  return (
+    message.attachments.length === 0 &&
+    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
+  );
+}
+
+/** Whether a captain owes this message an answer: the user wrote it now, and to the agent. */
+export function awaitsCaptainReply(message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<unknown>;
+  readonly createdBy: OrchestrationV2Actor;
+  readonly scheduledTaskId?: ScheduledTaskId | undefined;
+}): boolean {
+  return (
+    message.createdBy === "user" &&
+    message.scheduledTaskId === undefined &&
+    !isNativeMaintenanceCommand(message)
+  );
+}
+
 /** A prompt that only asks the provider to compact, so its turn is the compaction itself. */
 export function isCompactionCommandMessage(message: CompactionMessageFields): boolean {
   return (
@@ -2474,6 +2499,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
           taken: Schema.Boolean,
           /** The captain's agent knows: it did this itself, or a message told it. */
           told: Schema.Boolean,
+          /** The marker is no move: it holds what the user wrote straight to the thread. */
+          said: Schema.optional(Schema.String),
         }),
       ),
     }),

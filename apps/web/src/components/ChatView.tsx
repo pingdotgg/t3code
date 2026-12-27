@@ -401,7 +401,7 @@ import type {
 } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
-import { CaptainRequests, focusCaptainRequest } from "./chat/CaptainRequests";
+import { CaptainRequests } from "./chat/CaptainRequests";
 import { CaptainWorkerBar } from "./chat/CaptainWorkerBar";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -430,10 +430,8 @@ import {
   captainCounts,
   captainMenuState,
   composerQuestions,
-  pickCaptainRequest,
   type CaptainCounts,
 } from "@t3tools/client-runtime/state/captain";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { useMoveToCaptain } from "../hooks/useMoveToCaptain";
 import { useSetThreadCaptain } from "../hooks/useSetThreadCaptain";
 import { NoActiveThreadState } from "./NoActiveThreadState";
@@ -1304,12 +1302,8 @@ export default function ChatView(props: ChatViewProps) {
   const captainRequestThreads = useAtomValue(
     activeCaptain !== null && activeThreadRef !== null
       ? captainRequestThreadsAtom(activeThreadRef)
-      : runningCaptain !== null
-        ? captainRequestThreadsAtom(scopeThreadRef(runningCaptain.environmentId, runningCaptain.id))
-        : NO_REQUEST_THREADS_ATOM,
+      : NO_REQUEST_THREADS_ATOM,
   );
-  const threadNeedsYou =
-    runningCaptain !== null && captainRequestThreads.some((thread) => thread.id === threadId);
   const activeCaptainCounts =
     activeThreadShell === null
       ? NO_CAPTAIN_COUNTS
@@ -2206,8 +2200,7 @@ export default function ChatView(props: ChatViewProps) {
     turnDiffSummaries.some((summary) => summary.repositories !== undefined);
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
-  const showCaptainWorkerBar = runningCaptain !== null;
-  const composerMounted = !showProviderSubagentBar && !showCaptainWorkerBar;
+  const composerMounted = !showProviderSubagentBar;
   const providerSubagentModels = selectedProviderEntry?.models ?? EMPTY_PROVIDER_MODELS;
   // Providers can report dated model ids or aliases.
   const providerSubagentModelSlug = selectedProviderEntry
@@ -3118,16 +3111,6 @@ export default function ChatView(props: ChatViewProps) {
     const besideCaptain =
       parentPanel !== undefined &&
       scopedThreadKey(parentPanel.hostRef) === scopedThreadKey(captainRef);
-    if (threadNeedsYou) {
-      pickCaptainRequest(
-        appAtomRegistry,
-        captainRef,
-        threadKey({ environmentId, threadId: activeThread.id }),
-      );
-      if (besideCaptain) focusCaptainRequest(view.document);
-      else onOpenRelatedThreadStable(runningCaptain.id, runningCaptain.environmentId);
-      return;
-    }
     useComposerDraftStore
       .getState()
       .addThreadContexts(
@@ -4687,10 +4670,9 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {showCaptainWorkerBar && !showProviderSubagentBar ? (
+                            {runningCaptain !== null && composerMounted ? (
                               <CaptainWorkerBar
                                 captainTitle={runningCaptain.title}
-                                needsYou={threadNeedsYou}
                                 onAsk={askCaptainStable}
                                 onRemove={
                                   canOperateThread &&

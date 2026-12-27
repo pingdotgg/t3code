@@ -4,13 +4,10 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar.tsx";
 
-/** apps/mobile's CaptainWorkerBar: a thread a captain runs takes no messages; its captain does. */
+/** apps/mobile's CaptainWorkerBar: tops the composer of a thread a captain runs. */
 export function CaptainWorkerBar(props: {
   readonly captainTitle: string;
-  /** The thread waits for the user, who answers in the captain's chat. */
-  readonly needsYou: boolean;
   readonly onOpenCaptain: () => void;
   /** Absent when the captain cannot give this thread back. */
   readonly onRemove?: (() => void) | undefined;
@@ -18,13 +15,21 @@ export function CaptainWorkerBar(props: {
   const theme = useTheme();
   const m = useMessages();
   return (
-    <ReadOnlyComposerBar>
-      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: 12,
+        paddingRight: 4,
+      }}
+    >
+      <View layout={{ flex: 1, minWidth: 0 }}>
         <Text fontSize={14} fontWeight="bold" color={theme.foreground} numberOfLines={1}>
           {props.captainTitle}
         </Text>
         <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
-          {props.needsYou ? m(msg("Has a request for you")) : m(msg("Runs this thread"))}
+          {m(msg("Runs this thread"))}
         </Text>
       </View>
       {props.onRemove === undefined ? null : (
@@ -36,11 +41,11 @@ export function CaptainWorkerBar(props: {
         />
       )}
       <Button
-        label={props.needsYou ? m(msg("Answer there")) : m(msg("Ask the captain"))}
+        label={m(msg("Ask the captain"))}
         tone="secondary"
         compact
         onPress={props.onOpenCaptain}
       />
-    </ReadOnlyComposerBar>
+    </View>
   );
 }

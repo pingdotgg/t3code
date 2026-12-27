@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
+  awaitsCaptainReply,
   isListedThreadLineage,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -23,7 +24,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { isSlashCommandMessage, quoteSlashCommands } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
 
 type CaptainCommand = Extract<OrchestrationV2Command, { readonly type: "thread.captain.set" }>;
@@ -50,17 +51,19 @@ const TAKEN_PROMPT = `The user moved these threads to you. Run them like threads
 
 const GIVEN_BACK_PROMPT = `The user took these threads back; they no longer report to you. Do not announce the move, and do not message, stop, or check on them unless asked. Threads:`;
 
+const SAID_PROMPT = `The user wrote straight to threads you run, and reads the replies there. Take what they said into account, but do not answer it, pass it on, or repeat the replies unless asked. Latest messages:`;
+
 const UNANSWERED_PROMPT = `Your turn ended without calling \`${MESSAGE_USER_TOOL_NAME}\`, so the user saw no reply. Answer their message now with \`${MESSAGE_USER_TOOL_NAME}\`.`;
 
 type SystemNotice = Extract<OrchestrationV2TurnItem, { readonly type: "system_notice" }>;
 
 const captainNotice = (
-  command: Pick<OrchestrationV2Command, "commandId">,
+  id: string,
   threadId: ThreadId,
   message: string,
   now: DateTime.Utc,
 ): SystemNotice => ({
-  id: TurnItemId.make(`${CAPTAIN_ROLE_ITEM_PREFIX}${command.commandId}`),
+  id: TurnItemId.make(id),
   threadId,
   runId: null,
   nodeId: null,
@@ -83,7 +86,7 @@ const captainNotice = (
 /** Marks a role change in the timeline. The agent hears about it with the next message. */
 export const captainRoleNotice = (command: CaptainCommand, now: DateTime.Utc) =>
   captainNotice(
-    command,
+    `${CAPTAIN_ROLE_ITEM_PREFIX}${command.commandId}`,
     command.threadId,
     command.captain ? "Became a captain" : "Stopped being a captain",
     now,
@@ -91,14 +94,15 @@ export const captainRoleNotice = (command: CaptainCommand, now: DateTime.Utc) =>
 
 /** Marks a thread the captain took over or gave back. The agent hears about it the same way. */
 export const captainThreadNotice = (
-  command: Extract<OrchestrationV2Command, { readonly type: "thread.captain.assign" }>,
+  command: Pick<OrchestrationV2Command, "commandId"> & { readonly byCaptain?: boolean | undefined },
   captainThreadId: ThreadId,
   thread: Pick<OrchestrationV2AppThread, "id" | "title">,
   taken: boolean,
   now: DateTime.Utc,
 ): SystemNotice => ({
   ...captainNotice(
-    command,
+    // Archiving a captain gives back several threads with one command.
+    `${CAPTAIN_ROLE_ITEM_PREFIX}${command.commandId}:${thread.id}`,
     captainThreadId,
     taken ? `Took over ${thread.title}` : `Gave back ${thread.title}`,
     now,
@@ -111,7 +115,35 @@ export const captainThreadNotice = (
   },
 });
 
-/** The moves of threads to or from this captain that its agent has not heard of, oldest first. */
+const SAID_LENGTH = 500;
+const SAID_LISTED = 10;
+
+/** Records what the user wrote straight to a thread the captain runs. Its chat does not show it. */
+export const captainSaidNotice = (
+  message: Pick<MessageCommand, "messageId" | "text">,
+  captainThreadId: ThreadId,
+  thread: Pick<OrchestrationV2AppThread, "id" | "title">,
+  now: DateTime.Utc,
+): SystemNotice => ({
+  ...captainNotice(
+    `turn-item:captain-said:${message.messageId}`,
+    captainThreadId,
+    `You wrote to ${thread.title}`,
+    now,
+  ),
+  captainThread: {
+    threadId: thread.id,
+    title: thread.title,
+    taken: true,
+    told: false,
+    said:
+      message.text.length > SAID_LENGTH
+        ? `${message.text.slice(0, SAID_LENGTH).toWellFormed()}…`
+        : message.text,
+  },
+});
+
+/** What happened to this captain's threads that its agent has not heard of, oldest first. */
 export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
   projections: ProjectionStoreV2["Service"],
   captainThreadId: ThreadId,
@@ -166,13 +198,17 @@ export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
   );
 });
 
-/** Adds the threads the user moved to or from the captain to the message it gets next. */
+/** Adds what the user did with the captain's threads, or wrote in them, to its next message. */
 export function withUntoldMoves(
   text: string,
   moves: Effect.Success<ReturnType<typeof readUntoldMoves>>,
 ): string {
   // Where a thread is now is all that counts.
-  const latest = new Map(moves.map(({ captainThread }) => [captainThread.threadId, captainThread]));
+  const latest = new Map(
+    moves.flatMap(({ captainThread }) =>
+      captainThread.said === undefined ? [[captainThread.threadId, captainThread] as const] : [],
+    ),
+  );
   const list = (taken: boolean) =>
     [...latest.values()]
       .filter((move) => move.taken === taken)
@@ -180,10 +216,21 @@ export function withUntoldMoves(
       .join(", ");
   const taken = list(true);
   const givenBack = list(false);
+  const said = moves
+    .flatMap(({ captainThread: { said, threadId, title } }) =>
+      said === undefined || latest.get(threadId)?.taken === false
+        ? []
+        : [
+            `"${title}" (threadId \`${threadId}\`): ${JSON.stringify(quoteSlashCommands(said) || "(attachments only)")}`,
+          ],
+    )
+    .slice(-SAID_LISTED)
+    .join("; ");
   return [
     text,
     ...(taken === "" ? [] : [`[T3 Code: ${TAKEN_PROMPT} ${taken}]`]),
     ...(givenBack === "" ? [] : [`[T3 Code: ${GIVEN_BACK_PROMPT} ${givenBack}]`]),
+    ...(said === "" ? [] : [`[T3 Code: ${SAID_PROMPT} ${said}]`]),
   ].join("\n\n");
 }
 
@@ -250,12 +297,15 @@ export const captainUnansweredMessage = (
  */
 export const withCaptainNote = (
   text: string,
-  message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "createdBy">,
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "role" | "text" | "createdBy" | "scheduledTaskId"
+  >,
 ): string =>
   isSlashCommandMessage(message) || message.text === UNANSWERED_PROMPT
     ? text
     : `${text}\n\n${
-        message.createdBy === "user"
+        message.createdBy === "user" && message.scheduledTaskId === undefined
           ? `[T3 Code: you are the captain; never do work yourself. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Call it before any other tool: answer if you know it, or reply in one sentence and delegate in the same step, then send results later. Keep your sidebar status current with \`${USER_STATUS_UPDATE_TOOL_NAME}\`.]`
           : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only if the user needs an answer, outcome, or plan change. Never relay thread chatter or questions. Update your sidebar status with \`${USER_STATUS_UPDATE_TOOL_NAME}\` if it changed.]`
       }`;
@@ -283,7 +333,7 @@ export function hasUnansweredUserMessage(
   let answered = -1;
   for (const item of items) {
     if (item.type === "user_message") {
-      if (item.createdBy === "user") asked = Math.max(asked, item.ordinal);
+      if (awaitsCaptainReply(item)) asked = Math.max(asked, item.ordinal);
     } else if (item.type === "dynamic_tool" && sentMessageFromToolItem(item) !== undefined) {
       answered = Math.max(answered, item.ordinal);
     }

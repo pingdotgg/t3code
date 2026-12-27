@@ -132,6 +132,13 @@ describe("Spec: Captains", () => {
         Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
         asks(true),
         Story.emit(Provider.turnCompleted(captain)),
+        // No agent reads /compact, so it answers nothing.
+        Story.when(Thread.send(captain, "/compact")),
+        Story.call(Provider.compactThread, { threadId: captain }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(captain)),
+        Story.emit(Provider.turnCompleted(captain)),
+        asks(true),
         Story.when(Thread.send(captain, "wait for the Android build")),
         asks(false),
         Story.turnStarts(captain, /^wait for the Android build\n/),
@@ -426,6 +433,52 @@ describe("Spec: Captains", () => {
         Story.runs(thread, ["running"]),
       );
     });
+
+    it.effect("archiving a captain gives back the threads it took over", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.advance("10 seconds"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.send(captain, "what is left?")),
+        Story.turnStarts(captain, /moved these threads to you/),
+        Story.emit(sent("left", "Nothing.")),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.when(Thread.archive(captain)),
+        Story.call(Provider.unloadThread, { threadId: captain }),
+        Story.succeed(Provider.unloadThread),
+        runBy(null),
+        Story.projection(thread, ({ thread }) => assert.isNull(thread.archivedAt)),
+        markers(["Took over thread:moved", "Gave back thread:moved"]),
+        Story.when(Thread.unarchive(captain)),
+        runBy(null),
+        Story.when(Thread.send(captain, "hi")),
+        Story.turnStarts(captain, /took these threads back/),
+      ),
+    );
+
+    it.effect("a captain hears what the user wrote straight to its thread", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        // It joins the running turn, which the captain is not told of on its own.
+        Story.when(Thread.steer(thread, "leave the signup page alone")),
+        Story.call(Provider.steerTurn, { threadId: thread, text: "leave the signup page alone" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(thread, { status: "completed" })),
+        Story.runs(captain, ["completed"]),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(
+          captain,
+          /wrote straight to threads you run[\s\S]*"thread:moved" \(threadId `thread:moved`\): "leave the signup page alone"/,
+        ),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.when(Thread.send(captain, "thanks")),
+        Story.turnStarts(captain, /^thanks\n(?![\s\S]*wrote straight to)/),
+      ),
+    );
 
     it.effect("a thread the captain started becomes the user's own", () => {
       const worker = Thread.ref("captain-worker");

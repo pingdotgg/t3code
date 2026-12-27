@@ -1,6 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  awaitsCaptainReply,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ProjectedTurnItem,
@@ -170,23 +171,26 @@ export function selectCaptainConversation(
 
 /**
  * Whether the user's last message still has no answer below it. One from before the promotion
- * was not the captain's to answer, so the marker of a role change ends the search too.
+ * was not the captain's to answer, so the marker of a role change ends the search too. Schedules
+ * and commands such as /compact want no answer.
  */
 function awaitsReply(shown: ReadonlyArray<Row>): boolean {
   const last = shown.findLast(
     ({ item }) =>
-      item.type === "user_message" ||
+      (item.type === "user_message" && awaitsCaptainReply(item)) ||
       item.type === "dynamic_tool" ||
       (item.type === "system_notice" && item.captainThread === undefined),
   );
-  return last?.item.type === "user_message" && last.item.createdBy === "user";
+  return last?.item.type === "user_message";
 }
 
 /** What the captain is doing to its threads: its last step since anyone spoke. Null for other work. */
 function captainActivity(rows: ReadonlyArray<Row>, resolve: M): string | null {
-  const runId = rows.at(-1)?.item.runId;
+  // Markers of what happened to its threads belong to no turn and can land in the middle of one.
+  const runId = rows.findLast(({ item }) => item.type !== "system_notice")?.item.runId;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const { item } = rows[index]!;
+    if (item.type === "system_notice") continue;
     if (item.runId !== runId) return null;
     switch (item.type) {
       case "user_message":

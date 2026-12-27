@@ -5,10 +5,8 @@ import {
   composerQuestions,
   captainStatus,
   captainStatusText,
-  pickCaptainRequest,
   selectCaptainConversation,
 } from "@t3tools/client-runtime/state/captain";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
@@ -636,14 +634,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const runningCaptain = useAtomValue(runningCaptainAtom(threadRef));
   const isCaptain = shell?.captain != null;
   const captainRequestThreads = useAtomValue(
-    isCaptain
-      ? captainRequestThreadsAtom(threadRef)
-      : runningCaptain !== null
-        ? captainRequestThreadsAtom({
-            environmentId: runningCaptain.environmentId,
-            threadId: runningCaptain.id,
-          })
-        : NO_REQUEST_THREADS_ATOM,
+    isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
   );
   const counts =
     shell === null
@@ -808,7 +799,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
-  const hasComposer = !isProviderSubagent && runningCaptain === null && !handoffClosesComposer;
+  const hasComposer = !isProviderSubagent && !handoffClosesComposer;
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
@@ -1414,6 +1405,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
+        {runningCaptain !== null && shell ? (
+          <CaptainWorkerBar
+            captainTitle={runningCaptain.title}
+            onRemove={
+              canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
+                ? () => void moveThreadToCaptain(threadRef, { from: runningCaptain.id })
+                : undefined
+            }
+            onOpenCaptain={() =>
+              openThread(
+                { environmentId: runningCaptain.environmentId, threadId: runningCaptain.id },
+                runningCaptain.title,
+              )
+            }
+          />
+        ) : null}
         {approval ? (
           <PendingApprovalCard
             key={approval.requestId}
@@ -1431,6 +1438,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       canOperate,
       isCaptain,
       openThread,
+      runningCaptain,
       userInput,
       canUseInspectorColumn,
       environmentId,
@@ -1575,34 +1583,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   ? null
                   : () => openThread({ environmentId, threadId: shell.lineage.parentThreadId! }, "")
               }
-            />
-          </View>
-        ) : runningCaptain !== null && shell ? (
-          <View
-            layout={{
-              position: "absolute",
-              left: contentSides.left + 12,
-              right: contentSides.right + 12,
-              bottom: bottomInset + 8,
-              gap: 6,
-            }}
-          >
-            <CaptainWorkerBar
-              captainTitle={runningCaptain.title}
-              onRemove={
-                canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
-                  ? () => void moveThreadToCaptain(threadRef, { from: runningCaptain.id })
-                  : undefined
-              }
-              needsYou={captainRequestThreads.some((thread) => thread.id === threadId)}
-              onOpenCaptain={() => {
-                const captain = {
-                  environmentId: runningCaptain.environmentId,
-                  threadId: runningCaptain.id,
-                };
-                pickCaptainRequest(appAtomRegistry, captain, threadKey(threadRef));
-                openThread(captain, runningCaptain.title);
-              }}
             />
           </View>
         ) : handoffClosesComposer && shell ? (

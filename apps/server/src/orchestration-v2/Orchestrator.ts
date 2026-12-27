@@ -79,6 +79,7 @@ import {
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
+  isNativeMaintenanceCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -192,7 +193,6 @@ import {
   followUpOwnerRun,
   goalCommandStopsActiveRun,
   isActiveRun,
-  isNativeMaintenanceCommand,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
   resolveMessageDispatch,
@@ -314,6 +314,7 @@ import {
 import {
   canBeCaptain,
   captainRoleNotice,
+  captainSaidNotice,
   captainThreadNotice,
   isRunBy,
   originalTaskId,
@@ -13033,7 +13034,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
-  /** Gives back every thread the captain took over, before it is deleted or stops being one. */
+  /** Gives back every thread the captain took over, before it goes away or stops being one. */
   const giveBackTakenOverThreads = Effect.fnUntraced(function* (
     command: OrchestrationV2ServerCommand,
     familyIds: ReadonlyArray<ThreadId>,
@@ -13119,7 +13120,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * the marker of that move away instead, so nobody hears of either.
    */
   const emitCaptainThreadNotice = Effect.fnUntraced(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "thread.captain.assign" }>,
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "thread.captain.assign" | "thread.archive" }
+    >,
     captainThreadId: ThreadId,
     thread: OrchestrationV2AppThread,
     taken: boolean,
@@ -13133,6 +13137,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (item) =>
         item.type === "system_notice" &&
         item.captainThread?.threadId === thread.id &&
+        item.captainThread.said === undefined &&
         item.status !== "cancelled",
     );
     yield* emit(
@@ -13149,6 +13154,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { ...last, status: "cancelled", updatedAt: now }
           : captainThreadNotice(command, captainThreadId, thread, taken, now),
     });
+  });
+
+  /** The captain that runs a thread, directly or through one of its threads. */
+  const captainRunning = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+    const seen = new Set<ThreadId>();
+    let { lineage } = thread;
+    while (
+      lineage.relationshipToParent === "subagent" &&
+      lineage.parentThreadId !== null &&
+      !seen.has(lineage.parentThreadId)
+    ) {
+      seen.add(lineage.parentThreadId);
+      const parent = yield* findThread(lineage.parentThreadId);
+      if (parent === null || parent.deletedAt !== null) return null;
+      if (parent.captain != null) return parent;
+      lineage = parent.lineage;
+    }
+    return null;
   });
 
   /** `nestedIds` are the threads that work for this one, read under their locks. */
@@ -20804,13 +20827,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.archive":
       case "thread.unarchive": {
-        const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
+        const parent = yield* findThread(command.threadId);
+        const parentArchivedAt = parent?.archivedAt ?? null;
+        let sideChatIds = cascadeIds;
+        if (command.type === "thread.archive" && parent?.captain != null) {
+          // The locks of all its threads are held, so this can move the ones it took over.
+          sideChatIds = yield* liveSideChatIds(command.threadId);
+          for (const { thread } of yield* takenOverThreads(command, cascadeIds)) {
+            yield* emitCaptainThreadNotice(
+              command,
+              command.threadId,
+              thread,
+              false,
+              yield* DateTime.now,
+              events,
+            );
+          }
+          yield* giveBackTakenOverThreads(command, cascadeIds, events);
+        }
         // The effects of the turns this archive stopped, which each thread's interrupt named.
         const abandoned = new Map<ThreadId, ReadonlyArray<OrchestrationEffectRequestV2["type"]>>();
         const own = yield* dispatchThreadMutation(command, events, effects);
         if (own !== undefined) abandoned.set(command.threadId, own.effectTypes);
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
-        for (const threadId of cascadeIds) {
+        for (const threadId of sideChatIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
           const follows =
             command.type === "thread.archive"
@@ -20979,17 +21019,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
-        // Only what the user writes now: not a schedule, a guest, or an earlier message sent again.
+        // Only what the user writes now to the agent: not a schedule, a guest, a command such as
+        // /compact, or an earlier message sent again.
         const written =
           command.createdBy === "user" &&
           command.scheduledTaskId === undefined &&
           command.guestMessageId === undefined &&
-          command.steerFollowUpOfRunId === undefined;
+          command.steerFollowUpOfRunId === undefined &&
+          !isNativeMaintenanceCommand(command);
         if (thread.captain != null && written) {
           yield* closeCaptainQuestions(command, events, effects);
         }
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
+        const runningCaptain = written ? yield* captainRunning(thread) : null;
+        if (runningCaptain !== null) {
+          const now = yield* DateTime.now;
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "turn-item.updated",
+            threadId: runningCaptain.id,
+            occurredAt: now,
+            payload: captainSaidNotice(command, runningCaptain.id, thread, now),
+          });
+        }
         break;
       }
       case "notification.delivery.accept":
@@ -21888,7 +21943,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
       return yield* command.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
     }
-    if (command.type === "thread.archive" || command.type === "thread.unarchive") {
+    const isCaptainArchive =
+      command.type === "thread.archive" && (yield* findThread(command.threadId))?.captain != null;
+    if (
+      (command.type === "thread.archive" || command.type === "thread.unarchive") &&
+      !isCaptainArchive
+    ) {
       return yield* threadDispatch.withLock(command.threadId, dispatchCascade(command));
     }
     const dispatchWithFamily = withFamilyLocks(commandThreadId(command), (familyIds) =>
@@ -21896,6 +21956,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (
       command.type === "thread.delete" ||
+      isCaptainArchive ||
       (command.type === "thread.captain.set" && !command.captain)
     ) {
       return yield* threadDispatch.withDeletionLock(dispatchWithFamily);

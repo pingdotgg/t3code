@@ -536,7 +536,13 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
     }
     case "dynamic_tool": {
       const { output: _output, ...tool } = item;
-      return { ...tool, input: null };
+      // A sent message is the agent's own words, all that a captain's user sees of it.
+      const sentMessage = sentMessageFromToolItem(item);
+      return {
+        ...tool,
+        input: null,
+        ...(sentMessage === undefined ? {} : { output: { sentMessage } }),
+      };
     }
     case "web_search":
       return item.results === undefined

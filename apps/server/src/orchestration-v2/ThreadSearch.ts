@@ -41,6 +41,7 @@ import {
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
@@ -119,6 +120,18 @@ const SearchRow = Schema.Struct({
   text: Schema.String,
   hasSearchText: Schema.Number,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
+});
+
+const CaptainMessagesRequest = Schema.Struct({
+  projectIds: Schema.NullOr(TokenList),
+  excludedThreadIds: TokenList,
+});
+const CaptainMessageRow = Schema.Struct({
+  itemId: Schema.String,
+  threadId: ThreadId,
+  projectId: ProjectId,
+  call: Schema.fromJsonString(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown])),
+  sentAt: IsoDateTime,
 });
 
 const ThreadOpensRow = Schema.Struct({
@@ -607,7 +620,8 @@ export const messageHitsQuery = (
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
       AND messages.message_id NOT LIKE 'async-answer:%'
-      -- What a captain writes is hidden from the user, so a hit there would show text they never saw.
+      -- What a captain writes is hidden from the user, so a hit there would show text they never
+      -- saw. captainMessagesQuery reads what it sent them.
       AND NOT (
         messages.role = 'assistant'
         AND EXISTS (
@@ -675,6 +689,46 @@ export const messageHitsQuery = (
     LIMIT ${hitLimit}
   `;
 };
+
+// How many of the newest messages captains sent a search reads. They sit in tool items, outside
+// the message indexes, and only captains have them.
+const CAPTAIN_MESSAGE_LIMIT = 1000;
+
+/** What captains told the user. The item index passes over every other item without its payload. */
+const captainMessagesQuery = (
+  sql: SqlClient.SqlClient,
+  { projectIds, excludedThreadIds }: typeof CaptainMessagesRequest.Encoded,
+) => sql`
+  SELECT
+    item.turn_item_id AS "itemId",
+    item.thread_id AS "threadId",
+    threads.project_id AS "projectId",
+    json_extract(item.payload_json, '$.toolName', '$.output') AS call,
+    item.updated_at AS "sentAt"
+  FROM orchestration_v2_projection_threads AS threads
+  CROSS JOIN projection_projects AS projects
+    ON projects.project_id = threads.project_id
+  CROSS JOIN orchestration_v2_projection_turn_items AS item
+    ON item.thread_id = threads.thread_id
+  LEFT JOIN orchestration_v2_projection_runs AS runs
+    ON runs.run_id = item.run_id
+  WHERE ${searchableThreadCondition(sql, "threads")}
+    AND (
+      json_type(threads.payload_json, '$.captain') = 'object'
+      OR json_type(threads.payload_json, '$.captainEndedAt') = 'text'
+    )
+    AND projects.deleted_at IS NULL
+    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+    AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+    -- Spelled as the partial index's predicate, so it serves this read.
+    AND item.inline_work_output >= 0
+    AND item.inline_work_output = 1
+    AND item.type = 'dynamic_tool'
+    AND item.status = 'completed'
+    AND runs.status IS NOT 'rolled_back'
+  ORDER BY item.updated_at DESC
+  LIMIT ${CAPTAIN_MESSAGE_LIMIT}
+`;
 
 const LatestUserMessageRow = Schema.Struct({
   threadId: ThreadId,
@@ -887,6 +941,12 @@ export const make = Effect.gen(function* () {
     execute: (request) => messageHitsQuery(sql, request),
   });
 
+  const captainMessages = SqlSchema.findAll({
+    Request: CaptainMessagesRequest,
+    Result: CaptainMessageRow,
+    execute: (request) => captainMessagesQuery(sql, request),
+  });
+
   const threadOpens = SqlSchema.findAll({
     Request: Schema.Struct({ threadIds: TokenList }),
     Result: ThreadOpensRow,
@@ -1017,11 +1077,31 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
+        const scope = {
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        };
+        const sent = yield* captainMessages(scope);
+        return [
+          ...(yield* searchRows({ ...messageSearch, ...scope })),
+          ...sent.flatMap((row): ReadonlyArray<typeof SearchRow.Type> => {
+            const [toolName, output] = row.call;
+            const text = sentMessageFromToolItem({ toolName, output });
+            return text === undefined
+              ? []
+              : [
+                  {
+                    messageId: MessageId.make(row.itemId),
+                    threadId: row.threadId,
+                    projectId: row.projectId,
+                    source: "assistant",
+                    text,
+                    hasSearchText: 0,
+                    messageCreatedAt: row.sentAt,
+                  },
+                ];
+          }),
+        ];
       }),
     );
     const best = new Map<ThreadId, Hit>();
