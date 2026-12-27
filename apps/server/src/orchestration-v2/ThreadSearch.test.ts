@@ -1334,6 +1334,14 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       ThreadSearch.buildSearchSnippet("Use **bold** and `code` here", 0),
       "Use bold and code here",
     );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet(
+        '<input title="**urgent**" data-id="`id`"> **urgent**',
+        16,
+        "user",
+      ),
+      '<input title="**urgent**" data-id="`id`"> urgent',
+    );
     assert.equal(ThreadSearch.buildSearchSnippet("Call __init__ first", 0), "Call __init__ first");
     // Stars that are not a bold pair stay: in code, around spaces, or alone in a glob.
     assert.equal(

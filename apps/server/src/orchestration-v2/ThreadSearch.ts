@@ -266,7 +266,9 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-const USER_SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
+// Consume literal user tags whole so marks in their attributes never pair with prose.
+const USER_SNIPPET_MARKS =
+  /`+|\*\*|\n[^\S\n]*\n|(?<!\\)<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/g;
 // Script numbers, comments and tags never hold a backtick, so code spans pair as if they were
 // text. Tags are lowercase and on one line, and only HTML's boolean attributes go without a
 // value, which leaves Array<Table> and a <b and c> alone.
@@ -375,7 +377,7 @@ function sliceWithoutMarks(
       }
       hidden.set(index, space);
     } else if (mark.startsWith("<")) {
-      if (script !== null) hidden.set(index, script ?? "");
+      if (source !== "user" && script !== null) hidden.set(index, script ?? "");
     } else if (context[at - 1] === "/" && context[at + 2] === "/") {
       // A globstar in a path like src/**/a.ts is literal.
       continue;
