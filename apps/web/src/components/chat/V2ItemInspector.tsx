@@ -46,6 +46,7 @@ import {
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
+import { TaskStepMark } from "./TaskStepMark";
 import type { TurnItemSource } from "./timelineRowContext";
 import {
   fileChangeInspectorPaths,
@@ -583,14 +584,16 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         <StructuredValue value={providerErrorPresentation(item, m, locale).detail} />
       ) : null}
       {item.type === "todo_list" ? (
-        <StructuredValue
-          value={item.steps
-            .map(
-              (step) =>
-                `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
-            )
-            .join("\n")}
-        />
+        <ul className={cn("relative max-h-80 overflow-auto text-muted-foreground", monoClassName)}>
+          {item.steps.map((step) => (
+            <li key={step.id} className="flex min-w-0 items-start gap-2">
+              <span className="flex h-lh items-center">
+                <TaskStepMark status={step.status} />
+              </span>
+              <span className="min-w-0 flex-1">{step.text}</span>
+            </li>
+          ))}
+        </ul>
       ) : null}
     </div>
   );

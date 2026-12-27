@@ -1,6 +1,5 @@
-import type { OrchestrationV2PlanStep } from "@t3tools/contracts/orchestrationV2";
-import { CheckIcon, ChevronDownIcon, CircleDotIcon, CircleIcon } from "lucide-react";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { ChevronDownIcon } from "lucide-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { textDirection } from "~/textDirection";
@@ -8,13 +7,8 @@ import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type TaskListPlan } from "../../session-logic";
 import { Button } from "../ui/button";
+import { TaskStepMark } from "./TaskStepMark";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-
-const STATUS_LABEL = {
-  pending: msg({ context: "task step that has not started" })`Pending`,
-  running: msg("Running"),
-  completed: msg("Completed"),
-} satisfies Record<OrchestrationV2PlanStep["status"], string | Msg>;
 
 /** The agent's latest task list; collapsed, or in a short card, it keeps only the current step. */
 export function ThreadDetailsTasks({
@@ -97,25 +91,7 @@ export function ThreadDetailsTasks({
         ) : null}
         {(expanded ? plan.steps : current ? [current] : []).map((step) => (
           <li key={step.id} className="flex min-w-0 items-start gap-2.5 px-2.5 py-1">
-            <span
-              aria-hidden
-              className={cn(
-                "flex size-4 shrink-0 items-center justify-center [&>svg]:size-3.5",
-                step.status === "completed"
-                  ? "text-success"
-                  : step.status === "running"
-                    ? "text-primary"
-                    : "text-muted-foreground/40",
-              )}
-            >
-              {step.status === "completed" ? (
-                <CheckIcon />
-              ) : step.status === "running" ? (
-                <CircleDotIcon />
-              ) : (
-                <CircleIcon />
-              )}
-            </span>
+            <TaskStepMark status={step.status} />
             <span
               className={cn(
                 "min-w-0 flex-1 wrap-anywhere",
@@ -126,7 +102,6 @@ export function ThreadDetailsTasks({
                     : "text-muted-foreground",
               )}
             >
-              <span className="sr-only">{m(STATUS_LABEL[step.status])}: </span>
               {step.text}
             </span>
             {step.durationMs !== undefined ? (
