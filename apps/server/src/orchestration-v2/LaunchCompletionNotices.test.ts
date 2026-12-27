@@ -26,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -110,24 +111,38 @@ const pendingNoticeCount = Effect.fn("test.pendingNoticeCount")(function* () {
 const bootNotices = (options?: {
   readonly forwarding?: PeerForwarding.PeerForwarding["Service"];
   readonly remoteRetrySchedule?: Schedule.Schedule<unknown>;
+  readonly outbox?: EffectOutbox.EffectOutboxV2["Service"];
+  readonly threads?: ThreadManagementService.ThreadManagementService["Service"];
 }) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
-    const baseLayer =
+    const withForwarding =
       options?.forwarding === undefined
         ? Layer.fresh(LaunchCompletionNotices.layer)
         : Layer.fresh(LaunchCompletionNotices.layer).pipe(
             Layer.provide(Layer.succeed(PeerForwarding.PeerForwarding, options.forwarding)),
           );
-    const layer =
+    const withRetry =
       options?.remoteRetrySchedule === undefined
-        ? baseLayer
-        : baseLayer.pipe(
+        ? withForwarding
+        : withForwarding.pipe(
             Layer.provide(
               Layer.succeed(
                 LaunchCompletionNotices.RemoteRetrySchedule,
                 options.remoteRetrySchedule,
               ),
+            ),
+          );
+    const withOutbox =
+      options?.outbox === undefined
+        ? withRetry
+        : withRetry.pipe(Layer.provide(Layer.succeed(EffectOutbox.EffectOutboxV2, options.outbox)));
+    const layer =
+      options?.threads === undefined
+        ? withOutbox
+        : withOutbox.pipe(
+            Layer.provide(
+              Layer.succeed(ThreadManagementService.ThreadManagementService, options.threads),
             ),
           );
     const context = yield* Layer.buildWithScope(layer, scope);
@@ -504,11 +519,21 @@ describe("LaunchCompletionNotices", () => {
           },
         });
 
-        const server2 = yield* bootNotices();
+        const sql = yield* SqlClient.SqlClient;
+        const awaitingContinuation = yield* Deferred.make<void>();
+        const server2 = yield* bootNotices({
+          outbox: {
+            ...outbox,
+            awaitRestartContinuations: (threadId) =>
+              (threadId === parent.id
+                ? Deferred.succeed(awaitingContinuation, undefined)
+                : Effect.void
+              ).pipe(Effect.andThen(outbox.awaitRestartContinuations(threadId))),
+          },
+        });
         yield* server2.notices.recover;
-        // Let the recovered watcher reach awaitRestartContinuations; it must NOT dispatch ahead of parent's continuation.
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
+        // Wait until the recovered watcher is parked on awaitRestartContinuations before checking order.
+        yield* Deferred.await(awaitingContinuation);
         expect(
           (yield* threads.getThreadRecords(parent.id, ["messages"])).messages.filter((message) =>
             message.id.startsWith("message:launch-notice:"),
@@ -521,16 +546,40 @@ describe("LaunchCompletionNotices", () => {
         yield* server2.shutdown();
 
         const parentRecords = yield* threads.getThreadRecords(parent.id, ["messages", "runs"]);
-        expect(
-          parentRecords.runs.some(
-            (candidate) => candidate.restartContinuationOfRunId === parentRunId,
-          ),
-        ).toBe(true);
+        const continuationRun = parentRecords.runs.find(
+          (candidate) => candidate.restartContinuationOfRunId === parentRunId,
+        );
+        expect(continuationRun).toBeDefined();
         const notices = parentRecords.messages.filter((message) =>
           message.id.startsWith("message:launch-notice:"),
         );
         expect(notices).toHaveLength(1);
         expect(notices[0]?.notification?.summary).toBe("Launched thread completed");
+        const parentEvents = yield* sql<{
+          readonly sequence: number;
+          readonly eventType: string;
+          readonly commandId: string | null;
+          readonly payloadJson: string;
+        }>`
+          SELECT
+            sequence,
+            event_type AS "eventType",
+            command_id AS "commandId",
+            payload_json AS "payloadJson"
+          FROM orchestration_events
+          WHERE stream_id = ${parent.id}
+          ORDER BY sequence ASC
+        `;
+        const continuationEvent = parentEvents.find(
+          (event) =>
+            event.eventType === "run.created" && event.payloadJson.includes(continuationRun!.id),
+        );
+        const noticeEvent = parentEvents.find(
+          (event) => event.commandId === `server:launch-notice:here:${child.id}:${run.id}`,
+        );
+        expect(continuationEvent).toBeDefined();
+        expect(noticeEvent).toBeDefined();
+        expect(continuationEvent!.sequence).toBeLessThan(noticeEvent!.sequence);
         expect(yield* pendingNoticeCount()).toBe(0);
       }).pipe(Effect.provide(makeTestLayer({ continueThreadsAfterServerUpdate: true }))),
   );
@@ -795,5 +844,160 @@ describe("LaunchCompletionNotices", () => {
       expect(finalAttempts).toBe(1);
       expect(yield* pendingNoticeCount()).toBe(0);
     }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "retries transient local wait failures and preserves persisted watches when operational failures exhaust retries",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const projectId = ProjectId.make("project:op-failure");
+        const parent = makeThread(ThreadId.make("parent:op-failure"), now, { projectId });
+        const child = makeThread(ThreadId.make("child:op-failure"), now, { projectId });
+        const run = makeRun(child.id, RunId.make("run:op-failure:1"), now, {
+          ordinal: 1,
+          status: "completed",
+          providerInstanceId: instanceId,
+        });
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("thread:parent:op-failure", parent),
+            threadCreatedEvent("thread:child:op-failure", child),
+            runEvent("run:op-failure:1", "run.created", run),
+          ],
+        });
+
+        // First boot persists the watch while local waitForThread fails continuously;
+        // once retries exhaust, the row must remain persisted for recovery.
+        let failingAttempts = 0;
+        const server1 = yield* bootNotices({
+          remoteRetrySchedule: Schedule.recurs(1),
+          threads: {
+            ...threads,
+            waitForThread: () => {
+              failingAttempts += 1;
+              return Effect.fail(
+                new ThreadManagementService.ThreadManagementProjectionLoadError({
+                  projectId,
+                  threadId: child.id,
+                  cause: new Error("transient projection load error"),
+                }),
+              );
+            },
+          },
+        });
+        yield* server1.notices.watch({
+          callerId: parent.id,
+          threadId: child.id,
+          projectId,
+          runId: run.id,
+          link: undefined,
+        });
+        yield* server1.notices.awaitIdle;
+        yield* server1.shutdown();
+        expect(failingAttempts).toBe(2);
+        expect(yield* pendingNoticeCount()).toBe(1);
+        expect(
+          (yield* threads.getThreadRecords(parent.id, ["messages"])).messages.filter((message) =>
+            message.id.startsWith("message:launch-notice:"),
+          ),
+        ).toHaveLength(0);
+
+        // Next boot hits one transient failure, retries within expiry, delivers, and deletes the row.
+        let recoveryAttempts = 0;
+        const server2 = yield* bootNotices({
+          remoteRetrySchedule: Schedule.recurs(2),
+          threads: {
+            ...threads,
+            waitForThread: (input) => {
+              recoveryAttempts += 1;
+              if (recoveryAttempts === 1) {
+                return Effect.fail(
+                  new ThreadManagementService.ThreadManagementProjectionLoadError({
+                    projectId,
+                    threadId: child.id,
+                    cause: new Error("transient projection load error"),
+                  }),
+                );
+              }
+              return threads.waitForThread(input);
+            },
+          },
+        });
+        yield* server2.notices.recover;
+        yield* server2.notices.awaitIdle;
+        yield* server2.shutdown();
+        expect(recoveryAttempts).toBe(2);
+        const notices = (yield* threads.getThreadRecords(parent.id, ["messages"])).messages.filter(
+          (message) => message.id.startsWith("message:launch-notice:"),
+        );
+        expect(notices).toHaveLength(1);
+        expect(notices[0]?.notification?.summary).toBe("Launched thread completed");
+        expect(yield* pendingNoticeCount()).toBe(0);
+
+        // Once a failing watch reaches its expiry budget, an uninterrupted failure reclaims the row.
+        const expiredChild = makeThread(ThreadId.make("child:op-expired"), now, { projectId });
+        const expiredRun = makeRun(expiredChild.id, RunId.make("run:op-expired:1"), now, {
+          ordinal: 1,
+          status: "completed",
+          providerInstanceId: instanceId,
+        });
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("thread:child:op-expired", expiredChild),
+            runEvent("run:op-expired:1", "run.created", expiredRun),
+          ],
+        });
+        const server3 = yield* bootNotices({
+          remoteRetrySchedule: Schedule.recurs(1),
+          threads: {
+            ...threads,
+            waitForThread: () =>
+              Effect.fail(
+                new ThreadManagementService.ThreadManagementProjectionLoadError({
+                  projectId,
+                  threadId: expiredChild.id,
+                  cause: new Error("persistent projection load error"),
+                }),
+              ),
+          },
+        });
+        yield* server3.notices.watch({
+          callerId: parent.id,
+          threadId: expiredChild.id,
+          projectId,
+          runId: expiredRun.id,
+          link: undefined,
+        });
+        yield* server3.notices.awaitIdle;
+        yield* server3.shutdown();
+        expect(yield* pendingNoticeCount()).toBe(1);
+
+        yield* TestClock.adjust("25 hours");
+        let expiredAttempts = 0;
+        const server4 = yield* bootNotices({
+          remoteRetrySchedule: Schedule.recurs(2),
+          threads: {
+            ...threads,
+            waitForThread: () => {
+              expiredAttempts += 1;
+              return Effect.fail(
+                new ThreadManagementService.ThreadManagementProjectionLoadError({
+                  projectId,
+                  threadId: expiredChild.id,
+                  cause: new Error("persistent projection load error"),
+                }),
+              );
+            },
+          },
+        });
+        yield* server4.notices.recover;
+        yield* server4.notices.awaitIdle;
+        yield* server4.shutdown();
+        expect(expiredAttempts).toBe(1);
+        expect(yield* pendingNoticeCount()).toBe(0);
+      }).pipe(Effect.provide(makeTestLayer())),
   );
 });

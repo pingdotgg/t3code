@@ -125,7 +125,8 @@ const make = Effect.gen(function* () {
     if (
       initialCaller === null ||
       initialCaller.deletedAt !== null ||
-      initialCaller.archivedAt !== null
+      initialCaller.archivedAt !== null ||
+      initialCaller.handoff?.state === "departed"
     ) {
       return;
     }
@@ -182,13 +183,9 @@ const make = Effect.gen(function* () {
               Effect.map((result) =>
                 result.timedOut ? undefined : (result.resultRun?.status ?? result.status),
               ),
-              Effect.catch(() => Effect.undefined),
+              Effect.catchIf(isFinalRemoteFailure, () => Effect.undefined),
             )
           : yield* pollRemoteOnce.pipe(
-              Effect.retry({
-                while: (error) => !isFinalRemoteFailure(error),
-                schedule: remoteRetry,
-              }),
               Effect.repeat({
                 while: (result) => result.timedOut,
                 schedule: Schedule.spaced("1 second"),
@@ -208,9 +205,14 @@ const make = Effect.gen(function* () {
     // The caller's interrupted turn is already cancelled, so a notice sent now would start in its place.
     yield* outbox.awaitRestartContinuations(notice.callerId);
 
-    // An archived or deleted caller is not woken.
+    // An archived, deleted, or departed caller is not woken.
     const caller = yield* threads.getThreadShell(notice.callerId);
-    if (caller === null || caller.deletedAt !== null || caller.archivedAt !== null) {
+    if (
+      caller === null ||
+      caller.deletedAt !== null ||
+      caller.archivedAt !== null ||
+      caller.handoff?.state === "departed"
+    ) {
       return;
     }
 
@@ -247,12 +249,28 @@ const make = Effect.gen(function* () {
 
   const spawn = (notice: PendingLaunchNotice) =>
     runNotice(notice).pipe(
-      // Preserve the persisted row on shutdown interruption so the next boot resumes it.
-      Effect.onExit((exit) =>
-        Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
-          ? Effect.void
-          : remove(notice.key),
-      ),
+      Effect.retry({
+        while: () =>
+          DateTime.now.pipe(
+            Effect.map(
+              (now) => DateTime.toEpochMillis(notice.expiresAt) > DateTime.toEpochMillis(now),
+            ),
+          ),
+        schedule: remoteRetry,
+      }),
+      // Only delete the persisted watch once the notice settles (delivered, skipped, or expired);
+      // shutdown interruption and unexpired operational failures keep the row for recovery.
+      Effect.onExit((exit) => {
+        if (Exit.isSuccess(exit)) return remove(notice.key);
+        if (Cause.hasInterruptsOnly(exit.cause)) return Effect.void;
+        return DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            DateTime.toEpochMillis(now) >= DateTime.toEpochMillis(notice.expiresAt)
+              ? remove(notice.key)
+              : Effect.void,
+          ),
+        );
+      }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt
@@ -301,6 +319,7 @@ const make = Effect.gen(function* () {
       )
       ON CONFLICT(notice_key) DO NOTHING
     `.pipe(
+      Effect.retry({ times: 2 }),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to persist launch completion notice", {
           noticeKey: key,
