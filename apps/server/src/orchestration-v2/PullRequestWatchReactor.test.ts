@@ -603,6 +603,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* watch(true, "start");
 
       let headSha = "ad70160aaa";
+      let comments: ReadonlyArray<PullRequestComment> = [];
       const host = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -625,8 +626,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             })),
           activity: () =>
             Effect.succeed({
-              comments: [],
-              commentCount: 0,
+              comments,
+              commentCount: comments.length,
               commentsTruncated: false,
               reviewThreads: [],
               commits: [],
@@ -673,6 +674,29 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* restarted.sweep;
       yield* worker.drain();
       assert.deepEqual(yield* summaries, ["#12: checks passed", "#12: checks passed"]);
+
+      // The second read has to happen although nothing on the host changed since the first.
+      comments = [
+        {
+          id: "status",
+          kind: "issue-comment",
+          body: "Review complete.",
+          author: { login: "review-bot", name: null, avatarUrl: null },
+          createdAt: "1969-12-31T00:00:00.000Z",
+          editedAt: DateTime.formatIso(yield* DateTime.now),
+          url: null,
+          path: null,
+          reviewState: null,
+        },
+      ];
+      yield* TestClock.adjust("10 minutes");
+      yield* restarted.sweep;
+      yield* worker.drain();
+      assert.lengthOf(yield* summaries, 2);
+      yield* restarted.sweep;
+      yield* restarted.sweep;
+      yield* worker.drain();
+      assert.deepEqual((yield* summaries).slice(2), ["#12: edited comments"]);
       yield* watch(false, "end");
     }),
   );
