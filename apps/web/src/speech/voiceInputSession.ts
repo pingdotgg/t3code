@@ -46,7 +46,7 @@ const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
 export const IDLE_VOICE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
-type DraftInput = {
+type DraftInput = Pick<VoiceDraftSnapshot, "dictationAt"> & {
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
 };

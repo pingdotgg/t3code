@@ -1,6 +1,6 @@
 import type { SpeechStreamText } from "@t3tools/contracts/speech";
 import { Extension, type Editor } from "@tiptap/core";
-import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import type { Node } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
@@ -105,6 +105,9 @@ export const ComposerDictation = Extension.create({
     ];
   },
 });
+
+/** The document position the live text is shown at, while dictating. */
+export const dictationAnchor = (state: EditorState) => key.getState(state)?.anchor;
 
 export function syncDictation(editor: Editor | null, next: SpeechStreamText | null) {
   if (!editor || editor.isDestroyed) return;

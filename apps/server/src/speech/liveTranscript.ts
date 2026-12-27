@@ -43,7 +43,7 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
   const join = (left: string, right: string) => (left && right ? `${left} ${right}` : left + right);
   const speaking = (i: number) => (probs[i] ?? 0) > 0.3;
   // A soft last word can stay under the speech threshold. Reach for it only when something is
-  // there, so stopping after real silence needs no further pass.
+  // there, so real silence needs no further pass.
   const reach = (last: number) =>
     probs.slice((last + tail) / frame, (last + trail) / frame).some((p) => p > 0.1) ? trail : tail;
 
@@ -119,7 +119,7 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
     }
   };
 
-  const hear = async (last: number, after = tail) => {
+  const hear = async (last: number, after: number) => {
     const from = Math.max(dropped, start - (settledText ? context : 0));
     const to = Math.min(length, last + after);
     const began = performance.now();
@@ -170,14 +170,16 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
         start = Math.max(start, now.limit - tail);
         return null;
       }
-      if (Math.min(length, now.last + tail) <= heardTo) {
+      // Once a pause is long enough to tell, hear a soft last word before anything settles past it.
+      const after = length - now.last >= trail ? reach(now.last) : tail;
+      if (Math.min(length, now.last + after) <= heardTo) {
         // A long pause ends even a short phrase; speech after it is out of reach until then.
-        if (!now.complete) settle(now.last + tail);
+        if (!now.complete) settle(now.last + after);
         return null;
       }
       if (now.complete && !settledText && now.last - now.first < onset) return null;
       heardAt = length;
-      await hear(now.last);
+      await hear(now.last, after);
       const paused = length - now.last >= tail;
       const raw = words.map((word) => word.text);
       const next = paused ? raw : steady(raw);
@@ -206,11 +208,11 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
           start = now.limit;
           continue;
         }
-        const after = now.complete ? reach(now.last) : tail;
+        const after = reach(now.last);
         if (Math.min(length, now.last + after) > heardTo) await hear(now.last, after);
         if (now.complete) return join(settledText, words.map((w) => w.text).join(" "));
         // Audio that arrived faster than it was decoded still settles one phrase at a time.
-        settle(settlePoint(now.last) ?? now.last + tail);
+        settle(settlePoint(now.last) ?? now.last + after);
         heardTo = -1;
       }
     },

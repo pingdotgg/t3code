@@ -92,6 +92,8 @@ export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
+  /** Where an editor that shows the live text has it now, through every edit since the start. */
+  readonly dictationAt?: number | undefined;
 };
 
 export type VoiceRecorderStatus = {
@@ -206,7 +208,8 @@ export function resolveTranscriptCommit(
 
   const { text } = current;
   // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
-  // ambiguous over repeated text, so insert after the selection under both extreme alignments.
+  // ambiguous over repeated text, so insert after the selection under both extreme alignments,
+  // unless the editor followed the edits itself.
   const unchanged = text === captured.text;
   // A select-all is usually left over from copying the draft, not a request to replace it.
   const coversDraft = ({ start, end }: VoiceDraftSnapshot["selection"]) =>
@@ -219,10 +222,11 @@ export function resolveTranscriptCommit(
       : current.selection;
   const end = unchanged
     ? captured.selection.end
-    : Math.max(
+    : (current.dictationAt ??
+      Math.max(
         mapPosition(captured.text, text, captured.selection.end, false),
         mapPosition(captured.text, text, captured.selection.end, true),
-      );
+      ));
   const start = unchanged && !keepsDraft ? captured.selection.start : end;
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;

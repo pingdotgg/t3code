@@ -2466,6 +2466,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           start: snapshot.expandedCursor,
           end: snapshot.expandedCursor,
         },
+        dictationAt: composerEditorRef.current?.readDictationPosition(),
       };
     },
     commitDraft: (text, selection) => {

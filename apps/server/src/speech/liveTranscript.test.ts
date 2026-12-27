@@ -117,6 +117,17 @@ it("keeps going after a long pause and keeps a soft word said before it", async 
   expect(shown.at(-1)).toBe(texts.join(" "));
   expect(await live.finish()).toBe(texts.join(" "));
 
+  // The pause settles the phrase long before Stop, so both soft words must be heard by then.
+  const settled = harness(texts);
+  await settled.feed(
+    speak(
+      words
+        .slice(0, 3)
+        .map(({ text }, i) => ({ text, seconds: 0.6, soft: i > 0, pause: i === 2 ? 14 : 0 })),
+    ),
+  );
+  expect(await settled.live.finish()).toBe("send it please");
+
   const early = harness(texts);
   await early.feed(speak(words.slice(0, 3)));
   expect(await early.live.finish()).toBe("send it please");

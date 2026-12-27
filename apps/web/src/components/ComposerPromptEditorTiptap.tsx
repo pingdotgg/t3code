@@ -1,5 +1,5 @@
 import "../composer-markdown-math";
-import { ComposerDictation, syncDictation } from "./composerDictation";
+import { ComposerDictation, dictationAnchor, syncDictation } from "./composerDictation";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -207,6 +207,8 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
+  /** Where in the draft the live dictation is shown. */
+  readDictationPosition: () => number | undefined;
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
@@ -2685,6 +2687,12 @@ function ComposerPromptEditorTiptapInner(
       readSelectionRange: () => {
         readSnapshot();
         return selectionRangeRef.current;
+      },
+      readDictationPosition: () => {
+        const anchor = editor ? dictationAnchor(editor.state) : undefined;
+        if (!editor || anchor === undefined) return undefined;
+        const map = serializeEditorDoc(editor.state.doc);
+        return Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, anchor)));
       },
       captureAttachmentInsertion: () =>
         editor
