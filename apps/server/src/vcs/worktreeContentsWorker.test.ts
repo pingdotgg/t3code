@@ -130,4 +130,26 @@ describe("removeRebuildableFolders", () => {
     assert.isTrue(NodeFS.existsSync(NodePath.join(nodeModules, "a.js")));
     assert.isTrue(NodeFS.existsSync(NodePath.join(nodeModules, "nested", ".git", "HEAD")));
   });
+
+  it("refuses to stage or delete a rebuildable folder that is a mount point", () => {
+    const worktree = makeWorktreeDir();
+    const nodeModules = NodePath.join(worktree, "node_modules");
+    writeFile(nodeModules, "pkg/index.js");
+
+    const fs = process.getBuiltinModule("node:fs");
+    const { existsSync, readFileSync } = fs;
+    vi.spyOn(fs, "existsSync").mockImplementation((path) =>
+      path === "/proc/self/mountinfo" ? true : existsSync(path),
+    );
+    vi.spyOn(fs, "readFileSync").mockImplementation(((
+      path: NodeFS.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) =>
+      path === "/proc/self/mountinfo"
+        ? `42 1 0:42 / ${nodeModules} rw,relatime - tmpfs tmpfs rw\n`
+        : (readFileSync as (...args: unknown[]) => unknown)(path, ...rest)) as typeof readFileSync);
+
+    assert.throws(() => removeRebuildableFolders([nodeModules]), /is a mount point/);
+    assert.isTrue(NodeFS.existsSync(NodePath.join(nodeModules, "pkg", "index.js")));
+  });
 });

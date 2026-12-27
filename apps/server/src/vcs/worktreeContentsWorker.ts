@@ -190,7 +190,6 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
     targets: ReadonlyArray<string>,
     aside: string | undefined,
   ) => {
-    refuseMountPoints(fs, folder);
     fs.accessSync(NodePath.dirname(folder), fs.constants.W_OK | fs.constants.X_OK);
     const { dev } = fs.lstatSync(folder);
     refuseProtected(fs, folder, dev);
@@ -230,6 +229,7 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
       // A folder swapped for a link since it was measured leads somewhere else.
       if (!fs.lstatSync(folder).isDirectory() || fs.realpathSync(folder) !== folder)
         throw new Error(`'${folder}' is not a folder in this worktree`);
+      refuseMountPoints(fs, folder);
       const names = fs.readdirSync(folder);
       let aside: string | undefined;
       let processed = 0;
