@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -14,10 +15,14 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import * as WatchWorker from "./process/WatchWorker.ts";
+
 interface DirectoryWatchHandle {
   on(event: "error", listener: (error: unknown) => void): unknown;
   on(event: "close", listener: () => void): unknown;
-  readonly close: () => void;
+  /** For a watch that does not register at once: resolves when it has, rejects when it cannot. */
+  readonly ready?: Promise<void>;
+  close(): void | Promise<void>;
 }
 
 interface DirectoryWatchBackendService {
@@ -49,12 +54,28 @@ export const DirectoryWatchBackend = Context.Reference<DirectoryWatchBackendServ
   "t3/watchDirectoryReplacements/DirectoryWatchBackend",
   {
     defaultValue: () => ({
-      watch: (directory, listener) => NodeFS.watch(directory, listener),
+      watch: (directory, listener) =>
+        HostProcess.Platform.defaultValue() === "win32"
+          ? WatchWorker.watch(directory, {}, listener)
+          : NodeFS.watch(directory, listener),
       statIdentity: defaultStatIdentity,
       realPath: defaultRealPath,
     }),
   },
 );
+
+// Only a watch on the worker thread has something to wait for; the others must not lose a turn.
+const settled = <E = never>(
+  wait: () => void | Promise<void>,
+  onError?: (cause: unknown) => E,
+): Effect.Effect<void, E> =>
+  Effect.suspend(() => {
+    const pending = wait();
+    if (!pending) return Effect.void;
+    return onError
+      ? Effect.tryPromise({ try: () => pending, catch: onError })
+      : Effect.promise(() => pending);
+  });
 
 /** Buffer parent events before opening the child watch so a replacement cannot strand it. */
 export const watchDirectoryReplacements = <R>(
@@ -115,8 +136,8 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
           },
           catch: watchError,
         }),
-        (watcher) => Effect.sync(() => watcher.close()),
-      );
+        (watcher) => settled(() => watcher.close()),
+      ).pipe(Effect.tap((watcher) => settled(() => watcher.ready, watchError)));
       watched = yield* backend.statIdentity(path);
       yield* Deferred.succeed(ready, undefined);
       return Stream.fromQueue(changes).pipe(
