@@ -6715,22 +6715,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // `push -u` exits 0 without the upstream when another writer holds the config lock.
   const recordPushedUpstream = Effect.fn("recordPushedUpstream")(
-    function* (
-      cwd: string,
-      branch: string,
-      remoteName: string,
-      publishBranch: string,
-      replacesMerge: boolean,
-    ) {
+    function* (cwd: string, branch: string, remoteName: string, publishBranch: string) {
       const mergeKey = `branch.${branch}.merge`;
       const mergeRef = `refs/heads/${publishBranch}`;
-      // Without a prior upstream, Git ignores a merge ref with no remote, so losing the second
-      // write leaves none rather than a wrong one. With another branch recorded, clear the
-      // ref so the old remote is not paired with the new branch.
+      // If the remote write fails, don't pair the new ref with the old remote or remove an unchanged ref.
+      const previousMerge = yield* readConfigValue(cwd, mergeKey);
       yield* writeConfigValue({ cwd, key: mergeKey, value: mergeRef });
       yield* writeConfigValue({ cwd, key: `branch.${branch}.remote`, value: remoteName }).pipe(
         Effect.tapError(() =>
-          replacesMerge
+          previousMerge !== mergeRef
             ? executeGitWithStableDiagnostics(
                 "GitVcsDriver.pushCurrentBranch.clearPartialUpstream",
                 cwd,
@@ -6984,13 +6977,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         status: "pushed" as const,
         branch,
         upstreamBranch: `${requestedRemoteName}/${publishBranch}`,
-        setUpstream: yield* recordPushedUpstream(
-          cwd,
-          branch,
-          requestedRemoteName,
-          publishBranch,
-          false,
-        ),
+        setUpstream: yield* recordPushedUpstream(cwd, branch, requestedRemoteName, publishBranch),
       };
     }
 
@@ -7112,13 +7099,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
         { timeoutMs: null, pushes: true },
       );
-      const setUpstream = yield* recordPushedUpstream(
-        cwd,
-        branch,
-        remoteName,
-        publishBranch,
-        upstream !== null && upstream.branchName !== publishBranch,
-      );
+      const setUpstream = yield* recordPushedUpstream(cwd, branch, remoteName, publishBranch);
       return {
         status: "pushed" as const,
         branch,
