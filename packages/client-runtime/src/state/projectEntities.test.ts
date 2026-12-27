@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
+import { repliedServerPathsAtom } from "./repositoryServerPaths.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -84,6 +85,12 @@ it("names a repository without the path its own server is mounted below", () => 
     // `gitlab/app` is a group called like the path: no web address there is that short.
     expect(label("code.example.test", "gitlab/app")).toBe("gitlab/app");
     expect(label("gitlab.com", "gitlab/team/app")).toBe("gitlab/team/app");
+
+    // A repository tracked in another folder is on a host that no project's identity names.
+    registry.set(repliedServerPathsAtom, new Map([["folder.example.test", "gitlab"]]));
+    const labelWithReplies = registry.get(projects.repositoryLabelAtom);
+    expect(labelWithReplies("folder.example.test", "gitlab/team/app")).toBe("team/app");
+    expect(labelWithReplies("code.example.test", "gitlab/team/app")).toBe("team/app");
   } finally {
     registry.dispose();
   }

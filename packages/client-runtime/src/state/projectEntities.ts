@@ -10,6 +10,7 @@ import { scopeProject } from "./models.ts";
 import { isScratchProject } from "./projects.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } from "./entities.ts";
+import { repliedServerPathsAtom } from "./repositoryServerPaths.ts";
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
@@ -118,7 +119,7 @@ export function createEnvironmentProjectAtoms(input: {
   let previousServerPaths: ReadonlyArray<string> = [];
   let previousRepositoryLabel: RepositoryLabel = (_host, repository) => repository;
   const repositoryLabelAtom = Atom.make((get) => {
-    const serverPaths = new Map<string, string>();
+    const serverPaths = new Map(get(repliedServerPathsAtom));
     for (const { repositoryIdentity: identity } of get(projectsAtom)) {
       if (identity?.serverPath) {
         serverPaths.set(identity.canonicalKey.split("/")[0]!, identity.serverPath);
