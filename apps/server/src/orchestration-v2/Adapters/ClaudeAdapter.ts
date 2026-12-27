@@ -7417,8 +7417,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...names.filter((name) => name.endsWith(".json")).map((name) => path.join(dropIns, name)),
       );
     }
-    const contents = yield* Effect.forEach(files, (file) =>
-      fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined)),
+    const contents = yield* Effect.forEach(
+      files,
+      (file) => fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined)),
+      { concurrency: "unbounded" },
     );
     return [
       launchArgSettings?.env,

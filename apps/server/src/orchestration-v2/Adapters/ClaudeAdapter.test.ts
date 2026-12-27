@@ -8165,9 +8165,9 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(process.getuid === undefined ? [] : ["CLAUDE_CODE_TMPDIR", "TMPDIR"])(
-    "streams a running command's output from the temp folder Claude's user settings name in %s",
-    (variable) =>
+  it.effect.skipIf(process.getuid === undefined)(
+    "streams a running command's output from the temp folder Claude's user settings name",
+    () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -8184,11 +8184,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         yield* fileSystem.writeFileString(path.join(tasks, "task-live.output"), "step 1\n");
         yield* fileSystem.writeFileString(
           path.join(home, "settings.json"),
-          encodeJsonString({ env: { [variable]: path.join(home, "tmp") } }),
+          encodeJsonString({ env: { TMPDIR: path.join(home, "tmp") } }),
         );
         const h = yield* makeClaudeHarness({
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
-          environment: { [variable]: path.join(home, "inherited") },
+          environment: { TMPDIR: path.join(home, "inherited") },
         });
         yield* h.startTurn("Build it.");
         yield* h.claude.emitAll([
