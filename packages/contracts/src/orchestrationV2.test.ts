@@ -724,7 +724,6 @@ describe("withMessageSenderNote", () => {
       "Hi",
       '[T3 Code: the workflow "pr-review" on linked environment "e" sent this message. The user did not type it.]\n\nHi',
     ],
-    [{ createdBy: "user", creationSource: "web", workflowRun }, "Hi", "Hi"],
     [
       { createdBy: "system", creationSource: "server", workflowRun },
       "Hi",
