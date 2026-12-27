@@ -356,6 +356,11 @@ describe("Git output collection", () => {
       const error = yield* driver.execute(input).pipe(Effect.flip);
       assert.equal(error.outputLength, 4);
       assert.include(error.detail, "exceeded 3 bytes");
+
+      // The three-byte cap splits the second character of GBK-encoded 中文.
+      const gbk = yield* makeDriver({ stdout: Buffer.from("d6d0cec4", "hex") });
+      const cut = yield* gbk.execute({ ...input, appendTruncationMarker: true });
+      assert.equal(cut.stdout, "中\uFFFD");
     }).pipe(
       Effect.provide(
         layerServerConfig.pipe(
@@ -943,6 +948,12 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       }
       if (name === ".early-adopted") yield* git(folder, ["switch", "-c", "mine"]);
       if (file) yield* writeTextFile(folder, file, "keep\n");
+      if (name === ".early-paused") {
+        yield* git(folder, ["rebase", "--autostash", "-i", "HEAD"], {
+          GIT_SEQUENCE_EDITOR: "echo break >",
+        });
+        assert.equal(yield* git(folder, ["status", "--porcelain"]), "");
+      }
       if (name === ".early-committed") {
         yield* git(folder, ["add", "."]);
         yield* git(folder, ["commit", "-m", "Keep"]);
@@ -953,8 +964,10 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     });
     yield* TestClock.setTime(NodeFS.statSync(cwd).mtimeMs);
     const abandoned = yield* leftover(".early-abandoned", 2);
+    const paused = yield* leftover(".early-paused", 2, "README.md");
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
     const kept = [
+      paused,
       yield* leftover(".early-unreferenced", 2),
       yield* leftover(".early-busy", 2),
       yield* leftover(".early-manual", 2),
@@ -994,6 +1007,8 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       kept.filter((folder) => !NodeFS.existsSync(folder)),
       [],
     );
+    yield* git(paused, ["rebase", "--abort"]);
+    assert.equal(NodeFS.readFileSync(NodePath.join(paused, "README.md"), "utf8"), "keep\n");
 
     const unused = yield* createAhead;
     yield* Fiber.interrupt(unused.fiber);
@@ -5046,6 +5061,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isTrue(newOid!.length >= 7 && newSubSha.startsWith(newOid!));
             assert.match(conversionHash!, /^[0-9a-f]{16}$/);
             assert.equal(status, "M");
+
+            const hidden = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+            const [uncommitted, branch] = hidden.sources;
+            assert.deepEqual(uncommitted!.files, []);
+            assert.include(branch!.diff, `-Subproject commit ${oldSubSha}\n`);
+            assert.include(branch!.diff, `+Subproject commit ${newSubSha}\n`);
           }),
         ),
     );
@@ -6975,6 +6996,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.deepStrictEqual(
           status.workingTree.files.map((file) => file.path),
           ["README.md"],
+        );
+      }),
+    );
+
+    it.effect("removes the lock a killed Git leaves beside the refreshed index copy", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let lockPath: string | undefined;
+        // A force-killed Git, as taskkill ends it on Windows, cannot remove its own lock.
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command) || !command.args.includes("--refresh")) {
+            return delegate.spawn(command);
+          }
+          lockPath = `${command.options.env?.GIT_INDEX_FILE}.lock`;
+          NodeFS.writeFileSync(lockPath, "");
+          return Effect.succeed(makeFailedHandle(""));
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsLocal(cwd);
+
+        assert.include(lockPath, "t3-refresh");
+        const names = yield* fileSystem.readDirectory(path.join(cwd, ".git"));
+        assert.deepStrictEqual(
+          names.filter((name) => name.includes("t3-refresh")),
+          [],
         );
       }),
     );
@@ -12020,6 +12073,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(error.message, "pre-push hook exited with status 1");
           assert.notInclude(error.message, "script");
         }
+      }),
+    );
+
+    // regression: #66240
+    it.effect("finishes a push or branch switch whose hook prints more than the output cap", () =>
+      Effect.gen(function* () {
+        const { cwd, driver } = yield* repoToPush();
+        const hooks = NodePath.join(cwd, ".git", "hooks");
+        const noisyHook = (name: string, exitCode: number) =>
+          NodeFS.writeFileSync(
+            NodePath.join(hooks, name),
+            `#!/bin/sh\nhead -c 1100000 /dev/zero | tr '\\0' x >&2\nexit ${exitCode}\n`,
+            { mode: 0o755 },
+          );
+        NodeFS.mkdirSync(hooks, { recursive: true });
+        yield* git(cwd, ["branch", "other"]);
+
+        noisyHook("pre-push", 1);
+        const refused = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
+        assert.deepInclude(refused, { reason: "push_hook_failed" });
+        noisyHook("pre-push", 0);
+        assert.deepInclude(yield* driver.pushCurrentBranch(cwd, null), { status: "pushed" });
+        assert.include(
+          yield* git(cwd, ["ls-remote", "origin", "refs/heads/topic"]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
+
+        noisyHook("post-checkout", 0);
+        assert.equal((yield* driver.switchRef({ cwd, refName: "other" })).refName, "other");
       }),
     );
 

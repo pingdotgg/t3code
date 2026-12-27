@@ -423,4 +423,33 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
       );
     },
   );
+
+  it.effect(
+    "[#66454] recovering a stopped turn keeps a late report that its prompt was dropped",
+    () => {
+      const thread = Thread.ref("stopped-restart-dropped");
+      const restart = Story.tag("restart", Provider.interruptTurn);
+      const reported = Story.projection(thread, ({ providerTurns }) => {
+        assert.isTrue(providerTurns[0]?.promptDropped);
+      });
+      return Story.make({ name: "stopped-restart-dropped" })(
+        Story.runningTurn(thread, "first"),
+        Story.when(Thread.restart(thread, "second")),
+        Story.call(restart, { threadId: thread }),
+        Story.when(Thread.stop(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("3 seconds"),
+        Story.runs(thread, ["interrupted"]),
+        Story.when(Thread.send(thread, "third")),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        reported,
+        Story.succeed(Provider.interruptTurn),
+        reported,
+        Story.turnStarts(thread, /third/),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
 });

@@ -165,6 +165,8 @@ export interface TailscaleStatus {
    * does not mean the tailnet is reachable. `null` when the CLI omits BackendState.
    */
   readonly running: boolean | null;
+  /** Narrower than `running === false`: `tailscale serve` still works while Tailscale is starting. */
+  readonly stopped: boolean;
   readonly magicDnsName: string | null;
   readonly tailnetIpv4Addresses: readonly string[];
   /**
@@ -235,6 +237,7 @@ export const parseTailscaleStatus = (
       const capMap = parsed.Self?.CapMap;
       return {
         running: parsed.BackendState === undefined ? null : parsed.BackendState === "Running",
+        stopped: parsed.BackendState === "Stopped",
         magicDnsName: normalizeMagicDnsName(parsed),
         tailnetIpv4Addresses,
         httpsServeEnabled:
@@ -554,6 +557,7 @@ const TailscaleServeConfigJson = Schema.Struct({
       }),
     ),
   ),
+  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
 });
 const TailscaleServeStatusJson = Schema.Struct({
   ...TailscaleServeConfigJson.fields,
@@ -764,6 +768,28 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
   },
 );
 
+/**
+ * Whether Serve itself answers HTTP on `servePort`, outside any Tailscale Service, and a handler can
+ * be added there: `tailscale serve` ends Funnel for every path on the port it publishes to.
+ */
+export const readTailscaleServePortIsShareable = Effect.fn(
+  "tailscale.readTailscaleServePortIsShareable",
+)(function* (servePort: number) {
+  const status = decodeTailscaleServeStatusJson(
+    yield* readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT),
+  );
+  if (Option.isNone(status)) {
+    return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
+  }
+  const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
+  return (
+    Object.keys(status.value?.Web ?? {}).some(onPort) &&
+    !Object.entries(status.value?.AllowFunnel ?? {}).some(
+      ([hostPort, allowed]) => allowed && onPort(hostPort),
+    )
+  );
+});
+
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
 /**
@@ -921,23 +947,32 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   return configured.published;
 });
 
+export type TailscaleHttpsProbeResult = "matched" | "other-https" | "unreachable";
+
 export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHttpsEndpoint")(
   function* (input: {
     readonly baseUrl: string;
     readonly environmentId: string;
     readonly timeout?: Duration.Input;
-  }) {
+  }): Effect.fn.Return<TailscaleHttpsProbeResult, never, HttpClient.HttpClient> {
     const client = yield* HttpClient.HttpClient;
-    const descriptor = yield* Effect.gen(function* () {
-      const url = new URL("/.well-known/t3/environment", input.baseUrl);
-      const response = yield* client
-        .execute(HttpClientRequest.get(url.toString()))
-        .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+    const url = new URL("/.well-known/t3/environment", input.baseUrl);
+    let receivedResponse = false;
+    // Any HTTP response over TLS proves Tailscale Serve is actively terminating HTTPS on this port.
+    const matched = yield* Effect.gen(function* () {
+      const response = yield* client.execute(HttpClientRequest.get(url.toString()));
+      receivedResponse = true;
       // Another app or another T3 server can hold the Serve port; only our own descriptor counts.
-      return yield* HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)(response);
-    }).pipe(Effect.timeoutOption(input.timeout ?? TAILSCALE_PROBE_TIMEOUT));
-
-    return Option.isSome(descriptor) && descriptor.value.environmentId === input.environmentId;
+      const ok = yield* HttpClientResponse.filterStatusOk(response);
+      const descriptor = yield* HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)(
+        ok,
+      );
+      return descriptor.environmentId === input.environmentId;
+    }).pipe(
+      Effect.timeoutOption(input.timeout ?? TAILSCALE_PROBE_TIMEOUT),
+      Effect.map((result) => Option.isSome(result) && result.value),
+      Effect.orElseSucceed(() => false),
+    );
+    return matched ? "matched" : receivedResponse ? "other-https" : "unreachable";
   },
-  Effect.orElseSucceed(() => false),
 );
