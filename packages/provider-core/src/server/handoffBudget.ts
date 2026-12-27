@@ -397,11 +397,11 @@ export function selectHistory(input: {
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   const isUserInstruction = (message: OrchestrationV2HistoricalMessage) =>
     !message.automatedPrompt && isInstruction(message);
+  // Typed instructions go first, but an agent or scheduled task may have written the thread's brief.
   tryAdd(messages.findLastIndex(isUserInstruction));
+  tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isUserInstruction));
-  // An agent or scheduled task may have written the thread's brief, so its prompts come next.
-  tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findIndex(isInstruction));
   tryAdd(
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),

@@ -421,6 +421,13 @@ describe("handoff budget", () => {
       }
     });
 
+    it("reserves an automated brief before a reply that would crowd it out", () => {
+      const brief = { ...user(1, "x".repeat(20_000)), automatedPrompt: true };
+      const reply = assistant(2, "x".repeat(48_000));
+      const selected = selectHistory({ messages: [brief, reply], coverage: "runs 1-2", budget });
+      assert.deepEqual(selected.messages, [brief]);
+    });
+
     it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
       const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
       const resume = { ...user(203, "Continue where you left off."), usageLimitResume: true };
