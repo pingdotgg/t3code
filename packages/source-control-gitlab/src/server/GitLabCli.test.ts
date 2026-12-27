@@ -373,3 +373,45 @@ layer("GitLabCli.layer", (it) => {
       }),
   );
 });
+
+it.effect.each([
+  // As glab writes it on its first run.
+  { settings: "api_host: gitlab.com\n    # Such as 'gitlab'\n    subfolder:\n", path: "" },
+  { settings: "subfolder: gitlab\n", subfolder: "/gitlab/", path: "gitlab" },
+  {
+    settings: "api_host: https://code.example.com:8443/gitlab\n",
+    api_host: "https://code.example.com:8443/gitlab",
+    path: "gitlab",
+  },
+  // Another server's path says nothing about this one.
+  { settings: "api_host: api.example.com/gitlab\n", api_host: "api.example.com/gitlab", path: "" },
+])("reads a server's path from glab's settings: $settings", (row) =>
+  Effect.gen(function* () {
+    const asked: Array<string> = [];
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: ({ args }) => {
+                asked.push(args[2]!);
+                return Effect.succeed(
+                  processOutput((args[2] === "subfolder" ? row.subfolder : row.api_host) ?? ""),
+                );
+              },
+            },
+          }),
+          FileSystem.layerNoop({ readFileString: () => Effect.succeed(row.settings) }),
+          Layer.succeed(HostProcess.Environment, {}),
+        ),
+      ),
+    );
+    assert.strictEqual(yield* glab.serverPath("code.example.com"), row.path);
+    assert.strictEqual(yield* glab.serverPath("code.example.com"), row.path);
+    // glab starts only where its settings can have a path, and once per server.
+    assert.deepStrictEqual(
+      asked.toSorted(),
+      row.subfolder === undefined && row.api_host === undefined ? [] : ["api_host", "subfolder"],
+    );
+  }),
+);

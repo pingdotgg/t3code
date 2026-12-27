@@ -1,4 +1,6 @@
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -29,6 +31,9 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
+/** A `subfolder`, or an `api_host` with a path, in glab's YAML settings. */
+const PATH_SETTING =
+  /^[^#\n]*\b(?:subfolder["']?:[^\S\n]*(?!["']{2})[^\s#]|api_host["']?:[^\S\n]*["']?(?:https?:\/\/)?[^\s"'/#]+\/[^\s"'#])/imu;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -320,6 +325,12 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
+    /**
+     * The path `host` is served below, `gitlab` for `https://host/gitlab/team/app`, as glab's
+     * settings have it; empty when it has none or it could not be read.
+     */
+    readonly serverPath: (host: string) => Effect.Effect<string>;
+
     readonly listMergeRequests: (input: {
       readonly cwd: string;
       readonly headSelector: string;
@@ -540,6 +551,7 @@ export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const defaultGitLabHost = defaultHost(environment);
   const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
 
@@ -619,6 +631,55 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Most servers have no path, and glab's settings file tells so without starting glab. Only glab
+  // knows which of its settings apply to a host, so it is asked in every other case.
+  const mayHavePath = Effect.gen(function* () {
+    const { GITLAB_SUBFOLDER, GITLAB_API_HOST, GLAB_CONFIG_DIR, XDG_CONFIG_HOME } = environment;
+    if (GITLAB_SUBFOLDER || GITLAB_API_HOST || GLAB_CONFIG_DIR) return true;
+    const read = (directory: string) =>
+      fileSystem.readFileString(`${directory}/glab-cli/config.yml`).pipe(
+        Effect.map((text) => (PATH_SETTING.test(text) ? "path" : "none")),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("missing")),
+        Effect.orElseSucceed(() => "path"),
+      );
+    const settings = yield* Effect.forEach(
+      [
+        XDG_CONFIG_HOME || `${homeDirectory}/.config`,
+        `${homeDirectory}/Library/Application Support`,
+      ],
+      read,
+    );
+    return !settings.includes("none") || settings.includes("path");
+  });
+
+  // glab needs the path for its own requests, so its settings have it and no request to the server
+  // is needed. A failed read counts as no path until the entry expires, so it is not retried on
+  // every identity read.
+  const serverPaths = yield* Cache.make({
+    capacity: 64,
+    timeToLive: Duration.minutes(15),
+    lookup: Effect.fnUntraced(function* (host: string) {
+      if (!(yield* mayHavePath)) return "";
+      const setting = (key: string) =>
+        // Inside a checkout, glab would add that checkout's own settings.
+        execute({ cwd: homeDirectory, host, args: ["config", "get", key, "--host", host] }).pipe(
+          Effect.map(({ stdout }) => stdout.trim()),
+        );
+      const [subfolder, apiHost] = yield* Effect.all([setting("subfolder"), setting("api_host")], {
+        concurrency: 2,
+      }).pipe(Effect.orElseSucceed(() => ["", ""] as const));
+      // Before glab 1.87 only `api_host` could have the path. It can also name another server.
+      const hostname = (value: string) => hostOf(value).replace(/:\d+$/, "");
+      const path =
+        subfolder !== "" || hostname(apiHost) !== hostname(host)
+          ? subfolder
+          : apiHost.replace(/^(?:[a-z]+:\/\/)?[^/]*/iu, "");
+      return path.replace(/^\/+|\/+$/gu, "");
+    }),
+  });
+  const serverPath: GitLabCli["Service"]["serverPath"] = (host) =>
+    host === "gitlab.com" ? Effect.succeed("") : Cache.get(serverPaths, host);
+
   const executeMergeRequest = (input: {
     readonly cwd: string;
     readonly reference: string;
@@ -672,6 +733,7 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
+    serverPath,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;

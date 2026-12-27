@@ -345,3 +345,40 @@ it.effect(
       assert.isNull(yield* provider.publishHost!({ cwd }));
     }),
 );
+
+it.effect.each([
+  ["https://gitlab.example.test/gitlab/team/app.git", "gitlab/team/app", "gitlab"],
+  // An SSH remote and a name of two parts cannot contain the path, so glab is not asked.
+  ["git@gitlab.example.test:gitlab/team/app.git", "gitlab/team/app", undefined],
+  ["https://gitlab.example.test/gitlab/app.git", "gitlab/app", undefined],
+  // A nested group on a server with a path it is not below.
+  ["https://gitlab.example.test/tools/team/app.git", "tools/team/app", undefined],
+] as const)("names the path %s is served below", ([remoteUrl, displayName, serverPath]) =>
+  Effect.gen(function* () {
+    const asked: Array<string> = [];
+    const provider = yield* makeProvider({
+      serverPath: (host) => {
+        asked.push(host);
+        return Effect.succeed("gitlab");
+      },
+    });
+    const identity = {
+      canonicalKey: normalizeGitRemoteUrl(remoteUrl),
+      locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
+      rootPath: "/repo",
+      displayName,
+      provider: SourceControlProviderKind.make("gitlab"),
+    };
+    const refined = yield* provider.refineRepositoryIdentity!({
+      identity,
+      resolveContext: () => Effect.die("A recognised host needs no login check."),
+    });
+    assert.strictEqual(refined.serverPath, serverPath);
+    assert.deepStrictEqual(
+      asked,
+      remoteUrl.startsWith("https") && displayName.split("/").length > 2
+        ? ["gitlab.example.test"]
+        : [],
+    );
+  }),
+);

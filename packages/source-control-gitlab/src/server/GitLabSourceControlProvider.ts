@@ -1,3 +1,4 @@
+import { repositoryLabel } from "@t3tools/contracts/environment";
 import {
   SourceControlProviderKind,
   SourceControlProviderError,
@@ -130,9 +131,9 @@ function unknownRemoteProvider(remoteUrl: string) {
 }
 
 // A glab login confirms a self-hosted GitLab whose hostname does not identify its provider.
-const refineRepositoryIdentity: NonNullable<
+const confirmGitLabIdentity: NonNullable<
   SourceControlProvider.SourceControlProvider["Service"]["refineRepositoryIdentity"]
-> = Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(function* ({
+> = Effect.fn("GitLabSourceControlProvider.confirmGitLabIdentity")(function* ({
   identity,
   resolveContext,
 }) {
@@ -298,7 +299,28 @@ export const make = Effect.gen(function* () {
         return GitLabChangeRequestTemplate.detect(cwd, treeish, git.execute);
       },
     ),
-    refineRepositoryIdentity,
+    // Only a web address contains the path its server is below, and a name below one has at least
+    // three parts. No other remote asks glab for it.
+    refineRepositoryIdentity: Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(
+      function* (input) {
+        const identity = yield* confirmGitLabIdentity(input);
+        const { displayName, locator } = identity;
+        if (
+          identity.provider !== discovery.kind ||
+          displayName === undefined ||
+          displayName.split("/").length < 3 ||
+          !/^https?:/iu.test(locator.remoteUrl)
+        ) {
+          return identity;
+        }
+        const host = parseGitRemoteHost(locator.remoteUrl)?.host;
+        if (host === undefined) return identity;
+        const serverPath = yield* gitlab.serverPath(host);
+        return repositoryLabel(displayName, serverPath) === displayName
+          ? identity
+          : { ...identity, serverPath };
+      },
+    ),
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
       if (input.url.host !== "gitlab.com") return undefined;

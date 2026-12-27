@@ -68,11 +68,11 @@ it("names a repository without the path its own server is mounted below", () => 
         {
           ...v2Project,
           repositoryIdentity: {
-            canonicalKey: "code.example.test/team/app",
+            canonicalKey: "code.example.test/gitlab/team/app",
             locator: {
               source: "git-remote",
               remoteName: "origin",
-              remoteUrl: "git@code.example.test:team/app.git",
+              remoteUrl: "https://code.example.test/gitlab/team/app.git",
             },
             serverPath: "gitlab",
           },
