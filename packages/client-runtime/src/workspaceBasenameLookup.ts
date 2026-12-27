@@ -235,6 +235,11 @@ const CD_OPTION = /^-[LPe@]+$/;
 
 type CommandOperands = (words: ReadonlyArray<string>) => ReadonlyArray<string>;
 
+// A command without these letters cannot name a folder. Quotes stay in a word, so `c"d"` is not
+// read as `cd` either.
+const mayChangeDirectory = (script: string) => script.includes("cd");
+const mayNameGitDirectory = (script: string) => script.includes("-C") && script.includes("git");
+
 const cdOperands: CommandOperands = ([name, ...rest]) => {
   if (name !== "cd") return [];
   let index = 0;
@@ -327,6 +332,7 @@ function commandDirectories(
   items: CommandTimelineItems,
   reply: TimelineItemSource,
   workspaceRoot: string,
+  mayHaveOperands: (script: string) => boolean,
   operandsOf: CommandOperands,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
@@ -336,6 +342,7 @@ function commandDirectories(
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
+    if (!mayHaveOperands(item.input)) continue;
     for (const operand of commandOperands(item.input, operandsOf).reverse()) {
       const directory = literalDirectory(operand, workspaceRoot);
       if (directory !== null) directories.add(directory);
@@ -355,7 +362,7 @@ export function agentWorkingDirectories(
   reply: TimelineItemSource,
   workspaceRoot: string,
 ): ReadonlyArray<string> {
-  return commandDirectories(items, reply, workspaceRoot, cdOperands);
+  return commandDirectories(items, reply, workspaceRoot, mayChangeDirectory, cdOperands);
 }
 
 /**
@@ -370,9 +377,13 @@ export function agentGitDirectories(
   exclude: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
   const seen = new Set(exclude.map(directoryKey));
-  return commandDirectories(items, reply, workspaceRoot, gitDirectoryOperands).filter(
-    (directory) => !seen.has(directoryKey(directory)),
-  );
+  return commandDirectories(
+    items,
+    reply,
+    workspaceRoot,
+    mayNameGitDirectory,
+    gitDirectoryOperands,
+  ).filter((directory) => !seen.has(directoryKey(directory)));
 }
 
 // Separators past a folder name repeat the folder; a root keeps its own.
