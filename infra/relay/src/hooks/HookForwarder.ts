@@ -270,6 +270,20 @@ const make = Effect.gen(function* () {
       return errorResponse(413, "payload_too_large");
     }
 
+    // Read before the database lookups: once the sender disconnects, the body is unreadable.
+    const body =
+      request.method === "GET"
+        ? Result.succeed(new Uint8Array(0))
+        : yield* readCappedBody(request).pipe(Effect.result);
+    if (Result.isFailure(body)) {
+      if (body.failure._tag === "HookBodyTooLarge") {
+        yield* outcome("payload_too_large");
+        return errorResponse(413, "payload_too_large");
+      }
+      yield* outcome("invalid_body");
+      return errorResponse(400, "invalid_body");
+    }
+
     const endpoint = yield* heldHooks.resolveEndpoint(parsed.endpointKey).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Failed to resolve hook endpoint", {
@@ -286,19 +300,6 @@ const make = Effect.gen(function* () {
       "relay.environment_id": endpoint.environmentId,
       "relay.hook.hold_while_offline": endpoint.holdWhileOffline,
     });
-
-    const body =
-      request.method === "GET"
-        ? Result.succeed(new Uint8Array(0))
-        : yield* readCappedBody(request).pipe(Effect.result);
-    if (Result.isFailure(body)) {
-      if (body.failure._tag === "HookBodyTooLarge") {
-        yield* outcome("payload_too_large");
-        return errorResponse(413, "payload_too_large");
-      }
-      yield* outcome("invalid_body");
-      return errorResponse(400, "invalid_body");
-    }
 
     // Reuse one delivery ID so inbox retries cannot rerun requests that reached the environment before timeout.
     yield* Effect.annotateCurrentSpan({ "relay.hook.body_bytes": body.success.byteLength });

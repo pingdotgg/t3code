@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
@@ -35,6 +36,7 @@ import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
+import { outliveSender } from "./hooks/outliveSender.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
 import * as Observability from "./observability.ts";
 import { RelayObservability } from "./observability.ts";
@@ -566,16 +568,19 @@ export const layer = Api.make(
 
     // Tags every request span with the deployed version, so errors split cleanly across deploys.
     const fetch = RelayRuntime.makeRelayHttpEffect(layerApp).pipe(
-      Effect.map((handle) =>
-        Effect.flatMap(versionMetadata, ({ id, tag }) =>
+      Effect.map((handle) => {
+        const tagged = Effect.flatMap(versionMetadata, ({ id, tag }) =>
           handle.pipe(
             Effect.annotateSpans({
               "cloudflare.script_version.id": id,
               "cloudflare.script_version.tag": tag,
             }),
           ),
-        ),
-      ),
+        );
+        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+          HookForwarder.isRelayHookPath(request.url) ? outliveSender(tagged) : tagged,
+        );
+      }),
     );
 
     return { fetch };
