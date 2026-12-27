@@ -55,7 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -10069,6 +10069,42 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         removeWorktreeContents(worktreePath, mark, process.pid);
 
         assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
+      }),
+    );
+
+    it.effect("frees installed packages on a disk with no room for a new folder", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const fs = process.getBuiltinModule("node:fs");
+        const worktreePath = fs.realpathSync(yield* makeTmpDir("git-worktrees-"));
+        const installed = pathService.join(worktreePath, "node_modules");
+        const files = ["pkg/index.js", "tool.js"];
+        for (const file of files) yield* writeTextFile(installed, file, "content\n");
+        yield* writeTextFile(worktreePath, "notes.txt", "mine\n");
+        const { mkdirSync, mkdtempSync } = fs;
+        // A new folder needs a free block, and there is none until a file is gone.
+        const needBlock = () => {
+          if (files.every((file) => fs.existsSync(pathService.join(installed, file))))
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        };
+        const mkdir = vi.spyOn(fs, "mkdirSync").mockImplementation((path, options) => {
+          needBlock();
+          return mkdirSync(path, options);
+        });
+        const mkdtemp = vi.spyOn(fs, "mkdtempSync").mockImplementation((prefix) => {
+          needBlock();
+          return mkdtempSync(prefix);
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            mkdir.mockRestore();
+            mkdtemp.mockRestore();
+          }),
+        );
+
+        removeRebuildableFolders([installed]);
+
+        assert.deepEqual(fs.readdirSync(worktreePath), ["notes.txt"]);
       }),
     );
 
