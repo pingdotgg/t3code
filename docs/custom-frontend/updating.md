@@ -41,9 +41,10 @@ own after the merge. Leave behavior as upstream made it, and don't add features.
 Stop and ask only when keeping a customization and taking the new feature truly exclude each other, or
 when something would be lost. Otherwise decide, and explain it in the report.
 
-With `PUBLISH` set in the updater's `config`, `update.sh` pushes the branch itself and publishes the
-build to everyone who installed with `get.sh`. So never use `--force` to try something out: check it
-first. The log says `Published` when it worked.
+Personal builds and `--force` never supply a public build. The updater fetches the remote
+`release` branch and merges only the installed upstream tag in a temporary checkout. Conflicts
+or failed checks leave the last release available. Review `release-merge.log` in the updater state
+folder for conflicts. Promote features explicitly on `release`, then build and publish that commit.
 
 ## 5. Report
 

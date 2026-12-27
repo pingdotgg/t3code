@@ -10,7 +10,7 @@
 # Environment overrides: T3CODE_APP (default: the Nightly app), T3CODE_BRANCH (default: current
 # branch), T3CODE_NODE_VERSION (default: engines.node in package.json), T3CODE_CONFLICT_PUSH (a git remote: an
 # agent then resolves conflicting updates itself and pushes there; default: keep the current choice,
-# or only explain the conflict and ask), T3CODE_PUBLISH (a GitHub remote: every build is also pushed
+# or only explain the conflict and ask), T3CODE_PUBLISH (a GitHub remote: only the remote release branch is updated
 # and published there for people who installed with get.sh; default: keep the current choice, or don't).
 set -euo pipefail
 
@@ -35,7 +35,7 @@ LOGIN=$( (sed -n 's/^T3CODE_GITHUB_LOGIN=//p' "$REPO/.env" 2>/dev/null || true) 
 [ -x "$NODE_BIN" ] || { echo "Missing $NODE_BIN (run: nvm install $NODE_VERSION)"; exit 1; }
 
 CONFLICT_PUSH=${T3CODE_CONFLICT_PUSH-$(. "$STATE/config" 2>/dev/null && echo "${CONFLICT_PUSH:-}" || true)}
-PUBLISH=${T3CODE_PUBLISH-$(. "$STATE/config" 2>/dev/null && echo "${PUBLISH:-}" || true)}
+RELEASE_REMOTE=${T3CODE_PUBLISH-$(. "$STATE/config" 2>/dev/null && echo "${RELEASE_REMOTE:-}" || true)}
 
 mkdir -p "$SERVICE/apps/web/scripts/custom-frontend" "$SERVICE/apps/web/vite" "$AGENTS" "$LOGS" \
   "$HOME/.local/bin"
@@ -46,7 +46,7 @@ BRANCH=$(printf %q "$BRANCH")
 NODE_VERSION=$(printf %q "$NODE_VERSION")
 SERVICE_LABEL=$SERVICE_LABEL
 CONFLICT_PUSH=$(printf %q "$CONFLICT_PUSH")
-PUBLISH=$(printf %q "$PUBLISH")
+RELEASE_REMOTE=$(printf %q "$RELEASE_REMOTE")
 EOF
 install -m 755 "$REPO/scripts/custom-frontend/update.sh" "$STATE/update.sh"
 # The service runs from a copy outside ~/Documents, so launchd needs no folder access.

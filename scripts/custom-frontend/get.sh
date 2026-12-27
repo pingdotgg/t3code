@@ -2,7 +2,7 @@
 # Installs Better T3, the unofficial frontend, on a Mac that already has T3 Code (Nightly). It
 # downloads finished builds: no checkout, no build tools. To change the code, use setup.sh instead.
 #
-#   curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend/scripts/custom-frontend/get.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/release/scripts/custom-frontend/get.sh | bash
 #
 # Safe to rerun. Everything lives in one folder plus a launchd agent and ~/.local/bin/t3-frontend,
 # and `t3-frontend uninstall` removes all of it.
@@ -17,7 +17,7 @@ main() {
   local state=${T3CODE_CUSTOM_FRONTEND_STATE:-"$HOME/Library/Application Support/T3 Code Custom Frontend"}
   local testing=${T3CODE_CUSTOM_FRONTEND_STATE:+1}
   local releases=${T3CODE_RELEASES:-https://github.com/paolo-auletta/better-t3/releases/download}
-  local raw=https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend
+  local raw=https://raw.githubusercontent.com/paolo-auletta/better-t3/release
   local label=local.t3code.custom-frontend.service
   local agents="$HOME/Library/LaunchAgents" logs="$HOME/Library/Logs"
 
