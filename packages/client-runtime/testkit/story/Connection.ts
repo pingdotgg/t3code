@@ -103,8 +103,10 @@ export const Connection = {
       readonly httpDelay?: Duration.Input | null;
       readonly socketOpenDelay?: Duration.Input | null;
       readonly failSocketOpen?: boolean;
+      readonly socketOpenSilent?: boolean;
       readonly suppressPong?: boolean;
       readonly httpSilent?: boolean;
+      readonly httpNetworkError?: boolean;
       readonly socketSilent?: boolean;
     },
   ): StoryStep {

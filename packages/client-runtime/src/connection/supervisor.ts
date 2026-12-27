@@ -1013,6 +1013,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // The replacement connected before the live socket answered, so the session
   // on screen stays until the next attempt publishes its successor.
   let replacementReady = false;
+  // An earlier replacement failed while the same probe was unanswered.
+  let replacementFailed = false;
   // Counted apart from the attempt that adopts the replacement, so that attempt
   // still gives a route that reached synchronizing its snapshot budget.
   const replacementSynchronizedRoutes = yield* Ref.make(0);
@@ -1124,7 +1126,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
 
   let wokeDuringSetup = false;
-  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
+  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (
+    ignoreOffline: boolean,
+    untilOnline: boolean,
+  ) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
     let deviceOffline = (yield* connectivity.status) === "offline";
@@ -1142,7 +1147,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           break;
         case "NetworkChanged":
           if (target._tag !== "PrimaryConnectionTarget") {
-            if (next.network === "offline" && !ignoreOffline) {
+            if (next.network === "offline" ? !ignoreOffline : untilOnline) {
               return false;
             }
           } else if (next.network === "offline") {
@@ -1157,7 +1162,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "Wakeup":
           // An attempt that ran into a long suspension is likely stuck.
           if (next.reason === "application-active-long") {
-            return true;
+            return !untilOnline;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
@@ -1372,6 +1377,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
       yield* Ref.set(probeUnanswered, true);
+      replacementFailed = false;
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
       let probe = yield* Effect.forkScoped(lease.session.probe);
@@ -1404,6 +1410,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
         if (!isResume(signal)) return;
+        // Over a single route a second try has nowhere else to go, and the silent socket check
+        // already reconnects once the host answers.
+        if (replacementFailed && usableRoutes(yield* Ref.get(currentEntry)).length < 2) return;
         replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
       });
       yield* armReplacement(next);
@@ -1443,6 +1452,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ReplacementFailed") {
           // The probe still decides, and a better route or the next resume may connect meanwhile.
           replacement = undefined;
+          replacementFailed = true;
           continue;
         }
         if (probeEvent._tag === "ReplacementDue") {
@@ -1543,6 +1553,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     ignoreOffline: boolean,
+    untilOnline: boolean,
   ) {
     const ledWithLastRoute = Option.isSome(yield* Ref.get(lastRouteId));
     const pending = replacement;
@@ -1582,7 +1593,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           exit,
         })),
       ),
-      waitForEstablishmentInterrupt(ignoreOffline).pipe(
+      waitForEstablishmentInterrupt(ignoreOffline, untilOnline).pipe(
         Effect.map((resetRetry): EstablishmentEvent => ({
           _tag: "Interrupted",
           resetRetry,
@@ -1737,6 +1748,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         })),
       ),
     ).pipe(Effect.exit);
+    // A replacement that follows a failed one takes over only once connected. Unfinished, it
+    // may have stalled the same way, so the next attempt connects afresh.
+    if (replacementFailed && replacement?.pollUnsafe() === undefined) {
+      yield* cancelLosingReplacement;
+    }
     const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
     const stable = connectedForMs >= BACKOFF_RESET_AFTER_MS;
     if (Exit.isSuccess(connectedExit)) {
@@ -1818,9 +1834,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       pendingRetry = Option.none();
     };
     let replacing = false;
+    let retryFailedProbe = false;
 
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
+      const afterFailedRetry = retryFailedProbe;
+      retryFailedProbe = false;
       if (retryRequested) {
         resetRetryLadder();
         latestFailure = null;
@@ -1837,7 +1856,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // The platform's offline report can stay wrong after the network is back,
       // so an explicit retry still tries instead of waiting for it to change.
       const ignoreOffline = replacing || retryRequested;
-      if (currentIntent.network === "offline" && !ignoreOffline) {
+      const parks = currentIntent.network === "offline" && !ignoreOffline;
+      // The offline report can be wrong, so a retry whose live session failed its check gets one
+      // attempt before the loop parks. If that fails, or the network or the app returns first,
+      // the loop goes on as if it had parked at once.
+      const triesBeforeParking = parks && afterFailedRetry;
+      if (parks && !triesBeforeParking) {
         yield* clearLease;
         yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
         const applicationActivated = yield* waitForSignal;
@@ -1850,10 +1874,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
       wokeDuringSetup = false;
+      const firstRouteId = yield* Ref.get(lastRouteId);
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
-          runAttempt(attempt, nextGeneration, latestFailure, pendingRetry, ignoreOffline).pipe(
+          runAttempt(
+            attempt,
+            nextGeneration,
+            latestFailure,
+            pendingRetry,
+            ignoreOffline || triesBeforeParking,
+            triesBeforeParking,
+          ).pipe(
             Scope.provide(scope),
             Effect.catchCause((cause) =>
               logUnexpectedFailure("attempt", cause).pipe(
@@ -1884,6 +1916,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (outcome.stable) {
           resetRetryLadder();
         }
+      } else if (triesBeforeParking) {
+        yield* Ref.set(lastRouteId, firstRouteId);
       }
       if (outcome._tag === "Interrupted") {
         if (outcome.resetRetry) {
@@ -1919,10 +1953,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
 
       if (failedProbe) {
-        // The dead session took the retry, which still tries despite an offline report.
-        replacing = failedRetry;
+        retryFailedProbe = failedRetry;
         resetRetryLadder();
         yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
+        continue;
+      }
+
+      if (triesBeforeParking && !outcome.established) {
+        latestFailure = null;
         continue;
       }
 
