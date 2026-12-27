@@ -15,6 +15,7 @@ import {
   type ThreadSyncPhase,
 } from "@t3tools/client-runtime/state/threads";
 
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel } from "../../threadSync";
 import { cn } from "~/lib/utils";
@@ -114,34 +115,38 @@ function ThreadNowLine({
   );
 }
 
-export function ThreadSyncStatus({
+export function ThreadSyncProgress({
   phase,
+}: {
+  readonly phase: Exclude<ThreadSyncPhase, "failed">;
+}) {
+  const m = useMessages();
+  return (
+    <div
+      ref={observeVisibleAnimation}
+      role="progressbar"
+      aria-label={threadSyncLabel(phase, m)}
+      data-composer-sync-status={phase}
+      className="pointer-events-none absolute inset-x-4 -top-px z-30 h-0.5 overflow-hidden rounded-full bg-primary/15"
+    >
+      <span className="thread-sync-progress block h-full w-1/3 rounded-full bg-primary" />
+    </div>
+  );
+}
+
+export function ThreadSyncFailure({
   loadError,
 }: {
-  readonly phase: ThreadSyncPhase;
   /** Why the thread has no messages to show; null once any have loaded. */
   readonly loadError: ThreadSyncError | null;
 }) {
   const gt = useGT();
   const m = useMessages();
   return (
-    <div
-      className={cn(lineClassName, "pb-0")}
-      role={phase === "failed" ? "alert" : "status"}
-      data-composer-sync-status={phase}
-    >
-      {phase === "failed" ? (
-        <CircleAlertIcon aria-hidden />
-      ) : (
-        <span aria-hidden className="h-1 w-12 shrink-0 overflow-hidden rounded-full bg-primary/15">
-          <span
-            className="preview-loading-progress block h-full origin-left rounded-full bg-primary"
-            data-loading="true"
-          />
-        </span>
-      )}
+    <div className={cn(lineClassName, "pb-0")} role="alert" data-composer-sync-status="failed">
+      <CircleAlertIcon aria-hidden />
       {loadError === null ? (
-        <span className="truncate">{threadSyncLabel(phase, m)}</span>
+        <span className="truncate">{threadSyncLabel("failed", m)}</span>
       ) : (
         <span dir="auto" className="min-w-0 wrap-break-word">
           {gt`Could not load conversation`}{" "}

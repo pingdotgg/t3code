@@ -110,6 +110,7 @@ import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
+  type ReactNode,
   lazy,
   memo,
   Suspense,
@@ -527,6 +528,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  syncProgress?: ReactNode;
   /** Runs on each edit of the message, but not of an answer to a question. */
   onPromptEdit: () => void;
   composerDraftTarget: ScopedThreadRef | DraftId;
@@ -5243,6 +5245,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           ref={composerMainSurfaceRef}
           data-inline-resting-controls="true"
         >
+          {props.syncProgress}
           <InputGroup
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"

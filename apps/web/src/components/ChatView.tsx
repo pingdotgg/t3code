@@ -501,7 +501,7 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
-import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
+import { ThreadNow, ThreadSyncFailure, ThreadSyncProgress } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -788,7 +788,7 @@ export default function ChatView(props: ChatViewProps) {
     threadSyncPhase === "failed" && serverProjection === null ? threadSyncError : null;
   // After a failed load the detail is still missing, and a send would treat the thread as empty.
   const threadDetailLoading = threadSyncPhase === "loading" || threadLoadError !== null;
-  // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
+  // Held back briefly, so a quick sync does not flash the composer progress bar.
   const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
   const activeProviderThread = serverProjection?.providerThreads.find(
     (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
@@ -4517,9 +4517,9 @@ export default function ChatView(props: ChatViewProps) {
                   isPreparingWorktree={isPreparingWorktree}
                   footer={timelineFooter}
                   footerStatus={
-                    shownThreadSyncPhase === null ? null : (
-                      <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
-                    )
+                    shownThreadSyncPhase === "failed" ? (
+                      <ThreadSyncFailure loadError={threadLoadError} />
+                    ) : null
                   }
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
@@ -4679,6 +4679,12 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                syncProgress={
+                                  shownThreadSyncPhase === "loading" ||
+                                  shownThreadSyncPhase === "syncing" ? (
+                                    <ThreadSyncProgress phase={shownThreadSyncPhase} />
+                                  ) : null
+                                }
                                 onPromptEdit={prepareWorktreeOnEdit}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

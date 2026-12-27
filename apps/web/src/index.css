@@ -2786,6 +2786,25 @@ code {
   filter: saturate(1.2);
 }
 
+@keyframes thread-sync-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+.thread-sync-progress {
+  animation: thread-sync-slide 1.6s ease-in-out infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: translateX(100%);
+  }
+}
+
 @keyframes preview-loading-progress {
   from {
     transform: scaleX(0.04);
