@@ -2193,6 +2193,61 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #67276 an approval T3 Code gives by itself declined the user's steer
+  it.effect("delivers a steer sent while a permission is being approved automatically", () =>
+    Effect.gen(function* () {
+      const scanning = yield* Deferred.make<void>();
+      const finishScan = yield* Deferred.make<void>();
+      const armed = yield* Ref.make(false);
+      const agy = yield* openAgyHarness({
+        agentVersion: "1.5.28",
+        runtimeMode: "full-access",
+        runtime: { onPrompt: () => Effect.never },
+        flavorOverrides: {
+          subagentsOutlivingPrompt: () => Effect.succeed({ atWork: [], parked: [], ended: [] }),
+          outlivingSubagentsAtWork: () =>
+            Effect.gen(function* () {
+              if (yield* Ref.getAndSet(armed, false)) {
+                yield* Deferred.succeed(scanning, undefined);
+                yield* Deferred.await(finishScan);
+              }
+              return [];
+            }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("work");
+      yield* agy.send(u.msg("Working."));
+
+      // A slow subagent scan holds the lock that the automatic answer and the steer both need.
+      yield* Ref.set(armed, true);
+      yield* agy.send(AGY_USAGE).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(scanning);
+      const permission = yield* agy
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: "11111111-1111-4111-8111-111111111111:call_read",
+            kind: "read",
+            title: "Read notes.txt",
+            status: "pending",
+          },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const steer = yield* turn
+        .steer("Also check the second file")
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.succeed(finishScan, undefined);
+
+      assert.deepEqual(yield* Fiber.join(permission), {
+        outcome: { outcome: "selected", optionId: "allow" },
+      });
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(steer)));
+      assert.lengthOf(agy.controller().prompts(), 2);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand(
