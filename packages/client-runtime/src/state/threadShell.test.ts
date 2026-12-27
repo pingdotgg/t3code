@@ -987,6 +987,23 @@ describe("v2 thread shell lists", () => {
     expect(
       resolveListedAncestorThreadRef(taskRef, registry.get(threads.quietThreadShellsAtom)),
     ).toEqual(taskRef);
+
+    // Its next request shows on its own row only, or one request would alert twice.
+    const parentRef = { environmentId, threadId: parent.id };
+    const parentRequest = () =>
+      registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest;
+    const disposeParent = registry.mount(threads.threadShellAtom(parentRef));
+    const setTask = (next: OrchestrationV2ThreadShell) =>
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [continuation, next],
+      });
+    setTask({ ...task, status: "running", pendingRuntimeRequest: null });
+    expect(parentRequest()).toBeNull();
+    setTask({ ...task, status: "running" });
+    expect(registry.get(threads.threadShellAtom(taskRef))?.hasPendingApprovals).toBe(true);
+    expect(parentRequest()).toBeNull();
+    disposeParent();
     dispose();
     registry.dispose();
   });

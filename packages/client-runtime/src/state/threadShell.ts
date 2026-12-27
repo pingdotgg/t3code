@@ -801,7 +801,12 @@ export function createEnvironmentThreadShellAtoms(input: {
             requestsOf(runsIn).get(thread.id),
             rolledUpRequest(thread, subagentRequest(thread)),
           );
-          return request === null ? [] : [{ parentThreadId, request }];
+          // A task whose parent moved away has its own row, which asks for itself.
+          return request === null ||
+            get(environmentThreadIndexAtom(environmentId)).get(parentThreadId)?.handoff?.state ===
+              "departed"
+            ? []
+            : [{ parentThreadId, request }];
         });
         if (delegated.length === 0) continue;
         const requests = pendingSubagentRequestsByThread(
