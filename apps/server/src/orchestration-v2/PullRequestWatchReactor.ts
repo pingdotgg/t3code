@@ -42,6 +42,7 @@ import * as Stream from "effect/Stream";
 
 import {
   type ProviderChangeRequestActivity,
+  type ProviderChangeRequestDetail,
   type ProviderChangeRequestWatchFingerprint,
   type ProviderRemarkCursor,
   PullRequestProviderError,
@@ -56,6 +57,7 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  isFailedCheck,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -145,8 +147,7 @@ interface LastRead {
   readonly detailAt: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
-  /** How many pending checks are all that keeps it in flight, or null when something else does too. */
-  readonly onlyPending: number | null;
+  readonly onlyStatusesPending: boolean;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -225,6 +226,30 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .sort()
     .join("\n");
 
+/** Whether a detail read can wait for the counts of commit statuses in the fingerprint to move. */
+function onlyStatusesPending(
+  detail: Pick<
+    ProviderChangeRequestDetail,
+    "checks" | "mergeability" | "unfinishedRunsUnavailable"
+  >,
+  pendingStatuses: number | null | undefined,
+): boolean {
+  if (
+    pendingStatuses == null ||
+    detail.unfinishedRunsUnavailable === true ||
+    detail.mergeability === "unknown"
+  ) {
+    return false;
+  }
+  let pending = 0;
+  for (const check of detail.checks) {
+    // A failed status can trade states with a pending one, which leaves the counts alike.
+    if (check.status === "action-required" || isFailedCheck(check)) return false;
+    if (check.status === "pending") pending += 1;
+  }
+  return pending === pendingStatuses;
+}
+
 function planRead(
   group: WatchGroup,
   last: LastRead | undefined,
@@ -262,9 +287,7 @@ function planRead(
       (last.inFlight &&
         fingerprint.coversDetail !== true &&
         // A commit status can stay pending for days, such as one that waits for an approval.
-        (last.onlyPending === null ||
-          last.onlyPending !== fingerprint.pendingStatuses ||
-          now - last.detailAt >= STATUS_REREAD_MS)),
+        (!last.onlyStatusesPending || now - last.detailAt >= STATUS_REREAD_MS)),
     activity,
   };
 }
@@ -878,13 +901,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
-    const pendingChecks = detail.checks.filter((check) => check.status === "pending").length;
-    const running = pendingChecks > 0;
-    // Until jobs start, the rollup can miss both a run and its approval state.
-    const unsettled =
-      detail.unfinishedRunsUnavailable === true ||
-      detail.mergeability === "unknown" ||
-      detail.checks.some((check) => check.status === "action-required" && !check.placeholder);
+    const running = detail.checks.some((check) => check.status === "pending");
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
@@ -894,9 +911,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           : last.at,
       detailAt: now,
       fingerprint: group.fingerprint,
-      inFlight: unsettled || running,
-      onlyPending:
-        unsettled || detail.checks.some((check) => check.placeholder) ? null : pendingChecks,
+      // GitHub's rollup can miss approval changes until the workflow creates jobs.
+      inFlight:
+        detail.mergeability === "unknown" ||
+        running ||
+        detail.checks.some((check) => check.status === "action-required" && !check.placeholder),
+      onlyStatusesPending: onlyStatusesPending(detail, fingerprint?.pendingStatuses),
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),

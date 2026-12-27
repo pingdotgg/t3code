@@ -16,6 +16,7 @@ import {
   type PullRequestComment,
   type PullRequestDetail,
   PullRequestOperationError,
+  type PullRequestCheckStatus,
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -817,6 +818,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
   it.effect.each([
     { held: "a commit status", reads: 1 },
     { held: "a commit status beside a run without jobs", running: true, reads: 3 },
+    { held: "a commit status that trades places with a failed one", failing: true, reads: 3 },
     { held: "a commit status after a failed approval read", unread: true, reads: 3 },
     { held: "a commit status after a failed run lookup", unavailable: true, reads: 3 },
   ])("reads the detail $reads times in 3 sweeps while $held is pending", (scenario) =>
@@ -861,13 +863,18 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* watch(true);
 
       let approved = false;
-      let runsUnavailable = scenario.unavailable === true;
+      let traded = false;
       let reads = 0;
-      const check = (name: string, status: "pending" | "action-required" | "success") => ({
+      const check = (name: string, status: PullRequestCheckStatus) => ({
         name,
         status,
         description: null,
         url: null,
+      });
+      const lastWake = Effect.gen(function* () {
+        yield* worker.drain();
+        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        return messages.at(-1)?.notification?.summary;
       });
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
@@ -891,10 +898,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                       at: "2026-10-02T12:00:00.000Z",
                     }),
                     headSha: "ad70160aaa",
-                    ...(runsUnavailable && { unfinishedRunsUnavailable: true as const }),
+                    ...(scenario.unavailable && { unfinishedRunsUnavailable: true as const }),
                     checks: [
                       check("lint", "success"),
-                      check("approval", approved ? "success" : "pending"),
+                      check("approval", approved ? "success" : traded ? "failure" : "pending"),
+                      ...(scenario.failing
+                        ? [check("e2e", approved ? "success" : traded ? "pending" : "failure")]
+                        : []),
                       ...(scenario.running
                         ? [check("test", approved ? "success" : "pending")]
                         : []),
@@ -917,11 +927,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ),
       );
       yield* reactor.sweep;
+      traded = scenario.failing === true;
       for (const _ of [1, 2]) {
         yield* TestClock.adjust("2 minutes");
         yield* reactor.sweep;
       }
       assert.strictEqual(reads, scenario.reads);
+      if (scenario.failing) assert.strictEqual(yield* lastWake, "#14: checks failed");
       yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
       assert.strictEqual(reads, scenario.reads + 1);
@@ -931,17 +943,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* reactor.sweep;
       assert.strictEqual(reads, scenario.reads + 2);
 
-      // Once all visible checks pass, only a failed run lookup should prompt another read.
-      const expectedReads = reads + (runsUnavailable ? 1 : 0);
-      runsUnavailable = false;
-      for (const _ of [1, 2]) {
-        yield* TestClock.adjust("2 minutes");
-        yield* reactor.sweep;
-        assert.strictEqual(reads, expectedReads);
-      }
-      yield* worker.drain();
-      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
-      assert.strictEqual(messages.at(-1)?.notification?.summary, "#14: checks passed");
+      yield* TestClock.adjust("2 minutes");
+      yield* reactor.sweep;
+      assert.strictEqual(reads, scenario.reads + 2);
+      assert.strictEqual(yield* lastWake, "#14: checks passed");
       yield* watch(false);
     }),
   );
