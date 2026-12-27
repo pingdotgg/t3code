@@ -40,6 +40,7 @@ final class T3SocketSession: NSObject, URLSessionWebSocketDelegate {
   func replay(_ task: URLSessionWebSocketTask) {
     queue.addOperation {
       if self.openTasks.contains(task.taskIdentifier) { self.module?.didOpen(task: task) }
+      if task.closeCode != .invalid { self.module?.didClose(task: task, code: task.closeCode, reason: task.closeReason) }
       if task.state == .completed { self.module?.didComplete(task: task, error: task.error) }
     }
   }
