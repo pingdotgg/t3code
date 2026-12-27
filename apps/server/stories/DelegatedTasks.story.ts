@@ -36,6 +36,11 @@ describe("Spec: Delegated Completion Delivery", () => {
     providers: { codex: { prefersMessageReferences: true } },
   });
 
+  const failingSteers = Story.make({
+    name: "delegated-failing-steers",
+    expectedFailedEffects: ["provider-turn.steer"],
+  });
+
   const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
 
   it.effect("waits for an unread child steer before waking the parent", () => {
@@ -189,6 +194,51 @@ describe("Spec: Delegated Completion Delivery", () => {
         }),
 
         Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect.each(["before", "after"] as const)(
+    "wakes the parent for a result that arrives %s a failed steer's result is read",
+    (arrives) => {
+      const parent = Thread.ref("read-failed-steer-parent");
+      const first = Thread.ref("read-failed-steer-first");
+      const second = Thread.ref("read-failed-steer-second");
+      const secondFinishes = [
+        Story.emit(Provider.assistantMessage(second, "RESULT_TWO")),
+        Story.emit(Provider.turnCompleted(second)),
+      ];
+      return failingSteers(
+        Story.runningTurn(parent, "spawn two workers"),
+        Story.when(Thread.delegate(parent, "worker one", { as: first, completionWake: "always" })),
+        Story.turnStarts(first, /worker one/),
+        Story.when(Thread.delegate(parent, "worker two", { as: second, completionWake: "always" })),
+        Story.turnStarts(second, /worker two/),
+
+        // The provider refuses every attempt to steer the first result into the running turn.
+        Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
+        Story.emit(Provider.turnCompleted(first)),
+        ...Array.from({ length: 5 }, () => [
+          Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+          Story.fail(Provider.steerTurn, Provider.steerError("delivery failed")),
+          Story.advance("1 minute"),
+        ]).flat(),
+
+        // The parent reads that result itself, such as with task_status.
+        ...(arrives === "before" ? secondFinishes : []),
+        Story.when(Thread.acknowledgeDelegated(parent, first)),
+        ...(arrives === "after" ? secondFinishes : []),
+
+        Story.call(Provider.steerTurn, { threadId: parent, text: /RESULT_TWO/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.completionDelivery?.state),
+            ["acknowledged", "delivered"],
+          );
+          assert.isNull(p.runs[0]?.delegatedCompletion?.delivery ?? null);
+        }),
       );
     },
   );
@@ -1118,6 +1168,157 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         assert.isNotNull(p.thread.settledAt);
         assert.isEmpty(p.providerSessions);
       }),
+    );
+  });
+
+  it.effect.each([
+    { sender: "another child", wakes: false },
+    { sender: "a linked peer", wakes: false },
+    { sender: "the parent", wakes: true },
+    { sender: "the user", wakes: true },
+  ])(
+    "[#65934] tracks a follow-up from $sender on a finished child and wakes the parent: $wakes",
+    ({ sender, wakes }) => {
+      const id = sender.replaceAll(" ", "-");
+      const parent = Thread.ref(`followup-parent-${id}`);
+      const child = Thread.ref(`followup-child-${id}`);
+      const from =
+        sender === "the user"
+          ? {}
+          : sender === "a linked peer"
+            ? {
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                linkedSender: {
+                  environmentId: EnvironmentId.make("box"),
+                  threadId: Thread.ref(`followup-linked-peer-${id}`),
+                  title: "Box",
+                },
+              }
+            : {
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                senderThreadId:
+                  sender === "the parent" ? parent : Thread.ref(`followup-peer-${id}`),
+              };
+      return noContinueStory(
+        Story.runningTurn(parent, "delegate a build"),
+        Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /build it/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "BUILT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /BUILT/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.send(child, "clear the old copies", from)),
+        Story.turnStarts(child, /clear the old copies/),
+        // The parent still shows the child's work while it runs.
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 2);
+          assert.equal(p.subagents[1]?.status, "running");
+        }),
+        Story.emit(Provider.assistantMessage(child, "CLEARED")),
+        Story.emit(Provider.turnCompleted(child)),
+        ...(wakes
+          ? [Story.turnStarts(parent, /CLEARED/), Story.emit(Provider.turnCompleted(parent))]
+          : []),
+        Story.runs(parent, ["completed", "completed", ...(wakes ? ["completed" as const] : [])]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[1]?.status, "completed");
+          assert.equal(p.subagents[1]?.result, "CLEARED");
+          assert.equal(p.subagents[1]?.completionDelivery?.state, wakes ? "delivered" : "disposed");
+        }),
+      );
+    },
+  );
+
+  it.effect.each([{ joined: false }, { joined: true }])(
+    "[#65934] a peer follow-up on a stopped parent wakes it only when the user joins: $joined",
+    ({ joined }) => {
+      const parent = Thread.ref("followup-stopped-parent");
+      const child = Thread.ref("followup-stopped-child");
+      const peer = Thread.ref("followup-stopped-peer");
+      return noContinueStory(
+        Story.runningTurn(parent, "delegate a build"),
+        Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /build it/),
+        Story.emit(Provider.assistantMessage(child, "BUILT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.when(Thread.stop(parent)),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.call(Provider.steerTurn, { threadId: parent }),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+        Story.projection(parent, (p) => {
+          assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
+        }),
+        Story.when(
+          Thread.send(child, "peer check", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: peer,
+          }),
+        ),
+        Story.turnStarts(child, /peer check/),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 2);
+          assert.equal(p.subagents[1]?.status, "running");
+          assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
+        }),
+        ...(joined
+          ? [
+              Story.when(Thread.steer(child, "also lint")),
+              Story.call(Provider.steerTurn, { threadId: child }),
+              Story.succeed(Provider.steerTurn),
+            ]
+          : []),
+        Story.emit(Provider.assistantMessage(child, "PEER_OK")),
+        Story.emit(Provider.turnCompleted(child)),
+        ...(joined
+          ? [Story.turnStarts(parent, /PEER_OK/), Story.emit(Provider.turnCompleted(parent))]
+          : []),
+        Story.runs(parent, ["interrupted", ...(joined ? ["completed" as const] : [])]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[1]?.status, "completed");
+          assert.equal(p.subagents[1]?.result, "PEER_OK");
+          assert.equal(
+            p.subagents[1]?.completionDelivery?.state,
+            joined ? "delivered" : "disposed",
+          );
+          if (!joined) assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#65934] the parent's steer into a peer's follow-up wakes the parent", () => {
+    const parent = Thread.ref("followup-steered-parent");
+    const child = Thread.ref("followup-steered-child");
+    const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+    return noContinueStory(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "BUILT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /BUILT/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(
+        Thread.send(child, "peer check", {
+          ...agent,
+          senderThreadId: Thread.ref("followup-steered-peer"),
+        }),
+      ),
+      Story.turnStarts(child, /peer check/),
+      Story.when(Thread.steer(child, "also lint", { ...agent, senderThreadId: parent })),
+      Story.call(Provider.steerTurn, { threadId: child }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.assistantMessage(child, "LINTED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /LINTED/),
+      Story.emit(Provider.turnCompleted(parent)),
     );
   });
 });

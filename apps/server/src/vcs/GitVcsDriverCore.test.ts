@@ -55,7 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -7367,12 +7367,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           { path: "src/old.ts", insertions: 0, deletions: 0 },
         ]);
         yield* git(cwd, ["config", "i18n.commitEncoding", "ISO-8859-1"]);
-        yield* driver.commit(cwd, "Update café notes", "Résumé", {
+        yield* git(cwd, ["config", "commit.cleanup", "strip"]);
+        yield* driver.commit(cwd, "#123 Update café notes", "Résumé", {
           stage: { filePaths: status.workingTree.files.map((file) => file.path) },
         });
         assert.equal(
           yield* git(cwd, ["log", "-1", "--encoding=UTF-8", "--format=%B"]),
-          "Update café notes\n\nRésumé",
+          "#123 Update café notes\n\nRésumé",
         );
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }),
@@ -7701,6 +7702,73 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.notEqual(advanced?.inputStamp, local?.inputStamp);
           assert.equal(advanced?.details.aheadCount, 0);
         }),
+    );
+
+    it.effect("Windows ref snapshots skip private checkpoints but keep HEAD and custom refs", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const first = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let headAfterScan: string | null = null;
+        const spawner = ChildProcessSpawner.make((command) =>
+          delegate.spawn(command).pipe(
+            Effect.map((handle) =>
+              ChildProcess.isStandardCommand(command) && command.args.includes("for-each-ref")
+                ? ChildProcessSpawner.makeHandle({
+                    ...handle,
+                    exitCode: handle.exitCode.pipe(
+                      Effect.tap(() =>
+                        Effect.sync(() => {
+                          if (headAfterScan !== null)
+                            NodeFS.writeFileSync(NodePath.join(cwd, ".git", "HEAD"), headAfterScan);
+                        }),
+                      ),
+                    ),
+                  })
+                : handle,
+            ),
+          ),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const snapshot = driver.readStatusRefreshRefs(cwd);
+        const before = yield* snapshot;
+        assert.isNotNull(before);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", first]);
+        assert.equal(yield* snapshot, before);
+        const customRefs = [
+          "refs/custom/topic",
+          "refs/t3/review-guide/run/base",
+          "refs/t3/orchestration-v2/custom/topic",
+        ];
+        for (const ref of customRefs) yield* git(cwd, ["update-ref", ref, first]);
+        const loose = yield* snapshot;
+        for (const ref of customRefs) assert.include(loose ?? "", ref);
+        yield* git(cwd, ["pack-refs", "--all"]);
+        assert.equal(yield* snapshot, loose);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/next", first]);
+        assert.equal(yield* snapshot, loose);
+
+        yield* git(cwd, ["checkout", "-b", "same-commit"]);
+        const attached = yield* snapshot;
+        assert.isNotNull(attached);
+        // The scan already marked the branch when HEAD detaches at the same commit.
+        headAfterScan = `${first}\n`;
+        assert.isNull(yield* snapshot);
+        headAfterScan = null;
+        const detached = yield* snapshot;
+        assert.isNotNull(detached);
+        assert.notEqual(detached, attached);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
+        const moved = yield* snapshot;
+        assert.isNotNull(moved);
+        assert.notEqual(moved, detached);
+        headAfterScan = `${first}\n`;
+        assert.isNull(yield* snapshot);
+      }),
     );
 
     it.effect("a ref snapshot detects branch identity, ref and ancestry changes", () =>
@@ -8763,8 +8831,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* (yield* FileSystem.FileSystem).remove(
           (yield* Path.Path).join(cwd, ".git/index.lock"),
         );
-        yield* git(cwd, ["worktree", "add", yield* makeTmpDir("linked-"), "feature"]);
+        const linked = yield* makeTmpDir("linked-");
+        yield* git(cwd, ["worktree", "add", linked, "feature"]);
         assert.match(yield* readFailure, /another worktree/i);
+        yield* (yield* FileSystem.FileSystem).rename(
+          linked,
+          (yield* Path.Path).join(yield* makeTmpDir("moved-"), "worktree"),
+        );
+        assert.match(
+          yield* readFailure,
+          /worktree missing\..+worktree repair .+worktree remove <folder>\. folder: .+linked-\S+$/i,
+        );
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
       }),
     );
@@ -10111,6 +10188,100 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("finishes a cut-short delete of an install on a full disk", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = yield* makeTmpDir("git-worktrees-");
+        const install = pathService.join(worktreePath, "node_modules");
+        for (const file of [".package-lock.json", "CACHEDIR.TAG", "a/index.js", "b/index.js"])
+          yield* writeTextFile(install, file, "content\n");
+        const fs = process.getBuiltinModule("node:fs");
+        fs.symlinkSync(worktreePath, pathService.join(install, "linked"), "junction");
+        yield* writeTextFile(worktreePath, "notes.txt", "mine\n");
+        const mkdtemp = vi.spyOn(fs, "mkdtempSync").mockImplementation(() => {
+          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        });
+        const { rmSync } = fs;
+        const rm = vi.spyOn(fs, "rmSync").mockImplementation((path, options) => {
+          if (String(path).endsWith("b"))
+            throw Object.assign(new Error("EBUSY: file in use"), { code: "EBUSY" });
+          return rmSync(path, options);
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            mkdtemp.mockRestore();
+            rm.mockRestore();
+          }),
+        );
+
+        assert.throws(() => removeRebuildableFolders([install]), /EBUSY/);
+        // Storage cleanup only comes back for a small rest when it finds this name.
+        assert.isTrue(fs.readdirSync(install).some((name) => name.startsWith(".removing-")));
+        rm.mockRestore();
+        removeRebuildableFolders([install]);
+
+        assert.deepEqual(fs.readdirSync(worktreePath), ["notes.txt"]);
+      }),
+    );
+
+    it.effect.each([
+      { obstacle: "repository", error: /Git repository/ },
+      { obstacle: "mount point", error: /is a mount point/ },
+    ])("keeps every install whole when the disk fills and one holds a $obstacle", (row) =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = yield* makeTmpDir("git-worktrees-");
+        const files = ["app/node_modules/a.js", "node_modules/a.js", "node_modules/b/.git/HEAD"];
+        if (row.obstacle === "mount point") files[2] = "node_modules/b/data.txt";
+        for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const mounts = "/proc/self/mountinfo";
+        const { existsSync, readFileSync, renameSync } = fs;
+        const rename = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+          if (pathService.basename(String(from)) === "b")
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+          return renameSync(from, to);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rename.mockRestore()));
+        if (row.obstacle === "mount point") {
+          const exists = vi
+            .spyOn(fs, "existsSync")
+            .mockImplementation((path) => path === mounts || existsSync(path));
+          const mounted = pathService.join(worktreePath, "node_modules", "b");
+          const read = vi
+            .spyOn(fs, "readFileSync")
+            .mockImplementation((path, options) =>
+              path === mounts
+                ? `42 1 0:42 / ${mounted} rw - ext4 disk rw\n`
+                : readFileSync(path, options),
+            );
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              exists.mockRestore();
+              read.mockRestore();
+            }),
+          );
+        }
+
+        assert.throws(
+          () =>
+            removeRebuildableFolders(
+              ["app/node_modules", "node_modules"].map((name) =>
+                pathService.join(worktreePath, name),
+              ),
+            ),
+          row.error,
+        );
+
+        for (const file of files)
+          assert.isTrue(existsSync(pathService.join(worktreePath, file)), file);
+        assert.deepEqual(fs.readdirSync(pathService.join(worktreePath, "node_modules")), [
+          "a.js",
+          "b",
+        ]);
+      }),
+    );
+
     it.effect("removes a worktree when called from inside it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -10965,9 +11136,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "#!/bin/sh\necho formatted >> other.txt\ngit add other.txt\n",
         );
         yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+        yield* git(cwd, ["config", "commit.cleanup", "strip"]);
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/prepare-commit-msg",
+          "#!/bin/sh\necho '# internal hook note' >> \"$1\"\n",
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/prepare-commit-msg"), 0o755);
 
-        yield* driver.commit(cwd, "Add other", "", { stage: { filePaths: ["other.txt"] } });
+        yield* driver.commit(cwd, "Add other", "- Guard init", {
+          stage: { filePaths: ["other.txt"] },
+        });
 
+        assert.equal(yield* git(cwd, ["log", "-1", "--format=%B"]), "Add other\n\n- Guard init");
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD~1"]), head);
         assert.equal(yield* git(cwd, ["show", "--pretty=", "--name-only", "HEAD"]), "other.txt");
         assert.equal(yield* git(cwd, ["show", "HEAD:other.txt"]), "other\nformatted");

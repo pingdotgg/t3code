@@ -439,6 +439,24 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("names the Enterprise Server variables when its host has no credential", () => {
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", "git@github.example.com:acme/web.git"]),
+      credential: (host) => Effect.fail(new GitHubCredentials.GitHubCliMissingError({ host })),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const read = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open", limit: 1 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const error = yield* Fiber.join(read);
+      assert.strictEqual(error.reason, "missing-tool");
+      assert.include(error.detail, "GH_ENTERPRISE_TOKEN and GH_HOST");
+      assert.include(error.detail, "gh auth login --hostname github.example.com");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("maps API failures onto the errors callers handle", () => {
     let signedIn = false;
     const { layer } = harness({
@@ -482,15 +500,18 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  // regression: #67066 a saved token outranks GH_TOKEN and the gh login, so neither replaces it
-  it.effect("points at Settings when GitHub refuses the token saved there", () => {
+  // regression: #67066 a saved or environment token outranks the gh login, which cannot replace it
+  it.effect.each([
+    { source: "settings" as const, advice: "token saved in Settings" },
+    { source: "env" as const, advice: "environment token" },
+  ])("points at the $source token when GitHub refuses it", ({ source, advice }) => {
     const { layer } = harness({
       remotes,
       credential: (host) =>
         Effect.succeed({
           host,
           token: Redacted.make("expired"),
-          source: "settings" as const,
+          source,
           fingerprint: "fp",
         }),
       graphql: () => new Response(encodeJson({ message: "Bad credentials" }), { status: 401 }),
@@ -503,7 +524,8 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       yield* TestClock.adjust("500 millis");
       const error = yield* Fiber.join(refused);
       assert.strictEqual(error.reason, "unauthenticated");
-      assert.include(error.detail, "token saved in Settings");
+      assert.include(error.detail, advice);
+      assert.notInclude(error.detail, "gh auth login");
     }).pipe(Effect.provide(layer));
   });
 
