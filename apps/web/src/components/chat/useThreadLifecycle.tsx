@@ -8,6 +8,7 @@ import {
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { derivePhysicalProjectKeyFromPath } from "@t3tools/client-runtime/state/project-grouping";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
@@ -44,7 +45,8 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type SetStateAction, useRef, useState } from "react";
+import { type SetStateAction, use, useEffect, useRef, useState } from "react";
+import { HiddenThreadContext } from "./backgroundThread";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -69,7 +71,14 @@ import { threadTitlesRead } from "../../state/orchestration";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
-import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
+import {
+  useChildThreadInputs,
+  readProjects,
+  readThreadShell,
+  waitForThreadShell,
+} from "../../state/entities";
+import { readPrimaryEnvironmentId } from "../../state/environments";
+import { buildPhysicalToLogicalProjectKeyMap } from "../../sidebarProjectGrouping";
 import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
 import {
@@ -233,6 +242,63 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   });
 
   const serverConfigLoaded = serverConfig !== null;
+  const hidden = use(HiddenThreadContext);
+  const showTitleFailure = useStableCallback((retry: () => Promise<boolean>) => {
+    if (!activeThreadRef || view.document.hidden) return;
+    const openSettings = () => {
+      const machine = activeThreadRef.environmentId;
+      const checkout =
+        activeThreadShell &&
+        activeProjectCwd &&
+        serverConfig?.settings.projectSettingsOverrides[activeThreadShell.projectId]
+          ?.textGenerationModelSelection
+          ? derivePhysicalProjectKeyFromPath(machine, activeProjectCwd)
+          : undefined;
+      const project =
+        checkout &&
+        buildPhysicalToLogicalProjectKeyMap({
+          projects: readProjects(),
+          settings: getClientSettings(),
+          primaryEnvironmentId: readPrimaryEnvironmentId(),
+        }).get(checkout);
+      void navigate({
+        to: "/settings/threads",
+        search: { machine, project, checkout },
+        hash: "text-generation-model",
+      });
+    };
+    const regenerate = async () => {
+      if (!readEnvironmentScope(activeThreadRef.environmentId, AuthOrchestrationOperateScope))
+        return;
+      if (await retry()) return;
+      toastManager.add({
+        type: "error",
+        title: messages(msg("Failed to regenerate thread title")),
+        data: { threadRef: activeThreadRef },
+        actionProps: { children: messages(msg("Text generation model")), onClick: openSettings },
+      });
+    };
+    const id = toastManager.add({
+      type: "warning",
+      title: messages(msg("Title generation failed.")),
+      data: { threadRef: activeThreadRef },
+      timeout: 10_000,
+      actionProps: {
+        children: messages(msg("Regenerate title")),
+        onClick: () => void regenerate(),
+      },
+    });
+    return () => toastManager.close(id);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the active thread owns its title failure toast
+  useEffect(() => {
+    if (!activeThreadId || hidden || !canOperateThread) return;
+    return threadEnvironment.watchInitialTitleFailure(
+      appAtomRegistry,
+      { environmentId, threadId: activeThreadId },
+      showTitleFailure,
+    );
+  }, [activeThreadId, canOperateThread, environmentId, hidden, showTitleFailure]);
   const activeThreadPinned = serverConfigLoaded && activeThreadShell?.pinnedAt != null;
   // A clock read in render would stay frozen in the compiler's cache, so the
   // snooze checks read a snapshot that moves when the wake time changes or passes.

@@ -2,6 +2,10 @@ import * as Schema from "effect/Schema";
 
 import { CommandId, IsoDateTime } from "./baseSchemas.ts";
 
+/** An existing worktree thread takes its first message separately from the launch claim. */
+export const initialMessageCommandId = (commandId: CommandId) =>
+  CommandId.make(`${commandId}:initial-message`);
+
 export const ThreadTitleRegeneration = Schema.Struct({
   requestId: CommandId,
   startedAt: IsoDateTime,

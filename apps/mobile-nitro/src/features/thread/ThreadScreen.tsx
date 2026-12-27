@@ -99,7 +99,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
   SplitInspector,
@@ -142,6 +142,7 @@ import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../p
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -1303,6 +1304,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const composerAccessory = useMemo(
     () => (
       <>
+        {canOperate && inspectorPreview === undefined ? (
+          <TitleFailureNotice threadRef={threadRef} />
+        ) : null}
         {shell && missingWorkspace ? (
           <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
         ) : null}
@@ -1351,6 +1355,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       </>
     ),
     [
+      inspectorPreview,
       accessory,
       approval,
       backgroundTasks.length,
@@ -2293,5 +2298,53 @@ function ThreadPlaceholder(props: {
         {props.detail}
       </Text>
     </View>
+  );
+}
+
+function TitleFailureNotice({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const m = useMessages();
+  const theme = useTheme();
+  const [retry, setRetry] = useState<(() => Promise<boolean>) | null>(null);
+  useEffect(() => {
+    if (!focused || !foreground) return;
+    return threadEnvironment.watchInitialTitleFailure(appAtomRegistry, threadRef, (action) => {
+      setRetry(() => action);
+      const timer = setTimeout(() => setRetry(null), 10_000);
+      return () => {
+        clearTimeout(timer);
+        setRetry(null);
+      };
+    });
+  }, [focused, foreground, threadRef]);
+  if (!retry) return null;
+  return (
+    <Pressable
+      layout={{
+        minHeight: 44,
+        flexDirection: "row",
+        gap: 8,
+        alignItems: "center",
+        paddingLeft: 16,
+        paddingRight: 16,
+      }}
+      style={{ background: theme.warningBackground, cornerRadius: 16 }}
+      onPress={async () => {
+        if (!(await retry())) {
+          void showAlert(
+            m(msg("Could not regenerate title")),
+            m(msg("Check the text generation model in Settings → Threads on web or desktop.")),
+          );
+        }
+      }}
+    >
+      <Text layout={{ flex: 1 }} fontSize={14} color={theme.warningForeground}>
+        {m(msg("Title generation failed."))}
+      </Text>
+      <Text fontSize={14} fontWeight="medium" color={theme.primaryText}>
+        {m(msg("Retry"))}
+      </Text>
+    </Pressable>
   );
 }

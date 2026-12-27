@@ -152,7 +152,8 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
-import { useBarOverlap } from "../../components/ui/useBarInset";
+import { Toast } from "../../components/ui/Toast";
+import { useBarInset, useBarOverlap } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -400,7 +401,10 @@ const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animate
 
 // A child, so focus and app state changes do not re-render the thread body.
 // The native stack keeps covered screens mounted, so gate on focus too.
-function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }) {
+function ThreadViewEffects(props: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly canOperate: boolean;
+}) {
   const screenIsFocused = useIsFocused();
   const appIsActive = useAppActive();
   const threadRef = screenIsFocused && appIsActive ? props.threadRef : null;
@@ -413,7 +417,48 @@ function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }
       theme,
     ),
   );
-  return null;
+  const gt = useGT();
+  const top = useBarInset() + 8;
+  const [retry, setRetry] = useState<(() => Promise<boolean>) | null>(null);
+  const environmentId = threadRef?.environmentId;
+  const threadId = threadRef?.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe only while this screen can offer a retry
+  useEffect(() => {
+    if (!environmentId || !threadId || !props.canOperate) return;
+    return threadEnvironment.watchInitialTitleFailure(
+      appAtomRegistry,
+      { environmentId, threadId },
+      (action) => {
+        setRetry(() => action);
+        const timer = setTimeout(() => setRetry(null), 10_000);
+        return () => {
+          clearTimeout(timer);
+          setRetry(null);
+        };
+      },
+    );
+  }, [environmentId, threadId, props.canOperate]);
+  if (!retry || !threadRef || !props.canOperate) return null;
+  return (
+    <View className="absolute inset-x-3 z-[100]" style={{ top }} pointerEvents="box-none">
+      <Toast
+        tone="warning"
+        message={gt`Title generation failed.`}
+        onDismiss={() => setRetry(null)}
+        action={{
+          label: gt`Retry`,
+          onPress: async () => {
+            if (!(await retry())) {
+              Dialog.alert(
+                gt`Could not regenerate title`,
+                gt`Check the text generation model in Settings → Threads on web or desktop.`,
+              );
+            }
+          },
+        }}
+      />
+    </View>
+  );
 }
 
 /**
@@ -1916,7 +1961,10 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
-      <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
+      <ThreadViewEffects
+        threadRef={props.selectedThreadDetailRef}
+        canOperate={props.canOperateThread}
+      />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(

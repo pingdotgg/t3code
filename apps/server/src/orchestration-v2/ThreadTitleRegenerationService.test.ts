@@ -565,7 +565,7 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("retries an initial title after a transient failure", () =>
+  it.effect("reports an initial failure without provider output after the last retry", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: () =>
@@ -597,6 +597,10 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outcome = (yield* threads.getThreadShell(threadId))?.lastTitleRegeneration;
+        assert.deepInclude(outcome, { requestId, status: "failed" });
+        assert.isUndefined(outcome?.message);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -640,6 +644,10 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.interrupt(fiber);
 
         assert.isNotOk(projection.thread.titleRegeneration);
+        assert.deepInclude(projection.thread.lastTitleRegeneration, {
+          requestId,
+          status: "failed",
+        });
       }).pipe(Effect.provide(harness.layer));
     }),
   );

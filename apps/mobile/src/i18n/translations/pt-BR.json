@@ -2498,6 +2498,8 @@
   "70bba14fec24ad1c": ["Todos os agentes em execução em ", ["label"], " param."],
   "fac83bd7643624dd": ["Parar ", ["label"], "?"],
   "dbdf2bf688ab29ef": "Parar",
+  "6ac6617c5cc58099": "Falha ao gerar o título.",
+  "366e3e7a291f2607": "Confira o modelo de geração de texto em Configurações → Threads na web ou no aplicativo para computador.",
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "00dc6c25d399e444": "Não foi possível parar o agente",
   "c0ba1ec68e4e3faf": "Comando",

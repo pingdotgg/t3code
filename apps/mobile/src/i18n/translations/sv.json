@@ -2498,6 +2498,8 @@
   "70bba14fec24ad1c": ["Alla agenter som körs i ", ["label"], " stoppas."],
   "fac83bd7643624dd": ["Stoppa ", ["label"], "?"],
   "dbdf2bf688ab29ef": "Stoppa",
+  "6ac6617c5cc58099": "Det gick inte att generera en titel.",
+  "366e3e7a291f2607": "Kontrollera modellen för textgenerering under Inställningar → Trådar på webben eller i skrivbordsappen.",
   "82da957e7e4f0b27": "Kunde inte stoppa arbetsflödet",
   "00dc6c25d399e444": "Kunde inte stoppa agenten",
   "c0ba1ec68e4e3faf": "Kommando",
