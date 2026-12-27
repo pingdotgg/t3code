@@ -14,11 +14,14 @@ function fakeWindow() {
 
 function fakeElement(view: Window) {
   const style = new Map<string, string>();
+  let marked = false;
   const element = {
     ownerDocument: view.document,
     style: { setProperty: (name: string, value: string) => style.set(name, value) },
+    toggleAttribute: (_name: string, force: boolean) => (marked = force),
+    removeAttribute: () => (marked = false),
   } as unknown as HTMLElement;
-  return { element, state: () => style.get("--visible-animation-state") };
+  return { element, state: () => style.get("--visible-animation-state"), marked: () => marked };
 }
 
 /** The desktop app's main window, with fresh modules that listen to its bridge. */
@@ -72,10 +75,12 @@ describe("observeVisibleAnimation", () => {
     intersect(main.element);
     intersect(popout.element);
     expect(main.state()).toBe("running");
+    expect(main.marked()).toBe(true);
 
     // A thread pop-out keeps the page unthrottled, so its document still reads visible.
     setHidden(true);
     expect(main.state()).toBe("paused");
+    expect(main.marked()).toBe(false);
     expect(popout.state()).toBe("running");
 
     setHidden(false);

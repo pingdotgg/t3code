@@ -740,6 +740,18 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
+
+  [data-hidden-thread] & {
+    animation-play-state: paused;
+  }
+}
+
+/* Removed, not paused, while out of sight: the terminal pulse sets its start time to stay in
+   sync, which overrides a paused play state. It syncs again when the animation restarts. */
+@utility visible-animate-status-pulse {
+  &[data-visible-animation] {
+    animation: var(--animate-status-pulse);
+  }
 }
 
 @keyframes live-activity-focus {
@@ -795,6 +807,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
+  [data-hidden-thread] & {
+    animation-play-state: paused;
+  }
+
   @media (prefers-reduced-motion: reduce), (forced-colors: active) {
     animation: none;
     opacity: 0;
@@ -807,6 +823,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation: live-activity-focus-counter 2.2s steps(30) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
+
+  [data-hidden-thread] & {
+    animation-play-state: paused;
+  }
 
   @media (prefers-reduced-motion: reduce), (forced-colors: active) {
     animation: none;

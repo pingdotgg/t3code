@@ -8,7 +8,7 @@ interface ObservedAnimation {
 }
 
 interface ObservedDocument {
-  count: number;
+  animations: Set<ObservedAnimation>;
   stop: () => void;
 }
 
@@ -30,18 +30,20 @@ function updateAnimation(animation: ObservedAnimation) {
     "--visible-animation-will-change",
     running ? "transform" : "auto",
   );
+  // For animations that are removed while out of sight instead of paused (index.css).
+  animation.element.toggleAttribute("data-visible-animation", running);
 }
 
 function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
 }
 
-function releaseVisibility(ownerDocument: Document) {
-  const observed = documents.get(ownerDocument);
+function releaseVisibility(animation: ObservedAnimation) {
+  const observed = documents.get(animation.document);
   if (observed === undefined) return;
-  observed.count -= 1;
-  if (observed.count > 0) return;
-  documents.delete(ownerDocument);
+  observed.animations.delete(animation);
+  if (observed.animations.size > 0) return;
+  documents.delete(animation.document);
   observed.stop();
 }
 
@@ -49,6 +51,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   if (element === null) return;
   element.style.setProperty("--visible-animation-state", "paused");
   element.style.setProperty("--visible-animation-will-change", "auto");
+  element.removeAttribute("data-visible-animation");
   if (typeof IntersectionObserver === "undefined") return;
 
   if (observer === null) {
@@ -67,30 +70,29 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
 
   const ownerDocument = element.ownerDocument;
   const previous = animations.get(element);
-  if (previous?.document !== ownerDocument) {
-    if (previous) releaseVisibility(previous.document);
-    const observed = documents.get(ownerDocument);
-    if (observed) observed.count += 1;
-    else {
-      documents.set(ownerDocument, {
-        count: 1,
-        stop: subscribeWindowInView(() => {
-          for (const animation of animations.values()) {
-            if (animation.document === ownerDocument) updateAnimation(animation);
-          }
-        }, ownerDocument.defaultView ?? window),
-      });
-    }
-  }
+  if (previous) releaseVisibility(previous);
   const animation = { element, document: ownerDocument, intersecting: false, running: false };
+  let observed = documents.get(ownerDocument);
+  if (observed === undefined) {
+    const ownAnimations = new Set<ObservedAnimation>();
+    observed = {
+      animations: ownAnimations,
+      stop: subscribeWindowInView(() => {
+        for (const own of ownAnimations) updateAnimation(own);
+      }, ownerDocument.defaultView ?? window),
+    };
+    documents.set(ownerDocument, observed);
+  }
+  observed.animations.add(animation);
   animations.set(element, animation);
   observer.observe(element);
 
   return () => {
     if (animations.get(element) !== animation) return;
     animations.delete(element);
-    releaseVisibility(animation.document);
+    releaseVisibility(animation);
     observer?.unobserve(element);
+    element.removeAttribute("data-visible-animation");
     element.style.setProperty("--visible-animation-state", "paused");
     element.style.setProperty("--visible-animation-will-change", "auto");
     if (animations.size === 0) {
