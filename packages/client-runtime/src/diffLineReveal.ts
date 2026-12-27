@@ -1,7 +1,7 @@
 import type { FileDiffMetadata, SelectionSide } from "@pierre/diffs";
 
 /** Unchanged lines opened past a revealed line, so it does not sit at the edge of a gap. */
-export const REVEAL_CONTEXT_LINES = 10;
+const REVEAL_CONTEXT_LINES = 10;
 
 /** The new-file line beside `line`; a removed line maps to where its hunk's new side resumes. */
 export function additionLineOf(
