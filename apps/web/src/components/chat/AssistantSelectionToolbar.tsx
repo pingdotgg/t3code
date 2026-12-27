@@ -277,6 +277,7 @@ export function AssistantSelectionToolbar({
   return createPortal(
     <AssistantSelectionMenu
       ref={toolbarRef}
+      keybindings={keybindings}
       tooLong={tooLong}
       onCite={onCite && cite}
       onAskInSideChat={onAskInSideChat && askInSideChat}

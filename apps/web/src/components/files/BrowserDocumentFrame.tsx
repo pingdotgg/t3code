@@ -556,7 +556,11 @@ export function HtmlRenderDocument(props: {
     if (key !== undefined) {
       if (isShortcut(key)) {
         // A page can report any key. Focus the toolbar so Enter cannot activate a button.
-        if (resolveShortcutCommand(key, keybindings) === "chat.citeSelection") {
+        if (
+          resolveShortcutCommand(key, keybindings, {
+            context: { assistantSelection: true },
+          }) === "chat.citeSelection"
+        ) {
           pendingCite.current = { chord: key, held: { ...key, modKey: false } };
           menuRef.current?.focus({ preventScroll: true });
           return;
@@ -658,8 +662,9 @@ export function HtmlRenderDocument(props: {
             if (
               event.code === pending.chord.code &&
               matchesKeybindingShortcutModifiers(event, pending.held, navigator.platform) &&
-              resolveShortcutCommand({ ...pending.chord, key: event.key }, keybindings) ===
-                "chat.citeSelection"
+              resolveShortcutCommand({ ...pending.chord, key: event.key }, keybindings, {
+                context: { assistantSelection: true },
+              }) === "chat.citeSelection"
             )
               citeButtonRef.current?.click();
           }}
