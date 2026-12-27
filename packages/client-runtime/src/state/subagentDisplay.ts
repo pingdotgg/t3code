@@ -245,6 +245,23 @@ function markdownText(markdown: string): string {
   );
 }
 
+const MODEL_NOTICE =
+  /^Requested model [^;\n]+;\s*the provider reported running ([^\n]+?)\.(?=\s|$)\s*/i;
+
+/** A result without the note that leads it when the provider reported running another model. */
+export function withoutSubagentModelNotice(result: string): string {
+  return result.replace(MODEL_NOTICE, "");
+}
+
+/**
+ * The model a result's leading note names, for a timeline row: it has no room for the note
+ * and shows the model beside the title instead.
+ */
+export function subagentModelNoticeLabel(result: string | null | undefined): string | null {
+  const model = result ? MODEL_NOTICE.exec(result)?.[1] : undefined;
+  return model ? formatModelSlugName(model) : null;
+}
+
 export function subagentCardDetail(detail: string | null | undefined): string | null {
   if (!detail || CHILD_TASK_ENDED.test(detail)) return null;
   return markdownText(detail).replace(/\s+/g, " ").trim() || null;

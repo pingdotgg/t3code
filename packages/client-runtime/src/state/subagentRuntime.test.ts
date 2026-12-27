@@ -15,7 +15,11 @@ import {
   resolveWorkflowOpening,
   workflowMemberModelSelection,
 } from "./subagentRuntime.ts";
-import { resolveSubagentMetadata } from "./subagentDisplay.ts";
+import {
+  resolveSubagentMetadata,
+  subagentModelNoticeLabel,
+  withoutSubagentModelNotice,
+} from "./subagentDisplay.ts";
 import { formatSubagentEffort } from "./threadExecution.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
@@ -174,6 +178,13 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(
       resolveSubagentMetadata({ ...input, executedModel: "router/auto-high" }).modelLabel,
     ).toBe("Auto");
+  });
+
+  it("names the model a result's note reports and leaves the result without the note", () => {
+    const result = `Requested model router/auto; the provider reported running anthropic/claude-haiku-5-5.\n\nDone.`;
+    expect(subagentModelNoticeLabel(result)).toBe("anthropic/Claude Haiku 5.5");
+    expect(withoutSubagentModelNotice(result)).toBe("Done.");
+    expect(subagentModelNoticeLabel("Done.")).toBeNull();
   });
 
   it.each(["completed"] as const)(

@@ -12,6 +12,7 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
   subagentDetailPreview,
+  withoutSubagentModelNotice,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -141,8 +142,7 @@ function nonEmptyTitle(value: string | null | undefined): string | null {
 
 function formatCompactPreview(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const cleaned = raw
-    .replace(/^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i, "")
+  const cleaned = withoutSubagentModelNotice(raw)
     // Brackets that are no link are matched and kept whole, up to the last `](` that the same
     // whitespace breaks: retrying from each `[` is quadratic.
     .replace(

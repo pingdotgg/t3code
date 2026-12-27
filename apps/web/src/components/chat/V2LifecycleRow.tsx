@@ -36,6 +36,8 @@ import {
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
+  subagentModelNoticeLabel,
+  withoutSubagentModelNotice,
 } from "@t3tools/client-runtime/state/subagent-display";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -562,7 +564,10 @@ function SubagentTimelineLink(props: {
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
-  const result = (agent?.result ?? props.result)?.trim();
+  const reported = (agent?.result ?? props.result)?.trim();
+  // The row is too narrow for the note that leads the result, so the model it names sits beside the title.
+  const modelLabel = subagentModelNoticeLabel(reported);
+  const result = modelLabel && reported ? withoutSubagentModelNotice(reported) : reported;
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
   const rawDetail = settled ? result || progress : progress || result;
@@ -679,6 +684,11 @@ function SubagentTimelineLink(props: {
         {remote !== undefined ? (
           <span className="max-w-1/3 truncate text-muted-foreground">
             {gt`on ${{ environment: remote.label }}`}
+          </span>
+        ) : null}
+        {modelLabel ? (
+          <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">
+            {modelLabel}
           </span>
         ) : null}
         {attention ? (
