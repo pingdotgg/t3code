@@ -312,6 +312,22 @@ async function tryNativeBoundedZip(
   return files;
 }
 
+function splitBackslashPaths(files: ZipFilesMap): ZipFilesMap {
+  const split: ZipFilesMap = new Map(
+    [...files].map(([path, file]) => {
+      // JSZip and zip.js add `/` to a folder that already ends in `\`. The mobile apps skip empty
+      // path parts, so `/a` would hide `a`. A name with content is a file.
+      const name = path.replace(/\\\/$/, "/").replaceAll("\\", "/").replace(/^\/+/, "");
+      return isSafeLocalName(name) && !(name.endsWith("/") && file.bytes.length > 0)
+        ? [name, { ...file, directory: file.directory || name.endsWith("/") }]
+        : [path, file];
+    }),
+  );
+  // These names come from the local headers and can differ from the checked directory, so two of
+  // them can become the same path.
+  return split.size === files.size ? split : files;
+}
+
 export async function boundedZip(
   bytes: ArrayBuffer,
   entryLimit = ARCHIVE_MAX_BYTES,
@@ -320,11 +336,15 @@ export async function boundedZip(
   if (bytes.byteLength > (limits.maxFileBytes ?? ARCHIVE_MAX_BYTES))
     throw new ZipError({ code: "file-too-large" });
   const maxEntries = limits.maxEntries ?? ARCHIVE_MAX_ENTRIES;
-  const { encrypted, entries: directoryEntries } = checkZipDirectory(bytes, maxEntries);
+  const {
+    encrypted,
+    entries: directoryEntries,
+    backslashPaths,
+  } = checkZipDirectory(bytes, maxEntries);
   if (encrypted) {
     if (limits.password === undefined) throw new ZipError({ code: "password-required" });
     const { readEncryptedZip } = await import("./encryptedZip.ts");
-    return readEncryptedZip(bytes, limits.password, {
+    const encryptedFiles = await readEncryptedZip(bytes, limits.password, {
       entryLimit,
       totalLimit: Math.min(
         limits.totalLimit ?? ARCHIVE_MAX_BYTES,
@@ -335,12 +355,14 @@ export async function boundedZip(
       signal: limits.signal,
       decodeFileName,
     });
+    return backslashPaths ? splitBackslashPaths(encryptedFiles) : encryptedFiles;
   }
   const { signal } = limits;
   signal?.throwIfAborted();
   if (directoryEntries !== null) {
     const nativeFiles = await tryNativeBoundedZip(bytes, directoryEntries, entryLimit, limits);
-    if (nativeFiles !== null) return nativeFiles;
+    if (nativeFiles !== null)
+      return backslashPaths ? splitBackslashPaths(nativeFiles) : nativeFiles;
     signal?.throwIfAborted();
   }
   const zip = await JSZip.loadAsync(bytes, { decodeFileName });
@@ -405,5 +427,5 @@ export async function boundedZip(
       directory: entry.dir,
     });
   }
-  return files;
+  return backslashPaths ? splitBackslashPaths(files) : files;
 }
