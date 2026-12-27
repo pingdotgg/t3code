@@ -414,7 +414,8 @@ describe("tailscale", () => {
   }) => {
     const state = {
       machineName: "desktop.tail.ts.net",
-      routeName: "desktop.tail.ts.net",
+      // Tailscale keeps the route under the old name when the machine is renamed.
+      routeNames: ["desktop.tail.ts.net"],
       currentRoot: null as string | null,
       serveStatusCalls: 0,
       serveBgCalls: 0,
@@ -440,11 +441,12 @@ describe("tailscale", () => {
                       ? "{}"
                       : JSON.stringify({
                           TCP: { "8443": { HTTPS: true } },
-                          Web: {
-                            [`${state.routeName}:8443`]: {
-                              Handlers: { "/": { Proxy: state.currentRoot } },
-                            },
-                          },
+                          Web: Object.fromEntries(
+                            state.routeNames.map((name) => [
+                              `${name}:8443`,
+                              { Handlers: { "/": { Proxy: state.currentRoot } } },
+                            ]),
+                          ),
                         }),
                 });
             if (state.serveStatusCalls > 1 && input.stallOnShutdown === "status")
@@ -458,7 +460,7 @@ describe("tailscale", () => {
             if (input.failServeBg?.(state.serveBgCalls)) {
               return Effect.succeed(mockHandle({ code: 1, stderr: "connection refused" }));
             }
-            state.routeName = state.machineName;
+            state.routeNames = [...new Set([...state.routeNames, state.machineName])];
             state.currentRoot = "http://127.0.0.1:3773";
           }
           if (args[args.length - 1] === "off") {
@@ -554,7 +556,7 @@ describe("tailscale", () => {
       );
       state.machineName = "renamed.tail.ts.net";
       yield* TestClock.adjust(Duration.seconds(30));
-      assert.equal(state.routeName, "renamed.tail.ts.net");
+      assert.deepEqual(state.routeNames, ["desktop.tail.ts.net", "renamed.tail.ts.net"]);
 
       yield* TestClock.adjust(Duration.seconds(30));
       assert.equal(state.serveBgCalls, 2, "a route under the current name is left alone");
