@@ -359,8 +359,8 @@ function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
-function compactThoughtText(markdown: string): string {
-  return compactWorkEntryText(stripThoughtLabelBoldMarkers(markdown));
+function compactThoughtText(markdown: string, streaming: boolean): string {
+  return compactWorkEntryText(stripThoughtLabelBoldMarkers(markdown, streaming));
 }
 
 export function formatLiveThoughtPreview(markdown: string): string {
@@ -435,8 +435,11 @@ export function workEntryRowLabel(
       : null);
   if (expanded) return preview?.trim() ? truncate(preview, WORK_LOG_LABEL_MAX_LENGTH) : entry.label;
   if (!preview) return entry.label;
-  const compact = entry.itemType === "reasoning" ? compactThoughtText : compactWorkEntryText;
-  return compact(preview) || entry.label;
+  const compact =
+    entry.itemType === "reasoning"
+      ? compactThoughtText(preview, entry.toolLifecycleStatus === "inProgress")
+      : compactWorkEntryText(preview);
+  return compact || entry.label;
 }
 
 type ThreadFeedActivityGroup = Extract<ThreadFeedEntry, { readonly type: "activity-group" }>;
@@ -1248,7 +1251,10 @@ function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, re
   if (activity.workEntry.itemType === "reasoning")
     return expanded
       ? resolve(msg("Thought"))
-      : compactThoughtText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
+      : compactThoughtText(
+          activity.workEntry.detail ?? "",
+          activity.lifecycleStatus === "inProgress",
+        ) || resolve(msg("Thought"));
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
@@ -3436,6 +3442,7 @@ function liveToolActivitySummary(
     return compactThoughtText(
       activity.workEntry.detail?.trim() ||
         (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
+      status === "inProgress",
     );
   }
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);

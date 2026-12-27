@@ -1210,7 +1210,7 @@ const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
 // a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
 // `**/*.ts, **/foo/** and dist/**` is three globs.
-function stripBoldMarkers(text: string): string {
+function stripBoldMarkers(text: string, streaming = true): string {
   if (!text.includes("**")) return text;
   const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
@@ -1227,9 +1227,10 @@ function stripBoldMarkers(text: string): string {
     unclosed: boolean;
   }> = [];
   let scanned = 0;
-  // A thought is read while it streams, so bold that has not closed yet is still bold.
+  // A thought read while it streams may not have closed its bold yet; in a finished one an
+  // unclosed `**` is literal (`**kwargs`).
   const endParagraph = () => {
-    for (const opener of openers) if (opener.unclosed) removed.add(opener.index);
+    if (streaming) for (const opener of openers) if (opener.unclosed) removed.add(opener.index);
     if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
       for (const index of pathPairs) removed.add(index);
     }
@@ -1289,9 +1290,11 @@ function stripBoldMarkers(text: string): string {
 // rest is passed through: a long thought costs no more to label than a short one.
 const thoughtLabelHeadPattern = /^(?:\s*\S){0,1024}/;
 
-export function stripThoughtLabelBoldMarkers(markdown: string): string {
+export function stripThoughtLabelBoldMarkers(markdown: string, streaming: boolean): string {
   const head = thoughtLabelHeadPattern.exec(markdown)?.[0] ?? "";
-  return head.includes("**") ? stripBoldMarkers(head) + markdown.slice(head.length) : markdown;
+  return head.includes("**")
+    ? stripBoldMarkers(head, streaming) + markdown.slice(head.length)
+    : markdown;
 }
 
 // Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:

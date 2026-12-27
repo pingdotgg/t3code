@@ -3314,12 +3314,13 @@ it("caps live thought previews while preserving reasoning detail", () => {
 
 it("hides bold markers in collapsed thought labels without dropping their text", () => {
   const at = "2026-06-20T00:00:02.000Z";
-  const labels = (text: string) => {
+  const labels = (text: string, streaming = false) => {
     const thought: OrchestrationV2TurnItem = {
       ...base("thought", at, 1),
       type: "reasoning",
       text,
-      streaming: false,
+      streaming,
+      ...(streaming && { status: "running" as const, completedAt: null }),
     };
     const steer = {
       ...userMessage(at),
@@ -3352,6 +3353,9 @@ it("hides bold markers in collapsed thought labels without dropping their text",
     "Inspect the build",
     "Inspect the build",
   ]);
+  const signature = "Check def wrapper(*args, **kwargs) before forwarding.";
+  expect(labels(signature)).toEqual([signature, signature]);
+  expect(labels("**Checking the pa", true)[1]).toBe("Checking the pa");
   const long = `**Plan** ${"word ".repeat(400)}`;
   expect(labels(long)[1]).toBe(`Plan ${"word ".repeat(39).trimEnd()}...`);
 });
