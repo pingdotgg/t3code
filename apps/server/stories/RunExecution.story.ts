@@ -3,7 +3,9 @@ import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAtt
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
@@ -822,6 +824,136 @@ describe("Regressions: Run Execution", () => {
       );
     },
   );
+
+  it.effect(
+    "[#66172] a completed turn settles as completed and keeps tracking its child after a transient storage error",
+    () => {
+      const parent = Thread.ref("terminal-write-retry-parent");
+      const child = Thread.ref("terminal-write-retry-child");
+      let beforeOutageAt = 0;
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.projection(parent, (p) => {
+          beforeOutageAt = DateTime.toEpochMillis(p.runs[0]!.startedAt!);
+        }),
+        Story.failWrites(true),
+        // Adapters report the ended turn before its terminal, so the outage meets this write first.
+        Story.emit(Provider.noWait(Provider.turnCompletedSnapshot(parent))),
+        Story.emit(Provider.noWait(Provider.turnCompleted(parent))),
+        Story.advance("10 seconds"),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.runs(parent, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.providerTurns[0]?.status, "completed");
+          assert.equal(p.turnItems.filter((item) => item.type === "error").length, 0);
+          assert.isBelow(DateTime.toEpochMillis(p.runs[0]!.completedAt!) - beforeOutageAt, 5_000);
+          assert.isBelow(
+            DateTime.toEpochMillis(p.providerTurns[0]!.completedAt!) - beforeOutageAt,
+            5_000,
+          );
+        }),
+        Story.emit(Provider.nativeChild(parent, { child, status: "completed" })),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66172] a completed turn survives a transient storage error during finalization and runs queued follow-ups",
+    () => {
+      const t1 = Thread.ref("finalize-write-retry-queue");
+      const child = Thread.ref("finalize-write-retry-child");
+      let snapshotCompletedAt = 0;
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "follow-up")),
+        Story.emit(Provider.nativeChild(t1, { child, status: "running" })),
+        // With the provider_turn already stored as completed, ingestDelivered writes nothing and
+        // the first storage write is finalizeRootRun's writeIfRunCurrent.
+        Story.emit(Provider.turnCompletedSnapshot(t1)),
+        Story.projection(t1, (p) => {
+          snapshotCompletedAt = DateTime.toEpochMillis(p.providerTurns[0]!.completedAt!);
+        }),
+        Story.failWrites(true),
+        Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+        Story.advance("10 seconds"),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.projection(t1, (p) => {
+          assert.equal(p.subagents[0]?.status, "running");
+        }),
+        Story.turnStarts(t1, "follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
+        Story.projection(t1, (p) => {
+          assert.isBelow(
+            DateTime.toEpochMillis(p.runs[0]!.completedAt!) - snapshotCompletedAt,
+            5_000,
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66172] a child that outlives its failed root settles when a refused write ends the run's stream",
+    () => {
+      const parent = Thread.ref("refused-write-parent");
+      const child = Thread.ref("refused-write-child");
+      return story(
+        Story.runningTurn(parent, "spawn and fail"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.failWrites("refused"),
+        Story.emit(
+          Provider.noWait(
+            Provider.turnFailed(parent, { message: "root failed", childTurnsContinue: true }),
+          ),
+        ),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.runs(parent, ["failed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "failed");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#66172] Stop still wins over a completed turn whose terminal write was held", () => {
+    const t1 = Thread.ref("terminal-write-held-stop");
+    return story(
+      Story.runningTurn(t1, "finish the task"),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.advance("10 seconds"),
+      Story.failWrites(false),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.fail(
+        Provider.interruptTurn,
+        (call) =>
+          new ProviderAdapter.ProviderAdapterInterruptError({
+            driver: call.driver,
+            providerThreadId: call.providerThreadId,
+            providerTurnId: call.providerTurnId,
+            cause: "Provider turn is not active.",
+          }),
+      ),
+      Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.status, "interrupted");
+      }),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.status, "interrupted");
+      }),
+    );
+  });
 
   it.effect(
     "[PR #21615] a superseded attempt's late terminal cannot overwrite its replacement or cascade into its children",
