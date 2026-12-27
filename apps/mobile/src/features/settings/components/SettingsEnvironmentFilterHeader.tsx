@@ -34,12 +34,13 @@ export function useSettingsEnvironmentMenu({
       onPress: selectAll,
     },
     ...availableTargets.map((entry) => {
-      const { primary, secondary } = environmentDisplayLabels(entry, knownEnvironments);
+      const { secondary } = environmentDisplayLabels(entry, knownEnvironments);
       return {
         id: `environment:${entry.environmentId}`,
-        title: primary,
+        title: entry.label,
         icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
-        subtitle: secondary || entry.displayUrl || undefined,
+        // The address already tells most apart; the ID is for ones without their own.
+        subtitle: secondary === entry.environmentId ? secondary : (entry.displayUrl ?? undefined),
         selected: selectedIds === null || selectedIds.has(entry.environmentId),
         onPress: () => toggleEnvironment(entry.environmentId),
       };

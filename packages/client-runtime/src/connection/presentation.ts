@@ -263,20 +263,16 @@ export function environmentDisplayLabel(
   return secondary ? `${primary} · ${secondary}` : primary;
 }
 
-export function environmentPresentationLabels(
+/** An environment's name, with what tells it apart when another saved environment shares it. */
+export function environmentPresentationLabel(
   presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
-): ReadonlyMap<EnvironmentId, string> {
-  const named: EnvironmentLabelTarget[] = [...presentations.entries()].map(
-    ([environmentId, presentation]) => ({
-      environmentId,
-      label: presentation.entry.target.label,
-      displayUrl: connectionCatalogDisplayUrl(presentation.entry) ?? null,
-    }),
-  );
-  return new Map(
-    named.map((environment) => [
-      environment.environmentId,
-      environmentDisplayLabel(environment, named),
-    ]),
-  );
+  environmentId: EnvironmentId,
+): string {
+  const targets = [...presentations].map(([id, { entry }]) => ({
+    environmentId: id,
+    label: entry.target.label,
+    displayUrl: connectionCatalogDisplayUrl(entry),
+  }));
+  const target = targets.find((candidate) => candidate.environmentId === environmentId);
+  return target === undefined ? environmentId : environmentDisplayLabel(target, targets);
 }

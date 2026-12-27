@@ -21,7 +21,7 @@ import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import { toServerClock } from "./clock.ts";
 import {
-  environmentPresentationLabels,
+  environmentPresentationLabel,
   type EnvironmentPresentation,
 } from "./connection/presentation.ts";
 import { managedCapabilityDenial } from "./contractLabels.ts";
@@ -56,6 +56,8 @@ const MCP_CLIENT_SUBJECT = "mcp-client";
 const LINKED_MACHINE_PREFIX = "T3 Code · ";
 
 export interface AccessEnvironment extends MatrixEnvironment {
+  /** The name alone, which is what a linked machine reports; `label` may add an address to it. */
+  readonly name: string;
   /** "denied": this client may not see who has access. "pending" also while offline. */
   readonly read: "ready" | "pending" | "failed" | "denied";
   readonly failure: { readonly error: unknown } | null;
@@ -96,10 +98,6 @@ export function createAccessEnvironmentsAtom(
     readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
   },
 ): Atom.Atom<ReadonlyArray<AccessEnvironment>> {
-  // Two machines can share a name; distinguish them once here for clients, switches and permissions.
-  const labelsAtom = Atom.make((get) =>
-    environmentPresentationLabels(get(input.presentationsAtom)),
-  ).pipe(Atom.withLabel("access-environment-labels"));
   const listsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       // Lost connections are retried within the stream, so a failure is final and the snapshot it
@@ -111,7 +109,8 @@ export function createAccessEnvironmentsAtom(
   );
   const environmentAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): AccessEnvironment | null => {
-      const presentation = get(input.presentationsAtom).get(environmentId);
+      const presentations = get(input.presentationsAtom);
+      const presentation = presentations.get(environmentId);
       if (presentation === undefined || !presentation.entry.enabled) return null;
       const online = presentation.connection.phase === "connected";
       const config = presentation.serverConfig;
@@ -134,7 +133,8 @@ export function createAccessEnvironmentsAtom(
               : null;
       return {
         environmentId,
-        label: get(labelsAtom).get(environmentId) ?? presentation.entry.target.label,
+        label: environmentPresentationLabel(presentations, environmentId),
+        name: presentation.entry.target.label,
         machine: resolveEnvironmentMachineKind(config),
         online,
         read:
@@ -575,7 +575,7 @@ export function buildAccessClientRows(
       machine:
         linked === null
           ? null
-          : (environments.find(({ label }) => label === linked)?.machine ?? "server"),
+          : (environments.find(({ name }) => name === linked)?.machine ?? "server"),
       proofKey,
       places,
       states: statesOf((environment) => {

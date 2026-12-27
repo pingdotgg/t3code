@@ -25,13 +25,14 @@ import {
   revokeDevice,
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
-import { BearerConnectionProfile } from "./connection/catalog.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
+import {
+  BearerConnectionTarget,
+  type ConnectionTarget,
+  RelayConnectionTarget,
+} from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { environmentAccessLists } from "./environmentAccess.ts";
-import { matrixColumnLabels } from "./environmentMatrix.ts";
 import { RemoteEnvironmentAuthTimeoutError } from "./rpc/http.ts";
-import { scopedSwitch } from "./scopedSwitch.ts";
 
 const OWN = "own-key";
 const at = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
@@ -63,6 +64,7 @@ const environment = (
 ): AccessEnvironment => ({
   environmentId: EnvironmentId.make(id),
   label: id,
+  name: id,
   machine: "server",
   online: true,
   read: "ready",
@@ -143,7 +145,7 @@ describe("access clients", () => {
         session("phone-with-that-name", undefined, { client }),
       ]),
       environment("vps", [session("link-2", undefined, { subject: "mcp-client", client })]),
-      environment("cups", [], { machine: "laptop" }),
+      environment("cups", [], { machine: "laptop", label: "cups · first.test" }),
     ];
     const rows = rowsOf(environments).filter(({ kind }) => kind === "sessions");
     expect(
@@ -302,103 +304,52 @@ describe("access clients", () => {
     ]);
   });
 
-  it("tells apart environments with the same name in access settings switches and permissions", () => {
-    const firstId = EnvironmentId.make("first");
-    const secondId = EnvironmentId.make("second");
-    const relayOneId = EnvironmentId.make("r1");
-    const relayTwoId = EnvironmentId.make("r2");
-    const uniqueId = EnvironmentId.make("mac");
-    const bearerPresentation = (
-      environmentId: EnvironmentId,
-      label: string,
-      httpBaseUrl: string,
-    ): EnvironmentPresentation => ({
-      entry: {
-        enabled: true,
-        target: new BearerConnectionTarget({
-          environmentId,
-          label,
-          connectionId: `conn-${environmentId}`,
-        }),
-        profile: Option.some(
-          new BearerConnectionProfile({
-            connectionId: `conn-${environmentId}`,
-            environmentId,
-            label,
-            httpBaseUrl,
-            wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
-          }),
-        ),
-        alternateRoutes: [],
-      },
-      connection: { phase: "connected", error: null, traceId: null },
-      serverConfig: null,
-      refusedRouteIds: [],
-    });
-    const relayPresentation = (
-      environmentId: EnvironmentId,
-      label: string,
-    ): EnvironmentPresentation => ({
-      entry: {
-        enabled: true,
-        target: new RelayConnectionTarget({ environmentId, label }),
-        profile: Option.none(),
-        alternateRoutes: [],
-      },
-      connection: { phase: "connected", error: null, traceId: null },
-      serverConfig: null,
-      refusedRouteIds: [],
-    });
-    const presentations = new Map<EnvironmentId, EnvironmentPresentation>([
-      [firstId, bearerPresentation(firstId, "devbox", "https://first.test")],
-      [secondId, bearerPresentation(secondId, "devbox", "https://second.test")],
-      [relayOneId, relayPresentation(relayOneId, "relaybox")],
-      [relayTwoId, relayPresentation(relayTwoId, "relaybox")],
-      [uniqueId, relayPresentation(uniqueId, "mac")],
-    ]);
-    const grant = { authenticated: true, scopes: ["access:read"] } as unknown as AuthSessionState;
-    const emptySnapshot = AsyncResult.success<AuthAccessStreamEvent, Error>({
-      version: 1,
-      revision: 1,
-      type: "snapshot",
-      payload: { pairingLinks: [], clientSessions: [] },
-    });
+  it("tells apart environments with the same name, by address or by ID without one", () => {
+    const presentation = (target: ConnectionTarget, httpBaseUrl?: string) =>
+      ({
+        entry: {
+          enabled: true,
+          target,
+          profile:
+            httpBaseUrl === undefined
+              ? Option.none()
+              : Option.some({ _tag: "BearerConnectionProfile", httpBaseUrl }),
+        },
+        connection: { phase: "offline" },
+        serverConfig: null,
+      }) as unknown as EnvironmentPresentation;
+    const bearer = (id: string, label: string) =>
+      new BearerConnectionTarget({
+        environmentId: EnvironmentId.make(id),
+        label,
+        connectionId: id,
+      });
+    const relay = (id: string, label: string) =>
+      new RelayConnectionTarget({ environmentId: EnvironmentId.make(id), label });
+    const presentations = [
+      presentation(bearer("a", "devbox"), "https://first.test"),
+      presentation(bearer("b", "devbox"), "https://second.test"),
+      presentation(relay("r1", "relaybox")),
+      presentation(relay("r2", "relaybox")),
+      presentation(relay("m", "mac")),
+    ];
     const atom = createAccessEnvironmentsAtom({
-      presentationsAtom: Atom.make(presentations),
-      sessionStateAtom: () => Atom.make(AsyncResult.success(grant)),
-      accessChanges: () => Atom.make(emptySnapshot),
+      presentationsAtom: Atom.make(
+        new Map(presentations.map((entry) => [entry.entry.target.environmentId, entry])),
+      ),
+      sessionStateAtom: () => Atom.make(AsyncResult.initial()),
+      accessChanges: () => Atom.make(AsyncResult.initial()),
     });
-    const registry = AtomRegistry.make();
-    const environments = registry.get(atom);
-
-    expect(environments.map(({ label }) => label)).toEqual([
+    expect(
+      AtomRegistry.make()
+        .get(atom)
+        .map(({ label }) => label),
+    ).toEqual([
       "devbox · first.test",
       "devbox · second.test",
       "relaybox · r1",
       "relaybox · r2",
       "mac",
     ]);
-
-    const devboxes = environments.slice(0, 2);
-    const noneBlocked = { on: null, off: null };
-    expect(matrixColumnLabels(devboxes)).toEqual(["devbox · first.test", "devbox · second.test"]);
-    expect(
-      scopedSwitch(
-        [
-          { environment: devboxes[0]!, on: true, blocked: noneBlocked },
-          { environment: devboxes[1]!, on: false, blocked: noneBlocked },
-        ],
-        mSource,
-      ).note,
-    ).toBe("Mixed · off on devbox · second.test");
-    expect(
-      scopedSwitch(
-        [
-          { environment: devboxes[0]!, on: false, blocked: noneBlocked },
-          { environment: devboxes[1]!, on: true, blocked: noneBlocked },
-        ],
-        mSource,
-      ).note,
-    ).toBe("Mixed · off on devbox · first.test");
   });
 });

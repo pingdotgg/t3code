@@ -34,6 +34,7 @@ const PHONE: ReadonlyArray<AuthEnvironmentScope> = [AuthRelayReadScope, AuthRela
 const environment = (label: string, scopes = PHONE): AccessSettingsEnvironment["environment"] => ({
   environmentId: EnvironmentId.make(label),
   label,
+  name: label,
   machine: "server",
   online: true,
   read: "ready",

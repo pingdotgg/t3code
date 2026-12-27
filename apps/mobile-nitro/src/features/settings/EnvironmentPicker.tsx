@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  environmentPresentationLabels,
   type EnvironmentConnectionPhase,
+  environmentPresentationLabel,
   type EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
@@ -32,16 +32,14 @@ export interface SettingsTarget {
 
 /** Connected environments whose server config has arrived, the ones server settings can show. */
 export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget> => {
-  const presentations = get(environmentPresentations.presentationsAtom);
-  const labels = environmentPresentationLabels(presentations);
   const targets: SettingsTarget[] = [];
-  for (const [environmentId, presentation] of presentations) {
+  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
     if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
       continue;
     }
     targets.push({
       environmentId,
-      label: labels.get(environmentId) ?? presentation.entry.target.label,
+      label: presentation.entry.target.label,
       connection: presentation.connection,
       serverConfig: presentation.serverConfig,
     });
@@ -192,6 +190,7 @@ export function useSettingsEnvironmentMenu({
     selectProject,
   } = useSettingsScopeFilter();
 
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const symbolOf = useEnvironmentSymbol();
   const envGroup = m(msg({ context: "filter menu heading" })`Environment`);
   const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
@@ -211,7 +210,7 @@ export function useSettingsEnvironmentMenu({
     for (const entry of availableTargets) {
       items.push({
         id: `env:${entry.environmentId}`,
-        title: entry.label,
+        title: environmentPresentationLabel(presentations, entry.environmentId),
         systemImage: symbolOf(entry.environmentId),
         group: envGroup,
         on: selectedIds === null || selectedIds.has(entry.environmentId),
@@ -245,7 +244,7 @@ export function useSettingsEnvironmentMenu({
     ...(!narrowed
       ? []
       : selectedTargets.length === 1
-        ? [selectedTargets[0]!.label]
+        ? [environmentPresentationLabel(presentations, selectedTargets[0]!.environmentId)]
         : [
             m(
               msg`${plural(
