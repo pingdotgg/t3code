@@ -46,9 +46,11 @@ import type { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thre
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
 
-interface TimelineAnchor {
+export interface TimelineAnchor {
   readonly threadKey: string | null;
   readonly messageId: MessageId | null;
+  /** Read when the anchor is set, before the anchored message itself can count. */
+  readonly followsUnloadedUserMessage?: boolean;
 }
 
 /** One visit to a thread; a switch starts a new one from the remembered position. */
@@ -165,6 +167,8 @@ interface TimelineFollowInput {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly timelineAnchorMessageId: MessageId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
+  /** A function because it can walk the loaded messages; only a send or a new run asks. */
+  readonly readUnloadedUserMessage?: () => boolean;
 }
 
 async function scrollToTimelineBoundary(
@@ -227,6 +231,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
+    readUnloadedUserMessage,
   } = input;
   const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
     threadKey: activeThreadKey,
@@ -303,6 +308,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // A run that starts while the live end is followed anchors its user message
   // near the top, unless the previous anchor has not been laid out yet.
   const [observedRun, setObservedRun] = useState<TimelineRunObservation | null>(null);
+  // The run's own message already counts when it starts, so its anchor uses the value from before.
+  const [unloadedUserMessageBeforeRun, setUnloadedUserMessageBeforeRun] = useState(false);
   const dispatchedUserItem =
     observedRun?.hydrated &&
     observedRun.threadKey === activeThreadKey &&
@@ -322,10 +329,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   });
   if (!sameRunObservation(runObservation.observation, observedRun)) {
     setObservedRun(runObservation.observation);
+    setUnloadedUserMessageBeforeRun(readUnloadedUserMessage?.() ?? false);
     const startedRunAnchor = runObservation.anchorMessageId;
     if (startedRunAnchor !== null && !anchorPending && timelineLiveFollowEnabled) {
       setShowScrollToBottom(false);
-      setTimelineAnchor({ threadKey: activeThreadKey, messageId: startedRunAnchor });
+      setTimelineAnchor({
+        threadKey: activeThreadKey,
+        messageId: startedRunAnchor,
+        followsUnloadedUserMessage: unloadedUserMessageBeforeRun,
+      });
     }
   }
   const timelineRealContentOverflowsViewport = () =>
@@ -630,7 +642,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
-    setTimelineAnchor({ threadKey, messageId });
+    setTimelineAnchor({
+      threadKey,
+      messageId,
+      followsUnloadedUserMessage: readUnloadedUserMessage?.() ?? false,
+    });
   };
 
   return {

@@ -1551,7 +1551,7 @@ describe("MessagesTimeline messages", () => {
   });
 
   // regression: a message sent in a thread opened at its tail was pinned to the top over blank space
-  it("keeps a sent message at the end while earlier history is unloaded", async () => {
+  it("keeps a sent message at the end when an earlier user message is not loaded", async () => {
     setup();
     const tail = Array.from({ length: 12 }, (_, index) =>
       message(
@@ -1584,7 +1584,14 @@ describe("MessagesTimeline messages", () => {
       expect(distanceFromEnd()).toBeLessThan(2);
     });
     await screen.rerender(
-      timeline({ isWorking: true, anchorMessageId: MessageId.make("sent") }, [...tail, sent]),
+      timeline(
+        {
+          isWorking: true,
+          anchorMessageId: MessageId.make("sent"),
+          anchorFollowsUnloadedUserMessage: true,
+        },
+        [...tail, sent],
+      ),
     );
     await vi.waitFor(() => {
       const row = screen.container.querySelector('[data-timeline-row-id="entry-sent"]');

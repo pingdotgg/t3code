@@ -88,7 +88,7 @@ import {
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ResponseContextRecord,
@@ -163,6 +163,7 @@ import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow, PendingMergeBackRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
+  hasUnloadedUserMessage,
   isCompleteTurnItemRow,
   resolveThreadSyncPhase,
   shouldShowLoadEarlierControl,
@@ -488,7 +489,7 @@ import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
-import { useTimelineFollow } from "./chat/useTimelineFollow";
+import { type TimelineAnchor, useTimelineFollow } from "./chat/useTimelineFollow";
 import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
@@ -1290,10 +1291,10 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : visibleThreadError;
 
-  const [timelineAnchor, setTimelineAnchor] = useState<{
-    readonly threadKey: string | null;
-    readonly messageId: MessageId | null;
-  }>({ threadKey: activeThreadKey, messageId: null });
+  const [timelineAnchor, setTimelineAnchor] = useState<TimelineAnchor>({
+    threadKey: activeThreadKey,
+    messageId: null,
+  });
   if (timelineAnchor.threadKey !== activeThreadKey) {
     setTimelineAnchor({ threadKey: activeThreadKey, messageId: null });
   }
@@ -2623,6 +2624,12 @@ export default function ChatView(props: ChatViewProps) {
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
+    readUnloadedUserMessage: () =>
+      hasUnloadedUserMessage({
+        hasMoreHistory: serverThreadHistory.hasMoreHistory,
+        thread: serverThread,
+        messages: serverProjection?.messages ?? [],
+      }),
   });
 
   useFocusComposerOnThreadOpen(
@@ -4419,6 +4426,7 @@ export default function ChatView(props: ChatViewProps) {
                   workspaceRoot={activeWorkspaceRoot}
                   skills={timelineSkills}
                   anchorMessageId={timelineAnchorMessageId}
+                  anchorFollowsUnloadedUserMessage={timelineAnchor.followsUnloadedUserMessage}
                   onAnchorReady={onTimelineAnchorReadyStable}
                   onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
                   contentInsetEndAdjustment={composerTimelineInset}

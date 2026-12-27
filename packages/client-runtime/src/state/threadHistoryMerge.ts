@@ -12,6 +12,8 @@ import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
+import type { EnvironmentThreadShell } from "./models.ts";
+
 export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
   /** The disclosure still owns its loaded rows after the last page clears the cursor. */
   readonly workAnchorId?: string;
@@ -819,6 +821,35 @@ export function historyGapSeamsByRow<Row extends { readonly id: string }>(
 
 export function shouldShowLoadEarlierControl(history: ThreadHistoryMeta): boolean {
   return history.hasMoreHistory || history.error !== null;
+}
+
+/**
+ * Whether rows that are not loaded hold a user message, as opposed to only agent work. Read it
+ * before a send: once the server commits the sent message, it counts too.
+ */
+export function hasUnloadedUserMessage(input: {
+  readonly hasMoreHistory: boolean;
+  readonly thread: Pick<
+    EnvironmentThreadShell,
+    "forkedFrom" | "latestUserMessageAt" | "latestUserAuthoredMessageAt"
+  > | null;
+  readonly messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "role" | "notification">
+  >;
+}): boolean {
+  const { thread } = input;
+  if (!input.hasMoreHistory || thread === null) return false;
+  // A shell's times leave out what a fork inherits.
+  if (thread.forkedFrom?.type === "run") return true;
+  const authoredAt =
+    thread.latestUserAuthoredMessageAt === undefined
+      ? thread.latestUserMessageAt
+      : thread.latestUserAuthoredMessageAt;
+  return (
+    authoredAt !== null ||
+    // An agent's prompt shows as a user message but is not user-authored; a wake is neither.
+    input.messages.some((message) => message.role === "user" && message.notification === undefined)
+  );
 }
 
 // Steers join a running turn; every other user message opens one. The timeline shows every

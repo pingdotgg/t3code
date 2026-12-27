@@ -373,6 +373,8 @@ interface MessagesTimelineProps {
   skills?: ReadonlyArray<ProviderMentionSkill>;
   runs: ReadonlyArray<OrchestrationV2Run>;
   anchorMessageId: MessageId | null;
+  /** History that is not loaded holds a user message, so the anchor is not the thread's first. */
+  anchorFollowsUnloadedUserMessage?: boolean | undefined;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
   contentInsetEndAdjustment: number;
@@ -496,6 +498,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   skills = EMPTY_TIMELINE_SKILLS,
   runs: runsProp,
   anchorMessageId,
+  anchorFollowsUnloadedUserMessage = false,
   onAnchorReady,
   onAnchorSizeChanged,
   contentInsetEndAdjustment: composerInsetEnd,
@@ -1054,8 +1057,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const anchoredEndSpaceConfig = resolveChatListAnchoredEndSpace(
     rows,
-    // An unloaded earlier page can hold a user message, so the first loaded one may not be the thread's first.
-    historyControls?.hasMoreHistory ? null : anchorMessageId,
+    anchorFollowsUnloadedUserMessage ? null : anchorMessageId,
     (row) => (row.kind === "message" && row.message.role === "user" ? row.message.id : null),
     { anchorOffset: CHAT_TIMELINE_ANCHOR_OFFSET },
   );
