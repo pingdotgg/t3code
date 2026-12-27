@@ -674,6 +674,8 @@ describe("iOS key protocol", () => {
       });
       timeouts[0]!.abort();
       await layoutLookup;
+      // It asks for the same renewal before its own time runs out.
+      await vi.advanceTimersByTimeAsync(0);
       timeouts[1]!.abort();
       await expectPackets(["+14", "-14"]);
 
