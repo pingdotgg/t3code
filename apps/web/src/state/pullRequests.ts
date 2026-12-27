@@ -95,9 +95,13 @@ export function newestDisplayedPullRequestSummary(
 }
 
 // The flag describes the checks state it came with, so the two are always read from one source.
+// It stays absent where that source could not tell waiting from running.
 const checksWait = (
   summary: Pick<PullRequestSummary, "checksState" | "checksWaiting"> | null | undefined,
-): boolean => summary?.checksState === "pending" && summary.checksWaiting === true;
+): { readonly checksWaiting?: boolean } =>
+  summary?.checksState === "pending" && summary.checksWaiting !== undefined
+    ? { checksWaiting: summary.checksWaiting }
+    : {};
 
 export function pullRequestListEntryToSummary(entry: PullRequestListEntry): PullRequestSummary {
   return {
@@ -116,7 +120,7 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
     author: entry.author,
     ...(entry.reviewDecision === undefined ? {} : { reviewDecision: entry.reviewDecision }),
     ...(entry.checksState === undefined ? {} : { checksState: entry.checksState }),
-    ...(checksWait(entry) ? { checksWaiting: true } : {}),
+    ...checksWait(entry),
     mergeability: entry.mergeability,
   };
 }
@@ -207,7 +211,7 @@ export function newestPullRequestObservation(
           ? current.summary.reviewDecision
           : incoming.summary.reviewDecision,
       checksState: checks.checksState,
-      ...(checksWait(checks) ? { checksWaiting: true } : {}),
+      ...checksWait(checks),
     },
   };
 }
@@ -216,14 +220,14 @@ function checksSummary(checks: ReadonlyArray<PullRequestCheck>) {
   const checksState = pullRequestChecksState(checks);
   return {
     checksState,
-    checksWaiting: checksState === "pending" && pullRequestChecksWaiting(checks),
+    ...checksWait({ checksState, checksWaiting: pullRequestChecksWaiting(checks) }),
   };
 }
 
 export interface ObservedPullRequestChecks {
   readonly checksState: PullRequestChecksState | null;
-  /** Whether the pending checks have all yet to start. */
-  readonly checksWaiting: boolean;
+  /** Whether the pending checks have all yet to start; absent where the read could not tell. */
+  readonly checksWaiting?: boolean;
   /** Server read time, when the server reports one. */
   readonly readAt: number | undefined;
   /** Client arrival time. */
@@ -311,7 +315,7 @@ export function observePullRequestMetadata(
     ? next
     : observePullRequestChecks(next, {
         checksState,
-        checksWaiting: checksWait(incoming.summary),
+        ...checksWait(incoming.summary),
         readAt: incoming.summary.observedAt,
         observedAt: incoming.observedAt,
       });
@@ -330,18 +334,15 @@ export function observedPullRequestSummary(
   if (metadata === null) return null;
   if (checks === null) return metadata.summary;
   const cached = summariesWithChecks.get(metadata.summary);
+  const waiting = checksWait(checks);
   if (
     cached?.checksState === checks.checksState &&
-    (cached.checksWaiting === true) === checks.checksWaiting
+    cached.checksWaiting === waiting.checksWaiting
   ) {
     return cached;
   }
   const { checksWaiting: _, ...rest } = metadata.summary;
-  const summary: PullRequestSummary = {
-    ...rest,
-    checksState: checks.checksState,
-    ...(checks.checksWaiting ? { checksWaiting: true } : {}),
-  };
+  const summary: PullRequestSummary = { ...rest, checksState: checks.checksState, ...waiting };
   summariesWithChecks.set(metadata.summary, summary);
   return summary;
 }

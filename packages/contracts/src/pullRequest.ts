@@ -405,8 +405,9 @@ export const PullRequestListEntry = Schema.Struct({
   reviewDecision: Schema.optional(PullRequestReviewDecision),
   checksState: Schema.optional(PullRequestChecksState),
   /**
-   * True while `checksState` is pending and no check has started or needs a person. Belongs to
-   * the `checksState` it came with: absent means running or unknown, so replace both together.
+   * True while `checksState` is pending and no check has started or needs a person, false while
+   * one has, absent where the source cannot tell. Belongs to the `checksState` it came with, so
+   * replace both together.
    */
   checksWaiting: Schema.optional(Schema.Boolean),
   /** Absent where the host has no private pull requests or names no visibility. */

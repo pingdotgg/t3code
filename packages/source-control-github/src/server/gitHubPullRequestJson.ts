@@ -439,8 +439,8 @@ export interface GitHubPullRequestListItem {
   readonly hasTeamReviewRequest: boolean;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly checksState: PullRequestChecksState | null;
-  /** Set only while `checksState` is pending and every unfinished check has yet to start. */
-  readonly checksWaiting?: true;
+  /** While `checksState` is pending: whether every unfinished check has yet to start, if known. */
+  readonly checksWaiting?: boolean;
 }
 
 export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
@@ -874,35 +874,32 @@ const countOf = (counts: StateCounts, ...states: ReadonlyArray<string>) =>
   (counts ?? []).reduce((sum, { state, count }) => (states.includes(state) ? sum + count : sum), 0);
 
 /**
- * Whether no check of a pending rollup has started, told from GitHub's counts where the checks
- * themselves were not read. Draws the same line as `isWaitingCheck`: a pending commit status
- * counts as running. A WAITING run is mostly a deployment held for its reviewers, which the detail
- * shows as needing a person, and the counts cannot tell it from one held by a rule, so it says no.
+ * Whether no check of a pending rollup has started, by the same line as `isWaitingCheck`: a
+ * pending commit status counts as running. Undefined where the counts cannot tell, as for a
+ * WAITING run: it may be held for its reviewers, which the detail shows as needing a person.
  */
 function hasOnlyWaitingChecks(
   contexts: CheckStateCounts | null | undefined,
   missingRequiredCheck = false,
-): boolean {
+): boolean | undefined {
   if (contexts?.checkRunCountsByState == null || contexts.statusContextCountsByState == null) {
-    return false;
+    return undefined;
   }
   const runs = contexts.checkRunCountsByState;
   const statuses = contexts.statusContextCountsByState;
-  if (
-    countOf(runs, "IN_PROGRESS", "ACTION_REQUIRED", "WAITING") > 0 ||
-    countOf(statuses, "PENDING") > 0
-  ) {
+  if (countOf(runs, "IN_PROGRESS", "ACTION_REQUIRED") > 0 || countOf(statuses, "PENDING") > 0) {
     return false;
   }
-  return (
-    missingRequiredCheck ||
+  if (countOf(runs, "WAITING") > 0) return undefined;
+  return missingRequiredCheck ||
     countOf(runs, "QUEUED", "PENDING", "REQUESTED") > 0 ||
     countOf(statuses, "EXPECTED") > 0
-  );
+    ? true
+    : undefined;
 }
 
-const waitingField = (waiting: boolean): { readonly checksWaiting?: true } =>
-  waiting ? { checksWaiting: true } : {};
+const waitingField = (waiting: boolean | undefined): { readonly checksWaiting?: boolean } =>
+  waiting === undefined ? {} : { checksWaiting: waiting };
 
 function isReviewVerdict(reviewState: string | null): boolean {
   switch (reviewState?.toUpperCase()) {
@@ -1150,7 +1147,9 @@ function toRow(
     item: {
       nodeId: node.id,
       ...item,
-      ...waitingField(item.checksState === "pending" && hasOnlyWaitingChecks(rollup?.contexts)),
+      ...waitingField(
+        item.checksState === "pending" ? hasOnlyWaitingChecks(rollup?.contexts) : undefined,
+      ),
       ...(stack === undefined ? {} : { stack }),
     },
     repository: trimmed(node.repository.nameWithOwner),
@@ -1226,8 +1225,8 @@ export interface GitHubPullRequestSummary {
   readonly reviewDecision: PullRequestReviewDecision | null;
   /** Undefined when confirming an absent check requires another page. */
   readonly checksState: PullRequestChecksState | null | undefined;
-  /** Set only while `checksState` is pending and every unfinished check has yet to start. */
-  readonly checksWaiting?: true;
+  /** While `checksState` is pending: whether every unfinished check has yet to start, if known. */
+  readonly checksWaiting?: boolean;
   readonly mergeability: PullRequestMergeability;
   /** Null means no stack; absent means not requested. */
   readonly stack?: PullRequestStackMembership | null;
@@ -1266,7 +1265,9 @@ function linkedChecks(
   return {
     checksState: "pending",
     // With no rollup nothing has reported, so the missing required check is all there is.
-    ...waitingField(source.statusCheckRollup === null || hasOnlyWaitingChecks(contexts, true)),
+    ...waitingField(
+      source.statusCheckRollup === null ? true : hasOnlyWaitingChecks(contexts, true),
+    ),
   };
 }
 
@@ -1277,7 +1278,7 @@ function commitChecks(
   const contexts = nodesOf(commits)[0]?.commit.statusCheckRollup?.contexts;
   return {
     checksState,
-    ...waitingField(checksState === "pending" && hasOnlyWaitingChecks(contexts)),
+    ...waitingField(checksState === "pending" ? hasOnlyWaitingChecks(contexts) : undefined),
   };
 }
 

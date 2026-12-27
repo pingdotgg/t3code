@@ -1828,8 +1828,8 @@ const make = Effect.gen(function* () {
       ...(input.item.checksState === undefined || input.item.checksState === null
         ? {}
         : { checksState: input.item.checksState }),
-      ...(input.item.checksState === "pending" && input.item.checksWaiting === true
-        ? { checksWaiting: true }
+      ...(input.item.checksState === "pending" && input.item.checksWaiting !== undefined
+        ? { checksWaiting: input.item.checksWaiting }
         : {}),
       ...(input.item.visibility === undefined ? {} : { visibility: input.item.visibility }),
       viewerReviewRequested:
@@ -2421,8 +2421,8 @@ const make = Effect.gen(function* () {
       ? {}
       : { reviewDecision: changeRequest.reviewDecision }),
     ...(changeRequest.checksState === undefined ? {} : { checksState: changeRequest.checksState }),
-    ...(changeRequest.checksState === "pending" && changeRequest.checksWaiting === true
-      ? { checksWaiting: true }
+    ...(changeRequest.checksState === "pending" && changeRequest.checksWaiting !== undefined
+      ? { checksWaiting: changeRequest.checksWaiting }
       : {}),
     ...(changeRequest.mergeability === undefined
       ? {}
@@ -4240,9 +4240,7 @@ const make = Effect.gen(function* () {
     const { checksWaiting: _held, ...kept } = previous ?? ({} as Partial<PullRequestSummary>);
     return {
       ...kept,
-      ...(kept.checksState === "pending" && checksOnlyWait(detail.checks)
-        ? { checksWaiting: true }
-        : {}),
+      ...(kept.checksState === "pending" ? { checksWaiting: checksOnlyWait(detail.checks) } : {}),
       provider: detail.provider,
       projectId: detail.projectId,
       repository: detail.repository,

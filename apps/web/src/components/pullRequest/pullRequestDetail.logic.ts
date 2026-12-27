@@ -15,7 +15,11 @@ import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request
 import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
-import { isRunningCheck, isWaitingCheck } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  isRunningCheck,
+  isWaitingCheck,
+  pullRequestChecksWaiting,
+} from "@t3tools/client-runtime/pull-request-checks";
 import {
   allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
@@ -60,6 +64,7 @@ import {
   type PullRequestConversationThread,
   type PullRequestReviewThread,
   type PullRequestState,
+  type PullRequestSummary,
   type PullRequestUpdateMethod,
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -329,6 +334,38 @@ export function classifyPullRequestChecks(
     return "pending";
   }
   return "passing";
+}
+
+/**
+ * The checks state the detail draws, and whether its own checks still tell it. While `stale` the
+ * newest summary is drawn instead, with `waiting` as its word for pending checks.
+ */
+export function resolvePullRequestDetailChecksState(input: {
+  readonly summary: Pick<PullRequestSummary, "checksState" | "checksWaiting"> | null;
+  readonly checks: ReadonlyArray<PullRequestCheck>;
+  /** The state the detail's own checks roll up to. */
+  readonly detailChecksState: ContractPullRequestChecksState | null;
+}): {
+  readonly checksState: ContractPullRequestChecksState | null;
+  readonly stale: boolean;
+  readonly waiting: boolean;
+} {
+  const { summary, checks, detailChecksState } = input;
+  const latest = summary?.checksState === undefined ? detailChecksState : summary.checksState;
+  // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
+  const awaitsAction = checks.some((check) => check.status === "action-required");
+  const checksState = latest !== "failing" && awaitsAction ? "pending" : latest;
+  // A summary that cannot tell waiting from running leaves the flag out, and then contradicts
+  // nothing: the checks themselves stay the better word.
+  const summaryWaits =
+    awaitsAction || summary?.checksState !== "pending" ? undefined : summary.checksWaiting;
+  return {
+    checksState,
+    stale:
+      checksState !== detailChecksState ||
+      (summaryWaits !== undefined && summaryWaits !== pullRequestChecksWaiting(checks)),
+    waiting: summaryWaits === true,
+  };
 }
 
 /** The check the summary names first: one needing action, then running, then waiting. */

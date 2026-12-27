@@ -306,9 +306,11 @@ describe("pull request list decoding", () => {
     ["a run in progress beside queued ones", "PENDING", { QUEUED: 1, IN_PROGRESS: 1 }, {}, false],
     ["a pending commit status", "PENDING", { QUEUED: 1 }, { PENDING: 1 }, false],
     ["a run that needs a person", "PENDING", { QUEUED: 1, ACTION_REQUIRED: 1 }, {}, false],
-    ["a run held for its reviewers", "PENDING", { QUEUED: 1, WAITING: 1 }, {}, false],
-    ["a failed run beside queued ones", "FAILURE", { QUEUED: 1, FAILURE: 1 }, {}, false],
-    ["no counts", "PENDING", null, null, false],
+    // Mostly a deployment awaiting approval, which the counts cannot tell from a held run.
+    ["a run held for its reviewers", "PENDING", { QUEUED: 1, WAITING: 1 }, {}, undefined],
+    ["a running one beside a held one", "PENDING", { WAITING: 1, IN_PROGRESS: 1 }, {}, false],
+    ["a failed run beside queued ones", "FAILURE", { QUEUED: 1, FAILURE: 1 }, {}, undefined],
+    ["no counts", "PENDING", null, null, undefined],
   ] as const)("tells whether the checks only wait from %s", (_, state, runs, statuses, waits) => {
     const counts = (byState: Readonly<Record<string, number>> | null) =>
       byState && Object.entries(byState).map(([state, count]) => ({ state, count }));
@@ -327,11 +329,7 @@ describe("pull request list decoding", () => {
         ]),
       ),
     );
-    expect(batch.items.map((entry) => entry.checksWaiting)).toEqual([
-      waits || undefined,
-      waits || undefined,
-      undefined,
-    ]);
+    expect(batch.items.map((entry) => entry.checksWaiting)).toEqual([waits, waits, undefined]);
   });
 });
 

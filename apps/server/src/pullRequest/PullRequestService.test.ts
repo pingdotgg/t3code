@@ -2549,7 +2549,7 @@ it.effect("says whether a held summary's pending checks wait from the newest det
 
     expect((yield* service.summary(reference)).checksWaiting).toBe(true);
     // The check started: the summary's own answer is older than the detail's.
-    expect(yield* waitsAfterDetail).toBeUndefined();
+    expect(yield* waitsAfterDetail).toBe(false);
     checks = [{ ...queued, waiting: true }];
     expect(yield* waitsAfterDetail).toBe(true);
   }),

@@ -189,12 +189,19 @@ describe("pull request observations", () => {
     expect(observedPullRequestSummary(state)?.checksWaiting).toBe(true);
     state = observePullRequestChecks(state, checksRead("pending", 200, 2));
     expect(observedPullRequestSummary(state)).toMatchObject({ checksState: "pending" });
-    expect(observedPullRequestSummary(state)?.checksWaiting).toBeUndefined();
+    expect(observedPullRequestSummary(state)?.checksWaiting).toBe(false);
     state = observePullRequestChecks(state, checksRead("pending", 300, 3, true));
     expect(observedPullRequestSummary(state)?.checksWaiting).toBe(true);
+    // A list that cannot tell waiting from running says neither, so nothing is read into it.
     state = observePullRequestMetadata(
       state,
-      observed(summary({ checksState: "passing", observedAt: 400 }), 4),
+      observed(summary({ checksState: "pending", observedAt: 350 }), 4),
+    );
+    expect(observedPullRequestSummary(state)).toMatchObject({ checksState: "pending" });
+    expect(observedPullRequestSummary(state)?.checksWaiting).toBeUndefined();
+    state = observePullRequestMetadata(
+      state,
+      observed(summary({ checksState: "passing", observedAt: 400 }), 5),
     );
     expect(observedPullRequestSummary(state)).toMatchObject({ checksState: "passing" });
     expect(observedPullRequestSummary(state)?.checksWaiting).toBeUndefined();
