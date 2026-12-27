@@ -22,6 +22,7 @@ const MAX_CELLS = 500;
 const MAX_OUTPUTS = 100;
 const MAX_IMAGE_BASE64 = 4 * 1024 * 1024;
 const MAX_SVG_BYTES = 4 * 1024 * 1024;
+const MAX_FALLBACK_TEXT = 256_000;
 const PAGE = 20;
 
 type NotebookOutput = {
@@ -65,7 +66,13 @@ function notebookOutput(value: unknown): NotebookOutput {
   for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
     const base64 = notebookText(data[mime]).replaceAll(/\s/g, "");
     if (base64 !== "" && base64.length <= MAX_IMAGE_BASE64) {
-      return { kind: "image", text: `data:${mime};base64,${base64}` };
+      // As apps/web: an oversized text is dropped rather than failing the preview.
+      const raw = notebookText(data["text/plain"]);
+      return {
+        kind: "image",
+        text: `data:${mime};base64,${base64}`,
+        fallback: raw.length > MAX_FALLBACK_TEXT ? "" : terminalOutputPlainText(raw),
+      };
     }
   }
   const html = notebookText(data["text/html"]);

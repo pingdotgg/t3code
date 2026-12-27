@@ -91,3 +91,30 @@ it("draws a saved SVG diagram and keeps a cut-off one as its text, as apps/web (
     { kind: "text", text: "declares entities" },
   ]);
 });
+
+it("keeps a saved image's text for when the image is damaged, as apps/web (#66241)", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB";
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {},
+      cells: [
+        {
+          cell_type: "code",
+          source: "plot()",
+          outputs: [
+            { output_type: "display_data", data: { "image/png": png, "text/plain": "PNG label" } },
+            {
+              output_type: "display_data",
+              data: { "image/png": png, "text/plain": "a".repeat(256_001) },
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.cells[0]?.outputs).toEqual([
+    { kind: "image", text: `data:image/png;base64,${png}`, fallback: "PNG label" },
+    { kind: "image", text: `data:image/png;base64,${png}`, fallback: "" },
+  ]);
+});
