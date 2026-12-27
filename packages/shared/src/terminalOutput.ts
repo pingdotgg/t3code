@@ -1257,9 +1257,9 @@ export function terminalOutputCollapseRedraws(text: string): string {
   return result + normalized.slice(start);
 }
 
-const SAVED_CSI = /(?:\u001b\[|\u009b)([0-?]*)([ -/]*)([@-~])/uy;
-const SAVED_STRING_END = /\u001b\\?|\u009c|[\u0018\u001a]/gu;
-const SAVED_OSC_END = /\u001b\\?|\u009c|[\u0007\u0018\u001a]/gu;
+const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
+const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
+const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
 const SAVED_TAB_WIDTH = 8;
 
 function savedStringTerminator(text: string, start: number, osc: boolean) {
@@ -1398,11 +1398,12 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
       if (csi) {
         index = SAVED_CSI.lastIndex;
         skipControl(start, index);
-        const [, params, intermediates, final] = csi;
+        const [, rawParams, intermediates, final] = csi;
         // Replay HPA and HPR like CHA and CUF, as live command output does.
         const command = final === "`" ? "G" : final === "a" ? "C" : final;
-        if (intermediates || !/^[\d;]*$/u.test(params!)) continue;
-        const [first, second] = params!.split(";", 2).map(Number);
+        const params = rawParams!.replaceAll("\0", "");
+        if (intermediates || !/^[\d;]*$/u.test(params)) continue;
+        const [first, second] = params.split(";", 2).map(Number);
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
@@ -1483,7 +1484,9 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
         continue;
       }
       const esc = point === 0x1b;
-      const introducer = line[index + 1] ?? "";
+      let introducerIndex = index + 1;
+      while (esc && line[introducerIndex] === "\0") introducerIndex += 1;
+      const introducer = line[introducerIndex] ?? "";
       const osc = point === 0x9d || (esc && introducer === "]");
       if (
         osc ||
@@ -1493,7 +1496,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
         point === 0x9f ||
         (esc && STRING_SEQUENCE_INTRODUCERS.has(introducer))
       ) {
-        const terminator = savedStringTerminator(line, index + (esc ? 2 : 1), osc);
+        const terminator = savedStringTerminator(line, esc ? introducerIndex + 1 : index + 1, osc);
         // A bare ESC interrupts the string and begins the next command.
         index = terminator
           ? terminator.index + (terminator[0] === ESC ? 0 : terminator[0].length)
@@ -1501,8 +1504,9 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
       } else if (esc) {
         if (introducer === "7") savedCol = col;
         else if (introducer === "8") restoreColumn();
-        const size = escapeLength(line, index);
-        index = size === -1 ? line.length : index + size;
+        const escapeStart = introducerIndex - 1;
+        const size = escapeLength(line, escapeStart);
+        index = size === -1 ? line.length : escapeStart + size;
       } else index += 1;
       skipControl(start, index);
       continue;

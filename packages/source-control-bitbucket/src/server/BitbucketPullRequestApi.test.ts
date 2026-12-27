@@ -484,8 +484,14 @@ layer("BitbucketPullRequestApi.layer", (it) => {
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
       const error = yield* Effect.flip(api.getRepositoryPermission({ repository: "acme/web" }));
-      assert.strictEqual(error._tag, "BitbucketResponseError");
-      if (error._tag === "BitbucketResponseError") {
+      assert.strictEqual(
+        error._tag,
+        status === 401 ? "BitbucketAuthenticationError" : "BitbucketResponseError",
+      );
+      if (
+        error._tag === "BitbucketAuthenticationError" ||
+        error._tag === "BitbucketResponseError"
+      ) {
         assert.strictEqual(error.status, status);
       }
     }),

@@ -335,7 +335,13 @@ it.effect("serves only Bitbucket Cloud hosts unless an API base url is configure
 );
 
 describe("bitbucketProviderFailure", () => {
-  it("treats only an HTTP 401 as unusable credentials", () => {
+  it("maps authentication errors and response errors to the right failure reasons", () => {
+    const authError = (status: 401 | 403, credentialed: boolean) =>
+      new BitbucketApi.BitbucketAuthenticationError({
+        operation: "request",
+        status,
+        credentialed,
+      });
     const responseError = (status: number) =>
       new BitbucketApi.BitbucketResponseError({
         operation: "request",
@@ -343,8 +349,10 @@ describe("bitbucketProviderFailure", () => {
         responseBodyLength: 0,
       });
 
-    expect(bitbucketProviderFailure(responseError(401)).reason).toBe("unauthenticated");
-    expect(bitbucketProviderFailure(responseError(403)).reason).toBe("failed");
+    expect(bitbucketProviderFailure(authError(401, true)).reason).toBe("unauthenticated");
+    expect(bitbucketProviderFailure(authError(403, false)).reason).toBe("unauthenticated");
+    expect(bitbucketProviderFailure(authError(403, true)).reason).toBe("forbidden");
+    expect(bitbucketProviderFailure(responseError(500)).reason).toBe("failed");
   });
 
   it("reports a request held back by the host-wide pause as rate limited until it ends", () => {

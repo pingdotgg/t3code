@@ -151,13 +151,16 @@ const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
   Effect.succeed(output('{"data":{}}')),
 );
 
-const mockApi = Layer.succeed(
+const mockApi = Layer.effect(
   GitHubRest.GitHubRest,
-  GitHubRest.GitHubRest.of({
-    rest: (input) => mockedExecute({ kind: "rest", ...input }),
-    credential: (host) => mockedCredential(host),
-    appCredential: () => Effect.succeedNone,
-    withRepositoryAccount: (_input, effect) => effect,
+  Effect.gen(function* () {
+    const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+    return GitHubRest.GitHubRest.of({
+      rest: (input) => mockedExecute({ kind: "rest", ...input }),
+      credential: policy.credential,
+      appCredential: policy.appCredential,
+      withRepositoryAccount: policy.withRepositoryAccount,
+    });
   }),
 );
 
@@ -683,6 +686,7 @@ afterEach(() => {
   mockedCredential.mockReset();
   mockedAppToken.mockReset();
   mockedCredential.mockImplementation(defaultCredential);
+  mockedAppToken.mockReturnValue(Effect.succeedNone);
 });
 
 it.effect(
@@ -3213,6 +3217,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             },
           ],
         ],
+        ["PullRequestBaseMergeRules", branchMergeRules(branchRules([pullRequestRule("SQUASH")]))],
         ["PullRequestNodeId", { data: { repository: { pullRequest: { id: "PR_7" } } } }],
         [
           "enablePullRequestAutoMerge(",

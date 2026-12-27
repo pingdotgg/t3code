@@ -1315,7 +1315,6 @@ describe("viewer permission decoding", () => {
         decodeViewerPermissionsJson(viewerJson({ viewerPermission: "READ", pullRequest: null })),
       ),
     ).toEqual({
-      mergeCapabilities: { merge: true, squash: false, rebase: true },
       autoMergeAllowed: true,
       canWrite: false,
       canTriage: false,

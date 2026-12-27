@@ -261,10 +261,13 @@ describe("extractKeybindingOverrides", () => {
         .map((rule) => rule.command),
     ).toEqual(["script.build.run", "navigation.back"]);
 
+    const defaultThreadPreviousRules = DEFAULT_KEYBINDINGS.filter(
+      (rule) => rule.command === "thread.previous",
+    );
     const reorderedThreadPrevious = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         { key: "mod+shift+{", command: "sidebar.toggle" },
-        { key: "mod+shift+[", command: "thread.previous" },
+        ...defaultThreadPreviousRules,
       ]),
     );
     const extractedThreadPrevious = extractKeybindingOverrides(reorderedThreadPrevious);

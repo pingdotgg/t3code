@@ -356,7 +356,13 @@ describe("GitLabIssueTracker", () => {
         key: "42",
       });
       expect(issue.commentsCursor).toBe("2");
-      expect(issue.events.map((event) => event.id)).toEqual(["label-3", "note-300"]);
+      expect(issue.events.map((event) => event.id)).toEqual([
+        "label-3",
+        "state-4",
+        "state-5",
+        "note-300",
+        "state-6",
+      ]);
     }),
   );
 

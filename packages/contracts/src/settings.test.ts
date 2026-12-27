@@ -473,7 +473,7 @@ describe("ServerSettings project overrides across versions", () => {
 describe("resolveReportedProviderEnabled", () => {
   const instanceId = ProviderInstanceId.make("grok");
   const projectId = ProjectId.make("project-a");
-  const grok = { driver: ProviderDriverKind.make("grok"), enabled: true };
+  const grok = { driver: ProviderDriverKind.make("grok") };
   const settings: ServerSettings = {
     ...DEFAULT_SERVER_SETTINGS,
     providerInstances: { [instanceId]: grok },

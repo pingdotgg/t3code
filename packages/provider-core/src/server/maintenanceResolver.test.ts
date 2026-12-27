@@ -2364,6 +2364,10 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(kegBinary),
+          commandPath: normalizeCommandPath(NodeFS.realpathSync(kegBinary)).replace(
+            "/1.0.0/",
+            "/*/",
+          ),
         });
       }),
   );

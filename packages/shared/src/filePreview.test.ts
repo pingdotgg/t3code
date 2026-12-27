@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  binaryPreviewKind,
   filePreviewKind,
   decodeFilePreviewText,
   epubPreviewRequest,
@@ -238,7 +239,7 @@ describe("attachment preview classification", () => {
     ["main.dart", "application/vnd.dart", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["guide.mdx", "application/x-genesis-32x-rom", "markdown"],
-    ["game.32x", "application/x-genesis-32x-rom", "unsupported"],
+    ["game.32x", "application/x-genesis-32x-rom", "text"],
     ["download", "text/rtf", "rtf"],
     ["analysis.IPYNB", "application/json", "ipynb"],
     ["clip.weba", "", "audio"],
@@ -360,9 +361,11 @@ describe("attachment preview classification", () => {
     });
   });
   it.each(["doc", "xls", "ppt", "7z", "rar"])(
-    "retains the binary fallback for %s, which opencode does not render",
+    "leaves %s to byte-checked text fallback instead of rich office or archive preview",
     (extension) => {
-      expect(filePreviewKind({ name: `sample.${extension}` })).toBe("unsupported");
+      expect(officePreviewKind({ name: `sample.${extension}` })).toBeNull();
+      expect(binaryPreviewKind({ name: `sample.${extension}` })).toBeNull();
+      expect(filePreviewKind({ name: `sample.${extension}` })).toBe("text");
     },
   );
   it("does not corrupt a multi-byte character at the preview boundary", () => {

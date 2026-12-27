@@ -224,9 +224,14 @@ describe("Cursor skills", () => {
     let stats = 0;
     const fileSystem = FileSystem.layerNoop({
       realPath: (path) => Effect.succeed(path),
-      readDirectory: (path) =>
+      readDirectoryEntries: (path) =>
         path === root
-          ? Effect.succeed(Array.from({ length: 200_000 }, (_, index) => `file-${index}`))
+          ? Effect.succeed(
+              Array.from({ length: 200_000 }, (_, index) => ({
+                name: `file-${index}`,
+                type: "Unknown" as const,
+              })),
+            )
           : Effect.succeed([]),
       stat: (path) => {
         stats += 1;
