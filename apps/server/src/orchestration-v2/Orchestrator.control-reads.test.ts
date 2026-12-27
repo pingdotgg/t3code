@@ -1875,6 +1875,72 @@ it.effect("wakes the parent once per delegated question or live approval", () =>
       taskIds: [followup.delegatedTaskId],
       childThreadId: task.childThreadId!,
     });
+
+    // A wake for the follow-up's own subagent is untagged and still belongs to the follow-up.
+    const followupMessage = (yield* projections.getThreadRecords(
+      task.childThreadId!,
+      ["messages"],
+      {
+        messageIds: [followup.userMessageId],
+      },
+    )).messages[0]!;
+    const { delegatedTaskId: _, ...untagged } = followup;
+    const nestedWake = {
+      ...untagged,
+      id: RunId.make("run:nested-wake"),
+      ordinal: followup.ordinal + 1,
+      userMessageId: MessageId.make("message:nested-wake"),
+    };
+    const nestedApproval = requestEvent(
+      "event:nested-approval",
+      "request:nested-approval",
+      "live",
+      "command",
+      nestedWake,
+    );
+    const nestedApprovalEvent = {
+      ...nestedApproval,
+      payload: {
+        ...nestedApproval.payload,
+        nodeId: NodeId.make("approval:nested-wake"),
+        providerTurnId: ProviderTurnId.make("turn:nested-wake"),
+      },
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:nested-wake-message"),
+          type: "message.updated",
+          threadId: task.childThreadId!,
+          runId: nestedWake.id,
+          occurredAt: now,
+          payload: {
+            ...followupMessage,
+            id: nestedWake.userMessageId,
+            runId: nestedWake.id,
+            delegatedCompletion: {
+              parentRunId: followup.id,
+              generation: 1,
+              taskIds: [NodeId.make("task:nested")],
+            },
+          },
+        },
+        {
+          id: EventId.make("event:nested-wake"),
+          type: "run.updated",
+          threadId: task.childThreadId!,
+          runId: nestedWake.id,
+          occurredAt: now,
+          payload: nestedWake,
+        },
+        nestedApprovalEvent,
+      ],
+    });
+    yield* reactor.handle(nestedApprovalEvent);
+    const nestedNotice = (yield* projections.getThreadRecords(parentThreadId, [
+      "messages",
+    ])).messages.find((message) => message.id.endsWith(nestedApproval.payload.id));
+    assert.deepEqual(nestedNotice?.notification?.source, followupWake.notification?.source);
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 

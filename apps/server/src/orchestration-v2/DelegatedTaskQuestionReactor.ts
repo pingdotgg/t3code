@@ -73,8 +73,22 @@ const make = Effect.gen(function* () {
         .runs[0];
     }
     const original = child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined;
-    const taskId = run?.delegatedTaskId ?? original;
     if (approval && !run) return;
+    // A nested task's completion wake is untagged; it continues the task of the run that spawned it.
+    let owningRun = run;
+    while (owningRun !== undefined && owningRun.delegatedTaskId === undefined) {
+      const {
+        messages: [message],
+      } = yield* projections.getThreadRecords(child.id, ["messages"], {
+        messageIds: [owningRun.userMessageId],
+      });
+      const spawningRunId = message?.delegatedCompletion?.parentRunId;
+      if (spawningRunId === undefined) break;
+      owningRun = (yield* projections.getThreadRecords(child.id, ["runs"], {
+        runIds: [spawningRunId],
+      })).runs[0];
+    }
+    const taskId = owningRun?.delegatedTaskId ?? original;
     return {
       taskId,
       // Another turn can queue on the same task while this event is in flight.
@@ -86,8 +100,13 @@ const make = Effect.gen(function* () {
           runId != null ||
           taskId === original ||
           (task.startedAt !== null && DateTime.isGreaterThan(request.createdAt, task.startedAt))),
+      // The wait reports approvals only on the task's tagged runs or the child's first run.
       reportedByWait:
-        !approval || (runId != null && run !== undefined && !isTerminalRunStatus(run.status)),
+        !approval ||
+        (runId != null &&
+          run !== undefined &&
+          (run.delegatedTaskId !== undefined || run.ordinal === 1) &&
+          !isTerminalRunStatus(run.status)),
     };
   });
 
