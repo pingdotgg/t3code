@@ -1042,8 +1042,9 @@ export function collectLimitNotices(
           ),
         );
       } else if (
-        (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
-        0
+        (source.kind === "http" || source.kind === "codexCli"
+          ? (source.quotaAccounts?.length ?? 0)
+          : source.accounts.length) === 0
       ) {
         notices.add(copy.noAccountsReported(label(environmentLabel, source.label)));
       }

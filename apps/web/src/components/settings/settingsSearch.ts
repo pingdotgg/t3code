@@ -392,6 +392,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
   },
   {
+    id: "usage-dither",
+    title: msg("Dithering"),
+    to: "/settings/appearance",
+    searchTerms: [msg("dither pattern pixel charts usage meters smooth")],
+  },
+  {
     id: "diff-color-scheme",
     title: msg("Diff colors"),
     to: "/settings/diffs",

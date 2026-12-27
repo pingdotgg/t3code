@@ -4,15 +4,12 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
-  type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
   type LimitPoolWindow,
-  paceOf,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
-  type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
@@ -26,9 +23,18 @@ import type {
 } from "@t3tools/contracts/usage";
 import { computeMetricDelta, formatUsageDayInTimeZone } from "@t3tools/shared/usageCompare";
 import { formatDayShort } from "@t3tools/shared/usageFormat";
-import { T, Var, useGT, useLocale, useMessages, plural, part } from "gt-react";
+import {
+  collectExternalUsageLinks,
+  collectLimitNotices,
+  formatDuration,
+  formatResetsIn,
+} from "@t3tools/shared/usageLimitsCopy";
+import {
+  compareQuotaTokenEfficiency,
+  selectWindowTokenEfficiencies,
+} from "@t3tools/shared/usageQuotaEfficiency";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   ArrowUpRightIcon,
@@ -36,39 +42,10 @@ import {
   ExternalLinkIcon,
   HistoryIcon,
   InfoIcon,
-  TicketIcon,
 } from "lucide-react";
-import {
-  createContext,
-  type ReactNode,
-  type RefObject,
-  use,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useRef, useState } from "react";
 
-import { ensureLocalApi } from "../../localApi";
-import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
-import { useUsageQuotaHistory, type EnvironmentQuotaHistoryStatus } from "../../state/usage";
-import {
-  deriveProviderInstanceEntries,
-  resolveProviderInstanceInitials,
-  sortProviderInstanceEntries,
-} from "../../providerInstances";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { providerClients } from "../settings/providerDriverMeta";
-import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
-import { Alert, AlertTitle } from "../ui/alert";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { OpenAI } from "../Icons";
-import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { UsageDeltaBadge } from "~/fork/usage/UsageCompareBar";
-import { QuotaYieldPanels, type QuotaScopeTarget } from "~/fork/usage/UsageQuotaYield";
 import {
   CycleEfficiencySparkline,
   QuotaTokenEfficiencyComparisonReadout,
@@ -76,647 +53,36 @@ import {
   WindowTokenEfficiencyLoading,
   formatCompactPercent,
 } from "~/fork/usage/UsageQuotaEfficiencyDisplay";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { QuotaYieldPanels, type QuotaScopeTarget } from "~/fork/usage/UsageQuotaYield";
+import { useClientSettings } from "../../hooks/useSettings";
+import { cn } from "../../lib/utils";
+import { ensureLocalApi } from "../../localApi";
+import { useLimitHistory } from "../../state/limitHistory";
+import { useUsageQuotaHistory, type EnvironmentQuotaHistoryStatus } from "../../state/usage";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { UsageMeter } from "../chat/UsageMeter";
+import { OpenAI } from "../Icons";
+import { Alert, AlertTitle } from "../ui/alert";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import {
+  AccountChip,
+  accountInitials,
+  ActiveSegmentPopover,
+  type LimitPresentations,
+  SegmentPopoverContext,
+  type SegmentPayload,
+} from "./UsageLimitAccount";
+import { LIMIT_VIEW_BACK_MS, SimpleLimitPool, UsageLimitPool } from "./UsageLimitPool";
+import { DEFAULT_LIMITS_VIEW, type UsageLimitsView } from "./usagePagePreferences";
 import { PROVIDER_PRESENTATION, REPORTING_PRESENTATION } from "./usageProviders";
-import {
-  collectExternalUsageLinks,
-  collectLimitNotices,
-  cursorUsageWindowDetails,
-  formatDuration,
-  formatResetsIn,
-  resetCreditChoices,
-} from "@t3tools/shared/usageLimitsCopy";
-import {
-  compareQuotaTokenEfficiency,
-  selectWindowTokenEfficiencies,
-} from "@t3tools/shared/usageQuotaEfficiency";
+import type { LimitUsage } from "./useLimitUsage";
 
-export function accountInitials(email: string): string {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase() || "?";
-}
+export { AccountChip, accountInitials };
 
-function accountHue(email: string): number {
-  let hash = 0;
-  for (let index = 0; index < email.length; index += 1) {
-    hash = (hash * 31 + email.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash) % 360;
-}
-
-export function AccountChip({ email }: { readonly email: string }) {
-  const hue = accountHue(email);
-  const gt = useGT();
-  return (
-    <span
-      role="img"
-      aria-label={gt`Account ${{ initials: accountInitials(email) }}`}
-      className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-3xs leading-none font-semibold"
-      style={{ backgroundColor: `oklch(0.85 0.08 ${hue})`, color: `oklch(0.35 0.1 ${hue})` }}
-    >
-      {accountInitials(email)}
-    </span>
-  );
-}
-
-type LimitPresentations = Parameters<typeof collectLimitAccounts>[0];
-
-/** The model picker's initials for the instance that names this account. */
-function pickerInitials(account: LimitAccount, presentations: LimitPresentations) {
-  if (!account.namedBy) return undefined;
-  const { environmentId, instanceId } = account.namedBy;
-  const entries = sortProviderInstanceEntries(
-    deriveProviderInstanceEntries(presentations.get(environmentId)?.serverConfig?.providers ?? []),
-  );
-  const entry = entries.find((candidate) => candidate.instanceId === instanceId);
-  return entry && resolveProviderInstanceInitials(entry, entries);
-}
-
-function AccountAvatar({
-  account,
-  badgeText,
-  className,
-}: {
-  readonly account: LimitAccount;
-  readonly badgeText: string | undefined;
-  readonly className?: string;
-}) {
-  if (account.redeem) {
-    return (
-      <ProviderInstanceIcon
-        driverKind={account.driver}
-        displayName={
-          account.displayName ??
-          providerClients.get(account.driver)?.label ??
-          String(account.driver)
-        }
-        accentColor={account.accentColor}
-        showBadge={Boolean(account.displayName)}
-        badgeText={badgeText}
-        indicatorBackground="var(--popover)"
-        className={cn("size-5", className)}
-        iconClassName="size-4 text-foreground/80"
-      />
-    );
-  }
-  return account.email ? <AccountChip email={account.email} /> : null;
-}
-
-function AccountName({
-  account,
-  className,
-}: {
-  readonly account: LimitAccount;
-  readonly className?: string;
-}) {
-  if (account.displayName) return <span className={className}>{account.displayName}</span>;
-  if (account.email) {
-    return (
-      <span className={cn("inline-flex min-w-0 items-center", className)}>
-        <AccountChip email={account.email} />
-      </span>
-    );
-  }
-  return (
-    <span className={className}>
-      {providerClients.get(account.driver)?.label ?? String(account.driver)}
-    </span>
-  );
-}
-
-function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 text-foreground tabular-nums">{children}</dd>
-    </div>
-  );
-}
-
-function SegmentPopover({
-  account,
-  badgeText,
-  window,
-  reset,
-  now,
-  redeem,
-  onRedeem,
-}: {
-  readonly account: LimitAccount;
-  readonly badgeText: string | undefined;
-  readonly window: LimitPoolMember["window"];
-  readonly reset: LimitPoolWindow["resets"][number] | undefined;
-  readonly now: number;
-  readonly redeem: ReturnType<typeof useResetCredit> | null;
-  readonly onRedeem: (choice: ResetCreditChoice) => void;
-}) {
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const gt = useGT();
-  const m = useMessages();
-  const remaining = remainingPercent(window);
-  const displayed = usageLimitDisplayPercent(remaining, showUsed);
-  const timeLeft = paceRemainingPercent(window, now);
-  const resetsIn = formatResetsIn(window, now, m, "in");
-  const where =
-    account.environments.length > 0
-      ? account.environments.map((environment) => environment.label).join(", ")
-      : account.sourceLabel;
-  const choices =
-    redeem && account.redeem && account.limits.resetCredits?.availableCount
-      ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m)
-      : [];
-  return (
-    <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <AccountAvatar account={account} badgeText={badgeText} />
-          <span dir="auto" className="truncate">
-            {account.displayName ?? providerClients.get(account.driver)?.label ?? account.driver}
-          </span>
-        </span>
-        {account.email ? (
-          <RedactedSensitiveText
-            value={account.email}
-            ariaLabel={gt`Toggle account email visibility`}
-            revealTooltip={gt`Click to reveal email`}
-            hideTooltip={gt`Click to hide email`}
-            className="w-fit"
-          />
-        ) : null}
-      </div>
-      <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-        {account.plan ? (
-          <Row label={gt({ context: "subscription plan" })`Plan`}>{account.plan}</Row>
-        ) : null}
-        {where ? (
-          <Row
-            label={
-              account.environments.length > 0
-                ? gt`Signed in`
-                : gt({ context: "signed in through a source" })`Via`
-            }
-          >
-            {where}
-          </Row>
-        ) : null}
-      </dl>
-      <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-        <Row
-          label={
-            showUsed
-              ? gt({ context: "consumed usage" })`Used`
-              : gt({ context: "remaining usage" })`Left`
-          }
-        >
-          {displayed}%
-        </Row>
-        {window.resetsAt ? (
-          <Row label={gt({ context: "when the usage window resets" })`Resets`}>
-            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
-            {resetsIn ? ` · ${resetsIn}` : ""}
-          </Row>
-        ) : null}
-        {timeLeft !== null ? (
-          <Row label={gt`Even pace`}>
-            {showUsed
-              ? gt`${{ elapsed: usageLimitDisplayPercent(timeLeft, true) }}% used by now`
-              : gt`${{ timeLeft }}% left by now`}
-          </Row>
-        ) : null}
-        {reset && reset.restoresPercent > 0 ? (
-          <Row label={gt({ context: "a reset credit restores part of the pool" })`Restores`}>
-            {gt`+${{ percent: reset.restoresPercent }}% of pool`}
-          </Row>
-        ) : null}
-      </dl>
-      {choices.length > 0 && redeem ? (
-        <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5 text-muted-foreground">
-          {choices.map((choice) => (
-            <span key={choice.key} className="flex items-center gap-3">
-              <span className="tabular-nums">{choice.summary}</span>
-              {choice.availableCount > 0 ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={redeem.busyKey !== null || !redeem.canManageProviders}
-                  className="ms-auto"
-                  onClick={() => onRedeem(choice)}
-                >
-                  {redeem.busyKey === choice.key ? gt`Using…` : choice.actionLabel}
-                </Button>
-              ) : null}
-            </span>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * Every segment on the page shares one popover, so hovering or clicking another
- * segment moves it instead of opening a second one. The payload is the segment
- * it currently describes.
- */
-type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem" | "badgeText">;
-const SegmentPopoverContext = createContext<ReturnType<
-  typeof PopoverCreateHandle<SegmentPayload>
-> | null>(null);
-
-function ActiveSegmentPopover({
-  handle,
-  actions,
-  payload,
-  pools,
-  presentations,
-  now,
-}: {
-  readonly handle: ReturnType<typeof PopoverCreateHandle<SegmentPayload>>;
-  readonly actions: RefObject<PopoverPrimitive.Root.Actions | null>;
-  readonly payload: SegmentPayload;
-  readonly pools: readonly LimitPool[];
-  readonly presentations: LimitPresentations;
-  readonly now: number;
-}) {
-  const available = pools.some((pool) =>
-    displayLimitWindows(pool).some((window) =>
-      window.members.some(
-        (member) =>
-          member.account.key === payload.account.key &&
-          member.window.id === payload.window.id &&
-          member.window.kind === payload.window.kind &&
-          Boolean(member.account.redeem) === Boolean(payload.redeem),
-      ),
-    ),
-  );
-  // The trigger is gone, so the popup has nothing to anchor to: an exit transition would
-  // slide it to the viewport origin. Unmount it outright, which also clears Base UI's
-  // active-trigger bookkeeping so the segment can open again when it comes back.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the popover handle and unmounts the Base UI popup before paint when its trigger is gone
-  useLayoutEffect(() => {
-    if (available) return;
-    handle.close();
-    actions.current?.unmount();
-  }, [available, handle, actions]);
-  return (
-    <PopoverPopup side="top" sideOffset={6}>
-      <SegmentPopover
-        {...payload}
-        badgeText={pickerInitials(payload.account, presentations)}
-        now={now}
-        onRedeem={(choice) => {
-          handle.close();
-          payload.redeem?.confirm(choice);
-        }}
-      />
-    </PopoverPopup>
-  );
-}
-
-/**
- * The confirm is a sibling of the popover, not a child: dialogs stack under
- * popovers, and the popover closes as the confirm opens.
- */
-function PoolSegment({
-  account,
-  ...props
-}: {
-  readonly account: LimitAccount;
-  readonly window: LimitPoolMember["window"];
-  readonly reset: LimitPoolWindow["resets"][number] | undefined;
-  readonly refillPercent: number;
-  readonly color: string;
-  readonly now: number;
-  readonly index: number;
-  readonly showAccountName: boolean;
-}) {
-  return account.redeem ? (
-    <RedeemableSegment account={account} redeemAt={account.redeem} {...props} />
-  ) : (
-    <SegmentTriggers account={account} redeem={null} {...props} />
-  );
-}
-
-function RedeemableSegment({
-  redeemAt,
-  ...props
-}: Omit<Parameters<typeof SegmentTriggers>[0], "redeem"> & {
-  readonly redeemAt: NonNullable<LimitAccount["redeem"]>;
-}) {
-  const redeem = useResetCredit(redeemAt.environmentId);
-  const gt = useGT();
-  return (
-    <>
-      <SegmentTriggers redeem={redeem} {...props} />
-      <ResetCreditDialog
-        open={redeem.confirming}
-        onOpenChange={redeem.setConfirming}
-        choice={redeem.choice}
-        onConfirm={() => void redeem.redeem()}
-        disabled={!redeem.canManageProviders}
-      />
-      {/* The popover closed before the confirm, so progress and the outcome need a home outside it. */}
-      {redeem.busyKey !== null || redeem.status ? (
-        <span role="status" className="col-span-full text-xs text-muted-foreground">
-          <AccountName account={props.account} className="font-medium text-foreground" />{" "}
-          {redeem.busyKey !== null ? gt`Using reset credit…` : redeem.status}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-function QuotaTrack({
-  remaining,
-  refill,
-  timeLeft,
-  color,
-}: {
-  readonly remaining: number;
-  readonly refill: number;
-  readonly timeLeft: number | null;
-  readonly color: string;
-}) {
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const displayed = usageLimitDisplayPercent(remaining, showUsed);
-  const [trackRef, paceMark] = usePaceMark(
-    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
-  );
-  return (
-    <div
-      ref={trackRef}
-      aria-hidden
-      className="pointer-events-none absolute inset-0 overflow-hidden rounded-md bg-muted"
-      style={paceMark?.gappedTrack}
-    >
-      <div className="absolute inset-0" style={paceMark?.gap}>
-        <div
-          className="absolute inset-y-0 left-0 rounded-md opacity-35"
-          style={{ width: `${displayed}%`, backgroundColor: color }}
-        />
-        {remaining < 100 && refill > 0 ? (
-          <div
-            className="absolute inset-y-0 right-0 opacity-20"
-            style={{
-              right: showUsed ? `${100 - displayed}%` : 0,
-              width: `${Math.min(100 - remaining, refill)}%`,
-              backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
-              backgroundSize: "7px 7px",
-            }}
-          />
-        ) : null}
-      </div>
-      {paceMark ? (
-        <span
-          className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
-          style={paceMark.tick}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function ResetBadge({
-  reset,
-  credits = 0,
-}: {
-  readonly reset: string | null;
-  readonly credits?: number;
-}) {
-  if (!reset && !credits) return null;
-  return (
-    <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
-      {reset}
-      {credits ? (
-        <>
-          {reset ? (
-            <span aria-hidden className="text-muted-foreground">
-              ·
-            </span>
-          ) : null}
-          <span aria-hidden className="inline-flex items-center gap-0.5 font-semibold">
-            <TicketIcon className="size-3" aria-hidden />
-            {credits}
-          </span>
-        </>
-      ) : null}
-    </span>
-  );
-}
-
-function SegmentTriggers({
-  account,
-  window,
-  reset,
-  redeem,
-  refillPercent,
-  color,
-  now,
-  index,
-  showAccountName,
-}: SegmentPayload & {
-  readonly refillPercent: number;
-  readonly color: string;
-  readonly now: number;
-  readonly index: number;
-  readonly showAccountName: boolean;
-}) {
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const popover = use(SegmentPopoverContext) ?? undefined;
-  const payload: SegmentPayload = { account, window, reset, redeem };
-  const remaining = remainingPercent(window);
-  const displayed = usageLimitDisplayPercent(remaining, showUsed);
-  const timeLeft = paceRemainingPercent(window, now);
-  const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m);
-  const refillIn = formatResetsIn(window, now, m, "refill");
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
-  const gt = useGT();
-  const name =
-    account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
-  const segmentLabel = [
-    showUsed
-      ? gt`${{ name }}: ${{ used: displayed }}% used`
-      : gt`${{ name }}: ${{ remaining }}% left`,
-    resetsIn,
-    timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
-    credits
-      ? gt`${plural(
-          { count: credits },
-          {
-            one: part`${{ count: credits }} reset credit banked`,
-            other: part`${{ count: credits }} reset credits banked`,
-          },
-        )}`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  return (
-    <>
-      <PopoverTrigger
-        handle={popover}
-        payload={payload}
-        openOnHover
-        render={
-          <button
-            type="button"
-            style={{ gridColumn: index, gridRow: 1 }}
-            aria-label={segmentLabel}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
-          />
-        }
-      >
-        <QuotaTrack
-          remaining={remaining}
-          refill={reset ? refillPercent : 0}
-          timeLeft={timeLeft}
-          color={color}
-        />
-        <span
-          aria-hidden
-          className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
-        >
-          {index}
-        </span>
-        <div className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs @2xl/pool:flex">
-          {showAccountName ? (
-            <AccountName
-              account={account}
-              className="min-w-0 truncate font-medium text-foreground"
-            />
-          ) : null}
-          {/* A single-account bar repeats the headline percentage. */}
-          {showAccountName ? (
-            <span className="shrink-0 font-semibold text-foreground tabular-nums">
-              {usageLimitDisplayPercent(remaining, showUsed)}%
-            </span>
-          ) : null}
-          <ResetBadge reset={refillIn} credits={credits} />
-        </div>
-      </PopoverTrigger>
-      <LegendRow payload={payload} color={color} now={now} index={index} />
-    </>
-  );
-}
-
-function LegendRow({
-  payload,
-  color,
-  now,
-  index,
-}: {
-  readonly payload: SegmentPayload;
-  readonly color: string;
-  readonly now: number;
-  readonly index: number;
-}) {
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const popover = use(SegmentPopoverContext) ?? undefined;
-  const { account, window } = payload;
-  const remaining = remainingPercent(window);
-  const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m, "refill");
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
-  const gt = useGT();
-  return (
-    <PopoverTrigger
-      handle={popover}
-      payload={payload}
-      style={{ gridColumn: "1 / -1", gridRow: index + 1 }}
-      render={<Button variant="ghost" size="compact" />}
-      className="min-w-0 @2xl/pool:hidden"
-    >
-      <span className="relative inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-3xs leading-none font-semibold text-foreground/80 tabular-nums">
-        <span
-          aria-hidden
-          className="absolute inset-0 rounded-sm opacity-35"
-          style={{ backgroundColor: color }}
-        />
-        <span className="sr-only">{`${gt`Segment`} `}</span>
-        <span className="relative">{index}</span>
-      </span>
-      <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
-      <span className="shrink-0 font-semibold text-foreground tabular-nums">
-        {usageLimitDisplayPercent(remaining, showUsed)}%
-      </span>
-      <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
-        {resetsIn ?? ""}
-        {credits ? (
-          <>
-            {resetsIn ? <span aria-hidden>·</span> : null}
-            <span
-              aria-hidden
-              className="inline-flex items-center gap-0.5 font-semibold text-foreground"
-            >
-              <TicketIcon className="size-3" aria-hidden />
-              {credits}
-            </span>
-            <span className="sr-only">
-              {gt`${plural(
-                { count: credits },
-                {
-                  one: part`${{ count: credits }} reset credit banked`,
-                  other: part`${{ count: credits }} reset credits banked`,
-                },
-              )}`}
-            </span>
-          </>
-        ) : null}
-      </span>
-    </PopoverTrigger>
-  );
-}
-
-function PoolBar({
-  pool,
-  color,
-  now,
-}: {
-  readonly pool: LimitPoolWindow;
-  readonly color: string;
-  readonly now: number;
-}) {
-  const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
-  const gt = useGT();
-  return (
-    <div className="@container/pool min-w-0">
-      <div
-        className="grid gap-x-1 gap-y-1"
-        style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
-      >
-        {pool.columns.map((member, position) =>
-          member.window ? (
-            <PoolSegment
-              key={member.account.key}
-              account={member.account}
-              window={member.window}
-              reset={restores.get(member.account.key)}
-              refillPercent={member.refillPercent}
-              color={normalizeProviderAccentColor(member.account.accentColor) ?? color}
-              now={now}
-              index={position + 1}
-              showAccountName={pool.columns.length > 1}
-            />
-          ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
-            <div
-              key={member.account.key}
-              style={{ gridColumn: position + 1, gridRow: 1 }}
-              className="flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground @2xl/pool:h-8 @2xl/pool:justify-start @2xl/pool:px-2 @2xl/pool:text-xs"
-            >
-              <AccountName
-                account={member.account}
-                className="hidden min-w-0 truncate @2xl/pool:inline-flex"
-              />
-              {gt`$0 cap`}
-            </div>
-          ) : null,
-        )}
-      </div>
-    </div>
-  );
-}
+type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 
 interface AccountCycleSeries {
   readonly key: string;
@@ -933,24 +299,27 @@ function WindowTokenEfficiencySection({
   window,
   targets,
   quotaHistoryByEnvironment,
+  label,
 }: {
   readonly window: LimitPoolWindow | ServerProviderUsageWindow;
   readonly targets: readonly QuotaScopeTarget[];
   readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+  readonly label?: string | undefined;
 }) {
   const resolved = selectWindowTokenEfficiencies(targets, quotaHistoryByEnvironment);
   const isTrackedWindow = window.kind === "session" || window.kind === "weekly";
-  if (targets.length === 0 || (!isTrackedWindow && resolved.length === 0)) {
+  const hasAnyStatus = targets.some((target) =>
+    quotaHistoryByEnvironment.has(target.environmentId),
+  );
+  if (targets.length === 0 || !hasAnyStatus || (!isTrackedWindow && resolved.length === 0)) {
     return null;
   }
   const resolvedByKey = new Map(resolved.map((item) => [targetKey(item), item]));
   const fallback = fallbackWindowEfficiency(window);
   const distinctEnvs = new Set(targets.map((target) => target.environmentId)).size > 1;
   return (
-    <div
-      data-slot="quota-efficiency"
-      className="flex flex-col gap-1.5 border-t border-border/40 pt-2.5 md:col-span-2"
-    >
+    <div data-slot="quota-efficiency" className="flex flex-col gap-1.5">
+      {label ? <span className="text-2xs font-medium text-muted-foreground">{label}</span> : null}
       {targets.map((target) => {
         const key = targetKey(target);
         const match = resolvedByKey.get(key);
@@ -1034,10 +403,14 @@ function CycleHistoryDisclosure({
   const anyPending = targets.some(
     (target) => quotaHistoryByEnvironment.get(target.environmentId)?.isPending === true,
   );
+  const hasAnyStatus = targets.some((target) =>
+    quotaHistoryByEnvironment.has(target.environmentId),
+  );
+  if (!hasAnyStatus) return null;
   const clientTimeZone = getClientTimeZone();
 
   return (
-    <div className="border-t border-border/50 pt-2.5 md:col-span-2">
+    <div className="border-t border-border/50 pt-2">
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger
           render={<Button variant="ghost-muted" size="xs" className="w-full justify-start" />}
@@ -1288,146 +661,54 @@ function CycleHistoryDisclosure({
   );
 }
 
-function LimitWindowCard({
-  window,
-  color,
-  now,
-  label,
-  description,
-  quotaTargets = [],
+function PoolEfficiencyFooter({
+  pool,
   quotaHistoryByEnvironment,
+  now,
   onViewTokensForCycle,
 }: {
-  readonly window: LimitPoolWindow | ServerProviderUsageWindow;
-  readonly color: string;
+  readonly pool: LimitPool;
+  readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
   readonly now: number;
-  readonly label?: string | null | undefined;
-  readonly description?: string | undefined;
-  readonly quotaTargets?: readonly QuotaScopeTarget[];
-  readonly quotaHistoryByEnvironment?: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
   readonly onViewTokensForCycle?:
     | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
     | undefined;
 }) {
-  const gt = useGT();
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const m = useMessages();
-  const pool = "columns" in window ? window : null;
-  const pace = "columns" in window ? window.pace : paceOf(window, now);
-  const timeLeft = "columns" in window ? null : paceRemainingPercent(window, now);
-  const remaining = "columns" in window ? window.remainingPercent : remainingPercent(window);
-  const nextRefill = pool?.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const windows = displayLimitWindows(pool).map((window) => ({
+    window,
+    targets: window.members.flatMap(resolveMemberQuotaTargets),
+  }));
+  const allTargets = windows.flatMap((entry) => entry.targets);
+  const hasAnyStatus = allTargets.some((target) =>
+    quotaHistoryByEnvironment.has(target.environmentId),
+  );
+  if (allTargets.length === 0 || !hasAnyStatus) return null;
+
   return (
-    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-1">
-        {label !== null ? (
-          <span className="text-sm font-medium text-foreground">{label ?? window.label}</span>
-        ) : null}
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold text-foreground tabular-nums">
-            {usageLimitDisplayPercent(remaining, showUsed)}%
-          </span>
-          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-            <span>
-              {showUsed ? (
-                <T context="consumed usage percentage">used</T>
-              ) : (
-                <T context="remaining usage percentage">left</T>
-              )}
-            </span>
-            {pace ? <PaceIcon pace={pace} /> : null}
-          </span>
-        </span>
-        {pool && nextRefill && pool.columns.length > 1 ? (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            <T context="usage limit refill">
-              <span className="font-medium text-foreground">
-                ↻ +<Var>{nextRefill.restoresPercent}</Var>%
-              </span>{" "}
-              in <Var>{formatDuration(nextRefill.at - now, m)}</Var>
-            </T>
-          </span>
-        ) : null}
-      </div>
-      {"columns" in window ? (
-        <PoolBar pool={window} color={color} now={now} />
-      ) : (
-        <div className="@container/pool min-w-0">
-          <div className="relative flex h-5 items-center rounded-md px-2 @2xl/pool:h-8">
-            <div
-              role="meter"
-              aria-label={window.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={remaining}
-              aria-valuetext={
-                timeLeft === null
-                  ? undefined
-                  : gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
-              }
-              className="absolute inset-0"
-            >
-              <QuotaTrack
-                remaining={remaining}
-                refill={
-                  window.resetsAt && Date.parse(window.resetsAt) > now ? window.usedPercent : 0
-                }
-                timeLeft={timeLeft}
-                color={color}
-              />
-            </div>
-            <div
-              className={cn("relative", timeLeft !== null && timeLeft > 50 ? "me-auto" : "ms-auto")}
-            >
-              <ResetBadge reset={formatResetsIn(window, now, m, "refill")} />
-            </div>
-          </div>
+    <div className="flex flex-col gap-2.5 border-t border-border/50 pt-3">
+      <QuotaYieldPanels
+        targets={allTargets}
+        quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+      />
+      {windows.map(({ window, targets }) => (
+        <div key={`${window.kind}:${window.id}`} className="flex flex-col gap-2">
+          <WindowTokenEfficiencySection
+            window={window}
+            targets={targets}
+            quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+            label={windows.length > 1 ? window.label : undefined}
+          />
+          <CycleHistoryDisclosure
+            targets={targets}
+            quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+            now={now}
+            onViewTokensForCycle={onViewTokensForCycle}
+          />
         </div>
-      )}
-      {description ? (
-        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
-      ) : null}
-      {quotaHistoryByEnvironment !== undefined ? (
-        <WindowTokenEfficiencySection
-          window={window}
-          targets={quotaTargets}
-          quotaHistoryByEnvironment={quotaHistoryByEnvironment}
-        />
-      ) : null}
-      {quotaHistoryByEnvironment !== undefined ? (
-        <CycleHistoryDisclosure
-          targets={quotaTargets}
-          quotaHistoryByEnvironment={quotaHistoryByEnvironment}
-          now={now}
-          onViewTokensForCycle={onViewTokensForCycle}
-        />
-      ) : null}
+      ))}
     </div>
   );
 }
-
-function ProviderHeading({
-  driver,
-  label,
-}: {
-  readonly driver: LimitPool["driver"];
-  readonly label: string;
-}) {
-  return (
-    <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-      <ProviderInstanceIcon
-        driverKind={driver}
-        displayName={label}
-        indicatorBackground="var(--background)"
-        className="size-5"
-        iconClassName="size-4 text-foreground/80"
-      />
-      {label}
-    </h2>
-  );
-}
-
-type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 
 function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
   return link.url === CHATGPT_USAGE_URL ? (
@@ -1485,71 +766,103 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
-function PoolSection({
-  pool,
+function QuotaSourceWindowRow({
+  window,
+  color,
   now,
-  links,
+  quotaTargets,
   quotaHistoryByEnvironment,
   onViewTokensForCycle,
 }: {
-  readonly links: readonly ExternalUsageLink[];
-  readonly pool: LimitPool;
+  readonly window: ServerProviderUsageWindow;
+  readonly color: string;
   readonly now: number;
+  readonly quotaTargets: readonly QuotaScopeTarget[];
   readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
   readonly onViewTokensForCycle?:
     | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
     | undefined;
 }) {
-  const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const cards = displayLimitWindows(pool).map((window) => ({
-    window,
-    targets: window.members.flatMap(resolveMemberQuotaTargets),
-  }));
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const gt = useGT();
   const m = useMessages();
+  const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
+  const timeLeft = paceRemainingPercent(window, now);
+  const refillIn = formatResetsIn(window, now, m, "refill");
+  const mark = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex items-center gap-1">
-        <ProviderHeading driver={pool.driver} label={label} />
-        {links.map((link) => (
-          <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
-        ))}
+    <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <div className="flex items-baseline gap-2">
+          <span className="text-sm font-medium text-foreground">{window.label}</span>
+          <span className="text-sm font-semibold text-foreground tabular-nums">{displayed}%</span>
+          <span className="text-xs text-muted-foreground">
+            {showUsed ? (
+              <T context="consumed usage percentage">used</T>
+            ) : (
+              <T context="remaining usage percentage">left</T>
+            )}
+          </span>
+        </div>
+        {refillIn ? (
+          <span className="text-xs text-muted-foreground tabular-nums">{refillIn}</span>
+        ) : null}
       </div>
-      <QuotaYieldPanels
-        targets={cards.flatMap((card) => card.targets)}
+      <div
+        role="meter"
+        aria-label={window.label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={remaining}
+        aria-valuetext={
+          timeLeft === null
+            ? undefined
+            : gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
+        }
+        className="relative h-2.5 rounded-xs"
+        style={{ color }}
+      >
+        <UsageMeter fill={displayed} mark={mark} track />
+      </div>
+      <WindowTokenEfficiencySection
+        window={window}
+        targets={quotaTargets}
         quotaHistoryByEnvironment={quotaHistoryByEnvironment}
       />
-      {cards.map(({ window, targets }) => {
-        const details =
-          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-        return (
-          <LimitWindowCard
-            key={`${window.kind}:${window.id}`}
-            window={window}
-            color={color}
-            now={now}
-            label={details?.label}
-            description={details?.description}
-            quotaTargets={targets}
-            quotaHistoryByEnvironment={quotaHistoryByEnvironment}
-            onViewTokensForCycle={onViewTokensForCycle}
-          />
-        );
-      })}
-    </section>
+      <CycleHistoryDisclosure
+        targets={quotaTargets}
+        quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+        now={now}
+        onViewTokensForCycle={onViewTokensForCycle}
+      />
+    </div>
   );
 }
+
+const NO_USAGE: LimitUsage = new Map();
 
 export function UsageLimitsPooled({
   presentations,
   showOmpHistory = true,
   now,
+  provider = null,
+  usage = NO_USAGE,
+  view = DEFAULT_LIMITS_VIEW,
+  simple = true,
   quotaHistoryByEnvironment,
   onViewTokensForCycle,
 }: {
   readonly presentations: LimitPresentations;
   readonly showOmpHistory?: boolean;
   readonly now: number;
+  /** Leaves only this provider when set. */
+  readonly provider?: LimitPool["driver"] | null;
+  readonly usage?: LimitUsage;
+  readonly view?: UsageLimitsView;
+  /** What is left in a sentence and meters, without charts. */
+  readonly simple?: boolean;
   readonly quotaHistoryByEnvironment?:
     | ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>
     | undefined;
@@ -1557,6 +870,7 @@ export function UsageLimitsPooled({
     | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
     | undefined;
 }) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
@@ -1569,6 +883,16 @@ export function UsageLimitsPooled({
   });
   const resolvedQuotaHistory = quotaHistoryByEnvironment ?? fallbackHistory.byEnvironment;
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  // The picked provider can leave with its environment.
+  const selected = pools.some(({ driver }) => driver === provider) ? provider : null;
+  const historyOf = useLimitHistory();
+  const isYoung = pools.some(({ accounts }) =>
+    accounts.some(({ key, limits }) =>
+      limits.windows.some(
+        ({ id }) => (historyOf(key, id)[0]?.at ?? now) > now - LIMIT_VIEW_BACK_MS,
+      ),
+    ),
+  );
   const quotaSources = collectDisplayQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -1613,8 +937,14 @@ export function UsageLimitsPooled({
   const unplacedLinks = externalLinks.filter(
     (link) => !pools.some((pool) => pool.driver === link.driver),
   );
+  const shownPools = pools.filter(({ driver }) => selected === null || driver === selected);
+  const asideOf = (pool: LimitPool) =>
+    externalLinks
+      .filter((link) => link.driver === pool.driver)
+      .map((link) => <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />);
+
   return (
-    <div className="flex flex-col gap-8">
+    <div className={cn("flex flex-col", simple ? "gap-6" : "gap-10")}>
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
@@ -1625,16 +955,60 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <PoolSection
-            key={pool.driver}
-            pool={pool}
-            links={externalLinks.filter((link) => link.driver === pool.driver)}
-            now={now}
-            quotaHistoryByEnvironment={resolvedQuotaHistory}
-            onViewTokensForCycle={onViewTokensForCycle}
-          />
-        ))}
+        {simple ? (
+          shownPools.length > 0 ? (
+            <div className="flex flex-col">
+              {shownPools.map((pool) => (
+                <SimpleLimitPool
+                  key={pool.driver}
+                  pool={pool}
+                  usage={usage.get(pool.driver) ?? []}
+                  now={now}
+                  aside={asideOf(pool)}
+                  footer={
+                    <PoolEfficiencyFooter
+                      pool={pool}
+                      quotaHistoryByEnvironment={resolvedQuotaHistory}
+                      now={now}
+                      onViewTokensForCycle={onViewTokensForCycle}
+                    />
+                  }
+                />
+              ))}
+            </div>
+          ) : null
+        ) : pools.length > 0 ? (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-8">
+              {shownPools.map((pool) => (
+                <UsageLimitPool
+                  key={pool.driver}
+                  pool={pool}
+                  view={view}
+                  usage={usage.get(pool.driver) ?? []}
+                  now={now}
+                  aside={asideOf(pool)}
+                  footer={
+                    <PoolEfficiencyFooter
+                      pool={pool}
+                      quotaHistoryByEnvironment={resolvedQuotaHistory}
+                      now={now}
+                      onViewTokensForCycle={onViewTokensForCycle}
+                    />
+                  }
+                />
+              ))}
+            </div>
+            {isYoung ? (
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Providers only report what is left now. Faded lines are estimated from your recent
+                  activity, until enough readings are recorded here.
+                </T>
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </SegmentPopoverContext>
       <CycleHistoryDisclosure
         targets={importedTargets}
@@ -1658,7 +1032,16 @@ export function UsageLimitsPooled({
       {quotaSources.map((source) =>
         source.kind === "codexCli" ? (
           <section key={source.key} className="flex flex-col gap-3">
-            <ProviderHeading driver={PROVIDER_PRESENTATION.codex.driverKind} label={source.label} />
+            <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <ProviderInstanceIcon
+                driverKind={PROVIDER_PRESENTATION.codex.driverKind}
+                displayName={source.label}
+                indicatorBackground="var(--background)"
+                className="size-5"
+                iconClassName="size-4 text-foreground/80"
+              />
+              {source.label}
+            </h2>
             {source.quotaAccounts?.map((account) => {
               const sourceEnv = sourceEnvironmentByKey.get(source.key);
               const scopeTargetKey =
@@ -1685,7 +1068,7 @@ export function UsageLimitsPooled({
                     quotaHistoryByEnvironment={resolvedQuotaHistory}
                   />
                   {account.windows.map((window, index) => (
-                    <LimitWindowCard
+                    <QuotaSourceWindowRow
                       key={window.id}
                       window={window}
                       color={PROVIDER_PRESENTATION.codex.color}
@@ -1706,16 +1089,31 @@ export function UsageLimitsPooled({
               <div key={account.id} className="space-y-1">
                 <h3 className="text-sm font-medium">{account.label}</h3>
                 {account.windows.map((window) => {
+                  const remaining = remainingPercent(window);
                   const reset = formatResetsIn(window, now, m);
+                  const evenPace = paceRemainingPercent(window, now);
                   return (
                     <div
                       key={window.id}
-                      className="flex justify-between gap-3 text-sm text-muted-foreground"
+                      className="grid gap-y-1.5 py-1 text-sm text-muted-foreground"
                     >
-                      <span>{window.label}</span>
-                      <span>
-                        {gt`${{ remaining: remainingPercent(window) }}% left`}
-                        {reset ? ` · ${reset}` : ""}
+                      <div className="flex justify-between gap-3">
+                        <span>{window.label}</span>
+                        <span>
+                          {showUsed
+                            ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
+                            : gt`${{ remaining }}% left`}
+                          {reset ? ` · ${reset}` : ""}
+                        </span>
+                      </div>
+                      <span aria-hidden className="relative h-2.5 rounded-xs">
+                        <UsageMeter
+                          fill={usageLimitDisplayPercent(remaining, showUsed)}
+                          mark={
+                            evenPace === null ? null : usageLimitDisplayPercent(evenPace, showUsed)
+                          }
+                          track
+                        />
                       </span>
                     </div>
                   );

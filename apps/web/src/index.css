@@ -3018,3 +3018,22 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Cuts a gap at the pace mark's two ends, so they need no painted notch over a hover tint. */
+.usage-notched {
+  position: absolute;
+  inset: 0;
+  mask-image:
+    linear-gradient(
+      to right,
+      #000 calc(var(--usage-tick) - 2px),
+      transparent 0 calc(var(--usage-tick) + 2px),
+      #000 0
+    ),
+    linear-gradient(#000, #000);
+  mask-size:
+    100% 100%,
+    100% 2px;
+  mask-position: center;
+  mask-repeat: no-repeat;
+}

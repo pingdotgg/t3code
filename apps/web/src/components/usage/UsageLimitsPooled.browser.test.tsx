@@ -60,6 +60,8 @@ it.each([
   );
   expect(defaultBadge).not.toBe(secondBadge);
 
+  // Room beside the rows, where the popover opens without covering the next account.
+  await page.viewport(1280, 800);
   await using screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <UsageLimitsPooled

@@ -1,18 +1,27 @@
-import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   USAGE_CONTRACT_VERSION,
   type UsageDay,
   type UsageReportingKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
-import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import {
+  BotIcon,
+  ChevronDownIcon,
+  CircleAlertIcon,
+  CoinsIcon,
+  DollarSignIcon,
+  GaugeIcon,
+  ServerIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
+import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -28,7 +37,6 @@ import {
   buildUsageComparisonSummary,
   cacheHitPercentFromTotals,
   computeComparisonWindows,
-  computeMetricDelta,
   formatUsageDayInTimeZone,
   localDayEndMs,
   localDayStartMs,
@@ -41,14 +49,31 @@ import {
 } from "@t3tools/shared/usageCompare";
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
   mergeUsage,
-  type DailyTotals,
-  type HourlyTotals,
   type MergedUsage,
   type ModelTotals,
 } from "@t3tools/shared/usageMerge";
+import {
+  enumerateDays,
+  enumerateHourStarts,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+  makeWindow,
+} from "@t3tools/shared/usageFormat";
+import {
+  formatCacheSavings,
+  formatUsageContractMismatch,
+  usageSourceMessages,
+} from "@t3tools/shared/usageFormatCopy";
 
+import { ProviderMark } from "~/fork/usage/ProviderMark";
+import {
+  UsageCompareBar,
+  UsageDeltaBadge,
+  type UsageComparePreset,
+} from "~/fork/usage/UsageCompareBar";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { cn } from "../../lib/utils";
 import {
   handleHighlightedPinKeyDown,
@@ -62,7 +87,6 @@ import {
   usePrimarySettings,
 } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -77,25 +101,8 @@ import {
   type ExcludedComparisonEnvironment,
 } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  enumerateDays,
-  enumerateHourStarts,
-  formatCount,
-  formatDateTimeShort,
-  formatDayShort,
-  formatPercent,
-  formatTokens,
-  formatUsd,
-  makeWindow,
-} from "@t3tools/shared/usageFormat";
-import {
-  formatUsageContractMismatch,
-  formatCacheSavings,
-  usageSourceMessages,
-} from "@t3tools/shared/usageFormatCopy";
-import { Button, InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
-import { ProviderMark } from "~/fork/usage/ProviderMark";
 import {
   Menu,
   MenuCheckboxItem,
@@ -105,63 +112,48 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-  WorkspaceBreadcrumbText,
-} from "../WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessQuestion } from "./UsageAccessDialog";
+import { UsageBreakdown } from "./UsageBreakdownTable";
 import {
-  UsageCompareBar,
-  UsageDeltaBadge,
-  type UsageComparePreset,
-} from "~/fork/usage/UsageCompareBar";
+  makeRangeWindow,
+  UsageDateRangePicker,
+  type UsagePickerDayRange,
+} from "./UsageDateRangePicker";
+import { LimitProviderFilter, LimitViewMenu } from "./UsageLimitControls";
 import { UsageLimitsSection } from "./UsageLimits";
+import { UsageModelDialog, type UsageModelComparisonContext } from "./UsageModelDialog";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
-import { UsageProviderChart } from "./UsageProviderChart";
-import {
-  ModelEfficiencyCell,
-  ModelEfficiencyComparisonCell,
-  ProviderWindowEfficiencyLines,
-} from "~/fork/usage/UsageQuotaEfficiencyDisplay";
-import {
-  SpeedPremium,
-  UsageModelDialog,
-  type UsageModelComparisonContext,
-} from "./UsageModelDialog";
-import { UsageShareBar } from "./UsageShareBar";
-import {
-  breakdownHourLabel,
-  costTypeSegments,
-  modelShare,
-  sortModelsByTokens,
-  speedCostSegments,
-  tokenTypeSegments,
-} from "./usageBreakdown";
+import { UsageSkeleton } from "./UsageSkeleton";
+import { UsageSummary } from "./UsageSummary";
+import { UsageTotals } from "./UsageTotals";
+import { figureClass } from "./usageLayout";
 import {
   METRIC_OPTIONS,
   WINDOW_OPTIONS,
   resolveUsageShortcut,
+  steppedMetric,
+  usageEscapeCloses,
+  usageShortcutBlocked,
+  windowOptionForDigit,
   type UsageMetric,
 } from "./usageShortcuts";
 import {
   PROVIDER_ORDER,
   REPORTING_PRESENTATION,
-  isNativeUsageProvider,
   providersWithUsage,
   rankProvidersByMetric,
 } from "./usageProviders";
 import {
+  DEFAULT_LIMITS_VIEW,
   readUsagePagePreferences,
   saveUsagePagePreferences,
+  type UsageChartView,
   type UsagePagePreferences,
 } from "./usagePagePreferences";
 
@@ -172,6 +164,12 @@ function isUsageMetric(value: string | null | undefined): value is UsageMetric {
 function isUsageWindowDays(value: number): value is UsagePagePreferences["windowDays"] {
   return WINDOW_OPTIONS.some((option) => option.days === value);
 }
+
+const METRIC_ICONS: Record<UsageMetric, typeof DollarSignIcon> = {
+  cost: DollarSignIcon,
+  tokens: CoinsIcon,
+  limits: GaugeIcon,
+};
 
 const providerLabel = (provider: UsageReportingKind) => REPORTING_PRESENTATION[provider].label;
 
@@ -259,21 +257,6 @@ function withBaselineStatus(
 
 function isAllWindowUnpriced(merged: MergedUsage<UsageReportingKind>): boolean {
   return merged.records > 0 && merged.costQuality.unpricedShare >= 1;
-}
-
-function isProviderCostUnknown(
-  models: readonly ModelTotals<UsageReportingKind>[],
-  provider: UsageReportingKind,
-): boolean {
-  const owned = models.filter((model) => model.provider === provider);
-  return owned.length > 0 && owned.every(isModelCostUnknown);
-}
-
-function formatSignedValue(delta: number | null, format: (value: number) => string): string {
-  if (delta === null || !Number.isFinite(delta)) return "-";
-  if (delta === 0 || Object.is(delta, -0)) return format(0);
-  const abs = format(Math.abs(delta));
-  return delta > 0 ? `+${abs}` : `-${abs}`;
 }
 
 function emptyModelTotals(model: ModelTotals<UsageReportingKind>): ModelTotals<UsageReportingKind> {
@@ -378,8 +361,13 @@ export function UsagePage() {
     });
     return shortcut ? gt`${{ label: m(option.label) }} (${{ shortcut }})` : m(option.label);
   };
-  const [windowSelection, setWindowSelection] = useState(() => ({
+  const [windowSelection, setWindowSelection] = useState<{
+    readonly days: number | null;
+    readonly range: UsagePickerDayRange | null;
+    readonly window: UsageSummaryInput;
+  }>(() => ({
     days: preferences.windowDays,
+    range: null,
     window: makeWindow(
       preferences.windowDays,
       undefined,
@@ -395,7 +383,7 @@ export function UsagePage() {
   const comparing = !hideUsagePeriod && comparePreset !== "off";
 
   const [compareNowMs, setCompareNowMs] = useState(() => Date.now());
-  const [customRange, setCustomRange] = useState<UsageDayRange>(() => {
+  const [customCompareRange, setCustomCompareRange] = useState<UsageDayRange>(() => {
     const today = formatUsageDayInTimeZone(Date.now(), windowSelection.window.timeZone);
     return { sinceDay: shiftUsageDay(today, -6), untilDay: today };
   });
@@ -406,11 +394,13 @@ export function UsagePage() {
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
+  const [pinned, setPinned] = useState<UsageReportingKind | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const [limitProvider, setLimitProvider] = useState<ProviderDriverKind | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
-  const { days: windowDays, window } = windowSelection;
+  const { days: windowDays, range: pickerCustomRange, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const timeZone = window.timeZone;
   const todayDay = formatUsageDayInTimeZone(compareNowMs, timeZone);
@@ -421,7 +411,7 @@ export function UsagePage() {
           preset: comparePreset,
           todayMode,
           completedDaysOnly,
-          customRange,
+          customRange: customCompareRange,
           baselineMode,
           ...(customBaseline ? { customBaseline } : {}),
         },
@@ -533,6 +523,11 @@ export function UsagePage() {
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
+  const limitPresentations = new Map(
+    [...presentationsWithProviders].filter(
+      ([id]) => selectedEnvironmentIds === null || selectedEnvironmentIds.has(id),
+    ),
+  );
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -549,6 +544,9 @@ export function UsagePage() {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+
+  const limitsDetail = preferences.limitsDetail ?? "simple";
+  const limitsView = preferences.limits ?? DEFAULT_LIMITS_VIEW;
 
   const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
     const nextPreferences = { ...preferences, ...patch };
@@ -572,8 +570,21 @@ export function UsagePage() {
     }
     setWindowSelection({
       days,
+      range: null,
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
     });
+  };
+  // A custom range is not saved: the page reopens on the last preset.
+  const selectPickerRange = (range: UsagePickerDayRange) => {
+    if (comparePreset !== "off") {
+      setCompareNowMs(Date.now());
+      setCustomCompareRange({
+        sinceDay: range.sinceDay as UsageDay,
+        untilDay: range.untilDay as UsageDay,
+      });
+      updatePreferences({ comparePreset: "custom" });
+    }
+    setWindowSelection({ days: null, range, window: makeRangeWindow(range) });
   };
   const handleComparePresetChange = (nextPreset: UsageComparePreset) => {
     setCompareNowMs(Date.now());
@@ -582,6 +593,7 @@ export function UsagePage() {
       updatePreferences({ comparePreset: nextPreset, windowDays: nextDays });
       setWindowSelection({
         days: nextDays,
+        range: null,
         window: makeWindow(nextDays, undefined, "day"),
       });
       return;
@@ -593,17 +605,19 @@ export function UsagePage() {
     readonly untilDay: UsageDay;
   }) => {
     setCompareNowMs(Date.now());
-    setCustomRange(range);
+    setCustomCompareRange(range);
     setBaselineMode("previous");
     setCustomBaseline(undefined);
     updatePreferences({ metric: "tokens", comparePreset: "custom" });
   };
   const selectMetric = (nextMetric: UsageMetric) => {
-    if (nextMetric === "limits") setLimitsNow(Date.now());
+    if (nextMetric === "limits") {
+      setPinned(null);
+      setLimitsNow(Date.now());
+    }
     updatePreferences({ metric: nextMetric });
   };
   const refreshLimits = (automatic = false) =>
-    // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
       Promise.all(
         Array.from(presentations, ([environmentId, presentation]) => {
@@ -636,6 +650,12 @@ export function UsagePage() {
       return;
 
     const command = resolveUsageShortcut(event, keybindings);
+    if (pinned !== null && usageEscapeCloses(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      setPinned(null);
+      return;
+    }
     if (command === "usage.open") {
       event.preventDefault();
       event.stopPropagation();
@@ -643,12 +663,19 @@ export function UsagePage() {
       return;
     }
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
-    const periodOption = WINDOW_OPTIONS.find((option) => option.command === command);
-    if (!metricOption && !periodOption) return;
+    const periodOption =
+      WINDOW_OPTIONS.find((option) => option.command === command) ??
+      (usageShortcutBlocked(event.target) ? undefined : windowOptionForDigit(event));
+    const nextMetric =
+      metricOption?.value ??
+      (command !== null || usageShortcutBlocked(event.target)
+        ? undefined
+        : steppedMetric(event, metric));
+    if (!nextMetric && !periodOption) return;
 
     event.preventDefault();
     event.stopPropagation();
-    if (metricOption) selectMetric(metricOption.value);
+    if (nextMetric) selectMetric(nextMetric);
     if (periodOption && !hideUsagePeriod) selectWindow(periodOption.days);
   });
 
@@ -664,7 +691,6 @@ export function UsagePage() {
     if (showingLimits) {
       refreshingRef.current = true;
       setIsRefreshing(true);
-      // Read history after the provider refresh can record its newest sample.
       void refreshLimits()
         .finally(quotaHistory.refresh)
         .finally(() => {
@@ -681,7 +707,7 @@ export function UsagePage() {
           preset: comparePreset,
           todayMode,
           completedDaysOnly,
-          customRange,
+          customRange: customCompareRange,
           baselineMode,
           ...(customBaseline ? { customBaseline } : {}),
         },
@@ -711,14 +737,19 @@ export function UsagePage() {
       });
       return;
     }
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const nextWindow =
+      pickerCustomRange !== null || windowDays === null
+        ? makeRangeWindow(
+            pickerCustomRange ?? { sinceDay: window.sinceDay, untilDay: window.untilDay },
+          )
+        : makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
       nextWindow.untilTime !== window.untilTime
     ) {
-      setWindowSelection({ days: windowDays, window: nextWindow });
+      setWindowSelection({ days: windowDays, range: pickerCustomRange, window: nextWindow });
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
@@ -762,72 +793,40 @@ export function UsagePage() {
         (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
     );
 
-  const windowLabel =
-    shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
-      ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
-      : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
-  const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
-  const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
-  const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-      <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
-        <WorkspaceBreadcrumbItem>
-          <h1>
-            <T>Usage</T>
-          </h1>
-        </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem className="min-w-10 shrink">
-          <UsageEnvironmentFilter
-            environments={environments}
-            selectedEnvironments={selectedEnvironments}
-            selectedEnvironmentIds={selectedEnvironmentIds}
-            onSelectionChange={setSelectedEnvironmentIds}
-            showUsageStatus={!hideUsagePeriod}
-            refreshing={refreshingUsage}
-            isPartial={isPartial}
-            duplicateSources={merged.duplicateSources}
-            contractMismatches={merged.contractMismatches}
-            onOpenModelPrices={() => setPriceDialog({})}
-          />
-        </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem current className="min-w-10">
-          <UsageProviderFilter
-            hiddenProviders={hiddenProviders}
-            onChange={(next) => updatePreferences({ hiddenProviders: next })}
-          />
-        </WorkspaceBreadcrumbItem>
-      </WorkspaceBreadcrumb>
-      {!hideUsagePeriod ? (
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
-          {windowLabel}
-        </span>
-      ) : null}
-      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
-        {/* Limits manages its own period controls. The period sits before the metric
-            tabs so dropping it never moves them. */}
-        {hideUsagePeriod ? null : (
-          <ToggleGroup
-            aria-label={gt`Usage period`}
-            variant="segmented"
-            value={[String(windowDays)]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value) selectWindow(Number(value));
-            }}
-          >
-            {WINDOW_OPTIONS.map((option) => (
-              <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
-                {m(option.label)}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-        )}
+  const toolbar = (
+    <div className="flex flex-col gap-2 @xl/usage-page:flex-row @xl/usage-page:items-center">
+      <ToggleGroup
+        className="w-full @xl/usage-page:w-auto"
+        aria-label={gt`Usage metric`}
+        variant="segmented"
+        size="toolbar"
+        value={[metric]}
+        onValueChange={(next) => {
+          const value = next[0];
+          if (isUsageMetric(value)) selectMetric(value);
+        }}
+      >
+        {METRIC_OPTIONS.map((option) => {
+          const Icon = METRIC_ICONS[option.value];
+          return (
+            <Toggle
+              key={option.value}
+              value={option.value}
+              title={shortcutTitle(option)}
+              className="flex-1 @xl/usage-page:flex-none"
+            >
+              <Icon className="size-3.5" aria-hidden />
+              {m(option.label)}
+            </Toggle>
+          );
+        })}
+      </ToggleGroup>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 @xl/usage-page:ms-auto">
         {metric === "tokens" || metric === "limits" ? (
           <ToggleGroup
             aria-label={gt`Quota estimate scale`}
             variant="segmented"
+            size="toolbar"
             value={[quotaEfficiencyScale]}
             onValueChange={(next) => {
               const value = next[0];
@@ -840,112 +839,62 @@ export function UsagePage() {
             <Toggle value="per_100_percent">{gt`/ 100%`}</Toggle>
           </ToggleGroup>
         ) : null}
-        <ToggleGroup
-          aria-label={gt`Usage metric`}
-          variant="segmented"
-          value={[metric]}
-          onValueChange={(next) => {
-            const value = next[0];
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
-        >
-          {METRIC_OPTIONS.map((option) => (
-            <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
-              {m(option.label)}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-        <Button
-          onClick={refreshWindow}
-          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
-          aria-busy={isRefreshing}
-          disabled={isRefreshing || (!hideUsagePeriod && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
-        </Button>
-      </div>
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-        {hideUsagePeriod ? null : (
-          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
-            <SelectTrigger
-              aria-label={gt`Usage period`}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
-            >
-              <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
-                  key={option.days}
-                  value={String(option.days)}
-                  title={shortcutTitle(option)}
-                >
-                  {m(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+        {showingLimits ? (
+          <LimitViewMenu
+            detail={limitsDetail}
+            onDetailChange={(next) => updatePreferences({ limitsDetail: next })}
+            view={limitsView}
+            onViewChange={(limits) => updatePreferences({ limits })}
+          />
+        ) : (
+          <UsageDateRangePicker
+            presetDays={windowDays}
+            window={shownWindow}
+            keybindings={keybindings}
+            onSelectPreset={selectWindow}
+            onSelectRange={selectPickerRange}
+          />
         )}
-        <Select
-          value={metric}
-          onValueChange={(value) => {
-            if (isUsageMetric(value)) selectMetric(value);
+        <UsageEnvironmentFilter
+          environments={environments}
+          selectedEnvironments={selectedEnvironments}
+          selectedEnvironmentIds={selectedEnvironmentIds}
+          onSelectionChange={(ids) => {
+            setPinned(null);
+            setSelectedEnvironmentIds(ids);
           }}
-        >
-          <SelectTrigger
-            aria-label={gt`Usage metric`}
-            size="compact"
-            variant="ghost"
-            className="w-auto min-w-0"
-          >
-            <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {METRIC_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
-                {m(option.label)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-        {metric === "tokens" || metric === "limits" ? (
-          <Select
-            value={quotaEfficiencyScale}
-            onValueChange={(value) => {
-              if (value === "per_1_percent" || value === "per_100_percent") {
-                void updateClientSettings({ usageQuotaEfficiencyScale: value });
-              }
+          showUsageStatus={!hideUsagePeriod}
+          refreshing={refreshingUsage}
+          isPartial={isPartial}
+          duplicateSources={merged.duplicateSources}
+          contractMismatches={merged.contractMismatches}
+          onOpenModelPrices={() => setPriceDialog({})}
+        />
+        {showingLimits ? (
+          <LimitProviderFilter
+            presentations={limitPresentations}
+            now={limitsNow}
+            selected={limitProvider}
+            onSelect={setLimitProvider}
+          />
+        ) : (
+          <UsageProviderFilter
+            hiddenProviders={hiddenProviders}
+            onChange={(next) => {
+              setPinned(null);
+              updatePreferences({ hiddenProviders: next });
             }}
-          >
-            <SelectTrigger
-              aria-label={gt`Quota estimate scale`}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
-            >
-              <SelectValue>
-                {quotaEfficiencyScale === "per_100_percent" ? gt`/ 100%` : gt`/ 1%`}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              <SelectItem value="per_1_percent">{gt`/ 1%`}</SelectItem>
-              <SelectItem value="per_100_percent">{gt`/ 100%`}</SelectItem>
-            </SelectPopup>
-          </Select>
-        ) : null}
+          />
+        )}
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!hideUsagePeriod && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
+          size="icon"
+          variant="outline"
         >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
+          <RefreshIcon size="md" refreshing={isRefreshing} />
         </Button>
       </div>
     </div>
@@ -954,13 +903,20 @@ export function UsagePage() {
   return (
     <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
-          {topbarContent}
+        <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b ps-5 pe-2">
+          <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
+            <WorkspaceBreadcrumbItem current>
+              <h1 className="truncate">
+                <T>Usage</T>
+              </h1>
+            </WorkspaceBreadcrumbItem>
+          </WorkspaceBreadcrumb>
           <AppRouteModalClose />
         </header>
 
-        <ScrollArea className="min-h-0 flex-1" observeContent>
-          <WorkspacePageContainer width="wide">
+        <ScrollArea className="@container/usage-page min-h-0 flex-1" observeContent>
+          <WorkspacePageContainer width="expanded" className="min-h-full gap-8">
+            {toolbar}
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : selectedEnvironments.length === 0 ? (
@@ -977,6 +933,9 @@ export function UsagePage() {
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
+                provider={limitProvider}
+                view={limitsView}
+                simple={limitsDetail === "simple"}
                 now={limitsNow}
                 quotaHistoryByEnvironment={quotaHistory.byEnvironment}
                 onViewTokensForCycle={handleViewTokensForCycle}
@@ -995,6 +954,10 @@ export function UsagePage() {
               </div>
             ) : (
               <UsageOverview
+                pinned={pinned}
+                setPinned={setPinned}
+                chartView={preferences.chartView ?? "share"}
+                onChartViewChange={(chartView) => updatePreferences({ chartView })}
                 merged={merged}
                 shownWindow={shownWindow}
                 hour12={hour12}
@@ -1023,10 +986,10 @@ export function UsagePage() {
                   setCompareNowMs(Date.now());
                   updatePreferences({ compareCompletedDaysOnly: nextCompleted });
                 }}
-                customRange={customRange}
+                customRange={customCompareRange}
                 onCustomRangeChange={(nextRange) => {
                   setCompareNowMs(Date.now());
-                  setCustomRange(nextRange);
+                  setCustomCompareRange(nextRange);
                 }}
                 baselineMode={baselineMode}
                 onBaselineModeChange={(nextMode) => {
@@ -1166,6 +1129,10 @@ interface UsageOverviewComparison {
 }
 
 function UsageOverview({
+  pinned,
+  setPinned,
+  chartView,
+  onChartViewChange,
   merged,
   shownWindow,
   hour12,
@@ -1200,6 +1167,10 @@ function UsageOverview({
   fullYesterdayLoading,
   comparison,
 }: {
+  readonly pinned: UsageReportingKind | null;
+  readonly setPinned: (value: UsageReportingKind | null) => void;
+  readonly chartView: UsageChartView;
+  readonly onChartViewChange: (view: UsageChartView) => void;
   readonly merged: MergedUsage<UsageReportingKind>;
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
@@ -1237,14 +1208,9 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const quotaEfficiencyScale = useClientSettings((settings) => settings.usageQuotaEfficiencyScale);
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
-  // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
-  // scope.
   const loadingPartial = loading.partial === true;
-  const unpricedShare = formatPercent(merged.costQuality.unpricedShare, undefined, locale);
   const loadingProviders = new Set(
     PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
   );
@@ -1254,16 +1220,11 @@ function UsageOverview({
       ? providersWithUsage(comparison.mergedB.providers)
       : [],
   );
-  // Only loading.providers excludes hidden providers without data. Filter a fresh array so the compiler can
-  // cache independently.
   const activeProviders = [...PROVIDER_ORDER].filter(
     (provider) =>
       providersWithDataA.has(provider) ||
       providersWithDataB.has(provider) ||
       loading.providers.has(provider),
-  );
-  const chartLoadingProviders = new Set(
-    activeProviders.filter((provider) => loadingProviders.has(provider)),
   );
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap(
@@ -1274,19 +1235,6 @@ function UsageOverview({
     ),
     m,
   );
-  const breakdownPeriods: readonly (
-    | DailyTotals<UsageReportingKind>
-    | HourlyTotals<UsageReportingKind>
-  )[] = (shownHourly ? merged.hourly : merged.daily).toReversed();
-  const breakdownModels =
-    breakdown === "model" && metric === "tokens"
-      ? sortModelsByTokens(merged.models)
-      : merged.models;
-  const breakdownPeak = breakdownModels.reduce(
-    (peak, model) => Math.max(peak, metric === "tokens" ? model.totalTokens : model.costUsd),
-    0,
-  );
-  const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   const baselineReady = comparison?.baselineReady ?? false;
   const baselineUnavailable = comparison?.baselineUnavailable ?? false;
@@ -1343,22 +1291,18 @@ function UsageOverview({
         }
       : null;
 
-  const formatMetric = (value: number) =>
-    metric === "cost" ? formatUsd(value, locale) : formatTokens(value, locale);
-
-  const heroDelta =
-    comparisonSummary === null
-      ? null
-      : metric === "cost"
-        ? comparisonSummary.costUsd
-        : comparisonSummary.totalTokens;
-
   const currentAllUnpriced = isAllWindowUnpriced(merged);
   const baselineAllUnpriced =
     comparison !== null &&
     baselineReady &&
     !baselineUnavailable &&
     isAllWindowUnpriced(comparison.mergedB);
+  const heroDelta =
+    comparisonSummary === null
+      ? null
+      : metric === "cost"
+        ? comparisonSummary.costUsd
+        : comparisonSummary.totalTokens;
   const heroCurrentCostUnpriced =
     metric === "cost" &&
     ((heroDelta?.state === "unpriced" && heroDelta.current === null) || currentAllUnpriced);
@@ -1379,60 +1323,13 @@ function UsageOverview({
     comparison.shownWindowB.untilTime !== undefined
       ? enumerateHourStarts(comparison.shownWindowB.sinceTime, comparison.shownWindowB.untilTime)
       : [];
-
-  const compareModels = comparisonSummary
-    ? [...comparisonSummary.models].toSorted((left, right) => {
-        if (metric === "tokens") {
-          return (
-            (right.current?.totalTokens ?? 0) - (left.current?.totalTokens ?? 0) ||
-            (right.baseline?.totalTokens ?? 0) - (left.baseline?.totalTokens ?? 0) ||
-            (right.current?.costUsd ?? 0) - (left.current?.costUsd ?? 0)
-          );
-        }
-        return (
-          (right.current?.costUsd ?? 0) - (left.current?.costUsd ?? 0) ||
-          (right.baseline?.costUsd ?? 0) - (left.baseline?.costUsd ?? 0) ||
-          (right.current?.totalTokens ?? 0) - (left.current?.totalTokens ?? 0)
-        );
-      })
-    : [];
-  const compareModelsPeak = compareModels.reduce(
-    (peak, entry) =>
-      Math.max(
-        peak,
-        metric === "tokens"
-          ? Math.max(entry.current?.totalTokens ?? 0, entry.baseline?.totalTokens ?? 0)
-          : Math.max(entry.current?.costUsd ?? 0, entry.baseline?.costUsd ?? 0),
-      ),
-    0,
-  );
-
+  const periodsA = shownHourly ? hours : days;
+  const periodsB = shownHourly ? hoursB : daysB;
   const cacheHitCurrent = cacheHitPercentFromTotals(merged);
   const cacheHitBaseline = comparison ? cacheHitPercentFromTotals(comparison.mergedB) : null;
 
-  const periodsA = shownHourly ? hours : days;
-  const periodsB = shownHourly ? hoursB : daysB;
-  const entriesA: readonly (DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>)[] =
-    shownHourly ? merged.hourly : merged.daily;
-  const entriesB: readonly (DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>)[] =
-    comparison && baselineReady && !baselineUnavailable
-      ? shownHourly
-        ? comparison.mergedB.hourly
-        : comparison.mergedB.daily
-      : [];
-  const byPeriodA = new Map<
-    string,
-    DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>
-  >(entriesA.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]));
-  const byPeriodB = new Map<
-    string,
-    DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>
-  >(entriesB.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]));
-  const alignedSlotCount = comparison ? Math.max(periodsA.length, periodsB.length) : 0;
-  const alignedSlotIndices = Array.from({ length: alignedSlotCount }, (_, index) => index);
-
   return (
-    <div aria-busy={loadingPartial} className="flex flex-col gap-6">
+    <div aria-busy={loadingPartial} className="flex flex-col gap-10">
       <UsageCompareBar
         preset={comparePreset}
         onPresetChange={onComparePresetChange}
@@ -1467,420 +1364,116 @@ function UsageOverview({
       />
 
       {sourceMessages.map((message) => (
-        <p key={message} className="mb-4 text-sm text-muted-foreground">
+        <p key={message} className="text-sm text-muted-foreground">
           {message}
         </p>
       ))}
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <div className="flex flex-col gap-1.5">
-            <p
-              className={cn(
-                "text-4xl font-semibold text-foreground tabular-nums",
-                figureClass(loadingPartial),
-              )}
-            >
-              {metric === "cost"
-                ? heroCurrentCostUnpriced
-                  ? gt`Unpriced`
-                  : formatUsd(merged.costUsd, locale)
-                : formatTokens(merged.totalTokens, locale)}
-            </p>
-            {comparison && heroDelta ? (
-              !baselineReady ? (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Skeleton className="h-4 w-28" />
-                  <span>{gt`Loading baseline…`}</span>
-                </div>
-              ) : baselineUnavailable ? (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <UsageDeltaBadge
-                    delta={heroDelta}
-                    metricLabel={metric === "cost" ? gt`Cost` : gt`Tokens`}
-                  />
-                  <span>{gt`Baseline unavailable`}</span>
-                </div>
-              ) : heroDelta.state === "unpriced" ? (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
-                  <UsageDeltaBadge
-                    delta={heroDelta}
-                    metricLabel={metric === "cost" ? gt`Cost` : gt`Tokens`}
-                  />
-                  <span>
-                    {gt`vs ${{
-                      value:
-                        heroDelta.baseline === null
-                          ? gt`Unpriced`
-                          : comparison.windows.isUnequalSpan
-                            ? `${formatMetric(heroDelta.baseline / comparison.windows.spanDaysB)}${gt`/day`}`
-                            : formatMetric(heroDelta.baseline),
-                    }}`}
-                  </span>
-                </div>
-              ) : comparison.windows.isUnequalSpan ? (
-                <div className="flex flex-col gap-1 text-xs text-muted-foreground tabular-nums">
-                  <span>
-                    {gt`${{ current: formatMetric(heroDelta.current ?? 0) }} (${{ daysA: comparison.windows.spanDaysA }}d) vs ${{ baseline: formatMetric(heroDelta.baseline ?? 0) }} (${{ daysB: comparison.windows.spanDaysB }}d) · ${{ diff: formatSignedValue(heroDelta.delta, formatMetric) }}`}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span>
-                      {gt`${{ avgA: formatMetric(heroDelta.dailyAvgCurrent ?? 0) }}/day vs ${{ avgB: formatMetric(heroDelta.dailyAvgBaseline ?? 0) }}/day`}
-                    </span>
-                    <UsageDeltaBadge
-                      delta={heroDelta}
-                      mode="dailyAvg"
-                      metricLabel={metric === "cost" ? gt`Cost` : gt`Tokens`}
-                      showNewBaselineHint
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
-                  <UsageDeltaBadge
-                    delta={heroDelta}
-                    metricLabel={metric === "cost" ? gt`Cost` : gt`Tokens`}
-                    showNewBaselineHint
-                  />
-                  <span>
-                    {gt`${{ diff: formatSignedValue(heroDelta.delta, formatMetric) }} vs ${{ baseline: formatMetric(heroDelta.baseline ?? 0) }}`}
-                  </span>
-                </div>
-              )
-            ) : null}
-            <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <span>
-                <span className={figureClass(loadingPartial)}>
-                  {gt`${plural(
-                    { count: merged.sessions },
-                    {
-                      one: part`${{ formatted: formatCount(merged.sessions, locale) }} session`,
-                      other: part`${{ formatted: formatCount(merged.sessions, locale) }} sessions`,
-                    },
-                  )}`}
-                </span>
-                {comparison && comparisonSummary && baselineReady && !baselineUnavailable
-                  ? ` (${gt`${{ diff: formatSignedValue(comparisonSummary.sessions.delta, (value) => formatCount(value, locale)) }} vs ${{ baseline: formatCount(comparisonSummary.sessions.baseline ?? 0, locale) }}`})`
-                  : null}
-                {metric === "cost" && ` · ${gt`API estimate`}`}
-              </span>
-              {metric === "cost" &&
-              (merged.costQuality.unpricedShare > 0 ||
-                (comparison &&
-                  baselineReady &&
-                  comparison.mergedB.costQuality.unpricedShare > 0)) ? (
-                <Popover>
-                  <PopoverTrigger
-                    openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label={gt`Unpriced usage details`}
-                  >
-                    <InfoIcon className="size-3" aria-hidden />
-                  </PopoverTrigger>
-                  <PopoverPopup side="top" tooltipStyle>
-                    {comparison && baselineReady ? (
-                      <T>
-                        API estimate excludes <Var>{unpricedShare}</Var> unpriced current records (
-                        <Var>
-                          {formatPercent(
-                            comparison.mergedB.costQuality.unpricedShare,
-                            undefined,
-                            locale,
-                          )}
-                        </Var>{" "}
-                        baseline).
-                      </T>
-                    ) : (
-                      <T>
-                        API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
-                      </T>
-                    )}
-                  </PopoverPopup>
-                </Popover>
-              ) : null}
-            </p>
-          </div>
 
-          {showChatGptSharing ? (
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
-                <T>ChatGPT shared usage</T>
-              </span>
-              <ChatGptUsageButton size="xs" />
-            </div>
-          ) : null}
+      <UsageSummary
+        pinned={pinned}
+        setPinned={setPinned}
+        chartView={chartView}
+        onChartViewChange={onChartViewChange}
+        merged={merged}
+        metric={metric}
+        shownWindow={shownWindow}
+        days={days}
+        hours={hours}
+        hour12={hour12}
+        activeProviders={activeProviders}
+        providersWithDataA={providersWithDataA}
+        providersWithDataB={providersWithDataB}
+        loadingProviders={loadingProviders}
+        loading={loadingPartial}
+        showChatGptSharing={showChatGptSharing}
+        quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+        comparison={
+          comparison && comparisonSummary
+            ? {
+                windows: comparison.windows,
+                mergedB: comparison.mergedB,
+                summary: comparisonSummary,
+                baselineReady,
+                baselineUnavailable,
+                heroCurrentCostUnpriced,
+                chartCompare: {
+                  days: daysB,
+                  daily: comparison.mergedB.daily,
+                  hours: hoursB,
+                  hourly: comparison.mergedB.hourly,
+                  referenceTime: comparison.shownWindowB.untilTime,
+                  loading: !baselineReady,
+                  baselineUnavailable,
+                  currentUnpriced: currentAllUnpriced,
+                  baselineUnpriced: baselineAllUnpriced,
+                  currentLabel: gt`Current`,
+                  baselineLabel: gt`Baseline`,
+                },
+              }
+            : null
+        }
+      />
 
-          {rankedProviders.map((provider) => {
-            const totals = merged.providers.find((entry) => entry.provider === provider);
-            const baselineTotals = comparison?.mergedB.providers.find(
-              (entry) => entry.provider === provider,
-            );
-            const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
-            const providerSessions = totals?.sessions ?? 0;
-            const formatted = formatCount(providerSessions, locale);
-            const sessionLabel = gt`${plural(
-              { count: providerSessions },
-              { one: part`${{ formatted }} session`, other: part`${{ formatted }} sessions` },
-            )}`;
-            const providerLoading = loadingProviders.has(provider);
-            const awaitingData =
-              providerLoading &&
-              !providersWithDataA.has(provider) &&
-              !providersWithDataB.has(provider);
-            const rawProviderDelta = comparisonSummary?.providers.find(
-              (entry) => entry.provider === provider,
-            );
-            const providerDelta =
-              rawProviderDelta && comparison
-                ? withBaselineStatus(
-                    metric === "cost" ? rawProviderDelta.cost : rawProviderDelta.tokens,
-                    baselineReady,
-                    baselineUnavailable,
-                  )
-                : null;
-            const currentProviderCostUnpriced =
-              (providerDelta?.state === "unpriced" && providerDelta.current === null) ||
-              (totals !== undefined && isProviderCostUnknown(merged.models, provider));
-            const baselineProviderCostUnpriced =
-              metric === "cost" &&
-              providerDelta?.state === "unpriced" &&
-              providerDelta.baseline === null;
-            const unpricedProviderBaselineText = baselineProviderCostUnpriced
-              ? gt`Unpriced`
-              : comparison && comparison.windows.isUnequalSpan
-                ? `${formatMetric((metric === "cost" ? (baselineTotals?.costUsd ?? 0) : (baselineTotals?.totalTokens ?? 0)) / comparison.windows.spanDaysB)}${gt`/day`}`
-                : formatMetric(
-                    metric === "cost"
-                      ? (baselineTotals?.costUsd ?? 0)
-                      : (baselineTotals?.totalTokens ?? 0),
-                  );
-            return (
-              <div key={provider} className="flex flex-col gap-1">
-                <dl className="flex items-baseline justify-between gap-4">
-                  <dt className="flex min-w-0 items-center gap-2 text-sm text-foreground">
-                    <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor: REPORTING_PRESENTATION[provider].color,
-                      }}
-                    />
-                    <ProviderMark provider={provider} className="size-4" />
-                    <span className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="truncate">{REPORTING_PRESENTATION[provider].label}</span>
-                      <span
-                        className={cn(
-                          "shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums",
-                          figureClass(providerLoading),
-                          awaitingData && "invisible",
-                        )}
-                      >
-                        {sessionLabel}
-                      </span>
-                    </span>
-                  </dt>
-                  <dd
-                    className={cn(
-                      "flex shrink-0 items-center gap-1.5 text-sm font-medium text-foreground tabular-nums",
-                      figureClass(providerLoading),
-                    )}
-                  >
-                    {awaitingData
-                      ? "-"
-                      : metric === "cost" && currentProviderCostUnpriced
-                        ? gt`Unpriced`
-                        : formatMetric(
-                            metric === "cost" ? (totals?.costUsd ?? 0) : (totals?.totalTokens ?? 0),
-                          )}
-                    {comparison && providerDelta ? (
-                      !baselineReady ? (
-                        <Skeleton className="h-4 w-12" />
-                      ) : (
-                        <UsageDeltaBadge
-                          delta={providerDelta}
-                          mode={providerDelta.suppressRawTotalPct ? "dailyAvg" : "total"}
-                          metricLabel={REPORTING_PRESENTATION[provider].label}
-                          compact
-                        />
-                      )
-                    ) : null}
-                  </dd>
-                </dl>
-                <p
-                  className={cn(
-                    "text-xs text-muted-foreground",
-                    figureClass(providerLoading),
-                    awaitingData && "invisible",
-                  )}
-                >
-                  {comparison
-                    ? !baselineReady
-                      ? gt`Loading baseline…`
-                      : baselineUnavailable
-                        ? gt`Baseline: Unavailable`
-                        : providerDelta?.state === "unpriced"
-                          ? baselineProviderCostUnpriced || comparison.windows.isUnequalSpan
-                            ? gt`vs ${{ value: unpricedProviderBaselineText }}`
-                            : gt`vs ${{ baseline: unpricedProviderBaselineText }} · ${{ share: formatPercent(share, undefined, locale) }}`
-                          : comparison.windows.isUnequalSpan
-                            ? gt`${{ avgA: formatMetric((metric === "cost" ? (totals?.costUsd ?? 0) : (totals?.totalTokens ?? 0)) / comparison.windows.spanDaysA) }}/day vs ${{ avgB: formatMetric((metric === "cost" ? (baselineTotals?.costUsd ?? 0) : (baselineTotals?.totalTokens ?? 0)) / comparison.windows.spanDaysB) }}/day`
-                            : gt`vs ${{ baseline: formatMetric(metric === "cost" ? (baselineTotals?.costUsd ?? 0) : (baselineTotals?.totalTokens ?? 0)) }} · ${{ share: formatPercent(share, undefined, locale) }}`
-                    : metric === "cost"
-                      ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
-                          { n: Math.round(totals?.totalTokens ?? 0) },
-                          {
-                            one: "token",
-                            other: "tokens",
-                          },
-                        )}`
-                      : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: currentProviderCostUnpriced ? gt`Unpriced` : formatUsd(totals?.costUsd ?? 0, locale) }}`}
-                </p>
-                {metric === "tokens" && !awaitingData && isNativeUsageProvider(provider) ? (
-                  <ProviderWindowEfficiencyLines
-                    provider={provider}
-                    quotaHistoryByEnvironment={quotaHistoryByEnvironment}
-                  />
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-3">
+      {comparison && comparisonSummary ? (
+        <section className="flex flex-col gap-2">
           <h2 className="text-sm font-medium text-foreground">
-            {shownHourly
-              ? metric === "tokens"
-                ? gt`Hourly processed tokens`
-                : gt`Hourly cost`
-              : metric === "tokens"
-                ? gt`Daily processed tokens`
-                : gt`Daily cost`}
+            <T>Totals</T>
           </h2>
-          <UsageProviderChart
-            providers={activeProviders}
-            loadingProviders={chartLoadingProviders}
-            days={days}
-            daily={merged.daily}
-            hours={hours}
-            hourly={merged.hourly}
-            metric={metric}
-            referenceTime={shownWindow.untilTime}
-            resolution={shownHourly ? "hour" : "day"}
-            timeZone={shownWindow.timeZone}
-            hour12={hour12}
-            compare={
-              comparison
-                ? {
-                    days: daysB,
-                    daily: comparison.mergedB.daily,
-                    hours: hoursB,
-                    hourly: comparison.mergedB.hourly,
-                    referenceTime: comparison.shownWindowB.untilTime,
-                    loading: !baselineReady,
-                    baselineUnavailable,
-                    currentUnpriced: currentAllUnpriced,
-                    baselineUnpriced: baselineAllUnpriced,
-                    currentLabel: gt`Current`,
-                    baselineLabel: gt`Baseline`,
-                  }
-                : undefined
-            }
-          />
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-foreground">
-          <T>Totals</T>
-        </h2>
-        <dl
-          className={cn(
-            "grid grid-cols-2 gap-x-6 gap-y-4 py-1",
-            comparison ? "md:grid-cols-3 lg:grid-cols-6" : "md:grid-cols-5",
-          )}
-        >
-          <Metric
-            loading={loadingPartial}
-            label={gt`Processed tokens`}
-            value={formatTokens(merged.totalTokens, locale)}
-            comparison={
-              comparison && comparisonSummary
-                ? {
-                    baselineValue: formatTokens(comparison.mergedB.totalTokens, locale),
-                    delta: comparisonSummary.totalTokens,
-                    baselineReady,
-                    baselineUnavailable,
-                  }
-                : undefined
-            }
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt`Cached input`}
-            value={formatTokens(merged.cachedInputTokens, locale)}
-            comparison={
-              comparison && comparisonSummary
-                ? {
-                    baselineValue: formatTokens(comparison.mergedB.cachedInputTokens, locale),
-                    delta: comparisonSummary.cachedInputTokens,
-                    baselineReady,
-                    baselineUnavailable,
-                  }
-                : undefined
-            }
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt`Uncached input`}
-            value={formatTokens(merged.uncachedInputTokens, locale)}
-            comparison={
-              comparison && comparisonSummary
-                ? {
-                    baselineValue: formatTokens(comparison.mergedB.uncachedInputTokens, locale),
-                    delta: comparisonSummary.uncachedInputTokens,
-                    baselineReady,
-                    baselineUnavailable,
-                  }
-                : undefined
-            }
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt({ context: "output tokens" })`Output`}
-            value={formatTokens(merged.outputTokens, locale)}
-            comparison={
-              comparison && comparisonSummary
-                ? {
-                    baselineValue: formatTokens(comparison.mergedB.outputTokens, locale),
-                    delta: comparisonSummary.outputTokens,
-                    baselineReady,
-                    baselineUnavailable,
-                  }
-                : undefined
-            }
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt`Cache savings`}
-            value={
-              cacheSavingsCurrentUnpriced
-                ? gt`Unpriced`
-                : formatCacheSavings(merged.costQuality, m, locale)
-            }
-            comparison={
-              comparison && comparisonSummary
-                ? {
-                    baselineValue: cacheSavingsBaselineUnpriced
-                      ? gt`Unpriced`
-                      : formatCacheSavings(comparison.mergedB.costQuality, m, locale),
-                    delta: comparisonSummary.cacheSavingsUsd,
-                    baselineReady,
-                    baselineUnavailable,
-                  }
-                : undefined
-            }
-          />
-          {comparisonSummary ? (
-            <Metric
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-3 lg:grid-cols-6">
+            <CompareMetric
+              loading={loadingPartial}
+              label={gt`Processed tokens`}
+              value={formatTokens(merged.totalTokens, locale)}
+              baselineValue={formatTokens(comparison.mergedB.totalTokens, locale)}
+              delta={comparisonSummary.totalTokens}
+              baselineReady={baselineReady}
+              baselineUnavailable={baselineUnavailable}
+            />
+            <CompareMetric
+              loading={loadingPartial}
+              label={gt`Cached input`}
+              value={formatTokens(merged.cachedInputTokens, locale)}
+              baselineValue={formatTokens(comparison.mergedB.cachedInputTokens, locale)}
+              delta={comparisonSummary.cachedInputTokens}
+              baselineReady={baselineReady}
+              baselineUnavailable={baselineUnavailable}
+            />
+            <CompareMetric
+              loading={loadingPartial}
+              label={gt`Uncached input`}
+              value={formatTokens(merged.uncachedInputTokens, locale)}
+              baselineValue={formatTokens(comparison.mergedB.uncachedInputTokens, locale)}
+              delta={comparisonSummary.uncachedInputTokens}
+              baselineReady={baselineReady}
+              baselineUnavailable={baselineUnavailable}
+            />
+            <CompareMetric
+              loading={loadingPartial}
+              label={gt({ context: "output tokens" })`Output`}
+              value={formatTokens(merged.outputTokens, locale)}
+              baselineValue={formatTokens(comparison.mergedB.outputTokens, locale)}
+              delta={comparisonSummary.outputTokens}
+              baselineReady={baselineReady}
+              baselineUnavailable={baselineUnavailable}
+            />
+            <CompareMetric
+              loading={loadingPartial}
+              label={gt`Cache savings`}
+              value={
+                cacheSavingsCurrentUnpriced
+                  ? gt`Unpriced`
+                  : formatCacheSavings(merged.costQuality, m, locale)
+              }
+              baselineValue={
+                cacheSavingsBaselineUnpriced
+                  ? gt`Unpriced`
+                  : formatCacheSavings(comparison.mergedB.costQuality, m, locale)
+              }
+              delta={comparisonSummary.cacheSavingsUsd}
+              baselineReady={baselineReady}
+              baselineUnavailable={baselineUnavailable}
+            />
+            <CompareMetric
               loading={loadingPartial}
               label={gt`Cache hit`}
               value={
@@ -1888,650 +1481,73 @@ function UsageOverview({
                   ? "-"
                   : formatPercent(cacheHitCurrent / 100, undefined, locale)
               }
-              comparison={{
-                baselineValue:
-                  cacheHitBaseline === null
-                    ? "-"
-                    : formatPercent(cacheHitBaseline / 100, undefined, locale),
-                delta: comparisonSummary.cacheHitRatePercent,
-                baselineReady,
-                baselineUnavailable,
-              }}
+              baselineValue={
+                cacheHitBaseline === null
+                  ? "-"
+                  : formatPercent(cacheHitBaseline / 100, undefined, locale)
+              }
+              delta={comparisonSummary.cacheHitRatePercent}
+              baselineReady={baselineReady}
+              baselineUnavailable={baselineUnavailable}
             />
-          ) : null}
-        </dl>
-      </section>
-
-      {merged.totalTokens > 0 ? (
-        <section
-          className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
-        >
-          {metric === "tokens" ? (
-            <UsageShareBar
-              label={gt`Tokens by type`}
-              segments={tokenTypeSegments(merged)}
-              format={(value) => formatTokens(value, locale)}
-            />
-          ) : (
-            <>
-              <UsageShareBar
-                label={gt`Cost by type`}
-                segments={costTypeSegments(merged.categoryCost)}
-                format={(value: number) => formatUsd(value, locale)}
-              />
-              {merged.speedCost.fast + merged.speedCost.ultrafast > 0 ? (
-                <UsageShareBar
-                  label={gt`Cost by speed`}
-                  segments={speedCostSegments(merged.speedCost)}
-                  format={(value: number) => formatUsd(value, locale)}
-                  aside={<SpeedPremium premiumUsd={merged.speedCost.premium} />}
-                />
-              ) : null}
-            </>
-          )}
+          </dl>
         </section>
       ) : null}
 
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-foreground">
-            <T>Breakdown</T>
-          </h2>
-          <ToggleGroup
-            aria-label={gt`Usage breakdown`}
-            variant="segmented"
-            value={[breakdown]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
-            }}
-          >
-            {(
-              [
-                { value: "model", label: gt`Model` },
-                { value: "time", label: shownHourly ? gt`Hour` : gt`Day` },
-              ] as const
-            ).map((option) => (
-              <Toggle key={option.value} value={option.value}>
-                {option.label}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-        </div>
+      {comparison === null && merged.totalTokens > 0 ? (
+        <UsageTotals merged={merged} metric={metric} loading={loadingPartial} />
+      ) : null}
 
-        {breakdown === "model" ? (
-          comparison && comparisonSummary ? (
-            <div
-              className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              role="region"
-              aria-label={gt`Usage comparison by model`}
-              tabIndex={0}
-            >
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-right text-xs text-muted-foreground">
-                    <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
-                    <th className="w-full py-2 text-left font-normal">
-                      <T>Model</T>
-                    </th>
-                    <th className="py-2 pl-4 font-normal">
-                      <T>Cost</T>
-                    </th>
-                    <th className="hidden py-2 pl-4 font-normal sm:table-cell">
-                      <T context="column heading, percentage share">Share</T>
-                    </th>
-                    <th className="py-2 pl-4 font-normal">
-                      <T>Tokens</T>
-                    </th>
-                    <th className="py-2 pl-4 font-normal">
-                      <T>Baseline</T>
-                    </th>
-                    <th className={cn("py-2 pl-4 font-normal", metric !== "tokens" && "pr-2")}>
-                      <T>Delta</T>
-                    </th>
-                    {metric === "tokens" ? (
-                      <th className="py-2 pr-2 pl-4 font-normal">
-                        {quotaEfficiencyScale === "per_100_percent" ? (
-                          <T>Tokens / 100%</T>
-                        ) : (
-                          <T>Tokens / 1%</T>
-                        )}
-                      </th>
-                    ) : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {compareModels.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={metric === "tokens" ? 8 : 7}
-                        className="py-6 text-center text-muted-foreground"
-                      >
-                        <T>No activity in either window.</T>
-                      </td>
-                    </tr>
-                  ) : (
-                    compareModels.map((entry, index) => {
-                      const key = `${entry.provider}:${entry.model}`;
-                      const cur = entry.current;
-                      const base = entry.baseline;
-                      const currentVal =
-                        metric === "tokens" ? (cur?.totalTokens ?? 0) : (cur?.costUsd ?? 0);
-                      const hasBar = currentVal > 0 && compareModelsPeak > 0;
-                      const curShare = cur ? modelShare(cur, metric) : 0;
-                      const baseShare = base ? modelShare(base, metric) : 0;
-                      const shareDelta =
-                        curShare !== null && baseShare !== null
-                          ? withBaselineStatus(
-                              computeMetricDelta(curShare * 100, baseShare * 100, "percent"),
-                              baselineReady,
-                              baselineUnavailable,
-                            )
-                          : null;
-                      const activeDelta = withBaselineStatus(
-                        metric === "tokens" ? entry.tokens : entry.cost,
-                        baselineReady,
-                        baselineUnavailable,
-                      );
-                      const rowFigures = figureClass(loadingProviders.has(entry.provider));
-                      const currentCostUnknown = cur !== null && isModelCostUnknown(cur);
-                      const baselineCostUnknown = base !== null && isModelCostUnknown(base);
-                      return (
-                        <tr
-                          key={key}
-                          className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
-                        >
-                          <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
-                          <td className="py-2.5 text-left whitespace-normal">
-                            <button
-                              type="button"
-                              onClick={() => onSelectModel(key)}
-                              className={cn(
-                                "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
-                                !hasBar && "py-1",
-                              )}
-                            >
-                              <ProviderMark provider={entry.provider} className="size-3.5" />
-                              {entry.model}
-                            </button>
-                            {hasBar ? (
-                              <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
-                                <div
-                                  className="h-full rounded-full"
-                                  style={{
-                                    width: `max(0.5rem, ${(currentVal / compareModelsPeak) * 100}%)`,
-                                    backgroundColor: REPORTING_PRESENTATION[entry.provider].color,
-                                  }}
-                                />
-                              </div>
-                            ) : null}
-                          </td>
-                          <td className={cn("py-2.5 pl-4 text-foreground", rowFigures)}>
-                            {currentCostUnknown ? (
-                              <span className="text-muted-foreground">
-                                <T>Unpriced</T>
-                              </span>
-                            ) : (
-                              formatUsd(cur?.costUsd ?? 0, locale)
-                            )}
-                          </td>
-                          <td className={cn("hidden py-2.5 pl-4 sm:table-cell", rowFigures)}>
-                            {curShare === null ? (
-                              ""
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5">
-                                <span>{formatPercent(curShare, undefined, locale)}</span>
-                                {shareDelta && baselineReady && !baselineUnavailable ? (
-                                  <UsageDeltaBadge delta={shareDelta} compact />
-                                ) : null}
-                              </span>
-                            )}
-                          </td>
-                          <td className={cn("py-2.5 pl-4", rowFigures)}>
-                            {formatTokens(cur?.totalTokens ?? 0, locale)}
-                          </td>
-                          <td className={cn("py-2.5 pl-4", rowFigures)}>
-                            {!baselineReady ? (
-                              <Skeleton className="ms-auto h-4 w-16" />
-                            ) : baselineUnavailable ? (
-                              gt`Unavailable`
-                            ) : metric === "cost" && baselineCostUnknown ? (
-                              gt`Unpriced`
-                            ) : metric === "cost" ? (
-                              formatUsd(base?.costUsd ?? 0, locale)
-                            ) : (
-                              formatTokens(base?.totalTokens ?? 0, locale)
-                            )}
-                          </td>
-                          <td
-                            className={cn("py-2.5 pl-4", metric !== "tokens" && "pr-2", rowFigures)}
-                          >
-                            {!baselineReady ? (
-                              <Skeleton className="ms-auto h-4 w-14" />
-                            ) : (
-                              <span className="inline-flex items-center justify-end gap-1.5">
-                                {baselineReady &&
-                                !baselineUnavailable &&
-                                activeDelta.state !== "unpriced" ? (
-                                  <span className="text-xs text-muted-foreground">
-                                    {formatSignedValue(
-                                      activeDelta.suppressRawTotalPct
-                                        ? activeDelta.dailyAvgDelta
-                                        : activeDelta.delta,
-                                      formatMetric,
-                                    )}
-                                  </span>
-                                ) : null}
-                                <UsageDeltaBadge
-                                  delta={activeDelta}
-                                  mode={activeDelta.suppressRawTotalPct ? "dailyAvg" : "total"}
-                                  metricLabel={entry.model}
-                                  compact
-                                />
-                              </span>
-                            )}
-                          </td>
-                          {metric === "tokens" ? (
-                            <td className={cn("py-2.5 pr-2 pl-4 text-right", rowFigures)}>
-                              {isNativeUsageProvider(entry.provider) ? (
-                                <ModelEfficiencyComparisonCell
-                                  provider={entry.provider}
-                                  model={entry.model}
-                                  quotaHistoryA={quotaHistoryByEnvironment}
-                                  quotaHistoryB={quotaHistoryBByEnvironment}
-                                  pendingA={quotaHistoryPending}
-                                  pendingB={quotaHistoryBPending}
-                                  baselineReady={baselineReady}
-                                  baselineUnavailable={baselineUnavailable}
-                                />
-                              ) : (
-                                "-"
-                              )}
-                            </td>
-                          ) : null}
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-right text-xs text-muted-foreground">
-                    <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
-                    <th className="w-full py-2 text-left font-normal">
-                      <T>Model</T>
-                    </th>
-                    <th className="py-2 pl-6 font-normal">
-                      <T>Cost</T>
-                    </th>
-                    <th className="hidden py-2 pl-6 font-normal sm:table-cell">
-                      <T context="column heading, percentage share">Share</T>
-                    </th>
-                    <th className={cn("py-2 pl-6 font-normal", metric !== "tokens" && "pr-2")}>
-                      <T>Tokens</T>
-                    </th>
-                    {metric === "tokens" ? (
-                      <th className="py-2 pr-2 pl-6 font-normal">
-                        {quotaEfficiencyScale === "per_100_percent" ? (
-                          <T>Tokens / 100%</T>
-                        ) : (
-                          <T>Tokens / 1%</T>
-                        )}
-                      </th>
-                    ) : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {breakdownModels.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={metric === "tokens" ? 6 : 5}
-                        className="py-6 text-center text-muted-foreground"
-                      >
-                        <T>No activity in this window.</T>
-                      </td>
-                    </tr>
-                  ) : (
-                    breakdownModels.map((model, index) => {
-                      const key = `${model.provider}:${model.model}`;
-                      const value = metric === "tokens" ? model.totalTokens : model.costUsd;
-                      const hasBar = value > 0 && breakdownPeak > 0;
-                      const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
-                      const rowFigures = figureClass(loadingProviders.has(model.provider));
-                      return (
-                        <tr
-                          key={key}
-                          className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
-                        >
-                          <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
-                          <td className="py-2.5 text-left whitespace-normal">
-                            <button
-                              type="button"
-                              onClick={() => onSelectModel(key)}
-                              className={cn(
-                                "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
-                                !hasBar && "py-1",
-                              )}
-                            >
-                              <ProviderMark provider={model.provider} className="size-3.5" />
-                              {model.model}
-                            </button>
-                            {hasBar ? (
-                              <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
-                                <div
-                                  className="h-full rounded-full"
-                                  style={{
-                                    width: `max(0.5rem, ${(value / breakdownPeak) * 100}%)`,
-                                    backgroundColor: REPORTING_PRESENTATION[model.provider].color,
-                                  }}
-                                />
-                              </div>
-                            ) : null}
-                          </td>
-                          <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                            {isModelCostUnknown(model) ? (
-                              <span className="text-muted-foreground">
-                                <T>Unpriced</T>
-                              </span>
-                            ) : (
-                              formatUsd(model.costUsd, locale)
-                            )}
-                          </td>
-                          <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
-                            {share === null ? "" : formatPercent(share, undefined, locale)}
-                          </td>
-                          <td
-                            className={cn("py-2.5 pl-6", metric !== "tokens" && "pr-2", rowFigures)}
-                          >
-                            {formatTokens(model.totalTokens, locale)}
-                          </td>
-                          {metric === "tokens" ? (
-                            <td className={cn("py-2.5 pr-2 pl-6 text-right", rowFigures)}>
-                              {isNativeUsageProvider(model.provider) ? (
-                                <ModelEfficiencyCell
-                                  provider={model.provider}
-                                  model={model.model}
-                                  quotaHistoryByEnvironment={quotaHistoryByEnvironment}
-                                  isPending={quotaHistoryPending}
-                                />
-                              ) : (
-                                "-"
-                              )}
-                            </td>
-                          ) : null}
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : comparison ? (
-          <div
-            className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            role="region"
-            aria-label={gt`Usage comparison by time`}
-            tabIndex={0}
-          >
-            <table className="w-full text-sm whitespace-nowrap">
-              <thead>
-                <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-2 font-normal">
-                    <T>Period A</T>
-                  </th>
-                  <th className="py-2 pl-4 text-right font-normal">
-                    {metric === "tokens" ? gt`Current (Tokens)` : gt`Current (USD)`}
-                  </th>
-                  <th className="py-2 pl-6 font-normal">
-                    <T>Period B</T>
-                  </th>
-                  <th className="py-2 pl-4 text-right font-normal">
-                    {metric === "tokens" ? gt`Baseline (Tokens)` : gt`Baseline (USD)`}
-                  </th>
-                  <th className="py-2 pr-2 pl-4 text-right font-normal">
-                    <T>Delta</T>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {alignedSlotIndices.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-6 text-center text-muted-foreground">
-                      <T>No activity in either window.</T>
-                    </td>
-                  </tr>
-                ) : (
-                  alignedSlotIndices.map((index) => {
-                    const periodA = periodsA[index];
-                    const periodB = periodsB[index];
-                    const entryA = periodA !== undefined ? byPeriodA.get(periodA) : undefined;
-                    const entryB =
-                      baselineReady && !baselineUnavailable && periodB !== undefined
-                        ? byPeriodB.get(periodB)
-                        : undefined;
-                    const valA =
-                      periodA !== undefined
-                        ? metric === "tokens"
-                          ? (entryA?.totalTokens ?? 0)
-                          : (entryA?.costUsd ?? 0)
-                        : null;
-                    const valB =
-                      baselineReady && !baselineUnavailable && periodB !== undefined
-                        ? metric === "tokens"
-                          ? (entryB?.totalTokens ?? 0)
-                          : (entryB?.costUsd ?? 0)
-                        : null;
-                    const slotAUnpriced =
-                      metric === "cost" && currentAllUnpriced && (entryA?.totalTokens ?? 0) > 0;
-                    const slotBUnpriced =
-                      metric === "cost" && baselineAllUnpriced && (entryB?.totalTokens ?? 0) > 0;
-                    const rowDelta =
-                      valA !== null && valB !== null
-                        ? computeMetricDelta(
-                            valA,
-                            valB,
-                            metric === "tokens" ? "tokens" : "currency",
-                            {
-                              currentUnpriced: slotAUnpriced,
-                              baselineUnpriced: slotBUnpriced,
-                            },
-                          )
-                        : null;
-                    const formatSlotLabel = (
-                      period: string | undefined,
-                      allPeriods: readonly string[],
-                      tz: string,
-                    ) => {
-                      if (period === undefined) return "-";
-                      return shownHourly
-                        ? breakdownHourLabel(period, allPeriods, tz, hour12, locale)
-                        : formatDayShort(period, locale);
-                    };
-                    return (
-                      <tr
-                        key={`${periodA ?? `missing-a-${index}`}:${periodB ?? `missing-b-${index}`}`}
-                        className="border-b border-border/50 transition-colors hover:bg-muted/50"
-                      >
-                        <td className="py-2 pl-2 text-foreground">
-                          {formatSlotLabel(periodA, periodsA, shownWindow.timeZone)}
-                        </td>
-                        <td
-                          className={cn(
-                            "py-2 pl-4 text-right text-foreground tabular-nums",
-                            figureClass(loadingPartial),
-                          )}
-                        >
-                          {valA !== null
-                            ? slotAUnpriced
-                              ? gt`Unpriced`
-                              : formatMetric(valA)
-                            : "-"}
-                        </td>
-                        <td className="py-2 pl-6 text-muted-foreground">
-                          {formatSlotLabel(periodB, periodsB, comparison.shownWindowB.timeZone)}
-                        </td>
-                        <td
-                          className={cn(
-                            "py-2 pl-4 text-right text-muted-foreground tabular-nums",
-                            figureClass(loadingPartial),
-                          )}
-                        >
-                          {!baselineReady ? (
-                            <Skeleton className="ms-auto h-4 w-16" />
-                          ) : baselineUnavailable ? (
-                            gt`Unavailable`
-                          ) : valB !== null ? (
-                            slotBUnpriced ? (
-                              gt`Unpriced`
-                            ) : (
-                              formatMetric(valB)
-                            )
-                          ) : (
-                            "-"
-                          )}
-                        </td>
-                        <td className="py-2 pr-2 pl-4 text-right tabular-nums">
-                          {!baselineReady ? (
-                            <Skeleton className="ms-auto h-4 w-14" />
-                          ) : baselineUnavailable ? (
-                            <span className="text-xs text-muted-foreground">{gt`Unavailable`}</span>
-                          ) : rowDelta === null ? (
-                            <span className="text-muted-foreground">-</span>
-                          ) : (
-                            <span className="inline-flex items-center justify-end gap-1.5">
-                              <span className="text-xs text-muted-foreground">
-                                {formatSignedValue(rowDelta.delta, formatMetric)}
-                              </span>
-                              <UsageDeltaBadge delta={rowDelta} compact />
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div
-            className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            role="region"
-            aria-label={gt`Usage breakdown by time`}
-            tabIndex={0}
-          >
-            <table className="w-full text-sm whitespace-nowrap">
-              <colgroup>
-                <col className="w-2/5" />
-              </colgroup>
-              <thead>
-                <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-2 font-normal">{shownHourly ? gt`Hour` : gt`Day`}</th>
-                  {activeProviders.map((provider) => (
-                    <th key={provider} className="py-2 pl-4 text-right font-normal">
-                      {REPORTING_PRESENTATION[provider].label}
-                    </th>
-                  ))}
-                  <th className="py-2 pl-4 text-right font-normal">
-                    <T>Total</T>
-                  </th>
-                  <th className="py-2 pr-2 pl-4 text-right font-normal">
-                    <T>Tokens</T>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {breakdownPeriods.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={activeProviders.length + 3}
-                      className="py-6 text-center text-muted-foreground"
-                    >
-                      <T>No activity in this window.</T>
-                    </td>
-                  </tr>
-                ) : (
-                  breakdownPeriods.map((period) => (
-                    <tr
-                      key={"hourStart" in period ? period.hourStart : period.day}
-                      className="border-b border-border/50 transition-colors hover:bg-muted/50"
-                    >
-                      <td className="py-2 pl-2 text-foreground">
-                        {"hourStart" in period
-                          ? breakdownHourLabel(
-                              period.hourStart,
-                              hours,
-                              shownWindow.timeZone,
-                              hour12,
-                              locale,
-                            )
-                          : formatDayShort(period.day, locale)}
-                      </td>
-                      {activeProviders.map((provider) => (
-                        <td
-                          key={provider}
-                          className={cn(
-                            "py-2 pl-4 text-right text-muted-foreground tabular-nums",
-                            figureClass(loadingProviders.has(provider)),
-                          )}
-                        >
-                          {formatUsd(period.byProvider.get(provider)?.costUsd ?? 0, locale)}
-                        </td>
-                      ))}
-                      <td
-                        className={cn(
-                          "py-2 pl-4 text-right text-foreground tabular-nums",
-                          figureClass(loadingPartial),
-                        )}
-                      >
-                        {formatUsd(period.costUsd, locale)}
-                      </td>
-                      <td
-                        className={cn(
-                          "py-2 pr-2 pl-4 text-right text-muted-foreground tabular-nums",
-                          figureClass(loadingPartial),
-                        )}
-                      >
-                        {formatTokens(period.totalTokens, locale)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <UsageBreakdown
+        merged={merged}
+        metric={metric}
+        shownWindow={shownWindow}
+        hours={hours}
+        hour12={hour12}
+        activeProviders={rankProvidersByMetric(activeProviders, merged.providers, metric)}
+        loadingProviders={loadingProviders}
+        loading={loadingPartial}
+        quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+        quotaHistoryPending={quotaHistoryPending}
+        comparison={
+          comparison && comparisonSummary
+            ? {
+                summary: comparisonSummary,
+                shownWindowB: comparison.shownWindowB,
+                mergedB: comparison.mergedB,
+                periodsA,
+                periodsB,
+                baselineReady,
+                baselineUnavailable,
+                currentAllUnpriced,
+                baselineAllUnpriced,
+                quotaHistoryBByEnvironment,
+                quotaHistoryBPending,
+              }
+            : null
+        }
+        onSelectModel={onSelectModel}
+      />
     </div>
   );
 }
 
-function figureClass(loading: boolean) {
-  return cn("transition-opacity", loading && "opacity-40 delay-150");
-}
-
-function Metric({
+function CompareMetric({
   label,
   value,
   loading,
-  comparison,
+  baselineValue,
+  delta,
+  baselineReady,
+  baselineUnavailable,
 }: {
   readonly label: string;
   readonly value: string;
   readonly loading: boolean;
-  readonly comparison?:
-    | {
-        readonly baselineValue: string;
-        readonly delta: UsageMetricDelta;
-        readonly baselineReady: boolean;
-        readonly baselineUnavailable: boolean;
-      }
-    | undefined;
+  readonly baselineValue: string;
+  readonly delta: UsageMetricDelta;
+  readonly baselineReady: boolean;
+  readonly baselineUnavailable: boolean;
 }) {
   const gt = useGT();
   return (
@@ -2542,23 +1558,21 @@ function Metric({
       >
         {value}
       </dd>
-      {comparison ? (
-        !comparison.baselineReady ? (
-          <Skeleton className="h-3.5 w-16" />
-        ) : comparison.baselineUnavailable ? (
-          <span className="text-2xs text-muted-foreground">{gt`Unavailable`}</span>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground tabular-nums">
-            <span>{gt`vs ${{ value: comparison.baselineValue }}`}</span>
-            <UsageDeltaBadge
-              delta={comparison.delta}
-              metricLabel={label}
-              mode={comparison.delta.suppressRawTotalPct ? "dailyAvg" : "total"}
-              compact
-            />
-          </div>
-        )
-      ) : null}
+      {!baselineReady ? (
+        <Skeleton className="h-3.5 w-16" />
+      ) : baselineUnavailable ? (
+        <span className="text-2xs text-muted-foreground">{gt`Unavailable`}</span>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground tabular-nums">
+          <span>{gt`vs ${{ value: baselineValue }}`}</span>
+          <UsageDeltaBadge
+            delta={delta}
+            metricLabel={label}
+            mode={delta.suppressRawTotalPct ? "dailyAvg" : "total"}
+            compact
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -2659,24 +1673,24 @@ function UsageEnvironmentFilter({
 
   return (
     <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-      <MenuTrigger render={<InlineButton />} className="group/usage-environment min-w-0 max-w-full">
-        <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
-        <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
-          {showUsageStatus && hasIssue ? (
-            <CircleAlertIcon
-              className="size-3.5 text-warning-foreground"
-              aria-label={gt`Some environments could not report usage`}
-            />
-          ) : (
-            <ChevronDownIcon
-              className="size-3.5 opacity-60 transition-opacity group-hover/usage-environment:opacity-100 group-focus-visible/usage-environment:opacity-100 group-data-popup-open/usage-environment:opacity-100"
-              aria-hidden
-            />
-          )}
-        </span>
+      <MenuTrigger
+        render={<Button variant="outline" />}
+        aria-label={label}
+        className="min-w-0 max-w-60"
+      >
+        {showUsageStatus && hasIssue ? (
+          <CircleAlertIcon
+            className="size-4 shrink-0 text-warning-foreground"
+            aria-label={gt`Some environments could not report usage`}
+          />
+        ) : (
+          <ServerIcon aria-hidden className="size-4 shrink-0" />
+        )}
+        <span className="hidden min-w-0 truncate @3xl/usage-page:inline">{label}</span>
+        <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
       </MenuTrigger>
       <MenuPopup
-        align="start"
+        align="end"
         onKeyDown={(event) =>
           handleHighlightedPinKeyDown(
             event,
@@ -2817,14 +1831,20 @@ function UsageProviderFilter({
 
   return (
     <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">
-        <span className="min-w-0 truncate">{label}</span>
-        <ChevronDownIcon
-          className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"
-          aria-hidden
-        />
+      <MenuTrigger
+        render={<Button variant="outline" />}
+        aria-label={label}
+        className="min-w-0 max-w-60"
+      >
+        {visible.length === 1 ? (
+          <ProviderMark provider={visible[0]!} className="size-4" />
+        ) : (
+          <BotIcon aria-hidden className="size-4 shrink-0" />
+        )}
+        <span className="hidden min-w-0 truncate @4xl/usage-page:inline">{label}</span>
+        <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
       </MenuTrigger>
-      <MenuPopup align="start">
+      <MenuPopup align="end">
         <MenuCheckboxItem
           checked={hiddenProviders.size === 0}
           closeOnClick={false}
@@ -2854,88 +1874,5 @@ function UsageProviderFilter({
         ))}
       </MenuPopup>
     </Menu>
-  );
-}
-
-function UsageSkeleton() {
-  const gt = useGT();
-  return (
-    <>
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <Skeleton className="h-10 w-36" />
-            <Skeleton className="h-4 w-32" />
-          </div>
-          {PROVIDER_ORDER.map((provider) => (
-            <div key={provider} className="flex flex-col gap-1">
-              <div className="flex min-h-5 items-center justify-between gap-4">
-                <span className="flex items-center gap-2">
-                  <Skeleton shape="pill" className="size-2 shrink-0" />
-                  <Skeleton shape="pill" className="size-4 shrink-0" />
-                  <Skeleton className="h-3.5 w-20" />
-                </span>
-                <Skeleton className="h-3.5 w-14" />
-              </div>
-              <Skeleton className="h-4 w-36" />
-            </div>
-          ))}
-        </div>
-
-        <div className="flex flex-col gap-3">
-          <Skeleton className="h-5 w-24" />
-          <div className="flex flex-col gap-1">
-            <Skeleton className="ml-16 h-56" />
-            <Skeleton className="ml-16 h-4" />
-          </div>
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-foreground">
-          <T>Totals</T>
-        </h2>
-        <MetricSkeletons
-          labels={[
-            gt`Processed tokens`,
-            gt`Cached input`,
-            gt`Uncached input`,
-            gt({ context: "output tokens" })`Output`,
-            gt`Cache savings`,
-          ]}
-        />
-      </section>
-
-      <section className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
-        <div className="flex flex-col gap-2.5">
-          <Skeleton className="h-5 w-28" />
-          <Skeleton className="h-2" />
-          <Skeleton className="h-4 w-72" />
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-foreground">
-            <T>Breakdown</T>
-          </h2>
-          <Skeleton shape="card" className="h-7 w-28" />
-        </div>
-        <Skeleton className="h-44" />
-      </section>
-    </>
-  );
-}
-
-function MetricSkeletons({ labels }: { readonly labels: readonly string[] }) {
-  return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
-      {labels.map((label) => (
-        <div key={label} className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted-foreground">{label}</span>
-          <Skeleton className="h-6 w-16" />
-        </div>
-      ))}
-    </div>
   );
 }

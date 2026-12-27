@@ -147,11 +147,9 @@ it("shows the reported CLI window separately from managed ChatGPT usage and clea
   const track = meter.element();
   const { left, width } = track.getBoundingClientRect();
   expect(width).toBeGreaterThan(0);
-  const fill = track.querySelector<HTMLElement>('[style*="width: 83%"]')!;
-  const stripes = track.querySelector<HTMLElement>('[style*="repeating-linear-gradient"]')!;
-  const tick = track.querySelector<HTMLElement>('span[style*="left:"]')!;
+  const fill = track.querySelector<HTMLElement>('[data-slot="usage-meter-fill"]')!;
+  const tick = track.querySelector<HTMLElement>('[data-slot="usage-meter-mark"]')!;
   expect(fill.getBoundingClientRect().width / width).toBeCloseTo(0.83, 2);
-  expect(stripes.getBoundingClientRect().width / width).toBeCloseTo(0.17, 2);
   const line = tick.getBoundingClientRect();
   expect((line.left + line.width / 2 - left) / width).toBeCloseTo(0.93, 2);
   expect(line.height).toBeGreaterThan(0);
@@ -159,9 +157,7 @@ it("shows the reported CLI window separately from managed ChatGPT usage and clea
     .element(meter)
     .toHaveAttribute("aria-valuetext", "83% left · 93% of the window left");
   await expect.element(screen.getByText("83%", { exact: true })).toBeVisible();
-  const badge = screen.getByText("↻ 6d 12h", { exact: true });
-  await expect.element(badge).toBeVisible();
-  expect(badge.element().getBoundingClientRect().right).toBeLessThan(line.left);
+  await expect.element(screen.getByText("↻ 6d 12h", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Session", { exact: true })).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("heading", { name: "Codex", exact: true }))
@@ -192,9 +188,7 @@ it("shows the reported CLI window separately from managed ChatGPT usage and clea
   );
   const untimed = screen.getByRole("meter", { name: "Session" });
   await expect.element(untimed).toHaveAttribute("aria-valuenow", "80");
-  expect(
-    untimed.element().querySelector('[style*="repeating-linear-gradient"], span[style*="left:"]'),
-  ).toBeNull();
+  expect(untimed.element().querySelector('[data-slot="usage-meter-mark"]')).toBeNull();
   await screen.rerender(limits({ ...source, error: "No subscription limits reported." }));
   await expect.element(screen.getByRole("meter")).not.toBeInTheDocument();
   await expect

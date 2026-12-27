@@ -35,6 +35,7 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { DitheringPreview } from "./DitheringPreview";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
@@ -265,6 +266,31 @@ export function AppearanceSettingsPanel() {
                 style={glassOpacitySliderStyle}
                 type="range"
                 value={settings.glassOpacity}
+              />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("usage-dither")}
+          description={gt`Use dithered pixel shading on usage charts and limit meters.`}
+          resetAction={
+            settings.usageDither !== DEFAULT_UNIFIED_SETTINGS.usageDither ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset dithering to default`}
+                onClick={() =>
+                  updateSettings({ usageDither: DEFAULT_UNIFIED_SETTINGS.usageDither })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="flex items-center gap-4">
+              <DitheringPreview dither={settings.usageDither} />
+              <Switch
+                checked={settings.usageDither}
+                onCheckedChange={(checked) => updateSettings({ usageDither: Boolean(checked) })}
+                aria-label={gt`Use dithered shading on usage charts and limit meters`}
               />
             </div>
           }

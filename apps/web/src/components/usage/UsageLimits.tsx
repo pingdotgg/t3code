@@ -45,6 +45,8 @@ import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { isNativeUsageProvider, PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useLimitUsage } from "./useLimitUsage";
+import { DEFAULT_LIMITS_VIEW, type UsageLimitsView } from "./usagePagePreferences";
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
   ahead: {
@@ -415,12 +417,18 @@ export function ResetCredits({
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
+  provider = null,
+  view = DEFAULT_LIMITS_VIEW,
+  simple = true,
   now,
   quotaHistoryByEnvironment,
   onViewTokensForCycle,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageReportingKind>;
+  readonly provider?: ServerProvider["driver"] | null;
+  readonly view?: UsageLimitsView;
+  readonly simple?: boolean;
   readonly now: number;
   readonly quotaHistoryByEnvironment?: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
   readonly onViewTokensForCycle?: (range: {
@@ -429,10 +437,11 @@ export function UsageLimitsSection({
   }) => void;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const usage = useLimitUsage(selectedEnvironmentIds);
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders]
       .filter(isNativeUsageProvider)
-      .map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
+      .map((entry) => PROVIDER_PRESENTATION[entry].driverKind),
   );
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
   const selected = new Map(
@@ -447,7 +456,7 @@ export function UsageLimitsSection({
             ...presentation,
             serverConfig: {
               ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
+              providers: config.providers.filter((entry) => isVisible(entry.driver)),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
                 return accounts.length === 0 && source.accounts.length > 0
@@ -464,6 +473,10 @@ export function UsageLimitsSection({
     <UsageLimitsPooled
       presentations={selected}
       showOmpHistory={!hiddenProviders.has("omp")}
+      provider={provider}
+      usage={usage}
+      view={view}
+      simple={simple}
       now={now}
       quotaHistoryByEnvironment={quotaHistoryByEnvironment}
       onViewTokensForCycle={onViewTokensForCycle}

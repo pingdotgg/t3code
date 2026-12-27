@@ -67,6 +67,14 @@ export const REPORTING_PRESENTATION = {
   "9router": { label: "9Router", color: "#ca568c", driverKind: null },
 };
 
+/** Providers whose logo already carries their chart color. The rest need a swatch to key the chart. */
+export const LOGO_IS_CHART_KEY: ReadonlySet<UsageReportingKind> = new Set([
+  "codex",
+  "claude",
+  "omp",
+  "9router",
+]);
+
 export const PROVIDER_ORDER = UsageReportingKind.literals;
 
 export function providersWithUsage(
