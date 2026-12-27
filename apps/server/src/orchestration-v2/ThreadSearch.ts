@@ -110,6 +110,7 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  onlyUnindexedLinks: Schema.optional(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
   messageId: MessageId,
@@ -212,11 +213,7 @@ function accentInsensitiveGlob(token: string): string {
  * trigram index as quoted phrases; shorter ones, and every token when the
  * index cannot serve the query, are checked as substrings of the hits.
  */
-function buildMessageSearch(
-  query: string,
-  hasIndex: boolean,
-  hasCjkIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+function buildMessageSearch(query: string, hasIndex: boolean, hasCjkIndex: boolean) {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   const quoted = (tokens: ReadonlyArray<string>) =>
@@ -239,6 +236,7 @@ function buildMessageSearch(
       : null;
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    linkMatch: indexed && near !== null ? phrases : null,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
@@ -484,6 +482,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    onlyUnindexedLinks,
   }: typeof SearchRequest.Encoded,
 ) => {
   const index = sql.literal(
@@ -602,6 +601,7 @@ export const messageHitsQuery = (
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${deferToEligible ? sql`CASE WHEN eligible.thread_id IS NOT NULL AND` : sql``}
             ${nonPlaceholderMessageCondition(sql)}
+            ${onlyUnindexedLinks ? sql`AND messages.search_text IS NULL AND instr(json_extract(messages.payload_json, '$.text'), '](') > 0` : sql``}
         `
     }
       -- Answers to an agent's question show inside its question card, where
@@ -1008,11 +1008,21 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
+        const { linkMatch, ...request } = messageSearch;
+        const scoped = {
+          ...request,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+        };
+        const primary = yield* searchRows(scoped);
+        if (linkMatch === null) return primary;
+        const seen = new Set(primary.map((row) => row.messageId));
+        const linkHits = yield* searchRows({
+          ...scoped,
+          match: linkMatch,
+          onlyUnindexedLinks: true,
         });
+        return [...primary, ...linkHits.filter((row) => !seen.has(row.messageId))];
       }),
     );
     const best = new Map<ThreadId, Hit>();

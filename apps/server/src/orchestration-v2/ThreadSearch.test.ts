@@ -577,8 +577,20 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         [
           thread(labeled, project),
           message(labeled, "heron-label", "assistant", "See [the heron plan](https://x.dev/a) now"),
+          message(
+            labeled,
+            "heron-long-link",
+            "assistant",
+            "Updated [ThreadSearch.ts](/workspace/projects/t3code/apps/server/src/orchestration-v2/ThreadSearch.ts) to fix the query.",
+          ),
           thread(addressOnly, project),
           message(addressOnly, "heron-address", "user", "Read [this](https://heron.dev/b)"),
+          message(
+            addressOnly,
+            "heron-address-phrase",
+            "assistant",
+            "Updated [other.ts](/workspace/projects/t3code/apps/server/src/orchestration-v2/ThreadSearch.ts) to fix the query.",
+          ),
           thread(mention, project),
           message(
             mention,
@@ -638,6 +650,14 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       assert.deepEqual(
         matches.map((match) => [match.threadId, match.snippet]),
         [[labeled, "See the heron plan now"]],
+      );
+      // Quoted phrases spanning a plain Markdown link whose destination exceeds NEAR still match.
+      const phraseAcrossLink = yield* search.search({
+        query: '"Updated ThreadSearch.ts to fix"',
+      });
+      assert.deepEqual(
+        phraseAcrossLink.matches.map((match) => [match.threadId, match.snippet, match.hits]),
+        [[labeled, "Updated ThreadSearch.ts to fix the query.", 1]],
       );
       for (const query of [
         "__init__.py",
