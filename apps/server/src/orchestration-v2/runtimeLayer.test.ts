@@ -5335,11 +5335,140 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         yield* agents.interrupt(started);
         yield* effectWorker.drain();
 
-        const { subagents } = yield* orchestrator.getThreadProjection(threadId);
+        const { subagents, runs } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           subagents.map((task) => task.status),
           ["interrupted"],
         );
+        // The stopped task's result starts no turn in the cancelled step's thread.
+        assert.deepEqual([runs.length, subagents[0]!.completionDelivery?.state], [1, "disposed"]);
+      }).pipe(Effect.provide(layerWorkflowAgentThreads)),
+  );
+
+  it.effect(
+    "[#66950] cancelling a step leaves a person's follow-up to a finished delegate running",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const agents = yield* WorkflowAgents;
+        const projectId = ProjectId.make("workflow-cancel-follow-ups");
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}:project`),
+          projectId,
+          title: "Workflow cancel",
+          workspaceRoot: `/tmp/${projectId}`,
+        });
+        const started = yield* agents.start({
+          key: `${projectId}/step/0`,
+          origin: { runId: projectId, workflow: "cancel", step: "step" },
+          title: "Step",
+          prompt: "Delegate two reviews.",
+          outputSchema: undefined,
+          model: modelSelection,
+          project: projectId,
+          environment: undefined,
+          thread: undefined,
+        });
+        const threadId = ThreadId.make(started.threadId);
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        for (const name of ["agent", "person"]) {
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make(`${threadId}:delegate:${name}`),
+            parentThreadId: threadId,
+            parentRunId: run.id,
+            parentNodeId: run.rootNodeId!,
+            task: `Review for the ${name}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+        }
+        // Both delegates finish and hand over their results while the step's turn goes on.
+        const now = yield* DateTime.now;
+        const finished = (yield* orchestrator.getThreadProjection(threadId)).subagents;
+        for (const task of finished) {
+          const childRun = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${task.id}:run-ended`),
+                type: "run.updated",
+                threadId: task.childThreadId!,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: { ...childRun, status: "completed", startedAt: now, completedAt: now },
+              },
+              {
+                id: EventId.make(`${task.id}:ended`),
+                type: "subagent.updated",
+                threadId,
+                runId: run.id,
+                nodeId: task.id,
+                driver: task.driver,
+                providerInstanceId: task.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...task,
+                  status: "completed",
+                  result: "Reviewed.",
+                  completedAt: now,
+                  completionDelivery: { state: "acknowledged", observedByRunId: run.id },
+                },
+              },
+            ],
+          });
+        }
+        const agentChild = finished[0]!.childThreadId!;
+        const personChild = finished[1]!.childThreadId!;
+        const followUp = (child: ThreadId, by: "agent" | "user") =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: by,
+            creationSource: by === "agent" ? "mcp" : "web",
+            commandId: CommandId.make(`${child}:follow-up`),
+            threadId: child,
+            messageId: MessageId.make(`${child}:follow-up`),
+            text: "Look again.",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            ...(by === "agent" ? { senderThreadId: threadId } : {}),
+          });
+        yield* followUp(agentChild, "agent");
+        yield* followUp(personChild, "user");
+        const owned = (yield* orchestrator.getThreadProjection(threadId)).subagents.filter(
+          (task) => task.result === null,
+        );
+        assert.deepEqual(
+          owned.map((task) => [task.childThreadId, task.createdBy, task.runId]),
+          [
+            [agentChild, "agent", run.id],
+            [personChild, "user", run.id],
+          ],
+        );
+
+        yield* agents.interrupt(started);
+        yield* effectWorker.drain();
+
+        const after = (yield* orchestrator.getThreadProjection(threadId)).subagents.filter((task) =>
+          owned.some((open) => open.id === task.id),
+        );
+        assert.deepEqual(
+          after.map((task) => [task.createdBy, task.status]),
+          [
+            ["agent", "interrupted"],
+            ["user", "running"],
+          ],
+        );
+        const personRuns = (yield* orchestrator.getThreadProjection(personChild)).runs;
+        assert.notInclude(["interrupted", "cancelled"], personRuns.at(-1)!.status);
       }).pipe(Effect.provide(layerWorkflowAgentThreads)),
   );
 

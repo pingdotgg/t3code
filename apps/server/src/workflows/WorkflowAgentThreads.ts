@@ -385,6 +385,19 @@ const make = Effect.gen(function* () {
             : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
+      // An ended turn can still be woken by what it delegated, and a stopped one leaves it running.
+      if (target.turnId !== undefined) {
+        yield* threads
+          .stopRunDelegatedTasks({
+            threadId,
+            runIds: [target.turnId as RunId],
+            commandId: CommandId.make(
+              `workflow:interrupt-delegated:${thread}:${target.turnId}:${yield* Clock.currentTimeMillis}`,
+            ),
+            reason: options?.reason ?? "Its workflow run was cancelled",
+          })
+          .pipe(Effect.mapError(failed("Could not stop the tasks the agent delegated")));
+      }
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
     }),
   });

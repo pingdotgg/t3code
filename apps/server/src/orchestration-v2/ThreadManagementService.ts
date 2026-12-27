@@ -96,6 +96,7 @@ import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.
 import {
   answeringRestartContinuation,
   cancelledBeforeStart,
+  delegatedTaskRuns,
   neverStarted,
   restartContinuedRunIds,
 } from "./RestartBackgroundNote.ts";
@@ -683,6 +684,17 @@ export interface ThreadManagementServiceShape {
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  /**
+   * Stops what the agent of one turn delegated, and the turns its results started, without
+   * stopping the rest of the thread. Work a person started is left alone, here and in the
+   * delegates' threads.
+   */
+  readonly stopRunDelegatedTasks: (input: {
+    readonly threadId: ThreadId;
+    readonly runIds: ReadonlyArray<RunId>;
+    readonly commandId: CommandId;
+    readonly reason?: string | undefined;
+  }) => Effect.Effect<void, ThreadManagementFailure>;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
@@ -2590,6 +2602,35 @@ const make = Effect.gen(function* () {
     );
   };
 
+  // A task in a linked environment ends here; its follower then stops it there.
+  // One with its result keeps it, but its thread there may run follow-up work.
+  const stopRemoteTask = (
+    input: Parameters<ThreadManagementServiceShape["stopDelegatedTasks"]>[0],
+    task: OrchestrationV2ThreadProjection["subagents"][number],
+  ) => {
+    const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
+    return (input.remoteDispatch ?? dispatch)(
+      task.result === null
+        ? {
+            type: "delegated_task.remote.complete",
+            commandId,
+            parentThreadId: input.threadId,
+            taskId: task.id,
+            status: "interrupted",
+            result:
+              input.reason === undefined
+                ? "Stopped with its parent."
+                : `Stopped with its parent: ${input.reason}`,
+          }
+        : {
+            type: "delegated_task.remote.stop",
+            commandId,
+            parentThreadId: input.threadId,
+            taskId: task.id,
+          },
+    );
+  };
+
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
@@ -2621,30 +2662,8 @@ const make = Effect.gen(function* () {
     for (const task of subagents) {
       if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
-        // A task in a linked environment ends here; its follower then stops it there.
-        // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
-        const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
-        yield* (input.remoteDispatch ?? dispatch)(
-          task.result === null
-            ? {
-                type: "delegated_task.remote.complete",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-                status: "interrupted",
-                result:
-                  input.reason === undefined
-                    ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
-              }
-            : {
-                type: "delegated_task.remote.stop",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-              },
-        ).pipe(
+        yield* stopRemoteTask(input, task).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Unable to stop a delegated task", {
               parentThreadId: input.threadId,
@@ -2715,6 +2734,140 @@ const make = Effect.gen(function* () {
         ),
       );
     }
+    if (failures[0] !== undefined) return yield* failures[0];
+  });
+
+  const stopRunDelegatedTasks: ThreadManagementServiceShape["stopRunDelegatedTasks"] = Effect.fn(
+    "ThreadManagementService.stopRunDelegatedTasks",
+  )(function* (input) {
+    const parent = yield* orchestrator.getThreadRecords(
+      input.threadId,
+      ["runs", "messages", "subagents"],
+      { messageRoles: ["user"], delegatedTaskMessagesOnly: true, omitSettledSubagents: true },
+    );
+    if (parent.thread.deletedAt !== null) return;
+    // The turns' own work: what continues them after a restart, and the wakes for their tasks.
+    const wakeOf = new Map(
+      parent.messages.flatMap((message) =>
+        message.runId === null || message.delegatedCompletion === undefined
+          ? []
+          : [[message.runId, message.delegatedCompletion.parentRunId] as const],
+      ),
+    );
+    const own = new Set(input.runIds);
+    const wakes: Array<OrchestrationV2Run> = [];
+    for (const run of parent.runs.toSorted((a, b) => a.ordinal - b.ordinal)) {
+      const source = run.restartContinuationOfRunId ?? wakeOf.get(run.id);
+      if (source === undefined || !own.has(source) || own.has(run.id)) continue;
+      own.add(run.id);
+      if (wakeOf.has(run.id)) wakes.push(run);
+    }
+    const failures: Array<ThreadManagementFailure> = [];
+    const attempt = <A>(stop: Effect.Effect<A, ThreadManagementFailure>, taskId: NodeId) =>
+      stop.pipe(
+        Effect.asVoid,
+        Effect.catch((error) =>
+          Effect.logWarning("Unable to stop a delegated task", {
+            parentThreadId: input.threadId,
+            taskId,
+            error,
+          }).pipe(Effect.andThen(Effect.sync(() => void failures.push(error)))),
+        ),
+      );
+    const stopRuns = (
+      thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "projectId">,
+      runs: ReadonlyArray<OrchestrationV2Run>,
+    ) =>
+      Effect.forEach(
+        // Queued turns first, so stopping the running one starts none of them.
+        runs
+          .filter((run) => !isTerminalRunStatus(run.status))
+          .toSorted((a, b) => b.ordinal - a.ordinal),
+        (run) =>
+          interruptThread({
+            projectId: thread.projectId,
+            threadId: thread.id,
+            runId: run.id,
+            commandId: CommandId.make(`${input.commandId}:stop:${run.id}`),
+            ...(input.reason === undefined ? {} : { reason: input.reason }),
+          }),
+        { discard: true },
+      );
+    for (const task of parent.subagents) {
+      if (task.origin !== "app_owned" || task.runId === null || !own.has(task.runId)) continue;
+      // A person's follow-up to a finished delegate is also filed under the turn that owns it.
+      const byAgent = task.createdBy !== "user";
+      const active = isOrchestrationV2WorkActive(task.status);
+      const delivery = task.completionDelivery?.state;
+      // The result is owed to a turn that was stopped, so it must not start another.
+      if (
+        byAgent &&
+        (active ? delivery !== "disposed" : delivery === "pending" || delivery === "claimed")
+      ) {
+        yield* attempt(
+          dispatch({
+            type: "delegated_task.completion-delivery.dispose",
+            commandId: CommandId.make(`${input.commandId}:dispose:${task.id}`),
+            parentThreadId: input.threadId,
+            taskId: task.id,
+          }),
+          task.id,
+        );
+      }
+      if (!active) continue;
+      const childThreadId = task.childThreadId;
+      if (childThreadId === null) {
+        if (byAgent && task.remoteChild !== undefined) {
+          yield* attempt(stopRemoteTask(input, task), task.id);
+        }
+        continue;
+      }
+      yield* attempt(
+        Effect.gen(function* () {
+          const child = yield* orchestrator.getThreadRecords(childThreadId, ["runs", "messages"], {
+            messageRoles: ["user"],
+            delegatedTaskMessagesOnly: true,
+          });
+          if (child.thread.deletedAt !== null) return;
+          // The child's first task has the runs no follow-up task names.
+          const first =
+            child.thread.forkedFrom?.type === "node" && child.thread.forkedFrom.nodeId === task.id;
+          const followUpRunIds = new Set(
+            first
+              ? [...new Set(child.runs.map((run) => run.delegatedTaskId))].flatMap((taskId) =>
+                  taskId === undefined ? [] : delegatedTaskRuns(child, taskId).map((run) => run.id),
+                )
+              : [],
+          );
+          const taskRuns = first
+            ? child.runs.filter((run) => !followUpRunIds.has(run.id))
+            : delegatedTaskRuns(child, task.id);
+          // A person's message to a delegate with a task open starts a turn of that task.
+          const { messages: started } =
+            taskRuns.length === 0
+              ? { messages: [] }
+              : yield* orchestrator.getThreadRecords(childThreadId, ["messages"], {
+                  messageIds: taskRuns.map((run) => run.userMessageId),
+                });
+          const byPerson = new Set(
+            started.flatMap((message) => (message.createdBy === "user" ? [message.id] : [])),
+          );
+          const agentRuns = taskRuns.filter((run) => !byPerson.has(run.userMessageId));
+          yield* stopRuns(child.thread, agentRuns);
+          yield* stopRunDelegatedTasks({
+            threadId: childThreadId,
+            runIds: agentRuns.map((run) => run.id),
+            commandId: input.commandId,
+            reason: input.reason,
+          });
+        }),
+        task.id,
+      );
+    }
+    // After the results are disposed, so stopping a wake cannot hand them to another.
+    yield* stopRuns(parent.thread, wakes).pipe(
+      Effect.catch((error) => Effect.sync(() => void failures.push(error))),
+    );
     if (failures[0] !== undefined) return yield* failures[0];
   });
 
@@ -2843,6 +2996,7 @@ const make = Effect.gen(function* () {
     closeThread,
     interruptThread,
     stopDelegatedTasks,
+    stopRunDelegatedTasks,
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,
