@@ -174,7 +174,6 @@ export function handoffProject(input: {
   readonly missing: boolean;
 } {
   const { targetId, named, picked } = input;
-  if (!input.needsProject) return { project: undefined, choices: [], missing: false };
   const synced = input.projects.filter((project) => project.environmentId === targetId);
   const key = input.source?.repositoryIdentity?.canonicalKey;
   const matches = key && !named ? projectsWithRepository(synced, key) : [];
@@ -185,6 +184,10 @@ export function handoffProject(input: {
     picked?.environmentId === targetId
       ? choices.find((choice) => choice.id === picked?.projectId)
       : undefined;
+  // The pick outlives the question: a link made elsewhere can leave the server one match.
+  if (!input.needsProject) {
+    return { project: chosen, choices: chosen ? choices : [], missing: false };
+  }
   const only = matches.length === 1 ? matches[0] : undefined;
   // The pick stands, and stays in view, when the other matches go away.
   const project = chosen ?? only;
