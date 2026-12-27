@@ -2,7 +2,11 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueOperationError, IssueTrackerKind, type IssueDetail } from "@t3tools/contracts/issue";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { PullRequestDetail, PullRequestActionInput } from "@t3tools/contracts/pullRequest";
+import {
+  PullRequestUnavailableError,
+  type PullRequestActionInput,
+  type PullRequestDetail,
+} from "@t3tools/contracts/pullRequest";
 import { DEFAULT_PROVIDER_FALLBACK_POLICY } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -86,6 +90,7 @@ export function fixture({ failFirstLink = false, failClose = false, realWorkspac
   const watching: boolean[] = [];
   const removedWorktrees: Array<{ cwd: string; path: string; force?: boolean }> = [];
   const fresh: Partial<PullRequestDetail> = {};
+  const faults = { failWatchOnce: false, failMergeOnce: false };
   const pr = {
     provider: "github",
     headRepositoryNameWithOwner: "acme/app",
@@ -234,7 +239,11 @@ export function fixture({ failFirstLink = false, failClose = false, realWorkspac
           checksState: null,
         }),
       runAction: (input) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          if (input.action === "merge" && faults.failMergeOnce) {
+            faults.failMergeOnce = false;
+            return yield* new PullRequestUnavailableError({ reason: "cli-unauthenticated" });
+          }
           actions.push(input);
           return undefined;
         }),
@@ -244,7 +253,11 @@ export function fixture({ failFirstLink = false, failClose = false, realWorkspac
     > as PullRequests.PullRequestService["Service"]),
     Layer.succeed(Watches.PullRequestWatchService, {
       setWatching: (input) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          if (faults.failWatchOnce) {
+            faults.failWatchOnce = false;
+            return yield* new PullRequestUnavailableError({ reason: "cli-unauthenticated" });
+          }
           watching.push(input.autoFix === true);
           return {
             repository: pr.repository,
@@ -328,5 +341,6 @@ export function fixture({ failFirstLink = false, failClose = false, realWorkspac
     removedWorktrees,
     pr,
     fresh,
+    faults,
   };
 }

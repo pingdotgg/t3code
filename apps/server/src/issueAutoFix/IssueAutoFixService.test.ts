@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import {
   makeThread,
@@ -615,6 +616,92 @@ it.effect("refuses auto-merge across subsequent sweeps when previously seen chec
     Object.assign(f.pr, { headSha: "b".repeat(40), isDraft: false, checks: [] });
     yield* TestClock.adjust("15 seconds");
     yield* service.sweep();
+    // Observing >20 distinct checked SHAs must not evict SHA A.
+    for (let i = 1; i <= 22; i++) {
+      Object.assign(f.pr, {
+        headSha: i.toString(16).padStart(40, "0"),
+        isDraft: true,
+        checks: [{ status: "pending" }],
+      });
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+    }
+    Object.assign(f.pr, { headSha: shaA, isDraft: false, checks: [] });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
     expect(f.actions).toEqual([]);
   }).pipe(Effect.provide(f.layer));
 });
+
+it.effect("preserves observed CI checks across transient watch and merge failures", () => {
+  const f = fixture();
+  return Effect.gen(function* () {
+    const service = yield* Automation.IssueAutoFixService;
+    const { id: ruleId } = yield* service.upsertRule({
+      ...rule,
+      workflow: { autoMergeOnCiPass: true },
+    });
+    yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+    // Transient watch failure while PR has checks must still persist observedChecksHeadShas.
+    f.faults.failWatchOnce = true;
+    Object.assign(f.pr, {
+      checks: [{ status: "pending" }],
+      viewerPermissions: { actions: ["merge", "delete-branch"], cleanMergeState: true },
+    });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    Object.assign(f.pr, { checks: [] });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(f.actions).toEqual([]);
+    // Fresh-only passing checks on a new SHA followed by a transient merge failure must persist too.
+    const shaFresh = "f".repeat(40);
+    Object.assign(f.pr, { headSha: shaFresh, checks: [] });
+    Object.assign(f.fresh, { headSha: shaFresh, checks: [{ status: "success" }] });
+    f.faults.failMergeOnce = true;
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    Object.assign(f.fresh, { checks: [] });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(f.actions).toEqual([]);
+  }).pipe(Effect.provide(f.layer));
+});
+
+it.effect(
+  "normalizes legacy persisted observedChecksHeadSha snapshots to block empty-check merge",
+  () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      const sql = yield* SqlClient.SqlClient;
+      const { id: ruleId } = yield* service.upsertRule({
+        ...rule,
+        workflow: { autoMergeOnCiPass: true },
+      });
+      const { runs } = yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+      const runId = runs[0]!.id;
+      const [row] = yield* sql<{
+        snapshot: string;
+      }>`SELECT snapshot FROM issue_autofix_runs WHERE id=${runId}`;
+      const parsed = JSON.parse(row!.snapshot) as Record<string, unknown>;
+      delete parsed.observedChecksHeadShas;
+      parsed.observedChecksHeadSha = f.pr.headSha;
+      yield* sql`UPDATE issue_autofix_runs SET snapshot=${JSON.stringify(parsed)} WHERE id=${runId}`;
+      Object.assign(f.pr, {
+        checks: [],
+        viewerPermissions: { actions: ["merge", "delete-branch"], cleanMergeState: true },
+      });
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      expect(f.actions).toEqual([]);
+      expect((yield* service.listRuns({ ruleId })).runs[0]?.observedChecksHeadShas).toEqual([
+        f.pr.headSha,
+      ]);
+    }).pipe(Effect.provide(f.layer));
+  },
+);

@@ -50,9 +50,26 @@ export class IssueAutoFixService extends Context.Service<
 
 const ruleJson = Schema.fromJsonString(IssueAutoFixRule);
 const runJson = Schema.fromJsonString(IssueAutoFixRun);
+const persistedRunJson = Schema.fromJsonString(
+  Schema.Struct({
+    ...IssueAutoFixRun.fields,
+    observedChecksHeadSha: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+);
 const decodeRule = Schema.decodeEffect(ruleJson);
 const encodeRule = Schema.encodeEffect(ruleJson);
-const decodeRun = Schema.decodeEffect(runJson);
+const decodePersistedRun = Schema.decodeEffect(persistedRunJson);
+const decodeRun = (snapshot: string) =>
+  Effect.map(decodePersistedRun(snapshot), ({ observedChecksHeadSha, ...run }) =>
+    typeof observedChecksHeadSha === "string" &&
+    observedChecksHeadSha.length > 0 &&
+    !(run.observedChecksHeadShas ?? []).includes(observedChecksHeadSha)
+      ? {
+          ...run,
+          observedChecksHeadShas: [...(run.observedChecksHeadShas ?? []), observedChecksHeadSha],
+        }
+      : run,
+  );
 const encodeRun = Schema.encodeEffect(runJson);
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 const active = (run: IssueAutoFixRun) =>

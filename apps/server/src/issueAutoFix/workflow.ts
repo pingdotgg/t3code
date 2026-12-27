@@ -421,9 +421,8 @@ export const makeWorkflow = Effect.gen(function* () {
       hasChecks: boolean,
     ): readonly string[] | undefined => {
       if (!sha || !hasChecks) return existing;
-      const list = (existing ?? []).filter((item) => item !== sha);
-      list.push(sha);
-      return list.slice(-20);
+      if (existing?.includes(sha)) return existing;
+      return [...(existing ?? []), sha];
     };
     const observedFromPr = recordObservedSha(
       run.observedChecksHeadShas,
@@ -439,7 +438,10 @@ export const makeWorkflow = Effect.gen(function* () {
       status: run.status === "ci_watching" ? "ci_watching" : "pr_open",
     };
     if (pr.state === "closed") return { ...next, status: "closed" as const };
-    const finishMerge = Effect.fnUntraced(function* (merged: PullRequestDetail) {
+    const finishMerge = Effect.fnUntraced(function* (
+      merged: PullRequestDetail,
+      base: IssueAutoFixRun = next,
+    ) {
       const warnings: string[] = [];
       if (workflow.closeIssueOnMerge && (yield* Effect.result(closeIssue(run)))._tag === "Failure")
         warnings.push("the issue could not be closed");
@@ -460,7 +462,7 @@ export const makeWorkflow = Effect.gen(function* () {
           warnings.push("the worktree could not be removed");
       }
       return {
-        ...next,
+        ...base,
         status: "merged" as const,
         error: warnings.length > 0 ? `Merged, but ${warnings.join(" and ")}.` : null,
       };
@@ -469,16 +471,22 @@ export const makeWorkflow = Effect.gen(function* () {
     const authorized = live.enabled && live.workflow.autoMergeOnCiPass;
     const repair = authorized && workflow.enablePrAutoFixCi && live.workflow.enablePrAutoFixCi;
     if (!repair && run.status === "ci_watching") {
-      yield* stopRepair(run);
+      const stopped = yield* Effect.result(stopRepair(run));
+      if (stopped._tag === "Failure")
+        return { ...next, error: "Could not disarm pull request CI repair. Retrying." };
       return { ...next, status: "pr_open" as const };
     }
     if (repair && run.status !== "ci_watching") {
-      yield* watches.setWatching({
-        threadId,
-        target: { url: pr.url },
-        watching: true,
-        autoFix: true,
-      });
+      const watched = yield* Effect.result(
+        watches.setWatching({
+          threadId,
+          target: { url: pr.url },
+          watching: true,
+          autoFix: true,
+        }),
+      );
+      if (watched._tag === "Failure")
+        return { ...next, error: "Could not arm pull request CI repair. Retrying." };
       return { ...next, status: "ci_watching" as const };
     }
     const method = workflow.mergeMethod;
@@ -513,19 +521,24 @@ export const makeWorkflow = Effect.gen(function* () {
           ...verifiedNext,
           error: "Could not verify the pull request source before merging.",
         };
-      if (fresh.state === "merged") return yield* finishMerge(fresh);
+      if (fresh.state === "merged") return yield* finishMerge(fresh, verifiedNext);
       const hadChecksForHead = (verifiedNext.observedChecksHeadShas ?? []).includes(pr.headSha);
       if (
         fresh.headSha === pr.headSha &&
         (!hadChecksForHead || fresh.checks.length > 0) &&
         mergeReady(fresh, method)
-      )
-        yield* prs.runAction({
-          ...ref,
-          action: "merge",
-          mergeMethod: method,
-          expectedHeadSha: pr.headSha,
-        });
+      ) {
+        const merged = yield* Effect.result(
+          prs.runAction({
+            ...ref,
+            action: "merge",
+            mergeMethod: method,
+            expectedHeadSha: pr.headSha,
+          }),
+        );
+        if (merged._tag === "Failure")
+          return { ...verifiedNext, error: "Could not merge the pull request. Retrying." };
+      }
       return verifiedNext;
     }
     return next;
