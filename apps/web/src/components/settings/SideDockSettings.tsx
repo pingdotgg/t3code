@@ -21,14 +21,16 @@ export function SideDockSettings() {
   async function clearSession() {
     if (!socialDock || clearing) return;
     setClearing(true);
-    try {
-      await socialDock.clearStorageData();
+    const cleared = await socialDock.clearStorageData().then(
+      () => true,
+      () => false,
+    );
+    if (cleared) {
       toastManager.add({ type: "success", title: gt`Side Dock session cleared` });
-    } catch {
+    } else {
       toastManager.add({ type: "error", title: gt`Could not clear the Side Dock session` });
-    } finally {
-      setClearing(false);
     }
+    setClearing(false);
   }
 
   return (
@@ -62,8 +64,7 @@ export function SideDockSettings() {
       <SettingsSearchTarget id="clear-side-dock-session" className={rowClassName}>
         <p className="text-xs leading-normal text-muted-foreground/80">
           <T>
-            Runs in an isolated local session. T3 Code and your agents cannot access your logins or
-            cookies.
+            Runs in an isolated local session, separate from PreviewManager and agent browser tools.
           </T>
         </p>
         <Button

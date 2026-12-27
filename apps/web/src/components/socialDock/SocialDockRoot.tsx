@@ -84,18 +84,34 @@ export function SocialDockRoot() {
       if (activeAppId !== null) {
         setPauseTrigger((n) => n + 1);
       }
-      toastManager.add({
-        type: "success",
-        title: "Work complete",
-        description: "Your agent finished working.",
-      });
-      if (hasNotificationSound(settings.notificationMode)) {
-        void playNotificationSound("completion", () =>
-          hasNotificationSound(getClientSettings().notificationMode),
-        );
+      if (settings.inAppNotificationsEnabled) {
+        toastManager.add({
+          type: "success",
+          title: "Work complete",
+          description: "Your agent finished working.",
+        });
+      }
+      if (
+        !settings.notificationsOnlyWhenNeeded &&
+        hasNotificationSound(settings.notificationMode)
+      ) {
+        void playNotificationSound("completion", () => {
+          const current = getClientSettings();
+          return (
+            !current.notificationsOnlyWhenNeeded && hasNotificationSound(current.notificationMode)
+          );
+        });
       }
     }
-  }, [runningCount, sideDockEnabled, enabledApps.length, activeAppId, settings.notificationMode]);
+  }, [
+    runningCount,
+    sideDockEnabled,
+    enabledApps.length,
+    activeAppId,
+    settings.inAppNotificationsEnabled,
+    settings.notificationsOnlyWhenNeeded,
+    settings.notificationMode,
+  ]);
 
   // Tuck dock back in when user clicks or focuses the chat composer (while panel is closed).
   useEffect(() => {

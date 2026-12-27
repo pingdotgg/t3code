@@ -1,6 +1,8 @@
 import { X } from "lucide-react";
-import { createElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ElementType, useCallback, useEffect, useRef, useState } from "react";
 import type { SocialDockApp } from "./socialDockApps";
+
+const WebviewElement = "webview" as unknown as ElementType;
 
 interface ElectronWebviewElement extends HTMLElement {
   setAudioMuted: (muted: boolean) => void;
@@ -42,10 +44,16 @@ export function SocialDockPanel({ app, pauseTrigger, onClose }: SocialDockPanelP
     }
   }, []);
 
-  // Unmute when switching to a different app.
+  // Unmute and attach close listener when switching apps.
   useEffect(() => {
     unmute();
-  }, [app.id, unmute]);
+    const view = webviewRef.current;
+    if (!view) return;
+    view.addEventListener("close", onClose);
+    return () => {
+      view.removeEventListener("close", onClose);
+    };
+  }, [app.id, unmute, onClose]);
 
   // Mute and pause embedded media when an agent finishes working.
   useEffect(() => {
@@ -166,17 +174,13 @@ export function SocialDockPanel({ app, pauseTrigger, onClose }: SocialDockPanelP
           />
         ) : null}
         {isElectron ? (
-          createElement("webview", {
-            key: app.id,
-            ref: (node: ElectronWebviewElement | null) => {
-              webviewRef.current?.removeEventListener("close", onClose);
-              webviewRef.current = node;
-              node?.addEventListener("close", onClose);
-            },
-            src: app.url,
-            partition: "persist:social-dock",
-            className: "h-full w-full",
-          })
+          <WebviewElement
+            key={app.id}
+            ref={webviewRef}
+            src={app.url}
+            partition="persist:social-dock"
+            className="h-full w-full"
+          />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
             <AppIcon className="h-8 w-8 text-muted-foreground" />
