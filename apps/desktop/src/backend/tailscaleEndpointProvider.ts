@@ -206,7 +206,7 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
           : null;
     const { endpoint: magicDnsEndpoint, probeResult } =
       yield* resolveTailscaleMagicDnsAdvertisedEndpoint({
-        dnsName: status?.magicDnsName ?? null,
+        dnsName: status?.running === false ? null : (status?.magicDnsName ?? null),
         localHttpUrl: `http://127.0.0.1:${input.port}`,
         serveEnabled: input.serveEnabled === true,
         ...(input.servePort === undefined ? {} : { servePort: input.servePort }),

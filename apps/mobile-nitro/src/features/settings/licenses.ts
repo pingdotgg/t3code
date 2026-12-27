@@ -106,6 +106,29 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     noticeText: mitNotice("Copyright (c) Software Mansion and T3 Code contributors"),
   },
   {
+    key: "synara",
+    name: "Synara",
+    version: msg("adapted features"),
+    license: "MIT",
+    source: "https://github.com/Emanuele-web04/synara",
+    noticeText: mitNotice(
+      "Copyright (c) 2026 T3 Tools Inc.\nCopyright (c) 2026 Emanuele Di Pietro",
+    ),
+  },
+  {
+    key: "pele@1.8.0",
+    name: "Pele (Mermaid SVG renderer)",
+    version: "1.8.0",
+    license: "MIT",
+    source: "https://github.com/obsidianmd/pele",
+    noticeText: [
+      mitNotice("Copyright (c) 2026 kepano"),
+      "",
+      'The reset icon of the zoom controls is "rotate-ccw" from Lucide v1.14.0 (https://lucide.dev), under the ISC License:',
+      "Copyright (c) 2026 Lucide Icons and Contributors",
+    ].join("\n"),
+  },
+  {
     key: "ratex@0.1.15",
     name: "RaTeX",
     version: "0.1.15",

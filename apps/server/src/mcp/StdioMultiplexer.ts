@@ -143,25 +143,109 @@ function makeUpstream(connect: Connect) {
   };
 }
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  if (Predicate.isReadonlyObject(value)) {
+    const keys = Object.keys(value).toSorted();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function handshakePartitionKey(message: Message): string {
+  if (message.method !== "initialize") return "";
+  const params = Predicate.isReadonlyObject(message.params) ? message.params : {};
+  return canonicalJson({
+    protocolVersion: params.protocolVersion ?? null,
+    capabilities: params.capabilities ?? null,
+  });
+}
+
 export class StdioMultiplexer {
   private readonly upstreams = new Map<string, ReturnType<typeof makeUpstream>>();
 
+  private attachPartition(partitionKey: string, connect: Connect, push: Push): Promise<Connection> {
+    let current = this.upstreams.get(partitionKey);
+    if (!current || current.closed) {
+      current = makeUpstream(connect);
+      this.upstreams.set(partitionKey, current);
+    }
+    const retire = () => {
+      if (this.upstreams.get(partitionKey) === current) this.upstreams.delete(partitionKey);
+    };
+    return current.attach(push, retire).catch((error) => {
+      retire();
+      throw error;
+    });
+  }
+
   share(key: string, connect: Connect): Connect {
     return async (push) => {
-      let current = this.upstreams.get(key);
-      if (!current || current.closed) {
-        current = makeUpstream(connect);
-        this.upstreams.set(key, current);
-      }
-      const retire = () => {
-        if (this.upstreams.get(key) === current) this.upstreams.delete(key);
+      // Partition upstream processes by MCP initialize protocolVersion & capabilities so clients
+      // negotiating different protocol versions never receive an incompatible cached handshake.
+      let attached: Promise<Connection> | undefined;
+      let resolved: Connection | undefined;
+      let closedBeforeAttach = false;
+
+      const ensureAttached = (message?: Message): Promise<Connection> => {
+        if (attached) return attached;
+        if (closedBeforeAttach) return Promise.reject(new Error("MCP connection closed"));
+        const partitionKey = `${key}\0${message ? handshakePartitionKey(message) : ""}`;
+        attached = this.attachPartition(partitionKey, connect, push).then((conn) => {
+          if (closedBeforeAttach) {
+            conn.close();
+            throw new Error("MCP connection closed");
+          }
+          resolved = conn;
+          return conn;
+        });
+        return attached;
       };
-      try {
-        return await current.attach(push, retire);
-      } catch (error) {
-        retire();
-        throw error;
-      }
+
+      const ask: Connection["ask"] = async (message, signal) => {
+        const conn = await ensureAttached(message);
+        return conn.ask(message, signal);
+      };
+
+      const send: Connection["send"] = (message) => {
+        if (closedBeforeAttach) return;
+        if (resolved) {
+          resolved.send(message);
+          return;
+        }
+        if (message.method === "notifications/initialized" && !attached) return;
+        void ensureAttached(message).then(
+          (conn) => conn.send(message),
+          () => {},
+        );
+      };
+
+      return {
+        ask,
+        send,
+        initialize: async (message) => {
+          const reply = await ask(message);
+          if (!reply.result) throw new Error("MCP initialization failed");
+          return reply.result;
+        },
+        get closed() {
+          return closedBeforeAttach || resolved?.closed === true;
+        },
+        close() {
+          if (closedBeforeAttach) return;
+          closedBeforeAttach = true;
+          if (resolved) {
+            resolved.close();
+          } else if (attached) {
+            void attached.then(
+              (conn) => conn.close(),
+              () => {},
+            );
+          }
+        },
+      };
     };
   }
 }

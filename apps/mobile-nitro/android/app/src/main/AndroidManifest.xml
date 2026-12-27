@@ -37,6 +37,8 @@
         <data android:scheme="t3nitro" />
         <data android:scheme="t3nitro-dev" />
         <data android:scheme="akcode-nitro" />
+        <data android:scheme="akcode" />
+        <data android:scheme="akcode-preview" />
       </intent-filter>
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />

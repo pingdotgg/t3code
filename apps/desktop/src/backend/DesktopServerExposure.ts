@@ -483,6 +483,7 @@ export const make = Effect.gen(function* () {
             isTailscaleOffError(error)
               ? {
                   running: false,
+                  stopped: false,
                   magicDnsName: null,
                   httpsServeEnabled: null,
                   tailnetIpv4Addresses: [],

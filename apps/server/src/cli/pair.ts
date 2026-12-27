@@ -145,7 +145,7 @@ export class TailscaleStoppedError extends Schema.TaggedError<TailscaleStoppedEr
   {},
 ) {
   override get message(): string {
-    return "Tailscale is stopped. Run `tailscale up`, then run this command again.";
+    return "Tailscale is off or stopped. Run `tailscale up`, then run this command again.";
   }
 
   override get [CliError.userMessage]() {
@@ -486,6 +486,9 @@ const inspectTailscalePairingRoute = Effect.fn("pair.inspectTailscalePairingRout
     if (status.stopped) {
       return yield* new TailscaleStoppedError();
     }
+    if (status.running === false && status.magicDnsName === null) {
+      return yield* new TailscaleOffError();
+    }
     if (status.magicDnsName === null) {
       return yield* new MagicDnsNameMissingError();
     }
@@ -782,6 +785,7 @@ const checkPairing = Effect.fn("pair.checkPairing")(function* (
       ManagedPolicyRefusedError: (error) => blocked("policy-blocked", error.message),
       TailscaleUnavailableError: (error) => blocked("tailscale-unavailable", error.message),
       TailscaleOffError: (error) => blocked("tailscale-off", error.message),
+      TailscaleStoppedError: (error) => blocked("tailscale-off", error.message),
       MagicDnsNameMissingError: (error) => blocked("magicdns-missing", error.message),
       TailscaleServeNotEnabledError: (error) => blocked("https-disabled", error.message),
       ServesOtherEnvironmentError: (error) => blocked("other-environment", error.message),

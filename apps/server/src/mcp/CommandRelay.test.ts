@@ -237,3 +237,55 @@ it.effect("stops the server of a client that left without ending its session", (
     assert.equal(running.size, 0);
   }),
 );
+
+it.live("partitions shared stdio upstreams when MCP initialize protocol versions differ", () =>
+  Effect.promise(async () => {
+    const { StdioMultiplexer } = await import("./StdioMultiplexer.ts");
+    const mux = new StdioMultiplexer();
+    let started = 0;
+    const connect = mux.share("server-key", async () => {
+      started += 1;
+      return {
+        closed: false,
+        close: () => {},
+        send: () => {},
+        initialize: async () => ({}),
+        ask: async (message) => ({
+          id: message.id!,
+          result: {
+            protocolVersion: message.params?.protocolVersion,
+            capabilities: {},
+          },
+        }),
+      };
+    });
+    const clientA = await connect(() => {});
+    const clientB = await connect(() => {});
+    const clientC = await connect(() => {});
+    const replyA = await clientA.ask({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25", capabilities: {} },
+    });
+    const replyB = await clientB.ask({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "initialize",
+      params: { protocolVersion: "2024-11-05", capabilities: {} },
+    });
+    const replyC = await clientC.ask({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25", capabilities: {} },
+    });
+    assert.equal(started, 2);
+    assert.equal((replyA.result as { protocolVersion: string }).protocolVersion, "2025-11-25");
+    assert.equal((replyB.result as { protocolVersion: string }).protocolVersion, "2024-11-05");
+    assert.equal((replyC.result as { protocolVersion: string }).protocolVersion, "2025-11-25");
+    clientA.close();
+    clientB.close();
+    clientC.close();
+  }),
+);
