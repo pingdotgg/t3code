@@ -4,6 +4,9 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 
 import * as Electron from "electron";
+import { msg } from "gt-i18n";
+
+import { m } from "../i18n/messages.ts";
 import { macCapturedWindow, type ActiveWindow } from "./ActiveWindow.ts";
 
 const MAC_SCREEN_CAPTURE_PATH = "/usr/sbin/screencapture";
@@ -99,7 +102,7 @@ export async function captureMacRegionSnapshot(
   );
   if (!selected) return undefined;
   return {
-    source: { name: "Screen region" },
+    source: { name: m(msg("Screen region")) },
     png: await fitMacCapture(outputPath, await readMacCapture(outputPath), maxSize),
   };
 }

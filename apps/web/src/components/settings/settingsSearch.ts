@@ -1322,6 +1322,8 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/snap-shot",
     targetId: "snap-shot-enabled",
     searchTerms: [msg("region selection crop partial screenshot")],
+    desktopOnly: true,
+    macOnly: true,
   },
   {
     id: "snap-shot-shortcut",
