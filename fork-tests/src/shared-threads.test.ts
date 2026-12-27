@@ -9,6 +9,7 @@ import {
   startCloud,
 } from "@cabricode/cloud/testkit/cloudServer";
 import { SHARED_THREAD_MAX_BYTES } from "@t3tools/contracts/cabricodeCloud";
+import { sanitizeSharedText } from "@t3tools/shared/cabricodeSharedText";
 import * as Effect from "effect/Effect";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
@@ -161,6 +162,73 @@ describe("creating, listing and revoking", () => {
   });
 });
 
+describe("one person cannot wear the server out", () => {
+  it("H1: with text made to slow the cleaning down", async () => {
+    const fill = (part: string) => part.repeat(Math.floor((2 * MIB - 1024) / part.length));
+    const hostile = [
+      `${"a".repeat(2048)} `,
+      `${"a.".repeat(256)} `,
+      `${"-eyJa".repeat(102)} `,
+      `${"eyJa.".repeat(102)} `,
+      `${"a".repeat(500)}://${"b".repeat(1500)} `,
+      "a://b",
+      'token="',
+    ].map(fill);
+    // Against ordinary text of the same size, so that a busy machine does not change the answer.
+    const cost = (text: string) =>
+      Math.min(
+        ...[1, 2, 3].map(() => {
+          const start = process.threadCpuUsage();
+          sanitizeSharedText(text);
+          return process.threadCpuUsage(start).user;
+        }),
+      );
+    const ordinary = cost(fill("The quick brown fox jumps over the lazy dog. "));
+    for (const text of hostile) {
+      // 30 to 100 times as much before the bounds, and 3 times at most with them.
+      expect(cost(text) / ordinary, text.slice(0, 20)).toBeLessThan(10);
+    }
+    // And the secrets the bounds are about are still found.
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2ln";
+    expect(sanitizeSharedText(`x-${jwt} ${"s".repeat(60)}://u:hunter2@db`)).not.toMatch(
+      /eyJ|hunter2/,
+    );
+    const hasty = await newMember("Hostile");
+    await share(hasty, {}, hostile[0]!.slice(0, 1.9 * MIB));
+  });
+
+  it("H1: by creating without end", async () => {
+    const hasty = await newMember("Hasty");
+    const statuses: Array<number> = [];
+    let refusal = "";
+    // Two limits' worth, because the clock may start a new minute on the way.
+    while (!statuses.includes(400) && statuses.length < 41) {
+      const reply = await hasty.api("POST", sharePath(), draft());
+      statuses.push(reply.status);
+      refusal = reply.text;
+    }
+    expect(statuses.length).toBeGreaterThan(20);
+    expect(statuses.at(-1)).toBe(400);
+    expect(refusal).toContain("too quickly");
+    // Theirs alone.
+    await share(member);
+  });
+
+  it("H2: with an id that is long, or that Postgres refuses", async () => {
+    const LONGEST = 191;
+    const before = await rows("select count(*) from cabricode_shared_thread_snapshots");
+    for (const field of ["environmentId", "threadId"]) {
+      for (const id of ["x".repeat(LONGEST + 1), "x".repeat(MIB), "a\0b", "a\nb", "a\x7fb"]) {
+        const reply = await member.api("POST", sharePath(), draft({ [field]: id }));
+        expect(reply.status, `${field} ${JSON.stringify(id.slice(0, 5))}`).toBe(400);
+      }
+    }
+    expect(await rows("select count(*) from cabricode_shared_thread_snapshots")).toEqual(before);
+    // A machine that is not linked still can.
+    await share(member, { environmentId: "e".repeat(LONGEST), threadId: "t".repeat(LONGEST) });
+  });
+});
+
 describe("a link", () => {
   it("must expire", async () => {
     expect((await owner.api("POST", sharePath(), draft({ expiresInDays: null }))).status).toBe(400);
@@ -208,6 +276,17 @@ describe("a link", () => {
       expect((await end(creator)).status, how).toBe(204);
       expect(await readStatus(id, token), how).toBe(404);
     }
+  });
+
+  it("L5: stays closed when its creator is removed and joins again", async () => {
+    const creator = await newMember("Boomerang");
+    const { id, token } = await share(creator);
+    expect((await owner.api("DELETE", await memberPath(creator))).status).toBe(204);
+    await cloud.join(owner, creator, "member");
+    expect((await stored(id)).snapshot_json).not.toBeNull();
+    expect(await readStatus(id, token)).toBe(404);
+    const again = await share(creator);
+    expect(await readStatus(again.id, again.token)).toBe(200);
   });
 });
 

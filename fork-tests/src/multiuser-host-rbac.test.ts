@@ -10,15 +10,24 @@ import {
   epochSeconds,
   type HostConnection,
   type Machine,
+  makeMachine,
 } from "@cabricode/cloud/testkit/cloudServer";
 import { AuthStandardClientScopes, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
-import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   CABRICODE_CLOUD_REVOKE_TYP,
   type CabriCodeGrantAccessLevel,
   type CabriCodeThreadAuthorsSnapshot,
 } from "@t3tools/contracts/cabricodeEnvironment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { RELAY_MINT_REQUEST_TYP } from "@t3tools/shared/relayJwt";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -128,6 +137,62 @@ const ATTEMPTS: Record<string, (rpc: Rpc) => Effect.Effect<unknown, { readonly _
     client["terminal.open"]({ threadId, terminalId: NodeCrypto.randomUUID(), cwd: host.workspace }),
   "settings:write": ({ client }) => client["server.updateSettings"]({ patch: {} }),
   "providers:manage": ({ client }) => client["tools.agentMcpServers"]({}),
+  // Nothing is open, being cloned or running under these names.
+  "preview:operate": ({ client }) => client["preview.close"]({ threadId }),
+  "source-control:write": ({ client }) =>
+    client["projectClone.cancel"]({ projectId: ProjectId.make(NodeCrypto.randomUUID()) }),
+  "environment:maintain": ({ client }) =>
+    client["server.signalProcess"]({ pid: 2 ** 30, startTimeMs: 0, signal: "SIGINT" }),
+  "diagnostics:read": ({ client }) => client["server.getProcessDiagnostics"]({}),
+};
+/** What reaches past the machine or the thread: what each asks of a grantee, and of its owner. */
+const elsewhere = {
+  environmentId: EnvironmentId.make("linked-machine"),
+  threadId: ThreadId.make("their-thread"),
+};
+const REACHING: Record<
+  string,
+  readonly [string, (rpc: Rpc) => Effect.Effect<unknown, { readonly _tag: string }>]
+> = {
+  "a linked machine's thread": [
+    "access:read",
+    ({ client }) =>
+      client["peerLinks.subscribeThread"]({
+        ...elsewhere,
+      }).pipe(Stream.runDrain),
+  ],
+  "the turns before it": [
+    "access:read",
+    ({ client }) =>
+      client["peerLinks.threadHistoryPage"]({
+        ...elsewhere,
+        cursor: "cursor",
+      }),
+  ],
+  "one of its items": [
+    "access:read",
+    ({ client }) =>
+      client["peerLinks.threadItem"]({
+        ...elsewhere,
+        itemId: TurnItemId.make("item"),
+      }),
+  ],
+  "the projects of linked machines": [
+    "orchestration:operate",
+    ({ client }) => client["threadHandoff.options"]({ threadId }),
+  ],
+  "a repository the owner's account may see": [
+    "orchestration:operate",
+    ({ client }) =>
+      client["sourceControl.lookupRepository"]({
+        provider: SourceControlProviderKind.make("github"),
+        repository: "acme/secret",
+      }),
+  ],
+  "every folder an agent ran in": [
+    "orchestration:operate",
+    ({ client }) => client["agentSessions.scan"]({}),
+  ],
 };
 /** Over HTTP: what would let someone stay, or change whose machine it is. */
 const OWNERS_ALONE = {
@@ -148,13 +213,14 @@ const OWNERS_ALONE = {
   ],
 } as const;
 
+const isRefusal = Schema.is(EnvironmentAuthorizationError);
 const attempt = async (rpc: Rpc) => {
   const outcomes: Record<string, string> = {};
   for (const [scope, call] of Object.entries(ATTEMPTS)) {
     outcomes[scope] = await run(
       call(rpc).pipe(
         Effect.as("allowed"),
-        Effect.catchIf(Schema.is(EnvironmentAuthorizationError), ({ requiredPermission }) =>
+        Effect.catchIf(isRefusal, ({ requiredPermission }) =>
           Effect.succeed(requiredPermission === scope ? "denied" : `needs ${requiredPermission}`),
         ),
       ),
@@ -213,11 +279,19 @@ describe("each grant level, on the machine itself", () => {
     "filesystem:write",
     "orchestration:operate",
     "terminal:operate",
+    "preview:operate",
+    "source-control:write",
   ];
   const ALLOWED: Record<CabriCodeGrantAccessLevel, ReadonlyArray<string>> = {
     connect: ["orchestration:read"],
     operate: OPERATE,
-    admin: [...OPERATE, "settings:write", "providers:manage"],
+    admin: [
+      ...OPERATE,
+      "settings:write",
+      "providers:manage",
+      "environment:maintain",
+      "diagnostics:read",
+    ],
   };
 
   it.each(["connect", "operate", "admin"] as const)(
@@ -243,6 +317,45 @@ describe("each grant level, on the machine itself", () => {
       expect(permissions!.filter((scope) => /^(access|relay):/.test(scope))).toEqual([]);
       await revoke(path);
       await rpc.close();
+    },
+    SLOW,
+  );
+
+  it(
+    "M2, L6: reaches no linked machine, and with connect none of the owner's other work",
+    async () => {
+      /** The scope each call was refused for. Any other end, a missing link say, is past the gate. */
+      const refusals = async (rpc: Rpc) =>
+        Object.fromEntries(
+          await Promise.all(
+            Object.entries(REACHING).map(async ([what, [, call]]) => {
+              const error = await run(
+                call(rpc).pipe(Effect.as(null), Effect.catch(Effect.succeed)),
+              );
+              return [what, isRefusal(error) ? error.requiredPermission : "allowed"] as const;
+            }),
+          ),
+        );
+      const expected = (allowed: ReadonlyArray<string>) =>
+        Object.fromEntries(
+          Object.entries(REACHING).map(([what, [scope]]) => [
+            what,
+            allowed.includes(scope) ? "allowed" : scope,
+          ]),
+        );
+      for (const [level, allowed] of [
+        ["connect", []],
+        ["operate", ["orchestration:operate"]],
+        ["admin", ["orchestration:operate"]],
+      ] as const) {
+        const guest = await newMember(`Reacher-${level}`);
+        const path = await grant(guest, level);
+        const { rpc } = await enter(guest);
+        expect(await refusals(rpc), level).toEqual(expected(allowed));
+        await revoke(path);
+        await rpc.close();
+      }
+      expect(await refusals(ownerRpc)).toEqual(expected(["orchestration:operate", "access:read"]));
     },
     SLOW,
   );
@@ -410,6 +523,34 @@ describe("what ends someone's access closes their live connection", () => {
   );
 });
 
+describe("a dictation socket", () => {
+  it("L3: closes with the access of whoever speaks, and takes no one who only reads", async () => {
+    const reader = await newMember("Rhea");
+    const readerGrant = await grant(reader, "connect");
+    const reading = await enter(reader);
+    const refused = await reading.machine.openVoice(reading.token);
+    const status = await new Promise((resolve) => {
+      refused.on("error", () => {});
+      refused.on("unexpected-response", (_, response) => resolve(response.statusCode));
+    });
+    expect(status).toBe(403);
+
+    const speaker = await newMember("Spike");
+    const speakerGrant = await grant(speaker, "operate");
+    const { machine, token, rpc } = await enter(speaker);
+    const voice = await machine.openVoice(token);
+    let open = false;
+    voice.on("open", () => (open = true));
+    voice.on("close", () => (open = false));
+    await expect.poll(() => open).toBe(true);
+    await revoke(speakerGrant);
+    // Silence would close it as well, but only after 15 seconds.
+    await expect.poll(() => open, { timeout: AT_ONCE_MS }).toBe(false);
+    await revoke(readerGrant);
+    await Promise.all([rpc.close(), reading.rpc.close()]);
+  });
+});
+
 describe("two accounts in one browser", () => {
   it("never get each other's waiting request, though the device key is the same", async () => {
     const local = await host.openLocalRpc();
@@ -512,9 +653,12 @@ describe("a machine that was offline", () => {
       // Nobody can tell the machine now, so it has to be told later.
       await revoke(path);
       await host.start();
+      // L1: its very first answer already refuses them.
+      let first = await sessionReply(theirs);
       await expect
-        .poll(async () => (await sessionReply(theirs)).text, { timeout: SLOW })
-        .toContain('"authenticated":false');
+        .poll(async () => (first = await sessionReply(theirs)).status, { timeout: SLOW })
+        .toBe(200);
+      expect(first.text).toContain('"authenticated":false');
       expect(await sessionOf(own.machine, own.token)).toMatchObject({ authenticated: true });
       await ownerRpc.close();
       ownerRpc = await own.machine.openRpc(own.token);
@@ -524,6 +668,135 @@ describe("a machine that was offline", () => {
   );
   const sessionReply = ({ machine, token }: { machine: Machines; token: string }) =>
     machine.request("GET", "/api/auth/session", { token });
+});
+
+describe("a machine that connects", () => {
+  it("L1: serves no visitor until it has answered who may no longer come in", async () => {
+    const machine = makeMachine(undefined, secure.publicOrigin);
+    const linked = await cloud.link(owner, machine);
+    const tunnel = cloud.connectHost(
+      machine,
+      linked.environmentCredential,
+      linked.endpointRuntime!,
+    );
+    const answer = Promise.withResolvers<{ ended: number }>();
+    tunnel.onRevoke = answer.promise;
+    const { hostname: name } = await tunnel.next("welcome");
+    await expect.poll(() => tunnel.revocations.length).toBe(1);
+
+    const visit = cloud.send("GET", "/visit", { host: name });
+    const socket = cloud.openSocket(name, "/ws");
+    socket.on("error", () => {});
+    // The cloud's own request, sent after theirs, is the first to arrive.
+    const asOwner = await cloud.dpopClient(owner);
+    const [status] = await Promise.all([
+      asOwner(`/v1/environments/${machine.environmentId}/status`),
+      tunnel.answerCloud(machine),
+    ]);
+    expect(status.json).toMatchObject({ status: "online" });
+    expect(tunnel.take("http.open")).toBeUndefined();
+    expect(tunnel.take("ws.open")).toBeUndefined();
+
+    answer.resolve({ ended: 1 });
+    const { path, streamId } = await tunnel.next("http.open");
+    expect(path).toBe("/visit");
+    tunnel.respond(streamId, "welcome");
+    expect((await visit).text).toBe("welcome");
+    await tunnel.next("ws.open");
+    tunnel.disconnect();
+  });
+
+  it("L1: is not shut away when it never answers, and hangs nobody when it leaves", async () => {
+    const machine = makeMachine(undefined, secure.publicOrigin);
+    const linked = await cloud.link(owner, machine);
+    const connect = async () => {
+      const tunnel = cloud.connectHost(
+        machine,
+        linked.environmentCredential,
+        linked.endpointRuntime!,
+      );
+      tunnel.onRevoke = "silence";
+      const { hostname: name } = await tunnel.next("welcome");
+      return { tunnel, visit: cloud.send("GET", "/visit", { host: name }) };
+    };
+    const left = await connect();
+    left.tunnel.disconnect();
+    expect((await left.visit).status).toBe(530);
+
+    const { tunnel, visit } = await connect();
+    const { streamId } = await tunnel.next("http.open");
+    tunnel.respond(streamId, "welcome");
+    expect((await visit).text).toBe("welcome");
+    tunnel.disconnect();
+  });
+
+  it("L2: is not on record as told when it does not know the request", async () => {
+    const { machine, host: tunnel } = await cloud.onlineMachine(owner);
+    await expect.poll(() => tunnel.revocations.length).toBe(1);
+    const guest = await newMember("Downgraded");
+    const path = await grant(guest, "operate", machine.environmentId);
+    tunnel.onRevoke = { status: 404 };
+    await revoke(path);
+    const log = await owner.api(
+      "GET",
+      `/v1/admin/audit-logs?limit=50&orgId=${owner.orgId}&action=environment.sessions_revoked`,
+    );
+    const entry = log.json.items.find(
+      ({ targetId }: { targetId: string }) => targetId === machine.environmentId,
+    );
+    expect(entry.metadata).toEqual({
+      actorUserId: guest.id,
+      revoked: 0,
+      delivered: false,
+      unsupported: true,
+    });
+    tunnel.disconnect();
+  });
+});
+
+describe("a machine that changes hands", () => {
+  it(
+    "L7: does not take its old owner for the new one",
+    async () => {
+      const sold = await startHost(secure);
+      const connectTo = async (
+        who: CloudUser,
+        browser = makeBrowser(cloud, secure.publicOrigin),
+      ) => {
+        const call = await cloud.dpopClient(who, browser.key);
+        const reply = await vi.waitFor(
+          async () => {
+            const answer = await call(connectPath(sold.environmentId));
+            expect(answer.status, answer.text).toBe(200);
+            return answer;
+          },
+          { timeout: AT_ONCE_MS, interval: 100 },
+        );
+        const machine = browser.dial(reply.json.endpoint.httpBaseUrl);
+        const session = await machine.redeem(reply.json.credential);
+        return { browser, machine, token: session.json.access_token as string, reply };
+      };
+      try {
+        await sold.link(owner);
+        const old = await connectTo(owner);
+        expect(await sessionOf(old.machine, old.token)).toMatchObject({ authenticated: true });
+        await sold.asLocalUser("POST", "/api/connect/unlink");
+
+        const buyer = await cloud.signUp("Bianca");
+        await sold.link(buyer);
+        const theirs = await connectTo(buyer);
+        // The same browser and session, at the address the machine has now.
+        const again = old.browser.dial(theirs.reply.json.endpoint.httpBaseUrl);
+        expect(await sessionOf(again, old.token)).toMatchObject({ authenticated: false });
+        expect(await sessionOf(theirs.machine, theirs.token)).toMatchObject({
+          authenticated: true,
+        });
+      } finally {
+        await sold.goOffline();
+      }
+    },
+    2 * SLOW,
+  );
 });
 
 describe("a machine whose answers cannot be trusted with a grantee", () => {

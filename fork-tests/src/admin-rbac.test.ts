@@ -549,6 +549,37 @@ describe("a ban", () => {
   });
 });
 
+describe("signing someone out everywhere", () => {
+  it("M1: ends the sessions their own machines gave them, and not their tunnels", async () => {
+    const target = await cloud.signUp("Stolen");
+    const [own, other] = [await cloud.onlineMachine(target), await cloud.onlineMachine(owner)];
+    // Both have answered the request that every connection starts with.
+    for (const { host } of [own, other]) {
+      await expect.poll(() => host.revocations.length).toBe(1);
+      host.onRevoke = { ended: 1 };
+    }
+    await done(root.api("POST", `/v1/admin/users/${target.id}/revoke-sessions`));
+    // Named as the owner, which is what makes the machine end the owner's sessions.
+    expect(own.host.revocations.slice(1)).toEqual([
+      expect.objectContaining({ sub: target.id, actorUserId: target.id }),
+    ]);
+    expect(other.host.revocations.slice(1)).toEqual([
+      expect.objectContaining({ sub: owner.id, actorUserId: target.id }),
+    ]);
+    const entries = await audit(root, "action=environment.sessions_revoked");
+    expect(entries.find(({ targetId }) => targetId === own.machine.environmentId)).toMatchObject({
+      actorUserId: root.id,
+      metadata: { actorUserId: target.id, revoked: 1, delivered: true },
+    });
+    const visit = cloud.send("GET", "/still-here", { host: own.hostname });
+    const { streamId } = await own.host.next("http.open");
+    own.host.respond(streamId, "yes");
+    expect((await visit).text).toBe("yes");
+    own.host.disconnect();
+    other.host.disconnect();
+  });
+});
+
 describe("a grant", () => {
   let machine: Machine;
   let host: HostConnection;
