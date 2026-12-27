@@ -124,26 +124,49 @@ describe("readOpenCodeUsage", () => {
       const db = yield* openDatabase(path.join(dir, "opencode.db"));
       yield* db.unsafe("PRAGMA journal_mode = WAL");
       yield* db.unsafe("PRAGMA wal_autocheckpoint = 0");
-      yield* db.unsafe("CREATE TABLE message (id TEXT, session_id TEXT, data TEXT)");
+      yield* db.unsafe(
+        "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)",
+      );
       const message = {
         id: "msg-1",
         sessionID: "session-1",
         role: "assistant",
         modelID: "claude-sonnet-4-5",
-        time: { created: 1780000000000 },
+        time: { created: 1780000000000, completed: 1780000000500 },
         cost: 0.25,
         tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 30, write: 10 } },
       };
-      const insert = (id: string, sessionId: string, data: string) =>
-        db.unsafe("INSERT INTO message VALUES (?, ?, ?)", [id, sessionId, data]);
-      yield* insert(message.id, message.sessionID, JSON.stringify(message));
+      const insert = (row: {
+        readonly id: string;
+        readonly sessionID: string;
+        readonly role: string;
+        readonly time: { readonly created: number; readonly completed?: number };
+      }) =>
+        db.unsafe("INSERT INTO message VALUES (?, ?, ?, ?)", [
+          row.id,
+          row.sessionID,
+          row.time.created,
+          JSON.stringify(row),
+        ]);
+      const prompt = (sessionID: string, created: number) =>
+        insert({ id: `prompt-${sessionID}`, sessionID, role: "user", time: { created } });
+      yield* prompt(message.sessionID, 1779999999990);
+      yield* insert(message);
       const legacy = path.join(dir, "storage", "message", message.sessionID);
       yield* fileSystem.makeDirectory(legacy, { recursive: true });
       yield* fileSystem.writeFileString(path.join(legacy, "msg-1.json"), JSON.stringify(message));
-      // OpenCode 1 forks copy a reply under a new id.
-      const copy = JSON.stringify({ ...message, id: "msg-copy", sessionID: "session-fork" });
-      yield* insert("msg-copy", "session-fork", copy);
-      yield* fileSystem.writeFileString(path.join(legacy, "msg-copy.json"), copy);
+      // OpenCode 1 forks copy the prompt and the reply under new ids.
+      const copy = { ...message, id: "msg-copy", sessionID: "session-fork" };
+      yield* prompt(copy.sessionID, 1779999999990);
+      yield* insert(copy);
+      yield* fileSystem.writeFileString(path.join(legacy, "msg-copy.json"), JSON.stringify(copy));
+      // Sessions that ran in parallel can match in usage without being copies.
+      const otherPrompt = { ...message, id: "msg-other-prompt", sessionID: "session-parallel-1" };
+      yield* prompt(otherPrompt.sessionID, 1779999999991);
+      yield* insert(otherPrompt);
+      const otherEnd = { ...message, id: "msg-other-end", sessionID: "session-parallel-2" };
+      yield* prompt(otherEnd.sessionID, 1779999999990);
+      yield* insert({ ...otherEnd, time: { ...message.time, completed: 1780000000600 } });
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           readerWorkers.enabled = true;
@@ -169,7 +192,12 @@ describe("readOpenCodeUsage", () => {
       const first = yield* readOpenCodeUsage(dir, 0);
       assert.isFalse(first.error);
       const records = first.files.flatMap((file) => file.records);
-      assert.strictEqual(records.length, 1);
+      assert.deepStrictEqual(
+        records.map((record) => record.dedupeKey),
+        ["opencode:msg-1", "opencode:msg-other-prompt", "opencode:msg-other-end"],
+      );
+      // An unchanged database answers from its snapshot.
+      assert.deepStrictEqual((yield* readOpenCodeUsage(dir, 0)).files, first.files);
       assert.deepStrictEqual(records[0]?.totals, {
         uncachedInputTokens: 100,
         cachedInputTokens: 30,
@@ -178,11 +206,7 @@ describe("readOpenCodeUsage", () => {
         reasoningTokens: 5,
       });
       assert.strictEqual(records[0]?.reportedCostUsd, 0.25);
-      yield* insert(
-        "msg-2",
-        message.sessionID,
-        JSON.stringify({ ...message, id: "msg-2", time: { created: 1780000001000 } }),
-      );
+      yield* insert({ ...message, id: "msg-2", time: { created: 1780000001000 } });
       const next = yield* readOpenCodeUsage(dir, 1780000001000);
       assert.isFalse(next.error);
       assert.deepStrictEqual(
