@@ -97,11 +97,14 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
   >();
   let currentHost: string | null = null;
   let hostFieldIndent: number | null = null;
+  let seenHostFields = new Set<string>();
   let inUsers = false;
   let usersIndent = 0;
   let userKeyIndent: number | null = null;
+  let seenUserLogins = new Set<string>();
   let currentUser: string | null = null;
   let userFieldIndent: number | null = null;
+  let seenUserFields = new Set<string>();
 
   for (const rawLine of text.split(/\r?\n/u)) {
     if (rawLine.includes("\t")) return new Map();
@@ -115,6 +118,9 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
       currentUser = null;
       userFieldIndent = null;
       hostFieldIndent = null;
+      seenHostFields = new Set();
+      seenUserLogins = new Set();
+      seenUserFields = new Set();
       const hostKey = parseStrictYamlKey(trimmed);
       if (hostKey === null) return new Map();
       const host = hostKey.toLowerCase();
@@ -132,6 +138,7 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
       userKeyIndent = null;
       currentUser = null;
       userFieldIndent = null;
+      seenUserFields = new Set();
     }
 
     if (inUsers) {
@@ -141,9 +148,11 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
       }
       if (indent === userKeyIndent) {
         const login = parseStrictYamlKey(trimmed);
-        if (login === null || login in entry.users) return new Map();
+        if (login === null || seenUserLogins.has(login)) return new Map();
+        seenUserLogins.add(login);
         currentUser = login;
         userFieldIndent = null;
+        seenUserFields = new Set();
         continue;
       }
       if (currentUser === null || indent < userKeyIndent) return new Map();
@@ -156,9 +165,11 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
       // Reject nested mapping headers (e.g. `work:` inside `users.personal`).
       if (trimmed.endsWith(":")) return new Map();
       const parsed = parseStrictYamlFieldLine(trimmed);
-      if (parsed === null || parsed.value === "") return new Map();
+      if (parsed === null || parsed.value === "" || seenUserFields.has(parsed.field)) {
+        return new Map();
+      }
+      seenUserFields.add(parsed.field);
       if (parsed.field === "oauth_token") {
-        if (currentUser in entry.users) return new Map();
         entry.users[currentUser] = parsed.value;
       }
       continue;
@@ -171,23 +182,25 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
     }
 
     if (trimmed === "users:") {
+      if (seenHostFields.has("users")) return new Map();
+      seenHostFields.add("users");
       inUsers = true;
       usersIndent = indent;
       userKeyIndent = null;
       currentUser = null;
       userFieldIndent = null;
+      seenUserFields = new Set();
       continue;
     }
     if (trimmed.startsWith("users:")) {
       return new Map();
     }
     const parsed = parseStrictYamlFieldLine(trimmed);
-    if (parsed === null) return new Map();
+    if (parsed === null || seenHostFields.has(parsed.field)) return new Map();
+    seenHostFields.add(parsed.field);
     if (parsed.field === "user" && parsed.value) {
-      if (entry.user !== undefined) return new Map();
       entry.user = parsed.value;
     } else if (parsed.field === "oauth_token" && parsed.value) {
-      if (entry.oauthToken !== undefined) return new Map();
       entry.oauthToken = parsed.value;
     }
   }

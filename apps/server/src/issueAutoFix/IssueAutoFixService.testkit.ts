@@ -293,11 +293,31 @@ export function fixture({
           GitVcsDriver.GitVcsDriver,
           Effect.map(GitVcsDriver.GitVcsDriver, (real) => {
             const remoteRefs = new Map<string, string>();
+            let claimCounter = 0;
             return GitVcsDriver.GitVcsDriver.of({
               ...real,
               resolveCommit: () =>
                 Effect.succeed({ commitSha: "1111111111111111111111111111111111111111" }),
               execute: (input) => {
+                if (input.operation === "IssueAutoFixService.claimIssueTree") {
+                  return Effect.succeed({
+                    exitCode: 0 as never,
+                    stdout: "2222222222222222222222222222222222222222\n",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  });
+                }
+                if (input.operation === "IssueAutoFixService.claimIssueCommit") {
+                  const sha = String(++claimCounter).padStart(40, "0");
+                  return Effect.succeed({
+                    exitCode: 0 as never,
+                    stdout: sha + "\n",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  });
+                }
                 if (input.operation === "IssueAutoFixService.claimIssue") {
                   const refspec = input.args.at(-1) ?? "";
                   const [sha = "", ref = ""] = refspec.split(":");
@@ -315,10 +335,23 @@ export function fixture({
                 }
                 if (input.operation === "IssueAutoFixService.releaseClaim") {
                   const ref = (input.args.at(-1) ?? "").replace(/^:/, "");
-                  remoteRefs.delete(ref);
+                  const lease = input.args.find((arg) => arg.startsWith("--force-with-lease="));
+                  const expectedSha = lease?.split(":")[1] ?? "";
+                  if (remoteRefs.get(ref) === expectedSha) remoteRefs.delete(ref);
                   return Effect.succeed({
                     exitCode: 0 as never,
                     stdout: "",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  });
+                }
+                if (input.operation === "IssueAutoFixService.verifyClaimOwner") {
+                  const ref = input.args.at(-1) ?? "";
+                  const sha = remoteRefs.get(ref);
+                  return Effect.succeed({
+                    exitCode: 0 as never,
+                    stdout: sha ? `${sha}\t${ref}\n` : "",
                     stderr: "",
                     stdoutTruncated: false,
                     stderrTruncated: false,

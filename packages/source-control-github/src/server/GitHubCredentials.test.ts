@@ -492,6 +492,39 @@ describe("GitHubCredentials", () => {
         'github.com:\n  "user": personal\n  {oauth_token}: gho_flow\n',
       ).size,
     ).toBe(0);
+    // Reject repeated users sections, duplicate empty fields, and duplicate login headers.
+    expect(
+      GitHubCredentials.parseGhHostsYaml(
+        [
+          "github.com:",
+          "  user: personal",
+          "  users:",
+          "    personal:",
+          "      oauth_token: first_token",
+          "  users:",
+          "    personal:",
+          "      oauth_token: second_token",
+        ].join("\n"),
+      ).size,
+    ).toBe(0);
+    expect(
+      GitHubCredentials.parseGhHostsYaml(
+        "github.com:\n  user:\n  user: personal\n  oauth_token: gho_tok\n",
+      ).size,
+    ).toBe(0);
+    expect(
+      GitHubCredentials.parseGhHostsYaml(
+        [
+          "github.com:",
+          "  user: personal",
+          "  users:",
+          "    personal:",
+          "      git_protocol: https",
+          "    personal:",
+          "      oauth_token: gho_tok",
+        ].join("\n"),
+      ).size,
+    ).toBe(0);
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
       const active = yield* credentials.get("github.com");

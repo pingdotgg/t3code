@@ -16,6 +16,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Issues from "../issue/IssueService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -193,7 +194,42 @@ export const makeWorkflow = Effect.gen(function* () {
       const project = yield* projects.getShell(run.projectId);
       if (Option.isNone(project)) return null;
       const cwd = project.value.workspaceRoot;
-      const { commitSha } = yield* git.resolveCommit({ cwd, revision: rule.workflow.baseBranch });
+      const { commitSha: baseSha } = yield* git.resolveCommit({
+        cwd,
+        revision: rule.workflow.baseBranch,
+      });
+      const treeResult = yield* git.execute({
+        cwd,
+        operation: "IssueAutoFixService.claimIssueTree",
+        args: ["rev-parse", "--verify", baseSha + "^{tree}"],
+        timeoutMs: 10000,
+        maxOutputBytes: 4096,
+      });
+      const treeSha = treeResult.stdout.trim();
+      if (!treeSha) return null;
+      // Create a unique per-acquisition commit object so another host recreating the claim from
+      // the same base branch gets a different SHA and cannot be deleted by our lease.
+      const claimNonce = `${run.id}:${yield* Clock.currentTimeMillis}:${yield* Random.nextIntBetween(0, 0x7fffffff)}`;
+      const commitResult = yield* git.execute({
+        cwd,
+        operation: "IssueAutoFixService.claimIssueCommit",
+        args: [
+          "-c",
+          "user.name=AK Code Auto-Fix",
+          "-c",
+          "user.email=autofix@akcode.local",
+          "commit-tree",
+          treeSha,
+          "-p",
+          baseSha,
+          "-m",
+          `akcode-autofix-claim:${claimNonce}`,
+        ],
+        timeoutMs: 10000,
+        maxOutputBytes: 4096,
+      });
+      const commitSha = commitResult.stdout.trim();
+      if (!commitSha) return null;
       const ref = claimRefForIssue(run.issue);
       // The empty lease forbids even a fast-forward. Git also exits zero for an
       // identical ref, so only the porcelain '*' (new ref) grants ownership.
@@ -220,12 +256,17 @@ export const makeWorkflow = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
-  const releaseClaim = Effect.fn("IssueAutoFixService.releaseClaim")(
-    function* (run: IssueAutoFixRun, claim: { readonly ref: string; readonly commitSha: string }) {
-      const project = yield* projects.getShell(run.projectId);
-      if (Option.isNone(project)) return;
-      const cwd = project.value.workspaceRoot;
-      yield* git.execute({
+  const releaseClaim = Effect.fn("IssueAutoFixService.releaseClaim")(function* (
+    run: IssueAutoFixRun,
+    claim: { readonly ref: string; readonly commitSha: string },
+  ): Effect.fn.Return<"released" | "not_owned" | "transient_error"> {
+    const project = yield* projects
+      .getShell(run.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(project)) return "transient_error";
+    const cwd = project.value.workspaceRoot;
+    const pushed = yield* git
+      .execute({
         cwd,
         operation: "IssueAutoFixService.releaseClaim",
         args: [
@@ -237,10 +278,24 @@ export const makeWorkflow = Effect.gen(function* () {
         ],
         timeoutMs: 15000,
         maxOutputBytes: 4096,
-      });
-    },
-    Effect.orElseSucceed(() => undefined),
-  );
+      })
+      .pipe(Effect.result);
+    if (pushed._tag === "Success") return "released";
+    const remote = yield* git
+      .execute({
+        cwd,
+        operation: "IssueAutoFixService.verifyClaimOwner",
+        args: ["ls-remote", "--refs", "origin", claim.ref],
+        timeoutMs: 15000,
+        maxOutputBytes: 4096,
+      })
+      .pipe(Effect.result);
+    if (remote._tag === "Failure") return "transient_error";
+    const line = remote.success.stdout.trim();
+    if (!line) return "not_owned";
+    const remoteSha = line.split(/\s+/u)[0] ?? "";
+    return remoteSha !== claim.commitSha ? "not_owned" : "transient_error";
+  });
 
   const launch = Effect.fn("IssueAutoFixService.launch")(function* (
     run: IssueAutoFixRun,

@@ -284,7 +284,14 @@ const make = Effect.gen(function* () {
   ) {
     const now = yield* Clock.currentTimeMillis;
     const updated = { ...run, updatedAt: iso(now) };
-    const next = run.status === "queued" ? Date.parse(run.dueAt) : active(run) ? now + 15000 : null;
+    const needsClaimCleanup =
+      !active(run) && run.status !== "queued" && Boolean(run.claimRef && run.claimCommitSha);
+    const next =
+      run.status === "queued"
+        ? Date.parse(run.dueAt)
+        : active(run) || needsClaimCleanup
+          ? now + 15000
+          : null;
     const snapshot = yield* encodeRun(updated);
     const config = yield* encodeRule(rule);
     yield* sql`INSERT INTO issue_autofix_runs(id,rule_id,project_id,issue_key,fingerprint,status,updated_at,next_check,snapshot,rule)
@@ -456,8 +463,11 @@ const make = Effect.gen(function* () {
     run: IssueAutoFixRun,
   ) {
     if (!run.claimRef || !run.claimCommitSha) return run;
-    yield* workflow.releaseClaim(run, { ref: run.claimRef, commitSha: run.claimCommitSha });
-    return { ...run, claimRef: null, claimCommitSha: null };
+    const outcome = yield* workflow.releaseClaim(run, {
+      ref: run.claimRef,
+      commitSha: run.claimCommitSha,
+    });
+    return outcome === "transient_error" ? run : { ...run, claimRef: null, claimCommitSha: null };
   });
 
   const process = Effect.fn("IssueAutoFixService.process")(function* (
@@ -559,25 +569,27 @@ const make = Effect.gen(function* () {
         rule,
       );
     }
-    const launched = yield* workflow
-      .launch(
+    const claimedCurrent =
+      claim === null
+        ? current
+        : yield* save({ ...current, claimRef: claim.ref, claimCommitSha: claim.commitSha }, rule);
+    const launched = yield* workflow.launch(claimedCurrent, rule, issue).pipe(
+      Effect.tapError(() =>
         claim === null
-          ? current
-          : { ...current, claimRef: claim.ref, claimCommitSha: claim.commitSha },
-        rule,
-        issue,
-      )
-      .pipe(
-        Effect.tapError(() =>
-          claim === null
-            ? Effect.void
-            : Effect.gen(function* () {
-                const created =
-                  current.threadId !== null && (yield* workflow.getThreadShell(current.threadId));
-                if (!created) yield* workflow.releaseClaim(current, claim);
-              }),
-        ),
-      );
+          ? Effect.void
+          : Effect.gen(function* () {
+              const created =
+                claimedCurrent.threadId !== null &&
+                (yield* workflow.getThreadShell(claimedCurrent.threadId));
+              if (!created) {
+                const released = yield* releaseOwnedClaim(claimedCurrent);
+                if (released.claimRef !== claimedCurrent.claimRef) {
+                  yield* save(released, rule);
+                }
+              }
+            }),
+      ),
+    );
     return yield* save(
       claim === null
         ? launched
@@ -740,6 +752,11 @@ const make = Effect.gen(function* () {
         return yield* invalid("The rule belongs to another project.");
       if ((yield* preferred(rule)) === "blocked")
         return yield* invalid("This environment is not allowed to retry the run.");
+      // If a previous cancel/failure hit a transient remote outage, release our own claim first.
+      if (run.claimRef && run.claimCommitSha) {
+        const released = yield* releaseOwnedClaim(run);
+        if (released.claimRef !== run.claimRef) yield* save(released, original);
+      }
       const issue = yield* issues.detail({ ...run.issue, projectId: run.projectId, refresh: true });
       const retry = yield* enqueue(rule, run.ruleId, issue, true, issue);
       if (!retry) return yield* invalid("Could not retry this run.");
@@ -759,7 +776,14 @@ const make = Effect.gen(function* () {
       for (const { id } of due) {
         const { run, rule } = yield* load(id);
         const live = run.ruleId ? yield* lookup(run.ruleId) : rule;
-        if (!live || live.projectId !== run.projectId || rule.projectId !== run.projectId) {
+        if (!active(run) && run.status !== "queued") {
+          if (run.claimRef && run.claimCommitSha) {
+            const released = yield* releaseOwnedClaim(run);
+            yield* save(released, rule);
+          } else {
+            yield* sql`UPDATE issue_autofix_runs SET next_check=NULL WHERE id=${id}`;
+          }
+        } else if (!live || live.projectId !== run.projectId || rule.projectId !== run.projectId) {
           const released = yield* releaseOwnedClaim(run);
           yield* save({ ...released, status: "cancelled" }, rule);
         } else if (run.status === "queued" || run.status === "launching") {

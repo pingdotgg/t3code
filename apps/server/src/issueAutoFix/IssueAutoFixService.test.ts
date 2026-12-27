@@ -1122,6 +1122,42 @@ it.effect(
       expect(afterCancelClaim.stdout.trim()).toBe("");
       const retriedAfterCancel = yield* serviceA.retryRun({ runId: retriedRun.id });
       expect(retriedAfterCancel.status).toBe("running");
+
+      // 4. If remote is temporarily unavailable during cancel, ownership metadata stays intact
+      // so retryRun cleans up our orphaned claim once origin is reachable again.
+      yield* runGit("-C", "A", "remote", "set-url", "origin", path.join(root, "offline.git"));
+      const cancelledOffline = yield* serviceA.cancelRun({ runId: retriedAfterCancel.id });
+      expect(cancelledOffline.status).toBe("cancelled");
+      expect(cancelledOffline.claimRef).toBe("refs/heads/autofix/claims/8");
+      expect(cancelledOffline.claimCommitSha).toBeTruthy();
+
+      // Restore origin and verify retryRun releases the orphaned claim and starts cleanly.
+      yield* runGit("-C", "A", "remote", "set-url", "origin", origin);
+      const retriedAfterOutage = yield* serviceA.retryRun({ runId: retriedAfterCancel.id });
+      expect(retriedAfterOutage.status).toBe("running");
+
+      // 5. If another host replaces the claim from the exact same base branch, our old lease
+      // must NOT delete the replacement claim (unique per-acquisition commit SHAs).
+      const replacementSha = retriedAfterOutage.claimCommitSha!;
+      expect(replacementSha).not.toBe(cancelledOffline.claimCommitSha);
+      // Force-push our stale cancel claim release attempt via sweep on a synthetic stale record:
+      yield* runGit(
+        "-C",
+        "A",
+        "push",
+        "--force-with-lease=refs/heads/autofix/claims/8:" + cancelledOffline.claimCommitSha!,
+        "origin",
+        ":refs/heads/autofix/claims/8",
+      ).pipe(Effect.ignore);
+      const stillOwned = yield* runGit(
+        "-C",
+        "A",
+        "ls-remote",
+        "--heads",
+        "origin",
+        "refs/heads/autofix/claims/8",
+      );
+      expect(stillOwned.stdout.trim()).toContain(replacementSha);
     }).pipe(Effect.provide(a.layer));
   },
 );
