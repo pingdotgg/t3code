@@ -120,6 +120,7 @@ import {
   copyFileOutcomeToast,
   copyFileStartedToast,
 } from "../../lib/copyFile.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 import { DesktopCopyFile } from "../../lib/desktop.ts";
 import { commentSendShortcut, isCommentSendKey } from "../../lib/keybindings.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
@@ -1392,6 +1393,7 @@ export const DiffPanelNoDeps = Html.component({
   message: DiffPanelMessage,
   events: DiffPanelEvents,
   reads: {
+    now: AppClock,
     i18n: I18n,
     canCopyFiles: DesktopCopyFile,
     whitespace: DiffWhitespaceOverride,
@@ -2387,7 +2389,11 @@ export const DiffPanelNoDeps = Html.component({
                                               "shrink-0 text-xs tabular-nums text-muted-foreground",
                                             )
                                             .children(
-                                              formatRelativeTimeLabel(commit.committedAt, m),
+                                              formatRelativeTimeLabel(
+                                                commit.committedAt,
+                                                m,
+                                                appClockMs(h.reads.now),
+                                              ),
                                             ),
                                         ),
                                     ),

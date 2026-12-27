@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -145,6 +146,31 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect("a commit's age in the scope menu keeps counting up while the menu stays open", () =>
+  Effect.gen(function* () {
+    const play = yield* openDiff;
+    yield* play.click(scope("Changes"));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Commits" }));
+    const commit = HtmlLocator.role("menuitemradio", { name: /^Add usage view/ });
+    yield* play.expect(commit).toHaveText(/just now/);
+    yield* TestClock.adjust("3 minutes");
+    yield* play.expect(commit).toHaveText(/3m ago/);
+  }).pipe(
+    Effect.provide(
+      diffApp({
+        branch: { files: [{ path: "src/usage.ts", hunks: hunk("usage") }] },
+        commits: [
+          {
+            sha: "abc1234",
+            subject: "Add usage view",
+            files: [{ path: "src/usage.ts", hunks: hunk("usage") }],
+          },
+        ],
+      }),
+    ),
+  ),
 );
 
 it.effect(
