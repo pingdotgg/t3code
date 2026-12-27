@@ -19,6 +19,7 @@ import {
 } from "../composer/reviewComments.ts";
 import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps, TrackDiffTop } from "./DiffPanel.ts";
 import { DiffViewSession, DiffWhitespaceOverride, EMPTY_DIFF_VIEW_SESSION } from "./diffSession.ts";
+import { AppClock } from "../../lib/appClock.ts";
 import { buildFileReviewComment, type ReviewCommentContext } from "./reviewCommentContext.ts";
 
 const props = {
@@ -100,6 +101,7 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
       .shared(DesktopCopyFile, false)
       .shared(DiffWhitespaceOverride, null)
       .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
+      .shared(AppClock, "2026-01-01T00:00:00.000Z")
       .shared(DraftReviewComments, [saved])
       .keepPending("context")
       .keepPending("vcsStatus")
@@ -152,6 +154,7 @@ it.effect(
         .shared(DesktopCopyFile, false)
         .shared(DiffWhitespaceOverride, null)
         .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
+        .shared(AppClock, "2026-01-01T00:00:00.000Z")
         .shared(DraftReviewComments, [comment("saved-rtl", 1, RTL_COMMENT_WITH_CODE)])
         .keepPending("context")
         .keepPending("vcsStatus")
@@ -182,6 +185,7 @@ it.effect(
         .shared(DesktopCopyFile, false)
         .shared(DiffWhitespaceOverride, null)
         .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
+        .shared(AppClock, "2026-01-01T00:00:00.000Z")
         .shared(DraftReviewComments, [saved])
         .keepPending("context")
         .keepPending("vcsStatus")
