@@ -59,6 +59,17 @@ services:
       # This machine only. Anything public goes through the reverse proxy.
       - "127.0.0.1:${CLOUD_PORT:-8080}:8080"
 
+  # The dashboard's static files. No port: it only works on one hostname with the cloud's
+  # `/api/auth` and `/v1`, which the reverse proxy puts together (see Caddyfile).
+  admin:
+    image: cabricode-admin
+    build:
+      context: ..
+      dockerfile: apps/admin/Dockerfile
+      args:
+        VITE_CABRICODE_WEB_URL: ${VITE_CABRICODE_WEB_URL:-}
+    restart: unless-stopped
+
   caddy:
     profiles: ["caddy"]
     image: cabricode-caddy
@@ -72,6 +83,8 @@ services:
     restart: unless-stopped
     environment:
       CLOUD_DOMAIN: ${CLOUD_DOMAIN:-}
+      # The fallback keeps Caddy starting where no dashboard domain is set yet.
+      CABRICODE_ADMIN_DOMAIN: ${CABRICODE_ADMIN_DOMAIN:-admin.localhost}
       TUNNEL_BASE_DOMAIN: ${TUNNEL_BASE_DOMAIN:?Set it in .env}
       CADDY_DNS_PROVIDER: ${CADDY_DNS_PROVIDER:-cloudflare}
       CADDY_DNS_TOKEN: ${CADDY_DNS_TOKEN:-}
@@ -85,6 +98,8 @@ services:
     depends_on:
       cloud:
         condition: service_healthy
+      admin:
+        condition: service_started
 
 volumes:
   cabricode_pgdata:

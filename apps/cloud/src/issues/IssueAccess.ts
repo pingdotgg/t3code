@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { isActiveUser } from "../auth/IdentityProvider.ts";
-import { parseRoles } from "../auth/organizations.ts";
+import { highestOrgRole } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
 import { issueScopes } from "../persistence/schema.ts";
@@ -23,14 +23,8 @@ export type Principal = CabriCodePrincipal["Service"];
 /** `write` covers issues; `manage` covers scopes and repository bindings. */
 export type AccessLevel = "read" | "write" | "manage";
 
-const ROLES = [
-  "owner",
-  "admin",
-  "member",
-  "viewer",
-] as const satisfies ReadonlyArray<CabriCodeOrgRole>;
 const ALLOWED: Record<AccessLevel, ReadonlyArray<CabriCodeOrgRole>> = {
-  read: ROLES,
+  read: ["owner", "admin", "member", "viewer"],
   write: ["owner", "admin", "member"],
   manage: ["owner", "admin"],
 };
@@ -120,8 +114,7 @@ export const layer = Layer.effect(
         .pipe(
           Effect.map((rows) =>
             rows.flatMap(({ roles, viewer, ...org }): ReadonlyArray<OrgAccess> => {
-              const held = parseRoles(roles);
-              const role = ROLES.find((candidate) => held.has(candidate));
+              const role = highestOrgRole(roles);
               return role ? [{ viewer, org: { ...org, role } as CabriCodeOrg }] : [];
             }),
           ),

@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import { INVITATION_HEADER } from "../auth/auth.ts";
 import * as AuthService from "../auth/AuthService.ts";
 import * as CloudConfig from "../config.ts";
+import * as AdminApi from "./adminApi.ts";
 import * as CloudApi from "./cloudApi.ts";
 import * as RelayApi from "./relayApi.ts";
 
@@ -72,6 +73,7 @@ const layerCors = HttpRouter.middleware(
 export const layer = Layer.mergeAll(
   RelayApi.layer,
   CloudApi.layer,
+  AdminApi.layer,
   layerAuthRoutes,
   layerIssueRedirect,
   layerNotFound,

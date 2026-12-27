@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 
 import { CLIENT_IP_HEADER, pruneAuditLogs } from "./auth/audit.ts";
+import * as AdminService from "./admin/AdminService.ts";
 import * as AuthService from "./auth/AuthService.ts";
 import * as Bootstrap from "./auth/Bootstrap.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
@@ -22,6 +23,7 @@ import * as RelayTokens from "./auth/RelayTokens.ts";
 import * as CloudConfig from "./config.ts";
 import * as CloudDb from "./db.ts";
 import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
+import * as EnvironmentGrants from "./environments/EnvironmentGrants.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
 import * as EnvironmentLinks from "./environments/EnvironmentLinks.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
@@ -46,6 +48,7 @@ export const layerServices = Layer.mergeAll(
   HostRequests.layer,
   Issues.layer,
   Bootstrap.layer,
+  AdminService.layer,
   TunnelServer.layer,
   TunnelProxy.layer,
 ).pipe(
@@ -53,6 +56,7 @@ export const layerServices = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(
       EnvironmentLinks.layer,
+      EnvironmentGrants.layer,
       RelayTokens.layer,
       IdentityProvider.layer,
       IssueAccess.layer,

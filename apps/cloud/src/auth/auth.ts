@@ -47,6 +47,9 @@ export const trustedOrigins = (
 /** pnpm links these packages to another copy of the same core version, whose types do not unify. */
 const linked = <P>(plugin: P) => plugin as P & Omit<BetterAuthPlugin, "endpoints">;
 
+/** Better Auth's own admin endpoints: they skip the last-superadmin guard and leave tunnels open. */
+const PLUGIN_ADMIN_PATH = /^\/api\/auth\/admin(\/|$)/;
+
 const INSTANCE_ADMIN_ROLES = ["superadmin", "admin"];
 const isInstanceAdmin = (role: string | null | undefined) => {
   const roles = parseRoles(role ?? "");
@@ -202,7 +205,6 @@ export const makeAuth = (
                 action: "user.updated",
                 targetType: "user",
                 targetId: user.id,
-                // Role, ban and email changes all arrive here; the path tells them apart.
                 metadata: { role: user.role, banned: user.banned, email: user.email },
               },
               ctx,
@@ -429,6 +431,8 @@ export const makeAuth = (
     handler: async (request: Request) => {
       const { headers } = request;
       const path = new URL(request.url).pathname;
+      // Administration goes through `/v1/admin` alone.
+      if (PLUGIN_ADMIN_PATH.test(path)) return new Response(null, { status: 404 });
       // Asked here because our own hooks run before the plugin that reads bearer tokens.
       const session = path.startsWith("/api/auth/organization/")
         ? await auth.api.getSession({ headers, query: { disableRefresh: true } })

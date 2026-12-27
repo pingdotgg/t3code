@@ -23,16 +23,6 @@ import * as IssueAccess from "../issues/IssueAccess.ts";
 import * as Issues from "../issues/Issues.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 
-/** A database failure is a 500 without details; the cause goes to the log. */
-const dieOnDatabaseError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.catch((error): Effect.Effect<never, Exclude<E, CloudDb.CloudDbError>> =>
-      CloudDb.isCloudDbError(error)
-        ? Effect.logError(error).pipe(Effect.andThen(Effect.die(error)))
-        : Effect.fail(error as Exclude<E, CloudDb.CloudDbError>),
-    ),
-  );
-
 /** Resolves the caller's credential again: false once it stopped standing for them. */
 class CredentialHolds extends Context.Reference<Effect.Effect<boolean, CloudDb.CloudDbError>>(
   "@cabricode/cloud/http/cloudApi/CredentialHolds",
@@ -60,7 +50,7 @@ const layerAuth = Layer.effect(
     return {
       bearer: Effect.fn("CloudApi.bearer")(function* (httpEffect, { credential }) {
         const current = resolve(Redacted.value(credential).trimStart());
-        const principal = yield* dieOnDatabaseError(current);
+        const principal = yield* CloudDb.dieOnDatabaseError(current);
         if (principal === null) {
           return yield* new CabriCodeAuthError({ detail: "Sign in to continue." });
         }
@@ -90,14 +80,14 @@ const layerBootstrap = HttpApiBuilder.group(
       .handle("status", () =>
         bootstrap.setupRequired.pipe(
           Effect.map((setupRequired) => ({ setupRequired })),
-          dieOnDatabaseError,
+          CloudDb.dieOnDatabaseError,
         ),
       )
       .handle(
         "setup",
         Effect.fn("CloudApi.bootstrapSetup")(function* ({ payload }) {
           return yield* bootstrap.setup(payload, yield* requestHeaders);
-        }, dieOnDatabaseError),
+        }, CloudDb.dieOnDatabaseError),
       );
   }),
 );
@@ -123,7 +113,7 @@ const layerInvitations = HttpApiBuilder.group(
           role: (invitation.role ?? "member") as CabriCodeInvitationPreview["role"],
           expiresAt: invitation.expiresAt.toISOString(),
         };
-      }, dieOnDatabaseError),
+      }, CloudDb.dieOnDatabaseError),
     );
   }),
 );
@@ -137,7 +127,7 @@ const layerOrgs = HttpApiBuilder.group(
       CabriCodePrincipal.pipe(
         Effect.flatMap(access.listOrgs),
         Effect.map((orgs) => ({ orgs: orgs.map(({ org }) => org) })),
-        dieOnDatabaseError,
+        CloudDb.dieOnDatabaseError,
       ),
     );
   }),
@@ -145,7 +135,7 @@ const layerOrgs = HttpApiBuilder.group(
 
 /** Runs `use` as the caller. */
 const asCaller = <A, E>(use: (principal: IssueAccess.Principal) => Effect.Effect<A, E>) =>
-  CabriCodePrincipal.pipe(Effect.flatMap(use), dieOnDatabaseError);
+  CabriCodePrincipal.pipe(Effect.flatMap(use), CloudDb.dieOnDatabaseError);
 
 /** Like `asCaller`, for a change that goes into the audit log. */
 const asAuditedCaller = <A, E>(
