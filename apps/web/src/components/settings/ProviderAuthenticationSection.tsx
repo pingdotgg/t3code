@@ -70,6 +70,7 @@ export interface SignInKeyChoice {
   readonly action: string;
   /** Such as "Sign in, or use an API key." */
   readonly choice: string;
+  readonly disabled: boolean;
   readonly onUse: () => void;
 }
 
@@ -388,7 +389,10 @@ export function ProviderAuthenticationSection({
                     size="sm"
                     variant="outline"
                     // Signing in with a key needs the program, while saving one for it doesn't.
-                    disabled={readOnly || (keyMethod !== undefined && (disabled || !canStart))}
+                    disabled={
+                      readOnly ||
+                      (keyMethod === undefined ? signInKey?.disabled : disabled || !canStart)
+                    }
                     onClick={() => (keyMethod ? startSignIn(keyMethod.id) : signInKey?.onUse())}
                   >
                     {keyText.action}
@@ -764,7 +768,11 @@ export function ProviderAccountMenu({
             {switchLabel}
           </MenuItem>
         )}
-        {signInKey ? <MenuItem onClick={signInKey.onUse}>{signInKey.action}</MenuItem> : null}
+        {signInKey ? (
+          <MenuItem disabled={signInKey.disabled} onClick={signInKey.onUse}>
+            {signInKey.action}
+          </MenuItem>
+        ) : null}
         {onSignOut ? (
           <>
             <MenuSeparator />

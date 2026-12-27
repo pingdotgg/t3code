@@ -227,12 +227,15 @@ export function ProviderEnableControl({
   instance,
   projectOverride,
   readOnly,
+  managedReason,
   onUpdate,
 }: {
   readonly environmentId: EnvironmentId;
   readonly instance: ProviderInstanceConfig;
   readonly projectOverride: ProjectOverrideControl | undefined;
   readonly readOnly: boolean;
+  /** Set when the policy pins this instance, which holds in every project too. */
+  readonly managedReason: string | undefined;
   readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean>;
 }) {
   const gt = useGT();
@@ -252,14 +255,16 @@ export function ProviderEnableControl({
           <SettingResetButton
             ariaLabel={gt`Reset ${{ provider: name }} enablement to default`}
             tooltip={gt`Reset to the device setting`}
-            disabled={projectOverride.disabled}
+            disabled={projectOverride.disabled || managedReason !== undefined}
             onClick={projectOverride.onReset}
           />
         </span>
       ) : null}
       {/* The policy refuses switching it on; switching it off stays the user's call. */}
       <ManagedControl
-        reason={projectOverride?.denial ?? (switchedOn || mixed ? undefined : denial)}
+        reason={
+          managedReason ?? projectOverride?.denial ?? (switchedOn || mixed ? undefined : denial)
+        }
       >
         <Switch
           checked={switchedOn}

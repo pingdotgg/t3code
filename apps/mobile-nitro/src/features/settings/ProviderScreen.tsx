@@ -237,12 +237,14 @@ function ProviderDetail(props: {
     { config: environment.serverConfig, providers, row, projectIds },
     m,
   );
-  const { instance, name, provider } = description;
+  const { instance, managedReason, name, provider } = description;
   const { projectScoped, projectDenial } = description.enablement;
   // Everything but the switch belongs to the environment, so a selected project locks it.
   const locked = readOnly || projectScoped;
-  const disabled = locked || pending;
-  const textLocked = locked || saving;
+  // A pinned instance can still sign in, install and update; only its settings are locked.
+  const settingsLocked = locked || managedReason !== undefined;
+  const disabled = settingsLocked || pending;
+  const textLocked = settingsLocked || saving;
   const problems = attempted
     ? providerDraftProblems(draft, description)
     : new Set<ProviderTextId>();
@@ -294,7 +296,9 @@ function ProviderDetail(props: {
   };
 
   const enableLocked =
-    pending || (projectScoped ? projectDenial !== undefined || !canSetProjectEnabled : readOnly);
+    pending ||
+    managedReason !== undefined ||
+    (projectScoped ? projectDenial !== undefined || !canSetProjectEnabled : readOnly);
   const { enablementNote, enableDenial, enablement } = description;
   // Off in some checkouts only: the switch can still turn off the rest.
   const denied = !enablement.enabled && !enablement.mixed && enableDenial !== undefined;
@@ -323,13 +327,14 @@ function ProviderDetail(props: {
               msg`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`,
             )
           : undefined,
-        denied
-          ? enableDenial
-          : (enablementNote ??
+        managedReason ??
+          (denied
+            ? enableDenial
+            : (enablementNote ??
               (projectScoped && project !== undefined
                 ? m(msg`Changes apply only to ${{ project: project.label }}.`)
-                : undefined)),
-        projectScoped
+                : undefined))),
+        projectScoped && managedReason === undefined
           ? m(
               msg(
                 "The settings below apply to the whole environment. Select All projects to change them.",
@@ -529,12 +534,12 @@ function ProviderDetail(props: {
       )}
     </GroupedSection>,
     canRemove ? (
-      <GroupedSection key="remove" {...footerOf(description.removalDenial)}>
+      <GroupedSection key="remove" {...footerOf(managedReason)}>
         <ActionRow
           icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
           destructive
           title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Remove provider"))}
-          disabled={disabled || description.removalDenial !== undefined}
+          disabled={disabled}
           onPress={() => void confirmRemoval()}
         />
       </GroupedSection>
@@ -547,7 +552,7 @@ function ProviderDetail(props: {
       <ProviderPage
         title={name}
         scrollTo={scrollTo}
-        {...(hasProviderDraft(draft) && !locked
+        {...(hasProviderDraft(draft) && !settingsLocked
           ? {
               confirm: {
                 label: m(msg("Save")),
