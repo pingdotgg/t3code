@@ -90,7 +90,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
-import { act, stubGlobal } from "../../test/render";
+import { act, fakeTimers, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -1941,11 +1941,17 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
     window.addEventListener("focus", resolve, { once: true }),
   );
   const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
-  await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
-  await windowFocused;
-  // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- the key must stay down past the two frames after which ChatView refocuses the composer; when it does not, nothing in the DOM says so
-  for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
-  await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+  {
+    using _timers = fakeTimers();
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await windowFocused;
+    // ChatView refocuses the composer two frames after window focus.
+    await act(() => {
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+    });
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+  }
 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
 });
