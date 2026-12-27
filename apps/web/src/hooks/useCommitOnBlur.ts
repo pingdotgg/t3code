@@ -3,7 +3,7 @@ import { type ChangeEvent, type KeyboardEvent, useRef, useState } from "react";
 export function useCommitOnBlur(
   value: string,
   onCommit: (next: string) => void,
-  normalizeDraft?: (previous: string, next: string) => string,
+  normalizeDraft?: (previous: string, next: string, change: Event) => string,
 ) {
   const [draft, setDraft] = useState<string | null>(null);
   const valueOnFocus = useRef(value);
@@ -12,7 +12,7 @@ export function useCommitOnBlur(
     value: draft ?? value,
     onChange: (event: ChangeEvent<HTMLInputElement>) => {
       const next = event.target.value;
-      setDraft(normalizeDraft ? normalizeDraft(draft ?? value, next) : next);
+      setDraft(normalizeDraft ? normalizeDraft(draft ?? value, next, event.nativeEvent) : next);
     },
     onFocus: () => {
       valueOnFocus.current = value;

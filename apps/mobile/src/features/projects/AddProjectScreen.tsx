@@ -344,20 +344,12 @@ function ProjectPathInput(props: {
   readonly onSubmit: () => void;
 }) {
   const gt = useGT();
-  const selection = useRef({ start: 0, end: 0 });
   return (
     <TextInput
       accessibilityLabel={gt`Folder path`}
       className="rounded-[24px] px-4 py-0 text-base leading-snug"
       value={props.value}
-      onSelectionChange={(event) => {
-        selection.current = event.nativeEvent.selection;
-      }}
-      onChangeText={(text) => {
-        const { start, end } = selection.current;
-        const selectedAll = start === 0 && end === props.value.length;
-        props.onChangeText(resolvePastedPath(props.value, text, selectedAll));
-      }}
+      onChangeText={(text) => props.onChangeText(resolvePastedPath(props.value, text))}
       autoCapitalize="none"
       autoCorrect={false}
       placeholder="~/projects/my-app"

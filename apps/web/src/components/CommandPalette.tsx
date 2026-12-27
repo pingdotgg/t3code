@@ -185,7 +185,7 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import {
   getCommandPaletteReturnFocus,
   useCommandPalettePopupMount,
@@ -1178,7 +1178,12 @@ function OpenCommandPaletteDialog(props: {
       setIsRemoteProjectLookingUp(false);
     }
     const resolvedQuery = canBrowsePaths
-      ? resolvePastedPath(query, nextQuery, takePasteOverAll(pasteOverAll, event))
+      ? resolvePastedPath(
+          query,
+          nextQuery,
+          takePasteOverAll(pasteOverAll, event) &&
+            isPosixOs(browseEnvironment?.serverConfig?.environment.platform.os),
+        )
       : nextQuery;
     // A rewritten paste has no matching offsets, so its caret lands at the end.
     if (

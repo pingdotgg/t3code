@@ -5,7 +5,7 @@ import type {
   WorktreeCleanupRules,
 } from "@t3tools/contracts/settings";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -16,6 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { formatBytes } from "../../lib/formatBytes";
+import { notePasteOverAll, takePasteOverAll } from "../../lib/pasteOverAll";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { useAnyEnvironmentHiding, useEnvironmentThreadRefs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -72,6 +73,7 @@ export function WorktreesDirectoryRow() {
   const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
   const edited = useRef(false);
   const draft = useRef("");
+  const pasteOverAll = useRef(false);
   if (
     connectedEnvironments.some(
       (environment) =>
@@ -107,9 +109,18 @@ export function WorktreesDirectoryRow() {
           onFocus={(event) => {
             draft.current = event.target.value;
           }}
+          onPaste={(event) => notePasteOverAll(pasteOverAll, event.currentTarget)}
           onChange={(event) => {
             edited.current = true;
-            draft.current = resolvePastedPath(draft.current, event.target.value);
+            draft.current = resolvePastedPath(
+              draft.current,
+              event.target.value,
+              takePasteOverAll(pasteOverAll, event.nativeEvent) &&
+                connectedEnvironments.length > 0 &&
+                connectedEnvironments.every((environment) =>
+                  isPosixOs(environment.serverConfig?.environment.platform.os),
+                ),
+            );
             event.target.value = draft.current;
           }}
           onBlur={(event) => {

@@ -95,6 +95,7 @@ import {
 } from "gt-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
+import { notePasteOverAll, takePasteOverAll } from "../../lib/pasteOverAll";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
@@ -130,7 +131,7 @@ import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -1756,6 +1757,7 @@ function ScheduledTaskEditorForm({
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
   const submissionPending = useRef(false);
+  const pasteOverAll = useRef(false);
   const editingTaskMissing =
     draft.editingId !== null &&
     tasksQuery.data !== null &&
@@ -2194,15 +2196,21 @@ function ScheduledTaskEditorForm({
                 dir="ltr"
                 value={draft.existingWorktreePath}
                 placeholder="/path/to/checkout"
-                onChange={(event) =>
+                onPaste={(event) => notePasteOverAll(pasteOverAll, event.currentTarget)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  const replacedAllOnPosix =
+                    takePasteOverAll(pasteOverAll, event.nativeEvent) &&
+                    isPosixOs(environment?.serverConfig?.environment.platform.os);
                   setDraft((current) => ({
                     ...current,
                     existingWorktreePath: resolvePastedPath(
                       current.existingWorktreePath,
-                      event.target.value,
+                      next,
+                      replacedAllOnPosix,
                     ),
-                  }))
-                }
+                  }));
+                }}
               />
             </Field>
           ) : null}

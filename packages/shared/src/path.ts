@@ -226,6 +226,11 @@ const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
 
+/** Whether a server `os` names a system where `\` is part of a name, not a separator. */
+export function isPosixOs(os: string | null | undefined): boolean {
+  return os === "darwin" || os === "linux";
+}
+
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {
   return isAbsolutePath(value) || value.startsWith("~/");
@@ -234,11 +239,15 @@ function isPastedFolderPath(value: string): boolean {
 /**
  * What a folder box holds after a change. A full path pasted into it replaces the box, even after
  * the text already there, because `~/'/a b'` would create that nested folder.
- * `/a/` then `/a/b\ c` is either the escaped path pasted over the whole box or the literal name
- * `b\ c` pasted at the caret, so `replacedAll` says whether the change replaced everything in the box.
+ * `/a/` then `/a/b\ c` is the escaped path over the whole box or the name `b\ c` at the caret:
+ * `replacedAllOnPosix` says the paste replaced the box on a host where `\` is not a separator.
  */
-export function resolvePastedPath(previousText: string, next: string, replacedAll = false): string {
-  const previous = replacedAll ? "" : previousText;
+export function resolvePastedPath(
+  previousText: string,
+  next: string,
+  replacedAllOnPosix = false,
+): string {
+  const previous = replacedAllOnPosix ? "" : previousText;
   const isTyping = next.startsWith(previous)
     ? next.length === previous.length + 1
     : previous.startsWith(next);

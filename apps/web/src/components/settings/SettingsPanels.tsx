@@ -39,7 +39,7 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -93,6 +93,7 @@ import {
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
 import { isMacPlatform } from "../../lib/utils";
+import { notePasteOverAll, takePasteOverAll } from "../../lib/pasteOverAll";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
@@ -2144,6 +2145,7 @@ export function ThreadsSettingsPanel() {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
+  const pasteOverAll = useRef(false);
   const mixedResponseStreamingMode = useScopedSettingsMixed(["responseStreamingMode"]);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const serverProviders =
@@ -2225,7 +2227,18 @@ export function ThreadsSettingsPanel() {
               dir="ltr"
               value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
               onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
-              normalizeDraft={resolvePastedPath}
+              onPaste={(event) => notePasteOverAll(pasteOverAll, event.currentTarget)}
+              normalizeDraft={(previous, next, change) =>
+                resolvePastedPath(
+                  previous,
+                  next,
+                  takePasteOverAll(pasteOverAll, change) &&
+                    hasServerTargets &&
+                    connectedEnvironments.every((candidate) =>
+                      isPosixOs(candidate.serverConfig?.environment.platform.os),
+                    ),
+                )
+              }
               placeholder={mixedAddProjectBaseDirectory ? gt`Mixed` : "~/"}
               spellCheck={false}
               aria-label={gt`Add project base directory`}

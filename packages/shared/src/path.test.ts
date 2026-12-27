@@ -71,9 +71,9 @@ describe("resolvePastedPath", () => {
 
   it.each([
     ["over the whole box", true, "/work/My App"],
-    ["at the caret", false, "/work/My\\ App"],
-  ])("reads an escaped name pasted %s after its folder", (_case, replacedAll, expected) => {
-    expect(resolvePastedPath("/work/", "/work/My\\ App", replacedAll)).toBe(expected);
+    ["at the caret, or on Windows", false, "/work/My\\ App"],
+  ])("reads an escaped name pasted %s after its folder", (_case, replacedAllOnPosix, expected) => {
+    expect(resolvePastedPath("/work/", "/work/My\\ App", replacedAllOnPosix)).toBe(expected);
   });
 
   it.each(["/Users/me/a\\ b", "'/Users/me/My Code'"])(
