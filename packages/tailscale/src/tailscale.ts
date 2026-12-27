@@ -570,6 +570,15 @@ const decodeTailscaleServeStatusJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.NullOr(TailscaleServeStatusJson)),
 );
 
+/** `tailscale serve` ends Funnel for every path on the port it publishes to. */
+const hasFunnelOn = (
+  config: typeof TailscaleServeConfigJson.Type | null | undefined,
+  servePort: number,
+): boolean =>
+  Object.entries(config?.AllowFunnel ?? {}).some(
+    ([hostPort, allowed]) => allowed && hostPort.endsWith(`:${String(servePort)}`),
+  );
+
 /**
  * Whether a proxy to `hostname` dials `bindHost`. `0.0.0.0` reaches 127.0.0.1. `[::]` may reach
  * either loopback, since Go dials `::` and then 0.0.0.0 (golang/go#18806), and a name such as
@@ -733,7 +742,11 @@ export const parseTailscaleServeRootHolders = (
       ];
     },
   );
-  return [...tcp, ...web];
+  // An app on Funnel holds the whole port, whatever path it is on.
+  const funnel: ReadonlyArray<TailscaleServeRootHolder> = hasFunnelOn(config, servePort)
+    ? [{ ours: false }]
+    : [];
+  return [...tcp, ...web, ...funnel];
 };
 
 const readTailscaleServeRootHolders = (
@@ -770,7 +783,7 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
 
 /**
  * Whether Serve itself answers HTTP on `servePort`, outside any Tailscale Service, and a handler can
- * be added there: `tailscale serve` ends Funnel for every path on the port it publishes to.
+ * be added there without ending another app's Funnel.
  */
 export const readTailscaleServePortIsShareable = Effect.fn(
   "tailscale.readTailscaleServePortIsShareable",
@@ -782,12 +795,7 @@ export const readTailscaleServePortIsShareable = Effect.fn(
     return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
   }
   const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
-  return (
-    Object.keys(status.value?.Web ?? {}).some(onPort) &&
-    !Object.entries(status.value?.AllowFunnel ?? {}).some(
-      ([hostPort, allowed]) => allowed && onPort(hostPort),
-    )
-  );
+  return Object.keys(status.value?.Web ?? {}).some(onPort) && !hasFunnelOn(status.value, servePort);
 });
 
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
