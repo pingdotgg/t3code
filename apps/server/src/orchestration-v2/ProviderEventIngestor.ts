@@ -228,6 +228,8 @@ export interface ProviderEventIngestInput {
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
   readonly event: ProviderAdapter.ProviderAdapterEvent;
+  /** When the event arrived, for a write that a storage outage may hold until later. */
+  readonly observedAt?: DateTime.Utc;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
@@ -415,6 +417,20 @@ export const layer: Layer.Layer<
       input: ProviderEventIngestInput,
     ) {
       const { event } = input;
+      const endedTurn =
+        event.type === "turn.terminal"
+          ? { threadId: input.threadId, id: event.providerTurnId, status: event.status }
+          : event.type === "provider_turn.updated" && isEndedProviderTurn(event.providerTurn.status)
+            ? {
+                threadId: event.threadId ?? input.threadId,
+                id: event.providerTurn.id,
+                status: event.providerTurn.status,
+              }
+            : undefined;
+      if (endedTurn !== undefined) {
+        const stored = yield* storedProviderTurn(endedTurn.threadId, endedTurn.id);
+        return stored?.status === "interrupted" && endedTurn.status !== "interrupted";
+      }
       const snapshot =
         event.type === "subagent.updated"
           ? event.subagent
@@ -475,7 +491,7 @@ export const layer: Layer.Layer<
           payload: {
             ...stored,
             status: terminal.status,
-            completedAt: stored.completedAt ?? (yield* DateTime.now),
+            completedAt: stored.completedAt ?? input.observedAt ?? (yield* DateTime.now),
             ...(promptDropped ? { promptDropped: true } : {}),
           },
         }),
