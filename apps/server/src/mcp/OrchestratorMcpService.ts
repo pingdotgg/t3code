@@ -2607,7 +2607,9 @@ const make = Effect.gen(function* () {
       hasPendingChildRuns: hasPendingChildRuns(childControls, childRun),
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
-      executedModel: runExecutedModel(childControls, executionRun),
+      executedModel:
+        (task.result === null ? undefined : task.executedModel) ??
+        runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
       summary: derivedResult,
       resultContextTransferId,

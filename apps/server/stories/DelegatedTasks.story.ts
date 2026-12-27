@@ -47,6 +47,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.turnStarts(child),
       Story.emit(Provider.turnCompleted(parent)),
       Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompletedSnapshot(child, "routed-model")),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(parent, /DIFF_REVIEWED/),
       Story.emit(Provider.turnCompleted(parent)),
@@ -61,6 +62,8 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.projection(parent, (p) => {
         assert.lengthOf(p.subagents, 2);
         assert.isNull(p.subagents[1]?.result);
+        assert.equal(p.subagents[0]?.executedModel, "routed-model");
+        assert.isUndefined(p.subagents[1]?.executedModel);
       }),
       Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
       Story.emit(Provider.turnCompleted(child)),
