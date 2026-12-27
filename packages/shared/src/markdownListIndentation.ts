@@ -101,19 +101,24 @@ function parseRecoveredMarkdown(value: string, parser: MarkdownParser, refs: str
  */
 export function expandIndentedCodeTabs(value: string, source: string, start: number): string {
   if (!value.includes("\t")) return value;
-  const columns = (text: string, from = 0) =>
-    [...text].reduce((col, c) => col + (c === "\t" ? 4 - (col % 4) : 1), from);
+  const columns = (text: string, col = 0) => {
+    for (const c of text) col += c === "\t" ? 4 - (col % 4) : 1;
+    return col;
+  };
   const marker = /^([-*+]|\d{1,9}[.)])/.exec(source.slice(start))?.[0];
   if (marker === undefined) return value;
-  const before = source.slice(0, start);
-  const prefix = before.slice(Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1);
+  let lineStart = start;
+  while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r") {
+    lineStart--;
+  }
+  const prefix = source.slice(lineStart, start);
   const base = columns(prefix + marker) + 5;
   const end = columns(/^[\t ]*/.exec(value)![0], base);
   // Not the `m` flag: its `^` also matches after U+2028/U+2029, which Markdown treats as text.
   return value.replace(/(?<=^|[\r\n])[\t ]+/g, (indent) => {
     let col = base;
     let at = 0;
-    while (at < indent.length && col < end) col = columns(indent[at++]!, col);
+    while (at < indent.length && col < end) col += indent[at++] === "\t" ? 4 - (col % 4) : 1;
     return " ".repeat(col - base) + indent.slice(at);
   });
 }
@@ -147,6 +152,18 @@ function blocksFromIndentedCode(
   };
 }
 
+function definitionIdentifiers(tree: MarkdownAstNode): string[] {
+  const identifiers: string[] = [];
+  const collect = (node: MarkdownAstNode) => {
+    if (node.type === "definition" && typeof node.identifier === "string") {
+      identifiers.push(node.identifier);
+    }
+    node.children?.forEach(collect);
+  };
+  collect(tree);
+  return identifiers;
+}
+
 // CommonMark treats four or more spaces after a list marker as code.
 function attachListItemIndentationNormalizer(this: MarkdownParser) {
   return (tree: MarkdownAstNode, file: MarkdownFile) => {
@@ -155,18 +172,13 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
     }
     // Remark omits the leading BOM from its offsets.
     const markdown = file.value.replace(/^\uFEFF/, "");
-    const identifiers: string[] = [];
-    const collect = (node: MarkdownAstNode) => {
-      if (node.type === "definition" && typeof node.identifier === "string") {
-        identifiers.push(node.identifier);
-      }
-      node.children?.forEach(collect);
-    };
-    collect(tree);
+    let identifiers: string[] | undefined;
     // micromark only parses `[text][label]` as a reference when the label is defined; the href
     // still comes from the document's own definition when mdast becomes hast. Stubs are limited
     // to labels the text can name, matched as mdast normalizes identifiers, to keep reparses small.
     const definitionsFor = (value: string) => {
+      // First called before any item is replaced, so recovered definitions are never collected.
+      identifiers ??= definitionIdentifiers(tree);
       if (identifiers.length === 0) return "";
       const text = value
         .replace(/[\t\n\r ]+/g, " ")
@@ -180,10 +192,18 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
     };
 
     const visit = (node: MarkdownAstNode, source: string) => {
-      if (!node.children) {
+      if (
+        !node.children ||
+        node.type === "paragraph" ||
+        node.type === "heading" ||
+        node.type === "table"
+      ) {
         return;
       }
-      if (!node.children.some((child) => isSameLineOverIndentedCode(child, node, source))) {
+      if (
+        node.type !== "listItem" ||
+        !node.children.some((child) => isSameLineOverIndentedCode(child, node, source))
+      ) {
         for (const child of node.children) visit(child, source);
         return;
       }

@@ -1,4 +1,9 @@
-import { filePreviewResponseSize, readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
+import {
+  downloadError,
+  downloadWithRetry,
+  filePreviewResponseSize,
+  readFilePreviewSize,
+} from "@t3tools/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
@@ -7,6 +12,12 @@ import {
 } from "@t3tools/client-runtime/zip/bounded-zip";
 import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { zipErrorText } from "@t3tools/client-runtime/zip/error-messages";
+import {
+  buildZipTree,
+  flattenZipTree,
+  zipFolderLabel,
+  type ZipEntry,
+} from "@t3tools/client-runtime/zip/tree";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
@@ -14,11 +25,12 @@ import {
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -30,25 +42,11 @@ import { shareFile, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
+import { openElsewhereHint } from "./FilePreviews.tsx";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
-import {
-  buildZipTree,
-  flattenZipTree,
-  zipDownloadTimeLeft,
-  zipFolderLabel,
-  type ZipEntry,
-} from "./zipTree.ts";
-
-export function isZipFile(file: { readonly name: string; readonly mimeType?: string }) {
-  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
-  return (
-    mime === "application/zip" ||
-    mime === "application/x-zip-compressed" ||
-    file.name.toLowerCase().endsWith(".zip")
-  );
-}
+import { zipDownloadTimeLeft } from "./zipFile.ts";
 
 function bytesToBase64(bytes: Uint8Array): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -146,11 +144,13 @@ export function ZipArchiveView(props: {
 }) {
   const [revision, setRevision] = useState(0);
   const [loadAnyway, setLoadAnyway] = useState(false);
+  const file = useUnloadedAssetUrl(props.url);
   return (
     <ZipArchiveSession
-      key={`${props.url ?? ""}:${revision}:${loadAnyway}`}
+      key={`${file.url ?? ""}:${revision}:${loadAnyway}`}
       name={props.name}
-      url={props.url}
+      url={file.url}
+      onLoad={() => file.setLoaded(true)}
       {...(props.sizeBytes === undefined ? {} : { sizeBytes: props.sizeBytes })}
       limit={loadAnyway ? Infinity : ARCHIVE_MAX_BYTES}
       onLoadAnyway={() => setLoadAnyway(true)}
@@ -164,6 +164,7 @@ function ZipArchiveSession(props: {
   readonly url: string | null;
   readonly sizeBytes?: number;
   readonly limit: number;
+  readonly onLoad: () => void;
   readonly onLoadAnyway: () => void;
   readonly onRetry: () => void;
 }) {
@@ -180,14 +181,15 @@ function ZipArchiveSession(props: {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedEntry, setSelectedEntry] = useState<ZipEntry | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const handleLoad = useEffectEvent(props.onLoad);
 
   useEffect(() => {
     const url = props.url;
     if (!url) return;
     const abort = new AbortController();
     controllerRef.current = abort;
-    const startedAt = Date.now();
-    void (async () => {
+    const load = async () => {
+      const startedAt = Date.now();
       const tooLarge = (sizeBytes?: number) => ({
         status: "failed" as const,
         title: mNow(msg("This file is too large to preview.")),
@@ -204,14 +206,11 @@ function ZipArchiveSession(props: {
         void response.body?.cancel().catch(() => undefined);
         return tooLarge(knownSize);
       }
-      if (!response.ok) {
-        return {
-          status: "failed" as const,
-          title: mNow(msg("Couldn't download this ZIP")),
-          detail: mNow(msg("Check the connection to this environment and try again.")),
-          retry: true,
-        };
-      }
+      if (!response.ok)
+        throw downloadError(
+          response,
+          new Error(`The ZIP download failed with ${response.status}.`),
+        );
       let buffer: ArrayBuffer;
       if (response.body && typeof response.body.getReader === "function") {
         const reader = response.body.getReader();
@@ -252,11 +251,14 @@ function ZipArchiveSession(props: {
         if (buffer.byteLength > props.limit) return tooLarge(buffer.byteLength);
       }
       abort.signal.throwIfAborted();
+      if (buffer.byteLength < (knownSize ?? 0)) throw new Error("The ZIP download was cut.");
       return openArchive(buffer, abort.signal);
-    })()
+    };
+    void downloadWithRetry(load, { signal: abort.signal })
       .then((next) => {
         if (abort.signal.aborted) return;
         setState(next);
+        if (next.status !== "failed") handleLoad();
         if (next.status === "failed" && next.canLoadAnyway && next.sizeBytes === undefined) {
           void readFilePreviewSize(url, abort.signal).then((size) => {
             if (!abort.signal.aborted && size !== undefined) setState({ ...next, sizeBytes: size });
@@ -406,7 +408,7 @@ function ZipArchiveSession(props: {
     });
 
   return (
-    <ScrollPage paddingBottom={28}>
+    <ScrollPage lazy paddingBottom={28}>
       <View
         key="search"
         layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}
@@ -536,7 +538,14 @@ function ZipEntryPreview(props: {
   const isSvg = /\.svg$/i.test(entry.name) || entry.mimeType === "image/svg+xml";
   const isText = kind === "text" || kind === "markdown" || kind === "html" || isSvg;
   const tooBig = entry.sizeBytes > ARCHIVE_ENTRY_MAX_BYTES;
-  const decoded = !tooBig && isText ? decodeFilePreviewText(entry.bytes) : null;
+  const decoded = (() => {
+    if (tooBig || !isText) return null;
+    try {
+      return decodeFilePreviewText(entry.bytes);
+    } catch {
+      return null;
+    }
+  })();
   const delimiter = filePreviewDelimiter({ name: entry.name, mimeType: entry.mimeType });
   const table =
     decoded && delimiter
@@ -633,7 +642,7 @@ function ZipEntryPreview(props: {
           <ListMessage
             icon="doc"
             title={m(msg("Preview not available here"))}
-            detail={m(msg("Open it in Safari or share it to another app."))}
+            detail={openElsewhereHint(m)}
           />
           <View layout={{ flexDirection: "row", gap: 10 }}>
             <Button

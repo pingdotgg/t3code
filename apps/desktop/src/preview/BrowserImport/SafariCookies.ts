@@ -71,7 +71,7 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
       throw new SafariCookieReadError({ reason: "readFailed" });
     }
     // Reject offsets into the header, table, or earlier records to avoid fabricated cookies.
-    const accepted: Array<readonly [start: number, end: number]> = [];
+    const records: Array<readonly [start: number, end: number]> = [];
     for (let index = 0; index < cookieCount; index += 1) {
       const cookieStart = page.readUInt32LE(8 + index * 4);
       if (cookieStart < offsetTableEnd || cookieStart + COOKIE_RECORD_HEADER_SIZE > page.length) {
@@ -79,14 +79,21 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
       }
       const recordSize = page.readUInt32LE(cookieStart);
       const cookieEnd = cookieStart + recordSize;
-      if (
-        recordSize < COOKIE_RECORD_HEADER_SIZE ||
-        cookieEnd > page.length ||
-        accepted.some(([start, end]) => cookieStart < end && cookieEnd > start)
-      ) {
+      if (recordSize < COOKIE_RECORD_HEADER_SIZE || cookieEnd > page.length) {
         throw new SafariCookieReadError({ reason: "readFailed" });
       }
-      accepted.push([cookieStart, cookieEnd]);
+      records.push([cookieStart, cookieEnd]);
+    }
+    // Validate every range before decoding; once sorted by start, any overlap shows up between neighbours.
+    let previousEnd = 0;
+    for (const [start, end] of [...records].sort((a, b) => a[0] - b[0])) {
+      if (start < previousEnd) {
+        throw new SafariCookieReadError({ reason: "readFailed" });
+      }
+      previousEnd = end;
+    }
+
+    for (const [cookieStart, cookieEnd] of records) {
       const cookie = page.subarray(cookieStart, cookieEnd);
 
       const flags = cookie.readUInt32LE(8);

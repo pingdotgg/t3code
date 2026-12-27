@@ -15,6 +15,26 @@
 - `fixtures` directories are ignored and not included in the generated
   documentation. Use them for any supporting code or data needed for examples.
 
+## Guides
+
+A section that would add a lot to `LLMS.md` can move one level down into its own
+guide. Add frontmatter with a `title` and a `description` to the directory's
+`index.md`:
+
+```md
+---
+title: "Forms and files in Effect UI"
+description: "Validation, server checks, secret fields, and reading and downloading files."
+---
+
+Intro text for the guide.
+```
+
+`pnpm ai-docgen` then writes the section to `LLMS.md` in that directory, with
+the `title` as its heading, and the parent section links to it with the `title`
+and `description`. Links inside a guide are relative to the guide. Don't edit
+these nested `LLMS.md` files, and commit them with the root one.
+
 ## Example guidelines
 
 Before writing an example, look at the existing examples in `ai-docs/src` to
@@ -41,4 +61,5 @@ Pull requests with only ai documentation changes **DO NOT** need a changeset.
 - One-shot: `pnpm ai-docgen`
 - Watch mode: `pnpm ai-docgen:watch`
 
-`pnpm ai-docgen` regenerates `LLMS.md` files from content in `ai-docs/src`.
+`pnpm ai-docgen` regenerates the root `LLMS.md` and every guide from content in
+`ai-docs/src`.

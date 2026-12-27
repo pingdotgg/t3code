@@ -32,6 +32,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -47,6 +48,7 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -97,6 +99,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var autoCorrect = true
   private var spellCheck = true
   private var nativeEventCount = 0
+  private var dictationId = 0
+  private var lastPasteEventCount = 0
 
   init {
     editor.setBackgroundColor(Color.TRANSPARENT)
@@ -108,6 +112,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       InputType.TYPE_CLASS_TEXT or
       InputType.TYPE_TEXT_FLAG_MULTI_LINE or
       InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    // Left unset, a keyboard's Done (TalkBack braille's submit) moves focus to the message below.
+    editor.imeOptions = EditorInfo.IME_ACTION_DONE
     editor.setTextColor(Color.BLACK)
     editor.setHintTextColor(Color.GRAY)
     editor.setPadding(0, 0, 0, 0)
@@ -126,9 +132,11 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     }
     editor.pasteContextListener = { payload ->
       nativeEventCount += 1
+      lastPasteEventCount = nativeEventCount
       onComposerPasteContext(
         payload + mapOf(
           "value" to editor.text.toString(),
+          "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "selection" to currentSelectionPayload(),
         )
@@ -171,9 +179,11 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     }
     editor.pasteTextListener = { text, start, end ->
       nativeEventCount += 1
+      lastPasteEventCount = nativeEventCount
       onComposerPasteText(
         mapOf(
           "value" to editor.text.toString(),
+          "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "text" to text,
           "selection" to currentSelectionPayload(start, end),
@@ -209,6 +219,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           onComposerChange(
             mapOf(
               "value" to nextValue,
+              "dictationId" to dictationId,
               "selection" to selection,
               "eventCount" to nativeEventCount,
             ),
@@ -240,6 +251,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val value = document.optString("value")
     if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
 
+    dictationId = document.optInt("dictationId", 0)
     val nextTokensJson = document.optString("tokensJson", "[]")
     val nextTokens = if (nextTokensJson == tokensJson) tokens else parseTokens(nextTokensJson)
     val requestedSelection = document.optJSONObject("selection")
@@ -401,6 +413,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     imm?.hideSoftInputFromWindow(editor.windowToken, 0)
   }
 
+  fun readState(): Map<String, Any> =
+    mapOf(
+      "value" to editor.text.toString(),
+      "dictationId" to dictationId,
+      "selection" to currentSelectionPayload(),
+      "eventCount" to nativeEventCount,
+      "pasteEventCount" to lastPasteEventCount,
+    )
+
   fun setSelection(start: Int, end: Int) {
     applySelection(start, end)
   }
@@ -466,6 +487,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     onComposerSelectionChange(
       mapOf(
         "value" to editor.text.toString(),
+        "dictationId" to dictationId,
         "selection" to currentSelectionPayload(start, end),
         "eventCount" to nativeEventCount,
       ),
@@ -664,6 +686,10 @@ internal class SelectionAwareEditText(
   private var touchDownScrollX = 0
   private var touchDownScrollY = 0
   private var touchDownCaret = -1
+  private var touchDownX = 0f
+  private var touchDownY = 0f
+  private var touchDragged = false
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var paragraphOverrides: Map<String, Boolean> = emptyMap()
   private var paragraphHeuristic: TextDirectionHeuristic? = null
 
@@ -938,7 +964,10 @@ internal class SelectionAwareEditText(
       touchDownScrollX = scrollX
       touchDownScrollY = scrollY
       touchDownCaret = if (selectionStart == selectionEnd) selectionStart else -1
+      touchDownX = event.x
+      touchDownY = event.y
     }
+    updateTouchDragged(event)
     val releasesScroll =
       event.actionMasked == MotionEvent.ACTION_UP &&
         event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
@@ -953,6 +982,21 @@ internal class SelectionAwareEditText(
       super.onTouchEvent(cancel)
     } finally {
       cancel.recycle()
+    }
+  }
+
+  // Touch drops a pending long press only if a drag scrolls, so at a scroll limit it would select.
+  override fun performLongClick(): Boolean = !touchDragged && super.performLongClick()
+
+  // Latched until the touch ends, so sliding back within slop does not re-enable the long press.
+  private fun updateTouchDragged(event: MotionEvent) {
+    touchDragged = when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> false
+      MotionEvent.ACTION_MOVE -> touchDragged || (
+        event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+          (abs(event.x - touchDownX) >= touchSlop || abs(event.y - touchDownY) >= touchSlop)
+        )
+      else -> touchDragged
     }
   }
 

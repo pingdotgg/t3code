@@ -20,7 +20,7 @@ import {
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -47,6 +47,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
@@ -105,26 +106,28 @@ function ActivityRow(props: {
     : !activity.fetchesDetail
       ? turnItemOutputText(row.item)
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ?? gt`No output.`)
+        ? (turnItemOutputText(fetchedItem) ?? (call === null && body ? null : gt`No output.`))
         : fetched.error
           ? gt`Couldn't load output: ${{ error: fetched.error }}`
           : fetched.data
             ? gt`Output is no longer available.`
             : gt`Loading output…`;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      disabled={!activity.canExpand}
-      onPress={() => setOpen(!open)}
-      className="active:opacity-70"
-    >
-      <Text
-        numberOfLines={open ? undefined : 1}
-        className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        disabled={!activity.canExpand}
+        onPress={() => setOpen(!open)}
+        className={open ? "min-h-[44px] justify-center active:opacity-70" : "active:opacity-70"}
       >
-        {activity.summary}
-      </Text>
+        <Text
+          numberOfLines={open ? undefined : 1}
+          className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+        >
+          {activity.summary}
+        </Text>
+      </Pressable>
       {body ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
           <Text selectable className="font-mono text-xs text-foreground-muted">
@@ -139,12 +142,15 @@ function ActivityRow(props: {
           </Text>
         </View>
       ) : null}
+      {open && shownItem.type === "command_execution" && shownItem.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shownItem.savedOutputPath} />
+      ) : null}
       {open && fetched.error ? (
         <View className="mt-1.5 self-start">
           <Button size="compact" tone="secondary" label={gt`Try again`} onPress={fetched.refresh} />
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 

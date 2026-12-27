@@ -1,6 +1,6 @@
 import { MysqlClient } from "@effect/sql-mysql2"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Fiber, Layer, Redacted, Stream } from "effect"
+import { Effect, Fiber, Layer, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Scheduler from "effect/Scheduler"
 import { SqlClient } from "effect/sql"
@@ -9,7 +9,7 @@ import { EventEmitter } from "node:events"
 import { Readable } from "node:stream"
 import { vi } from "vitest"
 
-import { MysqlContainer } from "./utils.ts"
+import { MysqlDatabase } from "./utils.ts"
 
 vi.mock("mysql2", { spy: true })
 
@@ -38,16 +38,13 @@ describe("MysqlClient", () => {
         directResults.length,
         `Stream returned ${streamResults.length} rows, expected ${directResults.length}`
       )
-    }).pipe(
-      Effect.provide(MysqlContainer.layerClient),
-      Effect.catchTag("ContainerError", () => Effect.void)
-    ), { timeout: 60_000 })
+    }).pipe(Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
 
   it.effect(
     "starts a transaction at the isolation level of a SET TRANSACTION BeginTransaction",
     () =>
       Effect.gen(function*() {
-        const container = yield* MysqlContainer
+        const database = yield* MysqlDatabase
         const sql = yield* SqlClient.SqlClient
         yield* sql`CREATE TABLE begin_statement (value VARCHAR(32))`
         yield* Effect.gen(function*() {
@@ -70,12 +67,12 @@ describe("MysqlClient", () => {
           // READ COMMITTED, where MySQL's default REPEATABLE READ would not see it
           assert.isTrue(sawConcurrentCommit)
         }).pipe(Effect.provide(MysqlClient.layer({
-          url: Redacted.make(container.getConnectionUri()),
+          url: database.url,
           maxConnections: 1
         })))
         // the failure rolled back the transaction's own insert
         assert.deepStrictEqual(yield* sql`SELECT value FROM begin_statement`, [{ value: "committed" }])
-      }).pipe(Effect.provide(MysqlContainer.client.pipe(Layer.provideMerge(MysqlContainer.layer)))),
+      }).pipe(Effect.provide(MysqlDatabase.client.pipe(Layer.provideMerge(MysqlDatabase.layer)))),
     { timeout: 60_000 }
   )
 

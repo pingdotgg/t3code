@@ -1,12 +1,13 @@
 import { thrownErrorMessage } from "../errors/translatable.ts";
-import { MessageId, type ProviderUploadFeedbackResult } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderUploadFeedbackResult } from "@t3tools/contracts/provider";
 
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "./runtime.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 type CodexFeedbackSubmissionDetails = {
@@ -31,7 +32,7 @@ export function parseCodexFeedbackCommand(text: string): { readonly reason?: str
   return reason ? { reason } : {};
 }
 
-export function codexFeedbackNotice(submission: CodexFeedbackSubmission, resolve: M = mFallback) {
+export function codexFeedbackNotice(submission: CodexFeedbackSubmission, resolve: M = mSource) {
   switch (submission.status) {
     case "interrupted":
       return null;
@@ -63,7 +64,7 @@ export interface LocalChatMessage {
 export function codexFeedbackMessage(
   submission: CodexFeedbackSubmission,
   role: "user" | "assistant" = "user",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): LocalChatMessage {
   const text =
     role === "user"
@@ -100,7 +101,7 @@ export async function submitCodexFeedback<E>(
     readonly onUpdate: (submission: CodexFeedbackSubmission) => void;
     readonly upload: () => Promise<AtomCommandResult<ProviderUploadFeedbackResult, E>>;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Promise<AtomCommandResult<ProviderUploadFeedbackResult, E>> {
   input.onUpdate({ ...input.submission, status: "uploading" });
   input.clearDraft();

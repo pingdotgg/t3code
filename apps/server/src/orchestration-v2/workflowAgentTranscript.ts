@@ -2,7 +2,8 @@
 /** Workflow members appear only in transcripts, not provider events. */
 import * as NodePath from "node:path";
 
-import { OrchestrationWorkflowFileError } from "@t3tools/contracts";
+import { OrchestrationWorkflowFileError } from "@t3tools/contracts/orchestrationV2";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -50,38 +51,40 @@ function parseWorkflowAgentTranscriptLines(contents: string): ReadonlyArray<unkn
   });
 }
 
-/** Reads the complete lines written since `cursor`, and the cursor after them. */
-export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflowAgentTranscript")(
-  function* (input: {
-    readonly transcriptDir: string;
-    readonly agentId: string;
-    readonly cursor: WorkflowAgentTranscriptCursor;
-    readonly configDir?: string;
-  }) {
-    if (!AGENT_ID_PATTERN.test(input.agentId)) {
-      return yield* new OrchestrationWorkflowFileError({
-        reason: "invalid-path",
-        path: input.agentId,
-      });
-    }
-    const file = yield* readContainedWorkflowFile({
-      path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
-      extension: ".jsonl",
-      byteCap: TRANSCRIPT_READ_BYTE_CAP,
-      fromOffset: input.cursor,
-      ...(input.configDir === undefined ? {} : { configDir: input.configDir }),
+/** Reads the complete lines written since `cursor`, and the cursor after them.
+ * `startOffset` is below the cursor's when a replaced or shortened file was read again from zero. */
+export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflowAgentTranscript", {
+  attributes: routineSpan,
+})(function* (input: {
+  readonly transcriptDir: string;
+  readonly agentId: string;
+  readonly cursor: WorkflowAgentTranscriptCursor;
+  readonly configDir?: string;
+}) {
+  if (!AGENT_ID_PATTERN.test(input.agentId)) {
+    return yield* new OrchestrationWorkflowFileError({
+      reason: "invalid-path",
+      path: input.agentId,
     });
-    const lines = parseWorkflowAgentTranscriptLines(file.contents);
-    yield* (yield* WorkflowAgentTranscriptReadObserver)({
-      agentId: input.agentId,
-      startOffset: file.startOffset,
-      endOffset: file.endOffset,
-      lineCount: lines.length,
-    });
-    return {
-      lines,
-      cursor: { offset: file.endOffset, identity: file.identity },
-      truncated: file.truncated,
-    };
-  },
-);
+  }
+  const file = yield* readContainedWorkflowFile({
+    path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
+    extension: ".jsonl",
+    byteCap: TRANSCRIPT_READ_BYTE_CAP,
+    fromOffset: input.cursor,
+    ...(input.configDir === undefined ? {} : { configDir: input.configDir }),
+  });
+  const lines = parseWorkflowAgentTranscriptLines(file.contents);
+  yield* (yield* WorkflowAgentTranscriptReadObserver)({
+    agentId: input.agentId,
+    startOffset: file.startOffset,
+    endOffset: file.endOffset,
+    lineCount: lines.length,
+  });
+  return {
+    lines,
+    startOffset: file.startOffset,
+    cursor: { offset: file.endOffset, identity: file.identity },
+    truncated: file.truncated,
+  };
+});

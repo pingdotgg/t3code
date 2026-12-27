@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -12,14 +11,14 @@ import {
   type ReactNode,
 } from "react";
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { msg, useGT, plural, part } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, useGT, plural, part } from "gt-react";
+
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
-import { resolveShortcutCommand } from "~/keybindings";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { observeResize } from "~/lib/observeResize";
 import {
   FileSurfaceAction,
@@ -33,6 +32,7 @@ import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
+  foldPdfPageText,
   pdfFindIncludes,
   pdfFindMatchRuns,
   pdfPageOffsets,
@@ -88,6 +88,8 @@ function PdfPage(props: {
   onPageLink: (index: number) => void;
   onOpenLink: ((url: string, event: MouseEvent) => void) | undefined;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const [links, setLinks] = useState<readonly PdfLink[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -171,7 +173,10 @@ function PdfPage(props: {
       await Promise.all([shown, layer.render(), linkedOrNone]);
     })().catch((cause: unknown) => {
       if (!cancelled)
-        onError(thrownErrorMessage(cause, m) ?? m(msg("This PDF page could not render.")));
+        onError(
+          thrownErrorMessage(cause, readMessages()) ??
+            readMessages()(msg("This PDF page could not render.")),
+        );
     });
     return () => {
       cancelled = true;
@@ -186,6 +191,11 @@ function PdfPage(props: {
   useEffect(() => {
     const node = text.current;
     if (!node) return;
+    if (!props.query.trim()) {
+      for (const hit of node.querySelectorAll(".pdf-find-match"))
+        hit.classList.remove("pdf-find-match");
+      return;
+    }
     const mark = () => {
       const elements = Array.from(node.querySelectorAll('span[role="presentation"], br'));
       const hits = pdfFindMatchRuns(
@@ -261,14 +271,18 @@ export default function PdfViewer(props: {
   src: string;
   title: string;
   isLocalFile?: boolean | undefined;
+  /** Raised when the connection came back: a document that had not loaded by then loads again. */
+  reconnects?: number;
   positionKey?: string;
   initialView?: PdfViewState;
   onViewChange?: (view: PdfViewState) => void;
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const view = useOwnerWindow();
   const [savedPosition] = useState(() =>
     props.positionKey === undefined ? undefined : positions.get(props.positionKey),
   );
@@ -292,6 +306,15 @@ export default function PdfViewer(props: {
     setDownloadTooLarge(null);
     setPdf(null);
   }
+  const [reconnects, setReconnects] = useState(props.reconnects);
+  if (reconnects !== props.reconnects) {
+    setReconnects(props.reconnects);
+    if (pdf === null && downloadTooLarge === null && incorrectPassword === null) {
+      setSrc(props.src);
+      setError(null);
+      setRevision(revision + 1);
+    }
+  }
   const [ratios, setRatios] = useState<readonly number[]>([]);
   const [zoom, setZoom] = useState(initialView.zoom);
   const [pageWidth, setPageWidth] = useState(612);
@@ -303,8 +326,13 @@ export default function PdfViewer(props: {
   const [finding, setFinding] = useState(false);
   const [findError, setFindError] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
+  const findText = useRef<{
+    pdf: PDFDocumentProxy;
+    pages: { extractedLength: number; folded: string }[];
+  } | null>(null);
   const zoomAnchor = useRef<{
     page: number;
     offset: number;
@@ -336,6 +364,40 @@ export default function PdfViewer(props: {
     setFindError(null);
     setFinding(false);
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Registers the find shortcut while a document is shown.
+  useEffect(() => {
+    if (!ready) return;
+    return registerCommands(
+      {
+        "preview.find": (event) => {
+          // Hidden panel tabs stay mounted.
+          if (!root.current?.getClientRects().length) return false;
+          event.preventDefault();
+          event.stopPropagation();
+          setFindOpen(true);
+          find.current?.focus({ preventScroll: true });
+          find.current?.select();
+        },
+      },
+      {
+        view,
+        // Ahead of the chat, which takes the find shortcut while focus is in a dialog.
+        capture: true,
+        context: () => ({ previewFocus: true, previewOpen: true, rightPanelOpen: true }),
+        // A dialog opens with focus on its header, so focus anywhere in the dialog or panel counts,
+        // except in the file tree, which has its own search.
+        when: () => {
+          const focused = view.document.activeElement;
+          const host =
+            root.current?.closest('[role="dialog"], [data-preview-panel-mode]') ?? root.current;
+          return (
+            host?.contains(focused) === true &&
+            focused?.closest("[data-file-browser-panel]") == null
+          );
+        },
+      },
+    );
+  }, [ready, view]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the PDF fetch, load timeout, and pdf.js document task across source changes, retries, and unmounts.
   useEffect(() => {
     const controller = new AbortController();
@@ -343,7 +405,7 @@ export default function PdfViewer(props: {
     let task: ReturnType<typeof openPdf> | undefined;
     const startTimeout = () =>
       setTimeout(() => {
-        setError(m(msg("This PDF took too long to load. Try again.")));
+        setError(readMessages()(msg("This PDF took too long to load. Try again.")));
         controller.abort();
         void task?.destroy();
       }, 30_000);
@@ -369,7 +431,9 @@ export default function PdfViewer(props: {
         const document = await task.promise;
         if (document.numPages > MAX_PAGES)
           throw new Error(
-            m(msg("Preview limited to 2,000 pages. Save this PDF to read it in full.")),
+            readMessages()(
+              msg("Preview limited to 2,000 pages. Save this PDF to read it in full."),
+            ),
           );
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
         const sizes = await Promise.all(
@@ -393,7 +457,9 @@ export default function PdfViewer(props: {
       .catch((cause: unknown) => {
         if (!disposed && !controller.signal.aborted) {
           setDownloadTooLarge(previewDownloadFailure(cause));
-          setError(previewErrorText(cause, m(msg("Unable to open PDF."))));
+          setError(
+            previewErrorText(cause, readMessages()(msg("Unable to open PDF.")), readMessages()),
+          );
         }
       })
       .finally(() => clearTimeout(timeout));
@@ -521,6 +587,8 @@ export default function PdfViewer(props: {
     // Several pinch events can arrive before React commits the previous zoom.
     const pending = zoomAnchor.current;
     const from = pending?.zoom ?? scale;
+    // Fit width can sit outside the manual range; a pinch farther out would clamp to the limit and leave Fit.
+    if (factor === 1 || (factor < 1 ? from <= PDF_MIN_ZOOM : from >= PDF_MAX_ZOOM)) return;
     const next = Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, from * factor));
     if (next === from) return;
     if (pending) {
@@ -607,6 +675,7 @@ export default function PdfViewer(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
     if (!pdf || !query.trim()) {
+      findText.current = null;
       // oxlint-disable-next-line react/set-state-in-effect -- A blank query cancels the previous search.
       setFinding(false);
       return;
@@ -618,6 +687,8 @@ export default function PdfViewer(props: {
       setMatches([]);
       setMatch(0);
       void (async () => {
+        if (findText.current?.pdf !== pdf) findText.current = { pdf, pages: [] };
+        const { pages } = findText.current;
         const found: number[] = [];
         const sizes: number[] = [];
         let size = 0;
@@ -625,15 +696,22 @@ export default function PdfViewer(props: {
           const page = await pdf.getPage(index + 1);
           const pageSize = page.getViewport({ scale: 1 });
           sizes.push(pageSize.height / pageSize.width);
-          const content = await page.getTextContent();
           if (cancelled) return;
-          const text = pdfPageText(content.items);
-          size += text.length;
+          let text = pages[index];
+          if (!text) {
+            const extracted = pdfPageText((await page.getTextContent()).items);
+            if (cancelled) return;
+            text = { extractedLength: extracted.length, folded: foldPdfPageText(extracted) };
+          }
+          size += text.extractedLength;
           if (size > MAX_FIND_TEXT)
             throw new Error(
-              m(msg("This PDF has too much text to search. Save it to search in another app.")),
+              readMessages()(
+                msg("This PDF has too much text to search. Save it to search in another app."),
+              ),
             );
-          if (!pdfFindIncludes(text, query)) continue;
+          pages[index] = text;
+          if (!pdfFindIncludes(text.folded, query)) continue;
           found.push(index);
           if (found.length > 1) continue;
           // Pages up to the first hit are measured, so its jump lands before the scan finishes.
@@ -646,7 +724,10 @@ export default function PdfViewer(props: {
       })()
         .catch((cause: unknown) => {
           if (!cancelled)
-            setFindError(thrownErrorMessage(cause, m) ?? m(msg("Could not search this PDF.")));
+            setFindError(
+              thrownErrorMessage(cause, readMessages()) ??
+                readMessages()(msg("Could not search this PDF.")),
+            );
         })
         .finally(() => {
           if (!cancelled) setFinding(false);
@@ -657,14 +738,15 @@ export default function PdfViewer(props: {
       clearTimeout(timer);
     };
   }, [pdf, query]);
-  const nextMatch = () => {
+  const moveMatch = (direction: -1 | 1) => {
     if (!matches.length) return;
-    const next = (match + 1) % matches.length;
+    const next = (match + direction + matches.length) % matches.length;
     setMatch(next);
     showPage(matches[next]!);
   };
   return (
     <div
+      ref={root}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onKeyDown={(event) => {
         if (
@@ -679,19 +761,6 @@ export default function PdfViewer(props: {
           event.preventDefault();
           event.stopPropagation();
           closeFind();
-          return;
-        }
-        const command = resolveShortcutCommand(event, keybindings, {
-          context: { previewFocus: true, previewOpen: true, rightPanelOpen: true },
-        });
-        if (command !== "preview.find") return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (findOpen) {
-          find.current?.focus({ preventScroll: true });
-          find.current?.select();
-        } else {
-          setFindOpen(true);
         }
       }}
     >
@@ -778,7 +847,7 @@ export default function PdfViewer(props: {
                     return;
                   event.preventDefault();
                   event.stopPropagation();
-                  nextMatch();
+                  moveMatch(event.shiftKey ? -1 : 1);
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
@@ -795,7 +864,7 @@ export default function PdfViewer(props: {
                     variant="ghost"
                     aria-label={gt`Next matching page`}
                     disabled={!matches.length}
-                    onClick={nextMatch}
+                    onClick={() => moveMatch(1)}
                   >
                     <ChevronDownIcon />
                   </Button>

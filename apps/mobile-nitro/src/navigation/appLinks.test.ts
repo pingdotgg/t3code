@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { parseAppLink } from "./appLinks.ts";
-import { notificationLinkFromBody } from "./notificationLinks.ts";
+import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 
 describe("parseAppLink", () => {
   it("maps apps/mobile paths across t3nitro, t3code, and https://app.t3.codes", () => {
@@ -62,6 +62,14 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3nitro://settings/navigation")).toEqual({
       kind: "settings",
       screen: { name: "NavigationTabs" },
+    });
+    expect(parseAppLink("t3code://settings/navigation-tabs")).toEqual({
+      kind: "settings",
+      screen: { name: "NavigationTabs" },
+    });
+    expect(parseAppLink("t3code://settings/organization")).toEqual({
+      kind: "settings",
+      screen: { name: "General" },
     });
     expect(parseAppLink("t3nitro://settings/diagnostics")).toEqual({
       kind: "settings",
@@ -174,12 +182,48 @@ describe("parseAppLink", () => {
     ).toEqual({ kind: "settings", screen: { name: "AddEnvironment", pairingUrl } });
   });
 
+  it("ignores parameters in a URL fragment", () => {
+    expect(parseAppLink("https://app.t3.codes/new#prompt=foo")).toEqual({ kind: "new-chat" });
+    expect(parseAppLink("t3nitro://connections/new#pairingUrl=https://evil.example/pair")).toEqual({
+      kind: "settings",
+      screen: { name: "AddEnvironment" },
+    });
+    expect(parseAppLink("t3nitro://pull-requests/env/proj/acme%2Fapp/42#host=evil.com")).toEqual({
+      kind: "pull-request",
+      environmentId: "env",
+      projectId: "proj",
+      repository: "acme/app",
+      number: 42,
+    });
+  });
+
   it("ignores unknown hosts, launcher URLs, and invalid paths", () => {
     expect(parseAppLink("https://example.com/threads/env/thread")).toBeNull();
     expect(parseAppLink("t3code://expo-development-client/?url=http://localhost:8081")).toBeNull();
     expect(parseAppLink("t3nitro://unknown/env/run")).toBeNull();
     expect(parseAppLink("t3nitro://workflows/env")).toBeNull();
     expect(parseAppLink("t3nitro://pull-requests/env/proj/repo/abc")).toBeNull();
+    expect(parseAppLink("t3code://settings/constructor")).toBeNull();
+    expect(parseAppLink("t3code://settings/voice/advanced/extra")).toBeNull();
+    expect(parseAppLink("t3code://settings/voice/other")).toBeNull();
+    expect(parseAppLink("t3code://new/other")).toBeNull();
+    expect(parseAppLink("t3code://new/project/extra")).toBeNull();
+  });
+
+  it("maps classic thread-preferences, voice/advanced, and new/project links", () => {
+    expect(parseAppLink("t3code://settings/thread-preferences")).toEqual({
+      kind: "settings",
+      screen: { name: "ServerSettings", page: "threads" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/voice/advanced")).toEqual({
+      kind: "settings",
+      screen: { name: "VoiceAdvanced" },
+    });
+    expect(parseAppLink("t3code://new/project")).toEqual({ kind: "new-chat" });
+    expect(parseAppLink("https://app.t3.codes/new/project?prompt=Start+app")).toEqual({
+      kind: "new-chat",
+      promptSearch: "prompt=Start+app",
+    });
   });
 });
 
@@ -193,5 +237,20 @@ describe("notificationLinkFromBody", () => {
     expect(
       notificationLinkFromBody('{"deepLink":"/settings","environmentId":"e","threadId":"t"}'),
     ).toEqual({ kind: "thread", environmentId: "e", threadId: "t" });
+  });
+});
+
+describe("threadDeepLinkOnScreen", () => {
+  it("names the open thread on its own pages, not one whose sheet opened over the list", () => {
+    const params = { environmentId: "env", threadId: "mcp:launch:1" };
+    const home = { name: "Home" };
+    const thread = { name: "Thread", params };
+    const link = "/threads/env/mcp%3Alaunch%3A1";
+
+    expect(threadDeepLinkOnScreen([home, thread])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadFiles", params }])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadAgents", params }])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, { name: "ThreadHandoff", params }])).toBeUndefined();
+    expect(threadDeepLinkOnScreen([home])).toBeUndefined();
   });
 });

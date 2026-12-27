@@ -1,12 +1,13 @@
-import type { OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import type { SidebarThreadSummary } from "../types";
 import {
   runOutcomeText,
@@ -44,19 +45,23 @@ export function resolveBackgroundThreadRequest(
   return { request: null, requestId: null };
 }
 
-/** Suppresses Done announcements for stopped runs, awaited background work, and monitor wakes. */
+/** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
 export function resolveBackgroundThreadRunStatus(thread: {
   readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly source: Pick<
     SidebarThreadSummary["source"],
-    "latestRunBackgroundWake" | "latestRunStopRequested" | "pendingBackgroundTasks"
+    | "latestRunBackgroundWake"
+    | "latestRunQuiet"
+    | "latestRunStopRequested"
+    | "pendingBackgroundTasks"
   >;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
   if (
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
+      thread.source.latestRunQuiet === true ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
       monitorHoldsWakeCompletion(thread.source))
   ) {
@@ -82,7 +87,7 @@ export function nextBackgroundThreadAnnouncement(
   previous: BackgroundThreadMemory,
   threads: ReadonlyArray<BackgroundThreadSnapshot>,
   openThreadKey: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly memory: BackgroundThreadMemory; readonly announcement: string | null } {
   const memory = new Map<string, BackgroundThreadMemoryEntry>();
   const announcements: string[] = [];

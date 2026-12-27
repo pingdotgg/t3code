@@ -1,12 +1,13 @@
+import type { McpServerProjectOverride } from "@t3tools/contracts/agentTools";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySetting } from "@t3tools/contracts/managedPolicy";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   DEFAULT_SERVER_SETTINGS,
-  isRuntimeModeAbove,
-  type ManagedPolicySetting,
   ProjectSettingsOverrides,
-  type RuntimeMode,
   ServerSettings,
   withIdleCompaction,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
@@ -21,12 +22,18 @@ const decodeSettingsExit = Schema.decodeUnknownExit(ServerSettings);
 const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
-/** Per-project stores; admins lock the top-level key and the lock reaches every project. */
+/**
+ * Per-project stores; admins lock the top-level key and the lock reaches every project. The
+ * telemetry level is each user's choice: a policy can turn telemetry off with `telemetry: false`
+ * and can never raise it.
+ */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",
   "projectScriptOverrides",
+  "telemetryTier",
+  "telemetryTierUpdatedAt",
 ]);
 
 /**
@@ -121,6 +128,24 @@ const matchesLock = (value: unknown, lock: unknown): boolean =>
       )
     : jsonEqual(value, lock);
 
+/**
+ * Whether `readBack` holds everything `written` does. It can hold more: the decoder fills the
+ * fields an object leaves out, such as one a later version added.
+ */
+const survivesRoundTrip = (written: unknown, readBack: unknown): boolean => {
+  if (Array.isArray(written) && Array.isArray(readBack)) {
+    return (
+      written.length === readBack.length &&
+      written.every((item, index) => survivesRoundTrip(item, readBack[index]))
+    );
+  }
+  return isRecord(written) && isRecord(readBack)
+    ? Object.entries(written).every(
+        ([key, child]) => child === undefined || survivesRoundTrip(child, readBack[key]),
+      )
+    : jsonEqual(written, readBack);
+};
+
 /** Whether `value` holds a key `existing` does not, at any depth. */
 const addsKeys = (existing: unknown, value: unknown): boolean =>
   isRecord(existing) &&
@@ -191,6 +216,8 @@ interface Entry {
 }
 
 interface Lock extends Entry {
+  /** The policy's value with the fields the decoder filled in, as a full write stores it. */
+  readonly value: unknown;
   /** The decoded form, which is what patches carry. */
   readonly decodedValue: unknown;
 }
@@ -242,6 +269,41 @@ const clampDefaultRuntimeModes = (
     },
   };
 };
+
+const mapProjectMcpServers = (
+  settings: ServerSettings,
+  map: (
+    server: McpServerProjectOverride,
+    projectId: ProjectId,
+    name: string,
+  ) => McpServerProjectOverride,
+): ServerSettings => ({
+  ...settings,
+  projectSettingsOverrides: Object.fromEntries(
+    Object.entries(settings.projectSettingsOverrides).map(([id, overrides]) => {
+      const projectId = ProjectId.make(id);
+      if (overrides.mcpServers === undefined) return [projectId, overrides];
+      const mcpServers = Object.fromEntries(
+        Object.entries(overrides.mcpServers).map(([name, server]) => [
+          name,
+          map(server, projectId, name),
+        ]),
+      );
+      return [projectId, { ...overrides, mcpServers }];
+    }),
+  ),
+});
+
+/** A project server's own startup choice would otherwise win over the locked `eagerMcpServers`. */
+const withoutProjectStartupChoices = (settings: ServerSettings) =>
+  mapProjectMcpServers(settings, ({ eager: _, ...server }) => server);
+
+/** Puts back the choices the lock hides, which a client saving a whole project entry leaves out. */
+const withStoredStartupChoices = (settings: ServerSettings, stored: ServerSettings) =>
+  mapProjectMcpServers(settings, (server, projectId, name) => {
+    const eager = stored.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.eager;
+    return server.transport === undefined || eager === undefined ? server : { ...server, eager };
+  });
 
 /**
  * Every path a policy can manage, with its built-in default. Fields come from the schema, since
@@ -334,7 +396,9 @@ export function makeManagedSettings(
   }
 
   // Apply every entry to the built-in defaults at once, and read each value back: a typo in a
-  // nested key or a value of the wrong type does not survive the round trip.
+  // nested key or a value of the wrong type does not survive the round trip. A field the policy
+  // leaves out of an object is not a failure, or each field a new version adds would stop the
+  // server for every policy written before it.
   const builtIn = encodeSettings(DEFAULT_SERVER_SETTINGS);
   const all = [...defaults, ...locks];
   // A user's stored null would leave a nested lock building a partial object, so lock the whole
@@ -363,7 +427,9 @@ export function makeManagedSettings(
     return { _tag: "Invalid", reason: "a managed setting has a value of the wrong type" };
   }
   const roundTrip = encodeSettings(decoded.value);
-  const lost = all.find((entry) => !jsonEqual(getPath(roundTrip, entry.segments), entry.value));
+  const lost = all.find(
+    (entry) => !survivesRoundTrip(entry.value, getPath(roundTrip, entry.segments)),
+  );
   if (lost !== undefined) {
     return {
       _tag: "Invalid",
@@ -413,10 +479,12 @@ export function makeManagedSettings(
   );
   const lockEntries: ReadonlyArray<Lock> = locks.map((entry) => ({
     ...entry,
+    value: getPath(roundTrip, entry.segments),
     decodedValue: getPath(decoded.value, entry.segments),
   }));
   const lockedPaths = locks.map((entry) => entry.path);
   const idleCompactionLocked = lockedPaths.includes("idleCompaction");
+  const startupLocked = lockedPaths.includes("eagerMcpServers");
   const lockCache = new WeakMap<ServerSettings, ServerSettings>();
 
   const applyLocks = (current: ServerSettings): ServerSettings => {
@@ -437,7 +505,8 @@ export function makeManagedSettings(
               encodeSettings(current),
             ),
           );
-    const derived = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
+    const synced = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
+    const derived = startupLocked ? withoutProjectStartupChoices(synced) : synced;
     const result =
       maxRuntimeMode === undefined ? derived : clampDefaultRuntimeModes(derived, maxRuntimeMode);
     lockCache.set(current, result);
@@ -479,7 +548,11 @@ export function makeManagedSettings(
         }, tree),
       after,
     );
-    return { _tag: "Allowed", settings: decodeSettings(kept) };
+    const settings = decodeSettings(kept);
+    return {
+      _tag: "Allowed",
+      settings: startupLocked ? withStoredStartupChoices(settings, current) : settings,
+    };
   };
 
   // A file from before a setting replaced its legacy key holds the user's choice in that key, which

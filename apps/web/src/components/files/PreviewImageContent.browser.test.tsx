@@ -35,6 +35,27 @@ it("fits the image inside a pane with a fractional width", async () => {
   });
 });
 
+it("keeps every zoom control inside a narrow pane", async () => {
+  const host = document.createElement("div");
+  host.style.cssText =
+    "display:flex;flex-direction:column;width:150px;height:400px;overflow:hidden";
+  await using _screen = await render(
+    <PreviewImageContent src={png(640, 400)} name="photo.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const edge = host.getBoundingClientRect().right;
+
+  await vi.waitFor(() => {
+    const buttons = [...host.querySelectorAll("button[aria-label]")].filter(
+      (button) => !button.getAttribute("aria-label")!.startsWith("Zoom photo"),
+    );
+    expect(buttons.length).toBe(4);
+    for (const button of buttons) {
+      expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(edge);
+    }
+  });
+});
+
 it("cancels the pending image request when the preview closes", async () => {
   const session = cdp();
   const paused = vi.fn<(event: { networkId?: string }) => void>();
@@ -95,4 +116,75 @@ it("fits a retried TIFF to the pane and follows later resizes", async () => {
   await vi.waitFor(() => {
     expect(host.querySelector("img")?.getBoundingClientRect().width).toBeCloseTo(308);
   });
+});
+
+it("zooms the image on a trackpad pinch instead of the whole app", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(1600, 900)} name="wide.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const image = host.querySelector("img")!;
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
+  await expect.element(screen.getByText("29%")).toBeVisible();
+
+  // A desktop thread pop-out creates wheel events in its own window, not this one.
+  const popOut = document.createElement("iframe");
+  document.body.append(popOut);
+  const PopOutWheelEvent = (popOut.contentWindow as Window & typeof globalThis).WheelEvent;
+  const scroll = new PopOutWheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
+  image.dispatchEvent(scroll);
+  expect(scroll.defaultPrevented).toBe(false);
+
+  // Chromium and Electron send a pinch as a ctrl wheel; events before a render must compound.
+  for (let step = 0; step < 2; step++) {
+    const pinch = new PopOutWheelEvent("wheel", {
+      deltaY: -25,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    image.dispatchEvent(pinch);
+    expect(pinch.defaultPrevented).toBe(true);
+  }
+  await vi.waitFor(() =>
+    expect(image.getBoundingClientRect().width).toBeCloseTo(468 * Math.E ** 0.5, 0),
+  );
+  popOut.remove();
+
+  // Safari sends gesture events with a cumulative scale.
+  const before = image.getBoundingClientRect().width;
+  for (const [type, scale] of [
+    ["gesturestart", 1],
+    ["gesturechange", 0.5],
+  ] as const) {
+    const gesture = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(gesture, { scale });
+    image.dispatchEvent(gesture);
+    expect(gesture.defaultPrevented).toBe(true);
+  }
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeLessThan(before));
+});
+
+it("keeps a fit below the manual minimum when pinching out", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(20000, 100)} name="strip.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const image = host.querySelector("img")!;
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
+
+  await expect.element(screen.getByText("2%")).toBeVisible();
+
+  // Pinching out must leave the 2% fit alone, so pinching back in lands on 5%, not on 5% × e^0.25.
+  for (const deltaY of [25, -25]) {
+    image.dispatchEvent(
+      new WheelEvent("wheel", { deltaY, ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  }
+  await expect.element(screen.getByText("5%")).toBeVisible();
+  expect(image.getBoundingClientRect().width).toBeCloseTo(1000);
 });

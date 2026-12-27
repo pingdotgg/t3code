@@ -1,14 +1,16 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import {
   SourceControlProviderKind as SourceControlProviderKindSchema,
   type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 
 const FALLBACK_COOLDOWN = Duration.seconds(30);
 const MAX_FALLBACK_COOLDOWN = Duration.minutes(15);
@@ -41,16 +43,22 @@ interface RateLimitEntry {
   readonly retryAt: number;
 }
 
+export function retryHint(retryAt: number): string {
+  const time = DateTime.make(retryAt);
+  return Option.isSome(time) ? `Retry at ${DateTime.formatIso(time.value)}.` : "Retry later.";
+}
+
 export class SourceControlRateLimitPausedError extends Schema.TaggedError<SourceControlRateLimitPausedError>()(
   "SourceControlRateLimitPausedError",
   {
     provider: SourceControlProviderKindSchema,
     host: Schema.String,
     retryAt: Schema.Number,
+    resource: Schema.optionalKey(Schema.String),
   },
 ) {
   get detail(): string {
-    return `${this.provider} requests to ${this.host} are paused until the rate limit resets.`;
+    return `${this.provider} requests to ${this.host} are paused due to a rate limit. ${retryHint(this.retryAt)}`;
   }
 
   override get message(): string {
@@ -89,7 +97,7 @@ export function retryAtFromHeader(value: string | undefined, now: number): numbe
   if (/^\d+$/u.test(normalized)) {
     const seconds = Number(normalized);
     const retryAt = now + seconds * 1_000;
-    return Number.isSafeInteger(retryAt) ? retryAt : undefined;
+    return Number.isSafeInteger(retryAt) && retryAt > now ? retryAt : undefined;
   }
   const retryAt = Date.parse(normalized);
   return Number.isFinite(retryAt) && retryAt > now ? retryAt : undefined;

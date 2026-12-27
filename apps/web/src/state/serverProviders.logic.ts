@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 const CHECKED_AT_ONLY_KEYS = new Set(["usageLimits", "versionAdvisory"]);
 
@@ -25,10 +25,10 @@ function sameIgnoringCheckedAt(previous: object, next: object, nested: boolean):
 }
 
 /** Ignores checkedAt; requires config projection to preserve unchanged nested references. */
-export function reuseProvidersIgnoringCheckedAt(
-  previous: ReadonlyArray<ServerProvider> | null,
-  next: ReadonlyArray<ServerProvider>,
-): ReadonlyArray<ServerProvider> {
+export function reuseProvidersIgnoringCheckedAt<T extends ServerProvider>(
+  previous: ReadonlyArray<T> | null,
+  next: ReadonlyArray<T>,
+): ReadonlyArray<T> {
   if (previous === null) return next;
   const previousById = new Map(previous.map((provider) => [provider.instanceId, provider]));
   let same = previous.length === next.length;

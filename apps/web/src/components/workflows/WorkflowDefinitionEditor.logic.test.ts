@@ -25,10 +25,18 @@ describe("diskChange", () => {
 });
 
 describe("isSaveChord", () => {
-  const plain = { key: "s", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+  const plain = {
+    key: "s",
+    code: "KeyS",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+  };
   it.each([
     ["Cmd+S on macOS", { ...plain, metaKey: true }, true, true],
     ["Ctrl+S elsewhere", { ...plain, ctrlKey: true }, false, true],
+    ["Ctrl+S on a non-Latin layout", { ...plain, key: "ы", ctrlKey: true }, false, true],
     ["Ctrl+S on macOS", { ...plain, ctrlKey: true }, true, false],
     ["Cmd+Shift+S", { ...plain, metaKey: true, shiftKey: true, key: "S" }, true, false],
     ["Ctrl+Alt+S", { ...plain, ctrlKey: true, altKey: true }, false, false],

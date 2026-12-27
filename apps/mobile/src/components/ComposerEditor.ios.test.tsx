@@ -141,7 +141,7 @@ vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => (
 vi.mock("../features/settings/appearance/useScaledTextRole", () => ({
   useComposerTextRole: () => ({ fontSize: 16, lineHeight: 22 }),
 }));
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("../state/assets", () => ({ assetEnvironment: {} }));
 vi.mock("../state/attachments", () => ({ attachmentEnvironment: {} }));
 vi.mock("../state/session", () => ({ environmentSession: {} }));
@@ -271,4 +271,33 @@ it("sends the autocorrection the Send tap accepted, and its late event cannot re
     native.deliver!(lateCorrection);
   });
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("");
+});
+
+it("holds submission when a native paste has not reached the draft", async () => {
+  await using screen = await renderFlushableComposer();
+  await act(async () => emit("draft"));
+  native.pasteEventCount = pend("draft").eventCount;
+  await act(async () => {
+    expect(await screen.editor.current!.flushPendingInput()).toBe(false);
+  });
+  await act(async () => emit("draft with context"));
+  await act(async () => {
+    expect(await screen.editor.current!.flushPendingInput()).toBe(true);
+  });
+  expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("draft with context");
+  await act(async () => clearComposerDraftContent(DRAFT_KEY));
+});
+
+it("retains a sent draft's reset generation while its composer is off screen", async () => {
+  let generation: number;
+  {
+    await using _screen = await renderFlushableComposer();
+    await act(async () => clearComposerDraftContent(DRAFT_KEY));
+    generation = native.resetGeneration;
+    expect(generation).toBeGreaterThan(0);
+  }
+  await using _screen = await renderFlushableComposer();
+  expect(native.resetGeneration).toBe(generation);
+  await act(async () => clearComposerDraftContent(DRAFT_KEY));
+  expect(native.resetGeneration).toBeGreaterThan(generation);
 });

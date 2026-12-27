@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="__locale__">
+  <head>
+    <meta charset="utf-8" />
+    <title>__title__</title>
+    <style>
+      __styles__
+    </style>
+    <style>
+      body {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+      }
+      main {
+        width: min(100%, 480px);
+        padding: 24px;
+      }
+      p {
+        margin: 6px 0 16px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      code {
+        display: block;
+        padding: 10px 12px;
+        border-radius: 8px;
+        overflow-wrap: anywhere;
+        font: 12px/1.5 var(--mono);
+        color: var(--muted);
+        background: light-dark(#f4f4f5, #1c1c1c);
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        margin-top: 20px;
+        flex-wrap: wrap;
+      }
+      button {
+        white-space: normal;
+        height: auto;
+        min-height: 34px;
+        padding-block: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>__title__</h1>
+      <p>__detail__</p>
+      <code>__location__</code>
+      <div class="actions">
+        <button class="primary" onclick="location.reload()">__retry__</button>
+        <button onclick="window.desktopBridge.restoreBundledFrontend()">__restore__</button>
+      </div>
+    </main>
+  </body>
+</html>

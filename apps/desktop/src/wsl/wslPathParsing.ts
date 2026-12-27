@@ -46,8 +46,11 @@ export function extractDistroFromUncPath(windowsPath: string): string | null {
   return DISTRO_NAME_PATTERN.test(candidate) ? candidate : null;
 }
 
+// Trailing whitespace belongs to the picked folder's name; trimming it would name a sibling.
 export function wslUncPathToLinuxPath(windowsPath: string): string | null {
-  const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(?:\\(.*))?$/i.exec(windowsPath.trim());
+  const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(?:\\(.*))?$/i.exec(
+    windowsPath.trimStart(),
+  );
   if (!match) return null;
 
   const distro = match[1]!;

@@ -3,16 +3,15 @@ import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
 } from "@t3tools/client-runtime/pull-request-list";
-import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestActivity,
-  type PullRequestComment,
-  type PullRequestListEntry,
-  type PullRequestListResult,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestActivity,
+  PullRequestComment,
+  PullRequestListEntry,
+  PullRequestListResult,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { mSource } from "gt-i18n";
 
 import {
   appendPullRequestListPage,
@@ -28,11 +27,8 @@ import {
   withListedPullRequests,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
-import {
-  canPerformPullRequestAction,
-  pullRequestReviewSummary,
-  resolveMergeMethod,
-} from "./pullRequestPresentation.ts";
+import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
+import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
 
 const projectId = ProjectId.make("project");
 
@@ -293,19 +289,19 @@ describe("pullRequestReviewSummary", () => {
     });
     const reviewers = [{ login: "reviewer", name: null, avatarUrl: null }];
     expect(
-      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mFallback).title,
+      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mSource).title,
     ).toBe("Approved by reviewer");
     expect(
       pullRequestReviewSummary(
         { reviewers },
         activity({ comments: [approval], commits: [commit("late", "2026-11-01T02:00:00Z")] }),
-        mFallback,
+        mSource,
       ).title,
     ).toBe("Awaiting review");
   });
 });
 
-type ActionDetail = Parameters<typeof canPerformPullRequestAction>[0];
+type ActionDetail = PullRequestActionSubject;
 
 function actionDetail(overrides: Partial<ActionDetail> = {}): ActionDetail {
   return {
@@ -323,19 +319,7 @@ function actionDetail(overrides: Partial<ActionDetail> = {}): ActionDetail {
   };
 }
 
-describe("pull request actions", () => {
-  it("offers state actions only where they apply", () => {
-    const open = actionDetail();
-    expect(canPerformPullRequestAction(open, "merge")).toBe(true);
-    expect(canPerformPullRequestAction(open, "draft")).toBe(true);
-    expect(canPerformPullRequestAction(open, "ready")).toBe(false);
-    expect(canPerformPullRequestAction(actionDetail({ isDraft: true }), "merge")).toBe(false);
-    expect(
-      canPerformPullRequestAction(actionDetail({ mergeability: "conflicting" }), "merge"),
-    ).toBe(false);
-    expect(canPerformPullRequestAction(actionDetail({ state: "merged" }), "close")).toBe(false);
-  });
-
+describe("pull request merge method", () => {
   it("resolves merge method from selection, project default, saved preference, then allowed fallback", () => {
     const detail = actionDetail();
     expect(resolveMergeMethod(detail, "rebase", "merge", "merge")).toBe("rebase");

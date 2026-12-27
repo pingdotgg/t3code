@@ -10,7 +10,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
-import { Command } from "effect/cli";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Command from "effect/cli/Command";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -21,6 +22,71 @@ import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
+
+const makeBootServiceLayer = (stateDir: string, calls: Array<string>) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-service-home-" });
+      const unitPath = path.join(
+        homeDir,
+        ".config",
+        "systemd",
+        "user",
+        BootService.BOOT_SERVICE_UNIT_FILE,
+      );
+      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
+      yield* fs.writeFileString(
+        unitPath,
+        BootService.renderBootServiceUnit({
+          program: ["/usr/bin/t3", "__service-launcher"],
+          baseDir: stateDir,
+          logPath: path.join(stateDir, BootService.BOOT_SERVICE_LOG_FILE),
+          unitPath,
+        }),
+      );
+      const runResult = (code: number) =>
+        Effect.succeed({
+          stdout: "",
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(code),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        });
+      const runner = ProcessRunner.ProcessRunner.of({
+        run: (input) => {
+          if (input.command === "busctl") return runResult(1);
+          if (input.command === "systemctl") {
+            if (input.args.includes("stop")) {
+              calls.push("pause");
+            } else if (input.args.includes("restart")) {
+              calls.push("resume");
+            }
+            return runResult(0);
+          }
+          return Effect.die(`unexpected boot service command: ${input.command}`);
+        },
+      });
+      return BootService.layer({
+        baseDir: stateDir,
+        logsDir: stateDir,
+        cliVersion: "0.0.0",
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ProcessRunner.ProcessRunner, runner),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.UserId, 1000),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: homeDir } })),
+          ),
+        ),
+      );
+    }),
+  );
 
 // An empty home, so no boot service unit installed on this machine is read.
 const layerHost = Layer.mergeAll(
@@ -80,7 +146,7 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer))),
 );
 
-it.effect("doctor names a settings file the server rejects, and why", () =>
+it.effect("doctor distinguishes missing, unreadable and invalid settings files", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -88,13 +154,12 @@ it.effect("doctor names a settings file the server rejects, and why", () =>
     const stateDir = path.join(baseDir, "userdata");
     const settingsPath = path.join(stateDir, "settings.json");
     yield* fs.makeDirectory(stateDir, { recursive: true });
-    yield* fs.writeFileString(settingsPath, `{ "backgroundActivityProfile": "custom" }`);
     yield* SqlClient.SqlClient.pipe(
       Effect.flatMap((sql) => sql`CREATE TABLE fixture (id INTEGER)`),
       Effect.provide(NodeSqliteClient.layer({ filename: path.join(stateDir, "statev2.sqlite") })),
     );
 
-    yield* Command.runWith(doctorCommand, { version: "0.0.0" })([
+    const dryRun = Command.runWith(doctorCommand, { version: "0.0.0" })([
       "--base-dir",
       baseDir,
       "--dry-run",
@@ -111,6 +176,19 @@ it.effect("doctor names a settings file the server rejects, and why", () =>
       ),
     );
 
+    yield* dryRun;
+    assert.notInclude((yield* TestConsole.logLines).join("\n"), settingsPath);
+
+    // A directory fails to read even when the test runs as root.
+    yield* fs.makeDirectory(settingsPath);
+    yield* dryRun;
+    const unreadable = (yield* TestConsole.logLines).join("\n");
+    assert.include(unreadable, `Cannot read settings file (BadResource): ${settingsPath}`);
+    assert.notInclude(unreadable, "using default settings");
+
+    yield* fs.remove(settingsPath, { recursive: true });
+    yield* fs.writeFileString(settingsPath, `{ "backgroundActivityProfile": "custom" }`);
+    yield* dryRun;
     const output = (yield* TestConsole.logLines).join("\n");
     assert.include(output, `Settings file rejected: ${settingsPath}`);
     assert.include(output, "backgroundActivityProfile");
@@ -129,6 +207,9 @@ it.effect(
       const path = yield* Path.Path;
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-" });
       const serverRuntimeStatePath = path.join(stateDir, "server-runtime.json");
+      const dbPath = path.join(stateDir, "statev2.sqlite");
+      yield* fs.writeFileString(dbPath, "");
+      const file = yield* fs.stat(dbPath);
       const calls: string[] = [];
       const services =
         yield* Effect.context<Effect.Services<ReturnType<typeof acquireServerOwnership>>>();
@@ -142,24 +223,19 @@ it.effect(
       );
       const doctor = (dryRun: boolean) =>
         runDoctor(
-          { dbPath: path.join(stateDir, "statev2.sqlite"), serverRuntimeStatePath },
+          { dbPath, serverRuntimeStatePath },
           { fix: true, dryRun, interactive: false },
         ).pipe(
           Effect.provide(
             Layer.mergeAll(
-              Layer.mock(BootService.BootService)({
-                withStopped: (operation) =>
-                  Effect.sync(() => calls.push("pause")).pipe(
-                    Effect.andThen(operation),
-                    Effect.ensuring(Effect.sync(() => calls.push("resume"))),
-                  ),
-              }),
+              makeBootServiceLayer(stateDir, calls),
               Layer.succeed(DatabaseMaintenance, {
                 inspect: () =>
                   Effect.succeed({
                     databaseBytes: 2000,
                     reclaimableBytes: 1000,
-                    incrementalVacuumEnabled: false,
+                    file,
+                    autoVacuum: 0,
                     legacyDatabaseBytes: 4000,
                     legacyOnlyRecords: { projects: 0, threads: 0 },
                   }),
@@ -218,30 +294,28 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-space-" });
+      const dbPath = path.join(stateDir, "statev2.sqlite");
+      yield* fs.writeFileString(dbPath, "");
+      const file = yield* fs.stat(dbPath);
       const calls: string[] = [];
       const hugeLiveBytes = 1024 ** 5;
       const refused = yield* runDoctor(
         {
-          dbPath: path.join(stateDir, "statev2.sqlite"),
+          dbPath,
           serverRuntimeStatePath: path.join(stateDir, "server-runtime.json"),
         },
         { fix: true, dryRun: false, interactive: false },
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.mock(BootService.BootService)({
-              withStopped: (operation) =>
-                Effect.sync(() => calls.push("pause")).pipe(
-                  Effect.andThen(operation),
-                  Effect.ensuring(Effect.sync(() => calls.push("resume"))),
-                ),
-            }),
+            makeBootServiceLayer(stateDir, calls),
             Layer.succeed(DatabaseMaintenance, {
               inspect: () =>
                 Effect.succeed({
                   databaseBytes: hugeLiveBytes,
                   reclaimableBytes: 0,
-                  incrementalVacuumEnabled: false,
+                  file,
+                  autoVacuum: 0,
                   legacyDatabaseBytes: null,
                   legacyOnlyRecords: null,
                 }),
