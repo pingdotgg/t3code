@@ -3585,6 +3585,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // Excluding checkpoint matches from Git's output still walks their loose refs on Windows.
   // Collect sibling prefixes, including custom ones, so Git can skip that directory entirely.
+  // Untraced: readBranchPickerRefs' span covers both reads.
   const readPickerRefScope = Effect.fnUntraced(
     function* (cwd: string) {
       if (hostPlatform !== "win32") return null;

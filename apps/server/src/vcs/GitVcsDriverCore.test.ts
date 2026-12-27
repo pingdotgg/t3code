@@ -7708,8 +7708,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         const first = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let headAfterScan: string | null = null;
+        const spawner = ChildProcessSpawner.make((command) =>
+          delegate.spawn(command).pipe(
+            Effect.map((handle) =>
+              ChildProcess.isStandardCommand(command) && command.args.includes("for-each-ref")
+                ? ChildProcessSpawner.makeHandle({
+                    ...handle,
+                    exitCode: handle.exitCode.pipe(
+                      Effect.tap(() =>
+                        Effect.sync(() => {
+                          if (headAfterScan !== null)
+                            NodeFS.writeFileSync(NodePath.join(cwd, ".git", "HEAD"), headAfterScan);
+                        }),
+                      ),
+                    ),
+                  })
+                : handle,
+            ),
+          ),
+        );
         const driver = yield* makeGitVcsDriverCore().pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
         const snapshot = driver.readStatusRefreshRefs(cwd);
         const before = yield* snapshot;
@@ -7732,7 +7754,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["checkout", "-b", "same-commit"]);
         const attached = yield* snapshot;
         assert.isNotNull(attached);
-        yield* git(cwd, ["checkout", "--detach"]);
+        // The scan already marked the branch when HEAD detaches at the same commit.
+        headAfterScan = `${first}\n`;
+        assert.isNull(yield* snapshot);
+        headAfterScan = null;
         const detached = yield* snapshot;
         assert.isNotNull(detached);
         assert.notEqual(detached, attached);
@@ -7740,6 +7765,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const moved = yield* snapshot;
         assert.isNotNull(moved);
         assert.notEqual(moved, detached);
+        headAfterScan = `${first}\n`;
+        assert.isNull(yield* snapshot);
       }),
     );
 
