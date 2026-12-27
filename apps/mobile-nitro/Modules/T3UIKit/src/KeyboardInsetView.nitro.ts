@@ -22,4 +22,9 @@ export declare class KeyboardInsetView extends View {
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
    */
   contentRise: number;
+  /**
+   * The height the header covers. `contentRise` stops there, and hides content that no longer fits
+   * between it and the last child.
+   */
+  contentTop: number;
 }

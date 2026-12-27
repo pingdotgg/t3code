@@ -532,6 +532,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   return (
     <KeyboardInset
       contentRise={HERO_RISE}
+      contentTop={insets.top}
       layout={{ flex: 1 }}
       style={{ background: theme.screen }}
     >

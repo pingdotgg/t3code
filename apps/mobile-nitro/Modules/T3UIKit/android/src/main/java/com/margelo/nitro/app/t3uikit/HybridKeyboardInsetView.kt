@@ -20,6 +20,7 @@ import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 class HybridKeyboardInsetView
@@ -37,6 +38,12 @@ private constructor(
     get() = host.contentRise.toDouble()
     set(value) {
       host.contentRise = value.toFloat()
+    }
+
+  override var contentTop: Double
+    get() = host.contentTop.toDouble()
+    set(value) {
+      host.contentTop = value.toFloat()
     }
 
   init {
@@ -75,6 +82,13 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
 
   var contentRise: Float = 0f
+    set(value) {
+      if (field == value) return
+      field = value
+      applyInsetsToChildren()
+    }
+
+  var contentTop: Float = 0f
     set(value) {
       if (field == value) return
       field = value
@@ -222,13 +236,20 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       }
     }
     // Content placed part-way down keeps that place in the space the composer and keyboard leave.
-    val rise = -coveredPx * contentRise
+    val rise = coveredPx * contentRise
     for (i in 0 until childCount) {
       val child = getChildAt(i)
       if (child === scrollToEndButton || child is HybridListView.ListViewShell) continue
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
-      if (height > 0 && childHeight >= height - (48 * density).roundToInt()) {
-        child.translationY = rise
+      val rises = height > 0 && childHeight >= height - (48 * density).roundToInt()
+      val content = if (rises && contentRise > 0f) contentExtentPx(child) else null
+      val childRise =
+        if (content == null) rise else min(rise, max(0f, content.first - contentTop * density))
+      if (rises) child.translationY = -childRise
+      if (contentRise > 0f) {
+        // Set on every child: mid-rotation the composer can measure as tall as content for one pass.
+        val fits = content == null || content.last - childRise <= height - coveredPx
+        child.visibility = if (fits) View.VISIBLE else View.INVISIBLE
       }
     }
 
@@ -238,6 +259,15 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     boundList?.setExtraBottomPaddingPx(listBottom)
 
     positionScrollToEndButton(listBottom)
+  }
+
+  // The top and bottom of what a child shows before it rises, without the empty views that space it.
+  private fun contentExtentPx(child: View): IntRange? {
+    val group = child as? ViewGroup ?: return null
+    val views =
+      (0 until group.childCount).map(group::getChildAt).filter { it.width > 0 && it.height > 0 }
+    if (views.isEmpty()) return null
+    return child.top + views.minOf { it.top }..child.top + views.maxOf { it.bottom }
   }
 
   private fun positionScrollToEndButton(listBottom: Int) {

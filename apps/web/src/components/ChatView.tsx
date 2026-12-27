@@ -494,6 +494,7 @@ import {
   useSystemComposerBanners,
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
+import { clearDraftHeroFit, fitDraftHero } from "./chat/draftHeroFit";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
 import {
@@ -2855,6 +2856,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!composerOverlayElement) return;
 
     const updateHeight = () => {
+      if (isDraftHeroState) fitDraftHero(composerOverlayElement);
       publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
     };
 
@@ -2863,10 +2865,15 @@ export default function ChatView(props: ChatViewProps) {
     const stack = isDraftHeroState
       ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')
       : null;
-    return observeResize(
-      stack ? [composerOverlayElement, stack] : composerOverlayElement,
+    const headline = stack?.querySelector<HTMLElement>("[data-draft-hero-headline]");
+    const stopObserving = observeResize(
+      [composerOverlayElement, stack, headline].filter((element) => element != null),
       updateHeight,
     );
+    return () => {
+      stopObserving();
+      clearDraftHeroFit(composerOverlayElement);
+    };
   }, [
     composerOverlayElement,
     isDraftHeroState,
@@ -4470,7 +4477,7 @@ export default function ChatView(props: ChatViewProps) {
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
                   {isDraftHeroState ? (
-                    <div className="absolute inset-x-0 bottom-full">
+                    <div data-draft-hero-headline className="absolute inset-x-0 bottom-full">
                       <div
                         // The dictation level pill floats in the same spot, so the headline steps up for it.
                         className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0 group-has-data-[chat-composer-dictation-pill]/composer-stack:pb-14"
