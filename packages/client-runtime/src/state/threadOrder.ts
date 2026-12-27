@@ -142,7 +142,7 @@ function savedOrder(row: OrderRow, section: PendingThreadOrder["section"]) {
   return {
     key: storedKey(row, section),
     anchor: section === "pinned" ? (row.pinnedAt ?? "") : (row.unsettledAt ?? row.createdAt),
-    group: threadListGroupId(row) ?? null,
+    group: row.group?.id ?? null,
   };
 }
 

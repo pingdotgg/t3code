@@ -39,7 +39,6 @@ import {
   asLaunchingThread,
   createInboxReturnTracker,
   inboxActiveOrder,
-  isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   createMemoizedSettledThreadSorter,
@@ -57,7 +56,6 @@ import {
   pinnedThreadsByGroup,
   threadGroupDestinations,
   threadGroupPinTargets,
-  threadListGroupId,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
@@ -801,16 +799,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             const grouped = optimisticDrop.group
               ? { ...projected, group: optimisticDrop.group.to }
               : projected;
-            const section: SidebarSection =
-              optimisticDrop.section === "pinned"
-                ? "pinned"
-                : optimisticDrop.section === "settled"
-                  ? "settled"
-                  : workingShelfEnabled && !threadListGroupId(grouped) && isThreadWorking(projected)
-                    ? "working"
-                    : "active";
             return {
-              section,
+              section: optimisticDrop.section,
               thread: optimisticDrop.clearsSnooze
                 ? grouped
                 : { ...grouped, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },

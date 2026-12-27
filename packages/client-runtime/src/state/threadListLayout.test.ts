@@ -198,6 +198,11 @@ describe("buildThreadListItems", () => {
     const layout = buildThreadListItems({ ...input, threads: [parent, child, other] });
     expect(layout.groupHeadings).toEqual([]);
     expect(layout.items.map((item) => item.thread.id)).toEqual([other.id, parent.id, child.id]);
+    // Snoozing a settled thread leaves its settlement override in place.
+    const snoozed = { ...child, snoozedUntil: "2026-06-03T09:00:00.000Z" };
+    expect(
+      buildThreadListItems({ ...input, threads: [parent, snoozed] }).groupHeadings,
+    ).toMatchObject([{ heading: { section: "active", count: 1 } }]);
     expect(
       buildThreadListItems({
         ...input,
