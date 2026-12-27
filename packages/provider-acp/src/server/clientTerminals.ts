@@ -152,9 +152,11 @@ function acpTerminalCommand(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly forceKillAfter: Duration.Input;
 }) {
-  const options = {
+  const options: ChildProcess.CommandOptions = {
     cwd: input.request.cwd ?? input.defaultCwd,
     env: input.environment,
+    // ACP has no request to write or close stdin, so a pipe would leave readers waiting forever.
+    stdin: "ignore",
     forceKillAfter: input.forceKillAfter,
   };
   const isShellSource = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
