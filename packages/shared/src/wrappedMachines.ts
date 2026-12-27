@@ -61,8 +61,73 @@ function usageProviderOf(driver: string): UsageProviderKind | null {
   return isUsageProvider(provider) ? provider : null;
 }
 
-/** When T3 Code first stored what a turn cost. Earlier spend has no T3 Code side to compare. */
+type WrappedSpend = NonNullable<WrappedHistory["spend"]>;
+
+/**
+ * The UTC day the spend period starts on, when that is after the first priced turn; else null.
+ * Turns stored without token counts cost something too, so a stretch where they outweigh the
+ * priced ones would be named with almost nothing of what it cost. The period starts on the priced
+ * day from which priced spend exceeds the estimate of the missed turns by the most.
+ */
+export function wrappedSpendStart(histories: ReadonlyArray<WrappedHistory>): number | null {
+  // A thread moved between machines is on both, and counts once, as in the report.
+  const priced = new Map<string, { readonly dayMs: number; readonly usd: number }>();
+  const missed = new Map<string, { readonly dayMs: number; readonly usd: number }>();
+  for (const { threads, spend } of histories) {
+    if (!spend || spend.items.length === 0) continue;
+    // An older server has no days to start a later period from.
+    if (spend.days === undefined) return null;
+    for (const [list, rows] of [
+      [priced, spend.byDay ?? []],
+      [missed, spend.missed ?? []],
+    ] as const) {
+      for (const [t, dayMs, usd] of rows) {
+        const key = `${threads[t]}\n${dayMs}`;
+        if (usd > (list.get(key)?.usd ?? 0)) list.set(key, { dayMs, usd });
+      }
+    }
+  }
+  const net = new Map<number, number>();
+  const pricedDays = new Set<number>();
+  for (const { dayMs, usd } of priced.values()) {
+    pricedDays.add(dayMs);
+    net.set(dayMs, (net.get(dayMs) ?? 0) + usd);
+  }
+  for (const { dayMs, usd } of missed.values()) net.set(dayMs, (net.get(dayMs) ?? 0) - usd);
+  let start: number | null = null;
+  let first: number | null = null;
+  let best = -Infinity;
+  let ahead = 0;
+  for (const [dayMs, usd] of Array.from(net).sort((a, b) => b[0] - a[0])) {
+    ahead += usd;
+    if (!pricedDays.has(dayMs)) continue;
+    first = dayMs;
+    // Going back in time, so of two equal starts the earlier one wins.
+    if (ahead >= best) {
+      best = ahead;
+      start = dayMs;
+    }
+  }
+  return start === first ? null : start;
+}
+
+/** A machine's `items`, or of the days from `from` on alone. */
+export function wrappedSpendItems(spend: WrappedSpend, from: number | null): WrappedSpend["items"] {
+  if (from === null || spend.days === undefined) return spend.items;
+  const items = new Map<string, WrappedSpend["items"][number]>();
+  for (const [t, dayMs, m, d, usd] of spend.days) {
+    if (dayMs < from) continue;
+    const key = `${t}:${m ?? ""}:${d}`;
+    const item = items.get(key);
+    items.set(key, { t, ...(m === null ? {} : { m }), d, usd: (item?.usd ?? 0) + usd });
+  }
+  return Array.from(items.values());
+}
+
+/** When the spend period starts. Earlier spend has no T3 Code side to compare. */
 export const wrappedSpendSince = (histories: ReadonlyArray<WrappedHistory>): number | null => {
+  const start = wrappedSpendStart(histories);
+  if (start !== null) return start;
   const starts = histories.flatMap(({ spend }) => (spend && spend.since > 0 ? [spend.since] : []));
   return starts.length === 0 ? null : Math.min(...starts);
 };
@@ -77,9 +142,10 @@ export function wrappedMachines(
 ): WrappedMachines | undefined {
   // A thread moved between machines is on both. It counts where it cost more, as in the report.
   const claims = new Map<string, { source: WrappedMachineSource; driver: string; usd: number }>();
+  const from = wrappedSpendStart(sources.map(({ history }) => history));
   for (const source of sources) {
     const { threads, models, spend } = source.history;
-    for (const { t, m, d = "", usd } of spend?.items ?? []) {
+    for (const { t, m, d = "", usd } of spend ? wrappedSpendItems(spend, from) : []) {
       const key = `${threads[t]}\n${m === undefined ? "" : models[m]?.name}\n${d}`;
       const claim = claims.get(key);
       if (!claim || usd > claim.usd) claims.set(key, { source, driver: d, usd });

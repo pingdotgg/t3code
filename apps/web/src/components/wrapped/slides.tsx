@@ -1909,6 +1909,14 @@ export function MachinesSlide({ report, vp }: SlideProps) {
             </b>{" "}
             of your <Var>{format.dollars(machines.usd, locale)}</Var> in T3 Code.
           </T>
+        ) : spend.recentMissed ? (
+          <T>
+            You spent at least{" "}
+            <b>
+              <Var>{format.dollars(spend.recentUsd, locale)}</Var>
+            </b>{" "}
+            in T3 Code in the last 30 days.
+          </T>
         ) : (
           <T>
             You spent{" "}

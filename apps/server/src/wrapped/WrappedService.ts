@@ -221,6 +221,12 @@ const make = Effect.gen(function* () {
       { t: number; m: number | undefined; d: string; usd: number }
     >();
     const dayTotals = new Map<string, { t: number; dayMs: number; usd: number }>();
+    const dayModelTotals = new Map<
+      string,
+      { t: number; dayMs: number; m: number | undefined; d: string; usd: number }
+    >();
+    const countedByProvider = new Map<string, { turns: number; usd: number }>();
+    const missedTurns = new Map<string, { t: number; dayMs: number; d: string; turns: number }>();
     let earliestAt = Infinity;
 
     for (const row of turnRows) {
@@ -228,8 +234,20 @@ const make = Effect.gen(function* () {
       if (row.startedAt !== null && endedAt >= COMPARED_FROM_MS) {
         turns.push([thread(row.threadId), Date.parse(row.startedAt), endedAt]);
       }
-      if (rateTable === null || row.usageStatus !== "complete") continue;
-      if (row.localCommand === 1 || row.model === null) continue;
+      if (rateTable === null || row.localCommand === 1) continue;
+      const provider = row.ranBy ?? "";
+      const dayMs = Math.floor(endedAt / 86_400_000) * 86_400_000;
+      if (row.usageStatus !== "complete") {
+        // Its cost is unknown, but the report has to know that the day is not all there.
+        if (!Number.isFinite(endedAt)) continue;
+        const t = thread(row.threadId);
+        const missedKey = `${t}:${dayMs}:${provider}`;
+        const missed = missedTurns.get(missedKey);
+        if (missed) missed.turns += 1;
+        else missedTurns.set(missedKey, { t, dayMs, d: provider, turns: 1 });
+        continue;
+      }
+      if (row.model === null) continue;
       const inputTokens = row.inputTokens ?? 0;
       const outputTokens = row.outputTokens ?? 0;
       if (inputTokens <= 0 && outputTokens <= 0) continue;
@@ -252,17 +270,35 @@ const make = Effect.gen(function* () {
       if (Number.isFinite(endedAt) && endedAt < earliestAt) earliestAt = endedAt;
       const t = thread(row.threadId);
       const m = model(row.ranBy, row.model);
-      const key = `${t}:${m ?? ""}:${row.ranBy ?? ""}`;
+      const key = `${t}:${m ?? ""}:${provider}`;
       const existing = spendTotals.get(key);
       if (existing) existing.usd += usd;
-      else spendTotals.set(key, { t, m, d: row.ranBy ?? "", usd });
+      else spendTotals.set(key, { t, m, d: provider, usd });
+      const counted = countedByProvider.get(provider);
+      if (counted) {
+        counted.turns += 1;
+        counted.usd += usd;
+      } else countedByProvider.set(provider, { turns: 1, usd });
       if (Number.isFinite(endedAt)) {
-        const dayMs = Math.floor(endedAt / 86_400_000) * 86_400_000;
         const dayKey = `${t}:${dayMs}`;
         const existingDay = dayTotals.get(dayKey);
         if (existingDay) existingDay.usd += usd;
         else dayTotals.set(dayKey, { t, dayMs, usd });
+        const dayModelKey = `${dayKey}:${m ?? ""}:${provider}`;
+        const existingDayModel = dayModelTotals.get(dayModelKey);
+        if (existingDayModel) existingDayModel.usd += usd;
+        else dayModelTotals.set(dayModelKey, { t, dayMs, m, d: provider, usd });
       }
+    }
+
+    const missedByDay = new Map<string, { t: number; dayMs: number; usd: number }>();
+    for (const { t, dayMs, d, turns: missed } of missedTurns.values()) {
+      const counted = countedByProvider.get(d);
+      const usd = counted ? (missed * counted.usd) / counted.turns : 0;
+      const dayKey = `${t}:${dayMs}`;
+      const existing = missedByDay.get(dayKey);
+      if (existing) existing.usd += usd;
+      else missedByDay.set(dayKey, { t, dayMs, usd });
     }
 
     const spend: WrappedHistory["spend"] =
@@ -281,6 +317,14 @@ const make = Effect.gen(function* () {
             byDay: Array.from(dayTotals.values())
               .map(({ t, dayMs, usd }) => [t, dayMs, Math.round(usd * 100) / 100] as const)
               .filter(([, , usd]) => usd > 0),
+            // Finer than cents: a period sums many of these, and cheap turns would round away.
+            days: Array.from(dayModelTotals.values()).map(
+              ({ t, dayMs, m, d, usd }) =>
+                [t, dayMs, m ?? null, d, Math.round(usd * 10_000) / 10_000] as const,
+            ),
+            missed: Array.from(missedByDay.values()).map(
+              ({ t, dayMs, usd }) => [t, dayMs, Math.round(usd * 100) / 100] as const,
+            ),
           };
 
     const prompts = promptRows

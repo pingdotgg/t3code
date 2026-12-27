@@ -9,7 +9,7 @@ import {
   WRAPPED_UNTIL,
   WRAPPED_YEAR,
 } from "./wrappedEveryone.ts";
-import type { WrappedMachines } from "./wrappedMachines.ts";
+import { type WrappedMachines, wrappedSpendItems, wrappedSpendStart } from "./wrappedMachines.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -207,7 +207,7 @@ export interface WrappedReport {
   }>;
   /** API-price USD from T3 Code's own turns, only when at least $20 was priced. */
   readonly spend?: {
-    /** Earliest priced day (`YYYY-MM-DD`). */
+    /** First day of the priced period (`YYYY-MM-DD`). The amounts below are of that period. */
     readonly since: string;
     /** Latest priced day. Agents can go on after the last prompt. */
     readonly until: string;
@@ -218,6 +218,8 @@ export interface WrappedReport {
     readonly restUsd: number;
     /** What the compared days cost, and its place among everyone's T3 Code spend if in the top 10%. */
     readonly recentUsd: number;
+    /** Set when turns in the compared days were stored without token counts, so they cost more. */
+    readonly recentMissed?: true;
     readonly topPercent?: number;
     /** Single highest-spend day across all machines. */
     readonly peakDay?: { readonly day: string; readonly usd: number };
@@ -654,6 +656,9 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const spendByKey = new Map<string, SpendItem>();
   const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
   let spendSince = Infinity;
+  const spendFrom = wrappedSpendStart(histories);
+  const periodSpendByKey = new Map<string, SpendItem>();
+  let recentMissed = false;
   const dedupe = histories.length > 1;
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
   const seen = dedupe ? new Set<string>() : null;
@@ -700,15 +705,21 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       if (history.spend.since > 0 && history.spend.since < spendSince) {
         spendSince = history.spend.since;
       }
-      for (const item of history.spend.items) {
-        const threadId = thread(item.t);
-        const named = model(item.m);
-        const key = `${threadId}\n${named?.name ?? ""}\n${item.d ?? ""}`;
-        const existing = spendByKey.get(key);
-        if (!existing || item.usd > existing.usd) {
-          spendByKey.set(key, { threadId, model: named, usd: item.usd });
+      for (const [byKey, items] of [
+        [spendByKey, history.spend.items],
+        [periodSpendByKey, spendFrom === null ? [] : wrappedSpendItems(history.spend, spendFrom)],
+      ] as const) {
+        for (const item of items) {
+          const threadId = thread(item.t);
+          const named = model(item.m);
+          const key = `${threadId}\n${named?.name ?? ""}\n${item.d ?? ""}`;
+          const existing = byKey.get(key);
+          if (!existing || item.usd > existing.usd) {
+            byKey.set(key, { threadId, model: named, usd: item.usd });
+          }
         }
       }
+      if (history.spend.missed?.some(([, dayMs]) => dayMs >= COMPARED_FROM_MS)) recentMissed = true;
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
         const key = `${thread(t)}\n${dayMs}`;
         const existing = spendByThreadDay.get(key);
@@ -729,6 +740,9 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
     spend: Array.from(spendByKey.values()),
     spendByDay: Array.from(spendByThreadDay.values()),
     spendSince: Number.isFinite(spendSince) ? spendSince : null,
+    spendPeriod:
+      spendFrom === null ? null : { from: spendFrom, items: Array.from(periodSpendByKey.values()) },
+    recentMissed,
   };
 }
 
@@ -739,15 +753,22 @@ function spendReport(
   items: ReadonlyArray<SpendItem>,
   byDay: ReadonlyArray<{ readonly dayMs: number; readonly usd: number }>,
   sinceAt: number | null,
+  /** Set when the period starts after the first priced turn: its UTC day and what it holds. */
+  period: { readonly from: number; readonly items: ReadonlyArray<SpendItem> } | null,
+  recentMissed: boolean,
   prompts: ReadonlyArray<Prompt>,
   dayOf: (at: number) => string,
 ): WrappedReport["spend"] {
   if (sinceAt === null || items.length === 0) return undefined;
+  // All that was priced decides if there is a slide. A period that starts later shows less of it.
+  if (items.reduce((total, { usd }) => total + usd, 0) < MIN_SPEND_USD) return undefined;
+  const from = period?.from ?? sinceAt;
+  const days = period ? byDay.filter(({ dayMs }) => dayMs >= period.from) : byDay;
   let totalUsd = 0;
   let unlistedUsd = 0;
   const byModel = new Map<string, { model: WrappedModel; usd: number }>();
   const byFamily = new Map<WrappedFamily, number>();
-  for (const item of items) {
+  for (const item of period?.items ?? items) {
     totalUsd += item.usd;
     if (!item.model) {
       unlistedUsd += item.usd;
@@ -758,13 +779,13 @@ function spendReport(
     else byModel.set(item.model.name, { model: item.model, usd: item.usd });
     byFamily.set(item.model.family, (byFamily.get(item.model.family) ?? 0) + item.usd);
   }
-  if (totalUsd < MIN_SPEND_USD) return undefined;
+  if (Math.round(totalUsd) < 1) return undefined;
   const sorted = Array.from(byModel.values()).sort((a, b) => b.usd - a.usd);
   const topModels = sorted.slice(0, 3);
   const restUsd = sorted.slice(3).reduce((sum, entry) => sum + entry.usd, unlistedUsd);
 
   // Only compare prompt leader vs spend leader inside the priced window.
-  const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
+  const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= from);
   const [topPromptFamily] = Array.from(
     Map.groupBy(windowPrompts, (prompt) => prompt.family),
     ([family, list]) => ({ family, count: list.length }),
@@ -789,7 +810,7 @@ function spendReport(
       : undefined;
 
   const dailySpend = new Map<string, number>();
-  for (const { dayMs, usd } of byDay) {
+  for (const { dayMs, usd } of days) {
     // UTC day start maps directly to its YYYY-MM-DD date.
     const day = DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayMs));
     dailySpend.set(day, (dailySpend.get(day) ?? 0) + usd);
@@ -805,10 +826,15 @@ function spendReport(
   );
   const place = topPercent(recentUsd, EVERYONE.stats.spend);
 
+  // A later start is a UTC day, like the days the peak and the end are read from.
+  const since = period
+    ? DateTime.formatIsoDateUtc(DateTime.makeUnsafe(period.from))
+    : dayOf(sinceAt);
   return {
-    since: dayOf(sinceAt),
-    until: Array.from(dailySpend.keys()).reduce((a, b) => (b > a ? b : a), dayOf(sinceAt)),
+    since,
+    until: Array.from(dailySpend.keys()).reduce((a, b) => (b > a ? b : a), since),
     recentUsd,
+    ...(recentMissed ? { recentMissed: true as const } : {}),
     ...(place !== null && place <= 10 ? { topPercent: place } : {}),
     totalUsd,
     models: topModels,
@@ -997,7 +1023,15 @@ export function buildWrappedReport(
     away: busiestBreak(compared, history.turns),
     workday: busiestWorkday(runs, dayOf),
     launches: launches(prompts),
-    spend: spendReport(history.spend, history.spendByDay, history.spendSince, prompts, dayOf),
+    spend: spendReport(
+      history.spend,
+      history.spendByDay,
+      history.spendSince,
+      history.spendPeriod,
+      history.recentMissed,
+      prompts,
+      dayOf,
+    ),
     families: familyShares(periods, unit),
     mainModel: mainModel(withModel),
     handoffs: handoffs(history.tasks, ownThreads),

@@ -84,6 +84,34 @@ export const WrappedHistory = Schema.Struct({
           ]),
         ),
       ),
+      /**
+       * `items` by UTC day: thread, day start, model (null when unlisted), provider and USD. The
+       * period can then start later than `since` without losing its models.
+       */
+      days: Schema.optionalKey(
+        Schema.Array(
+          Schema.Tuple([
+            WrappedIndex,
+            WrappedMillis,
+            Schema.NullOr(WrappedIndex),
+            Schema.String,
+            Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+          ]),
+        ),
+      ),
+      /**
+       * Thread, UTC day start and an estimate of what its turns without token counts cost: each
+       * at the average of its provider's counted turns here, or 0 when that provider has none.
+       */
+      missed: Schema.optionalKey(
+        Schema.Array(
+          Schema.Tuple([
+            WrappedIndex,
+            WrappedMillis,
+            Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+          ]),
+        ),
+      ),
     }),
   ),
   /** Set by a client that read an older server's threads. The server's own answer replaces it. */
