@@ -34,7 +34,7 @@ import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerL
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useStableCallback } from "../../lib/useStableCallback";
-import { useAppActive } from "../../lib/appState";
+import { isAppActive, subscribeAppState, useAppActive } from "../../lib/appState";
 import {
   effectiveSnoozed,
   threadWokeAt,
@@ -402,13 +402,18 @@ const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animate
 
 // A child, so focus and app state changes do not re-render the thread body.
 // The native stack keeps covered screens mounted, so gate on focus too.
-function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }) {
+function ThreadViewEffects(props: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly visitRef: ScopedThreadRef | null;
+}) {
   const screenIsFocused = useIsFocused();
   const appIsActive = useAppActive();
   const threadRef = screenIsFocused && appIsActive ? props.threadRef : null;
   const config = useEnvironmentServerConfig(threadRef?.environmentId ?? null);
   const theme = useHtmlRenderTheme();
   useAtomMount(threadStreamHaptics(threadRef));
+  // The tracker follows the app state itself, so returning to the app is not a new open.
+  useAtomMount(threadVisitTracker(screenIsFocused ? props.visitRef : null));
   useAtomMount(
     previewEnvironment.htmlPreviewTheme(
       config?.environment.capabilities.htmlPreviewTheme === true ? threadRef : null,
@@ -444,6 +449,11 @@ const threadVisitTracker = createThreadVisitTracker({
   threadShellAtom: createWakeAwareShellAtom(environmentThreadShells.threadShellAtom),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  // A result that lands while the app is in the background is still unread.
+  viewingAtom: Atom.make((get) => {
+    get.addFinalizer(subscribeAppState(() => get.setSelf(isAppActive())));
+    return isAppActive();
+  }).pipe(Atom.withLabel("mobile:app-viewed")),
 });
 
 // Past the composer's 180 ms height animation.
@@ -1503,14 +1513,6 @@ function ThreadDetailBody(
     }
   };
   const showContent = props.showContent ?? true;
-  // Showing the thread counts as viewing it, before its live shell arrives too.
-  useAtomMount(
-    threadVisitTracker(
-      showContent && !props.draftMode
-        ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
-        : null,
-    ),
-  );
   const layoutVariant = props.layoutVariant ?? "compact";
   const isSplitLayout = layoutVariant !== "compact";
   const contentMaxWidth =
@@ -1896,7 +1898,15 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
-      <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
+      <ThreadViewEffects
+        threadRef={props.selectedThreadDetailRef}
+        // Showing the thread counts as viewing it, before its live shell arrives too.
+        visitRef={
+          showContent && !props.draftMode
+            ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
+            : null
+        }
+      />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(
