@@ -15,6 +15,7 @@ import {
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
   readTailscaleServeRootHolder,
+  readTailscaleServePortIsShareable,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
@@ -288,7 +289,11 @@ const formatPairOutput = (input: {
 type EnvironmentProbeResult =
   | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
   | { readonly _tag: "unreachable" }
+  | { readonly _tag: "path-not-mounted" }
   | { readonly _tag: "not-a-t3-server" };
+
+// Tailscale Serve's reply for a path without a handler. It is Go's stock one, so other servers send it too.
+const GO_NOT_FOUND_BODY = "404 page not found\n";
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
@@ -305,6 +310,15 @@ const probeEnvironmentDescriptor: (
     // Gateway errors identify stale proxy mappings that pairing may repair.
     if (response.status === 502 || response.status === 503 || response.status === 504) {
       return { _tag: "unreachable" } as const;
+    }
+    if (response.status === 404) {
+      const body = yield* response.text.pipe(
+        Effect.timeout(PAIR_PROBE_TIMEOUT),
+        Effect.orElseSucceed(() => ""),
+      );
+      return {
+        _tag: body === GO_NOT_FOUND_BODY ? "path-not-mounted" : "not-a-t3-server",
+      } as const;
     }
     const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
@@ -469,7 +483,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       servePort: input.servePort,
     });
 
-    // Only unreachable ports or this environment's mappings are safe to reconfigure.
+    // Only unreachable ports, free Serve roots or this environment's mappings are safe to reconfigure.
     const existing = yield* probeEnvironmentDescriptor(baseUrl);
     if (existing._tag === "descriptor") {
       if (existing.descriptor.environmentId !== input.target.descriptor.environmentId) {
@@ -482,6 +496,16 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     }
     if (existing._tag === "not-a-t3-server") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
+    }
+    // A listener the Serve config does not show may have sent the 404, and publishing would hide it.
+    // Publishing would also end another app's Funnel on this port.
+    if (existing._tag === "path-not-mounted") {
+      const shareable = yield* readTailscaleServePortIsShareable(input.servePort).pipe(
+        Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
+      );
+      if (!shareable) {
+        return yield* new ServePortOccupiedError({ servePort: input.servePort });
+      }
     }
 
     const localTarget = resolveTailscaleLocalTarget(input.target.state);

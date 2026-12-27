@@ -27,6 +27,7 @@ import {
   threadRuntimeIsActive,
 } from "./models.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
+import { hasUnseenPermissionDenial } from "./threadSettled.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -580,12 +581,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     let value = byEnvironment.get(key);
     if (value === undefined) {
       const shell = presentThreadShell(environmentId, thread, request);
-      // Its own run, background wait, failure or block outranks work it delegated elsewhere.
+      // Its own run, background wait, failure or unseen block outranks work it delegated elsewhere.
       const ownState =
         threadRuntimeIsActive(shell.runtime) ||
         shell.runtime?.status === "idle" ||
         shell.runtime?.status === "failed" ||
-        thread.latestRunPermissionDenied === true;
+        hasUnseenPermissionDenial(shell);
       value = { ...shell, remoteWorking: remote && !ownState };
       byEnvironment.set(key, value);
     }

@@ -222,7 +222,12 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
       "transcript.jsonl",
       `${lines.map((l) => encodeJson(l)).join("\n")}\n`,
     );
-  const writeMembers = (workerId: string, wakeMode: "working" | "mentions", name = "author") =>
+  const writeMembers = (
+    workerId: string,
+    wakeMode: "working" | "mentions",
+    name = "author",
+    appliedModel?: string,
+  ) =>
     writeJson(SESSION_ID, "swarm", "members.json", {
       title: "Swarm test",
       members: {
@@ -233,6 +238,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
           desired_state: "RUNNING",
           phase: "RUNNING",
           wake_mode: wakeMode,
+          applied_model: appliedModel,
         },
       },
     });
@@ -2912,6 +2918,21 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
         const afterTurn1 = agy.harness.events().length;
         const turn2 = yield* agy.thread.startTurn("round 2");
+        // regression: #66830 a parked worker's row belongs to the ended run and has no follower.
+        yield* profile.writeMembers("worker-1", "mentions", "author", "gemini-test-switched");
+        yield* agy.send(
+          u.tc("call_swarm_model", "Run swarm", "other", "completed", {
+            action: "model",
+            name: "author",
+            model: "gemini-test-switched",
+          }),
+        );
+        const switched = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.model === "gemini-test-switched",
+        );
+        assert.deepInclude(switched.subagent, { status: "idle", parked: true });
+        assert.isTrue(switched.sessionScoped);
         yield* profile.writeTranscript("worker-1", [
           ...roundOneSteps,
           tStep(
@@ -3101,6 +3122,52 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
         assert.lengthOf(agy.offers, 4);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("shares one launch lookup across running children adopted together, then polls", () =>
+    Effect.gen(function* () {
+      const children = ["call_a", "call_b"];
+      const reads = yield* Queue.unbounded<string>();
+      let batches = 0;
+      const reader =
+        (source: string): NonNullable<AcpAdapterFlavor["readSubagentTranscript"]> =>
+        ({ nativeTaskId }) =>
+          Queue.offer(reads, `${source}:${nativeTaskId}`).pipe(Effect.as({ entries: [] }));
+      const agy = yield* openAgyHarness({
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () =>
+            Effect.succeed(
+              children.map((id) => ({
+                nativeTaskId: id,
+                childSessionId: `session-${id}`,
+                title: id,
+                prompt: "Work",
+                parked: false,
+              })),
+            ),
+          subagentsOutlivingPrompt: () =>
+            Effect.succeed({ atWork: children, parked: [], ended: [] }),
+          readSubagentTranscript: reader("single"),
+          makeSubagentTranscriptBatch: () => {
+            const batch = `batch-${++batches}`;
+            return (input) => reader(batch)(input);
+          },
+        },
+      });
+      yield* agy.thread.startTurn("work");
+      const first = yield* Queue.takeN(reads, 2);
+      const batch = first[0]!.split(":")[0];
+      assert.match(batch!, /^batch-/);
+      assert.sameMembers(
+        first,
+        children.map((id) => `${batch}:${id}`),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.sameMembers(
+        yield* Queue.takeN(reads, 2),
+        children.map((id) => `single:${id}`),
+      );
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect(
