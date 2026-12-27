@@ -32,6 +32,8 @@ const oauthServer = (
     readonly issuer?: string;
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
+    /** The registration endpoint refuses every client with a plain-text 403, as Figma's does. */
+    readonly registrationForbidden?: boolean;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
      * Connect), or only in the challenge to an unauthenticated request. */
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
@@ -101,7 +103,13 @@ const oauthServer = (
                     : {}),
                 });
               }
-              if (path === "/register") return json(201, { client_id: "registered" });
+              if (path === "/register") {
+                if (options.registrationForbidden) {
+                  response.writeHead(403, { "content-type": "application/json; charset=utf-8" });
+                  return response.end("Forbidden");
+                }
+                return json(201, { client_id: "registered" });
+              }
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
@@ -306,6 +314,20 @@ it.effect("shows only standard OAuth error codes from a token endpoint", () =>
     const error = yield* Effect.flip(oauth.complete(server, callback.toString()));
     assert.notInclude(error.detail, "upstream.example");
     assert.include(error.detail, "didn't accept the sign-in");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("says which HTTP status a server refused to register T3 Code with", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ registrationForbidden: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const error = yield* Effect.flip(
+      oauth.start({
+        name: "figma",
+        transport: { type: "http", url: mock.url, headers: [] },
+      }),
+    );
+    assert.include(error.detail, "403");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
