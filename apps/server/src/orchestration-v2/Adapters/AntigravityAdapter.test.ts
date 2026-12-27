@@ -1380,22 +1380,22 @@ describe("AntigravityAdapter prompt outcomes", () => {
           }),
         },
       });
-      const replyIds = (turn: Parameters<typeof agy.harness.turnItems>[0]) =>
+      const replies = (turn: Parameters<typeof agy.harness.turnItems>[0]) =>
         agy.harness
           .turnItems(turn)
           .filter((item) => item.type === "assistant_message")
-          .map((item) => item.nativeItemRef?.nativeId?.split(":").at(-1));
+          .map((item) => [item.nativeItemRef?.nativeId?.split(":").at(-1), item.text]);
 
       const failed = yield* agy.thread.startTurn("What went wrong?");
       const terminal = yield* failed.awaitTerminal();
       assert.equal(terminal.status, "failed");
       assert.equal(terminal.failure?.message, message);
-      assert.deepEqual(replyIds(failed), ["step-1"]);
+      assert.deepEqual(replies(failed), [["step-1", warning]]);
 
       recovers = true;
       const recovered = yield* agy.thread.startTurn("Try again.");
       assert.equal((yield* recovered.awaitTerminal()).status, "completed");
-      assert.deepEqual(replyIds(recovered), ["step-3"]);
+      assert.deepEqual(replies(recovered), [["step-3", warning]]);
     }).pipe(Effect.provide(layerSession)),
   );
 

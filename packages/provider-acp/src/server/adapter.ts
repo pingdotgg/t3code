@@ -4685,14 +4685,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* appendText(context, "assistant", held.text, held.messageId);
         });
 
-        const dropRepeatedFailureText = (
-          context: ActiveAcpTurn,
-          failure: AcpPromptOutcomeFailure | undefined,
-        ) => {
-          if (
-            failure?.repeatedByMessageId !== undefined &&
-            context.heldFailureText?.messageId === failure.repeatedByMessageId
-          ) {
+        const dropRepeatedFailureText = (context: ActiveAcpTurn, messageId: string | undefined) => {
+          if (messageId !== undefined && context.heldFailureText?.messageId === messageId) {
             context.heldFailureText = undefined;
           }
         };
@@ -11157,6 +11151,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
             readonly keepsBackgroundWork?: boolean;
+            readonly repeatedByMessageId?: string | undefined;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11170,6 +11165,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
           }
           const settledStatus = context.interrupted ? "interrupted" : status;
+          // A stopped turn reports no failure, so its text stays.
+          if (settledStatus === "failed") {
+            dropRepeatedFailureText(context, options?.repeatedByMessageId);
+          }
           // Some agents answer the prompt only after the turn settles; a completed turn read it.
           if (settledStatus === "completed") confirmInstructions(context.openingInstructions);
           const threadDisposition = options?.threadDisposition ?? "reusable";
@@ -11925,7 +11924,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return "retired" as const;
               }
               const failed = recorded === "completed" ? undefined : recorded;
-              dropRepeatedFailureText(context, failed);
               const minutes = Math.max(1, Math.round(timeoutMillis / 60_000));
               yield* finalizeTurn(
                 context,
@@ -11935,7 +11933,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     class: "provider_error",
                     message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
-                failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
+                failed === undefined
+                  ? undefined
+                  : {
+                      threadDisposition: failed.threadDisposition,
+                      repeatedByMessageId: failed.repeatedByMessageId,
+                    },
               );
               return "retired" as const;
             }),
@@ -12448,7 +12451,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       )))
                       ? undefined
                       : outcome;
-                  dropRepeatedFailureText(context, hiddenFailure);
                   const resumeWith = hiddenFailure?.resumeWith;
                   if (
                     hiddenFailure !== undefined &&
@@ -12457,6 +12459,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !context.outcomeResumed
                   ) {
                     context.outcomeResumed = true;
+                    if (!context.interrupted) {
+                      dropRepeatedFailureText(context, hiddenFailure.repeatedByMessageId);
+                    }
                     yield* reportProviderRetry({
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
@@ -12537,7 +12542,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       keepsBackgroundWork: keepsRunningCommands,
                       ...(hiddenFailure === undefined
                         ? {}
-                        : { threadDisposition: hiddenFailure.threadDisposition }),
+                        : {
+                            threadDisposition: hiddenFailure.threadDisposition,
+                            repeatedByMessageId: hiddenFailure.repeatedByMessageId,
+                          }),
                     });
                     return;
                   }
