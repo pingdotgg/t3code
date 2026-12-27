@@ -610,6 +610,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const longLink = `${"a".repeat(200)}.md`;
         yield* fileSystem.symlink("src/index.ts", path.join(cwd, longLink));
         yield* writeTextFile(cwd, "keep.txt", "");
+        yield* writeTextFile(cwd, "图.md", "");
+        yield* fileSystem.symlink("图.md", path.join(cwd, "表.md"));
         const search = (query: string) =>
           searchWorkspaceEntries({ cwd, query, limit: 100, kind: "file" }).pipe(
             Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
@@ -631,8 +633,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           "src/index.ts",
           "src/nested-link.ts",
         ]);
-        expect(yield* search("!*.{ts}")).toEqual([longLink, "keep.txt"].toSorted());
+        expect(yield* search("!*.{ts}")).toEqual(
+          [longLink, "keep.txt", "图.md", "表.md"].toSorted(),
+        );
         expect(yield* search("!*.{ts,md}")).toEqual(["keep.txt"]);
+        // fff's `?` is one UTF-8 byte, so these three-byte names need three.
+        expect(yield* search("???.md")).toEqual(["图.md", "表.md"].toSorted());
+        expect(yield* search("?.md")).toEqual([]);
         expect(yield* search("link index")).toContain("index-link.ts");
         expect(yield* search("*.ts link nested")).toEqual(["src/nested-link.ts"]);
         // A backtracking regex would stall the server on this pattern against the long link.
