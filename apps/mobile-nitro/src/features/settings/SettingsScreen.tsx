@@ -465,6 +465,7 @@ function settingsSections(input: {
           disabled: noServer,
           terms: [
             msg("Auto-settle"),
+            msg("Usage limits"),
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,
