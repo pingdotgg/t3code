@@ -5759,12 +5759,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("a wake limit replayed after its reset says when it was hit", () =>
     Effect.gen(function* () {
+      const hitAt = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(hitAt, { seconds: 1 }));
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
       const { harness, thread } = yield* openResumed([
         execStart(),
         execFail({
           type: "provider.unknown",
-          message: "You've hit your session limit · Resets at 1970-01-01T00:00:01Z",
+          message: `You've hit your session limit · Resets at ${resetAt}`,
         }),
         modelSel(SESSION, "buffered"),
       ]).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
@@ -5776,8 +5778,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const terminal = yield* (yield* startContinuation(thread, offers[0]!)).awaitTerminal();
       if (terminal.status !== "failed") return assert.fail(terminal.status);
       assert.equal(terminal.failure.class, "usage_limit");
-      assert.equal(terminal.failure.resetAt, "1970-01-01T00:00:01.000Z");
-      assert.equal(terminal.failedAt?.epochMilliseconds, 0);
+      assert.equal(terminal.failure.resetAt, resetAt);
+      assert.deepEqual(terminal.failedAt, hitAt);
     }),
   );
 
