@@ -93,6 +93,7 @@ import * as PullRequestProviderRegistry from "../src/pullRequest/PullRequestProv
 import * as PullRequestReadCache from "../src/pullRequest/PullRequestReadCache.ts";
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as DesktopTelemetryReceiver from "../src/resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as Doctor from "../src/doctor/EnvironmentDoctorService.ts";
 import * as HostStorage from "../src/resourceTelemetry/HostStorage.ts";
 import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
 import * as NativeTelemetryClient from "../src/resourceTelemetry/NativeTelemetryClient.ts";
@@ -629,6 +630,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
 
   const stageProjectDerived = Layer.mergeAll(
     WorktreeManagement.layer,
+    Doctor.layer,
     HostStorage.layer,
     ProjectCloneTracker.layer,
     ProjectSetupScriptRunner.layer,

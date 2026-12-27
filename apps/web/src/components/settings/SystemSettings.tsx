@@ -26,6 +26,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { EnvironmentDoctor } from "./EnvironmentDoctor";
 import { SystemStorage } from "./SystemStorage";
 
 export function SystemSettingsPanel() {
@@ -33,10 +34,13 @@ export function SystemSettingsPanel() {
   const { environment } = useSettingsScope();
   const hash = useLocation({ select: (location) => location.hash });
   const [previousHash, setPreviousHash] = useState(hash);
-  const [section, setSection] = useState(hash === "system-storage" ? hash : "system-overview");
+  const [section, setSection] = useState(
+    hash === "system-storage" || hash === "environment-doctor" ? hash : "system-overview",
+  );
   if (hash !== previousHash) {
     setPreviousHash(hash);
-    if (hash === "system-storage" || hash === "system-overview") setSection(hash);
+    if (hash === "system-storage" || hash === "system-overview" || hash === "environment-doctor")
+      setSection(hash);
   }
   return (
     <SettingsPageContainer>
@@ -44,7 +48,7 @@ export function SystemSettingsPanel() {
         <SystemSettingsBody
           key={environment.environmentId}
           environmentId={environment.environmentId}
-          storage={section === "system-storage"}
+          section={section}
           onSelect={setSection}
         />
       ) : (
@@ -56,11 +60,11 @@ export function SystemSettingsPanel() {
 
 function SystemSettingsBody({
   environmentId,
-  storage,
+  section,
   onSelect,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly storage: boolean;
+  readonly section: string;
   readonly onSelect: (value: string) => void;
 }) {
   const gt = useGT();
@@ -72,7 +76,7 @@ function SystemSettingsBody({
   const snapshot = query.data;
   const resources = snapshot && summarizeHostResources(snapshot);
   const summary = resources?.storage;
-  const section = storage ? "system-storage" : "system-overview";
+  const storage = section === "system-storage";
 
   const handleIntervalChange = (next: string | null) => {
     const parsed = Number(next);
@@ -96,6 +100,7 @@ function SystemSettingsBody({
         >
           <Toggle value="system-overview">{gt`Performance`}</Toggle>
           <Toggle value="system-storage">{gt`Storage`}</Toggle>
+          <Toggle value="environment-doctor">{gt`Doctor`}</Toggle>
         </ToggleGroup>
         <Button
           variant="default"
@@ -113,7 +118,9 @@ function SystemSettingsBody({
         </Button>
       </div>
 
-      {storage ? (
+      {section === "environment-doctor" ? (
+        <EnvironmentDoctor environmentId={environmentId} />
+      ) : storage ? (
         <SettingsSection {...setting("system-storage")}>
           {query.error ? (
             <p role="alert" className="wrap-anywhere px-4 py-3 text-sm text-destructive-foreground">
@@ -190,7 +197,9 @@ function SystemSettingsBody({
         </>
       )}
 
-      <AkCodeMigrationSection environmentId={environmentId} disks={summary?.disks ?? []} />
+      {section !== "environment-doctor" && (
+        <AkCodeMigrationSection environmentId={environmentId} disks={summary?.disks ?? []} />
+      )}
     </>
   );
 }

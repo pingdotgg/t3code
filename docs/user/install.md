@@ -22,15 +22,15 @@ irm https://t3.codes/install.ps1 | iex
 
 Set `T3CODE_CHANNEL=nightly` for nightly builds or `T3CODE_VERSION=<ver>` to pin a version. On macOS and Linux, if the desktop app already set up a newer `t3`, the script keeps it unless you set one of these. To try once without installing, run `npx t3@latest` (requires Node.js; always runs the latest stable release).
 
-| Task                          | Command                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `t3` (or `t3 ./my-project`)                                             |
-| Start server without browser  | `t3 serve`                                                              |
-| Set up remote access          | `t3 up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `t3 service install` ([Background service](./background-service.md))    |
-| Update                        | `t3 update`                                                             |
-| Reclaim database space        | `t3 doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `t3 uninstall`                                                          |
+| Task                          | Command                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------- |
+| Start server and open web app | `t3` (or `t3 ./my-project`)                                                            |
+| Start server without browser  | `t3 serve`                                                                             |
+| Set up remote access          | `t3 up` ([Remote access](./remote-access.md))                                          |
+| Run in the background         | `t3 service install` ([Background service](./background-service.md))                   |
+| Update                        | `t3 update`                                                                            |
+| Reclaim database space        | `akcode doctor --database` ([Details](./background-service.md#reclaim-database-space)) |
+| Uninstall                     | `t3 uninstall`                                                                         |
 
 If `t3` reports a server is already running, connect with `t3 pair` or pass a separate `--base-dir`. Run `t3 --help` for all commands.
 

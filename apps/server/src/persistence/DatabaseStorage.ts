@@ -79,6 +79,7 @@ const make = Effect.gen(function* () {
 
   // The notice shows host-shell quoting verbatim; desktop needs its launcher because t3 is absent from PATH.
   const { command: compactCommand } = yield* resolveHostCliCommand("doctor", [
+    "--database",
     "--base-dir",
     config.baseDir,
   ]);

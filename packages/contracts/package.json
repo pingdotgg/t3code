@@ -7,6 +7,7 @@
   ],
   "type": "module",
   "exports": {
+    "./environmentDoctor": "./src/environmentDoctor.ts",
     "./issueAutoFix": "./src/issueAutoFix.ts",
     "./acpRegistry": "./src/acpRegistry.ts",
     "./agentFeedback": "./src/agentFeedback.ts",

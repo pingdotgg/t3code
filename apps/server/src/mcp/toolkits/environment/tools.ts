@@ -1,3 +1,4 @@
+import { DoctorRunInput, DoctorReport } from "@t3tools/contracts/environmentDoctor";
 import { McpServerName } from "@t3tools/contracts/agentTools";
 import { ProjectId, SecretRef, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
@@ -34,6 +35,7 @@ import * as Toolkit from "effect/ai/Toolkit";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as Doctor from "../../../doctor/EnvironmentDoctorService.ts";
 import * as HostStorage from "../../../resourceTelemetry/HostStorage.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -264,6 +266,19 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   }),
 }).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
+  Tool.make("t3_environment_doctor", {
+    ...shared,
+    dependencies: [...shared.dependencies, Doctor.EnvironmentDoctorService],
+    description:
+      "Check agent sign-in, Git, network, mobile tools and runtime on this host. Read-only.",
+    parameters: Schema.Struct({
+      environmentId: OrchestratorMcpEnvironmentTarget,
+      ...DoctorRunInput.fields,
+    }),
+    success: DoctorReport,
+  })
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false),
   EnvironmentReadTool,
   ScanHostDevCachesTool,
   CleanHostDevCachesTool,

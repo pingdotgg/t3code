@@ -1744,6 +1744,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:clean-build-artifacts",
       tag: WS_METHODS.serverCleanBuildArtifacts,
     }),
+    runDoctor: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:doctor:run",
+      tag: WS_METHODS.doctorRun,
+    }),
+    applyDoctorFix: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:doctor:apply-fix",
+      tag: WS_METHODS.doctorApplyFix,
+    }),
     analyzeStorage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:analyze-storage",
       tag: WS_METHODS.serverAnalyzeStorage,

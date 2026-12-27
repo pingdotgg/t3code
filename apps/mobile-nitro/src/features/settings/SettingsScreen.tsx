@@ -257,6 +257,8 @@ function settingsSections(input: {
           title: m(msg("System")),
           terms: [
             msg("System monitor"),
+            msg("Environment Doctor"),
+            msg("Diagnostics"),
             msg("Storage"),
             msg("Memory"),
             msg("Disk"),

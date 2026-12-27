@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthEnvironmentMaintainScope,
@@ -35,6 +36,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCleanHostDevCaches]: AuthTerminalOperateScope,
   [WS_METHODS.serverScanBuildArtifacts]: AuthFilesystemReadScope,
   [WS_METHODS.serverCleanBuildArtifacts]: AuthTerminalOperateScope,
+  [WS_METHODS.doctorRun]: AuthDiagnosticsReadScope,
+  [WS_METHODS.doctorApplyFix]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverAnalyzeStorage]: AuthFilesystemReadScope,
   [WS_METHODS.serverManageStorage]: AuthTerminalOperateScope,
   [WS_METHODS.serverMigrateTrack]: AuthEnvironmentMaintainScope,

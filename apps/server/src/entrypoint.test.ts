@@ -141,7 +141,7 @@ describe("t3 CLI", () => {
 
       const result = NodeChildProcess.spawnSync(
         process.execPath,
-        [binPath, "doctor", "--fix", "--base-dir", baseDir],
+        [binPath, "doctor", "--database", "--fix", "--base-dir", baseDir],
         { encoding: "utf8", env: { HOME: dir, PATH: `${binDir}:/usr/bin:/bin` } },
       );
 
