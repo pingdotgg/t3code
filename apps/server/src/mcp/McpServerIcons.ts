@@ -11,8 +11,11 @@ import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { McpClient, McpProtocol } from "effect/ai";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as McpClient from "effect/ai/McpClient";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { parse } from "tldts";
 
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";

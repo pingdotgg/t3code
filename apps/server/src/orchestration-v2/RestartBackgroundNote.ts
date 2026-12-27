@@ -1,9 +1,9 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
-  type MessageId,
-  type NodeId,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -15,9 +15,8 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type RunId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -389,6 +388,33 @@ export function carriesAwaitedWorkOf(
   );
 }
 
+function awaitedWorkOwners(
+  source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  return (source.restartCancelledBackgroundWork ?? [])
+    .filter(isAwaitedWork)
+    .map((work) => work.runId ?? source.id);
+}
+
+/** The runs whose awaited work a continuation of `source` redoes, or none when `source` has its own. */
+export function otherLostWorkOwners(
+  source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = awaitedWorkOwners(source);
+  return owners.includes(source.id) ? [] : owners;
+}
+
+/**
+ * The runs whose work the continuation of `source` carries on. Lost work is recorded on the
+ * thread's latest run, so a completed source can be linked only to restart an earlier run's work.
+ */
+export function restartContinuedRunIds(
+  source: Pick<OrchestrationV2Run, "id" | "status" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = awaitedWorkOwners(source);
+  return source.status === "completed" && owners.length > 0 ? owners : [source.id, ...owners];
+}
+
 export function runOutcome(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
 ): OrchestrationV2Run["status"] {
@@ -569,7 +595,8 @@ const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
 
 export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
-  readonly delayMs: number;
+  /** Absent once a background-work refusal has used up the timed retries. */
+  readonly delayMs?: number;
 }
 
 /** The provider never accepted this delegated completion wake's prompt, so retrying repeats nothing. */
@@ -608,7 +635,8 @@ export function delegatedDeliveryStartRetry(
 ): DelegatedDeliveryStartRetryPlan | undefined {
   if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
   // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
+  const failure = latestRootProviderFailure(deliveryRun, projection.turnItems);
+  const failureClass = failure?.class;
   if (
     failureClass === "usage_limit" ||
     failureClass === "permission_error" ||
@@ -616,6 +644,7 @@ export function delegatedDeliveryStartRetry(
   ) {
     return;
   }
+  const blockedByBackgroundWork = failure?.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
   const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();
   for (const message of projection.messages) {
     if (message.delegatedCompletion?.parentRunId === parentRunId) {
@@ -637,15 +666,16 @@ export function delegatedDeliveryStartRetry(
     }
   }
   const retryTaskIds = new Set<NodeId>();
-  let delayMs = 0;
+  let delayMs: number | undefined;
   for (const taskId of deliveryTaskIds) {
     const failedStarts = failedStartsByTaskId.get(taskId) ?? 0;
     const taskDelay = DELEGATED_DELIVERY_START_RETRY_DELAYS_MS[failedStarts - 1];
-    if (taskDelay === undefined) continue;
+    if (taskDelay === undefined && !blockedByBackgroundWork) continue;
     retryTaskIds.add(taskId);
-    if (taskDelay > delayMs) delayMs = taskDelay;
+    if (taskDelay !== undefined) delayMs = Math.max(delayMs ?? 0, taskDelay);
   }
-  return retryTaskIds.size === 0 ? undefined : { retryTaskIds, delayMs };
+  if (retryTaskIds.size === 0) return;
+  return { retryTaskIds, ...(delayMs === undefined ? {} : { delayMs }) };
 }
 
 export function latestRestartContinuation(
@@ -659,6 +689,23 @@ export function latestRestartContinuation(
     current = next;
   }
   return current;
+}
+
+/** The run that answers for `run`: stopping a continuation that only redid other runs' work does not stop it. */
+export function answeringRestartContinuation(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  run: OrchestrationV2Run,
+): OrchestrationV2Run {
+  const latest = latestRestartContinuation(runs, run);
+  if (latest.status !== "interrupted" && latest.status !== "cancelled") return latest;
+  let current = run;
+  while (current.id !== latest.id) {
+    if (current.status === "completed" && otherLostWorkOwners(current).length > 0) return current;
+    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    if (next === undefined) break;
+    current = next;
+  }
+  return latest;
 }
 
 export function restartContinuationBlockReason(

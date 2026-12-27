@@ -1,10 +1,9 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestDetailView,
   PullRequestRef,
   PullRequestReferenceCandidate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import {
   debouncedPullRequestCompletionSearch,
   detectPullRequestComposerTrigger,

@@ -1,4 +1,4 @@
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import {
   WINDOWS_POLICY_KEY,
   WINDOWS_POLICY_GROUPS,

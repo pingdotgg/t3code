@@ -1,3 +1,4 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type DeviceError,
   type DeviceHostId,
@@ -8,8 +9,7 @@ import {
   type DeviceSummary,
   DeviceToolUnavailableError,
   LOCAL_DEVICE_HOST_ID,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -325,7 +325,12 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
-      const state = yield* devices.list;
+      const known = yield* devices.state;
+      // open checks the device itself; list only to find it, as listing waits on every host.
+      const listed = known.devices.some(
+        (device) => device.id === input.deviceId && device.hostId === input.hostId,
+      );
+      const state = listed ? known : yield* devices.list;
       if (state.hostStatus === "disabled") {
         return yield* new DeviceToolUnavailableError({
           reason:

@@ -13,7 +13,7 @@ import {
   type WorkflowRun,
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import { foldSearchText } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 

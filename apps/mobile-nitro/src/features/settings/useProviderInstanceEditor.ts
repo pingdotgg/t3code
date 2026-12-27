@@ -16,15 +16,14 @@ import {
   settleProviderInstanceSave,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  type ProjectId,
-  type ProviderInstanceConfig,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 
@@ -125,7 +124,7 @@ export function useProviderInstanceEditor(
   /** For a control without a place of its own for an error. */
   async function saveNow(next: ProviderInstanceConfig) {
     const { saved, error } = await save(next);
-    if (error !== null) alert(m(msg("Could not update provider instance")), error);
+    if (error !== null) alert(m(msg("Could not save provider settings")), error);
     return saved;
   }
 
@@ -150,8 +149,8 @@ export function useProviderInstanceEditor(
         if (error !== null) {
           alert(
             row.isDefault
-              ? m(msg("Could not reset provider instance"))
-              : m(msg("Could not delete provider instance")),
+              ? m(msg("Could not reset provider"))
+              : m(msg("Could not remove provider")),
             error,
           );
         }
@@ -170,7 +169,8 @@ export function useProviderInstanceEditor(
       );
       if (cleanup._tag === "Failure") {
         const error = providerInstanceFailureText(cleanup, m);
-        if (error !== null) alert(m(msg("Provider deleted, but managed files remain")), error);
+        if (error !== null)
+          alert(m(msg("Provider removed, but its installed files remain")), error);
       }
       return true;
     }, false);

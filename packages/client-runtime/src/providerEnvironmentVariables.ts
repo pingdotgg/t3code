@@ -1,9 +1,7 @@
-import {
-  isSecretReference,
-  type ProviderInstanceEnvironmentVariable,
-  type SecretReference,
-} from "@t3tools/contracts";
-import type { ProviderEnvironmentField } from "@t3tools/provider-core/client";
+import type { ProviderInstanceEnvironmentVariable } from "@t3tools/contracts/providerInstance";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import type { ProviderSignInKey } from "@t3tools/provider-core/client";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { reconcileRowsDraft, type RowsDraft, seedRowsDraft } from "./providerSettingsForm.ts";
@@ -71,7 +69,7 @@ function environmentValuesEqual(
   return left.provider === right.provider && left.reference === right.reference;
 }
 
-function providerEnvironmentsEqual(left: Environment, right: Environment): boolean {
+export function providerEnvironmentsEqual(left: Environment, right: Environment): boolean {
   return (
     left.length === right.length &&
     left.every((variable, index) => {
@@ -224,7 +222,7 @@ export function providerEnvironmentWithoutNames(
 
 export function nextProviderEnvironmentWithFieldValue(
   environment: Environment | undefined,
-  field: ProviderEnvironmentField,
+  field: Pick<ProviderSignInKey, "name">,
   value: string,
 ): Environment {
   const trimmed = value.trim();
@@ -241,7 +239,7 @@ export function nextProviderEnvironmentWithFieldValue(
       next.push({
         name: variable.name,
         value: trimmed,
-        sensitive: field.sensitive ?? true,
+        sensitive: true,
       });
     }
   }
@@ -250,7 +248,7 @@ export function nextProviderEnvironmentWithFieldValue(
     next.push({
       name: field.name,
       value: trimmed,
-      sensitive: field.sensitive ?? true,
+      sensitive: true,
     });
   }
 
@@ -259,7 +257,7 @@ export function nextProviderEnvironmentWithFieldValue(
 
 export function nextProviderEnvironmentWithFieldSecret(
   environment: Environment | undefined,
-  field: ProviderEnvironmentField,
+  field: Pick<ProviderSignInKey, "name">,
   secret: SecretReference | undefined,
 ): Environment {
   const others = providerEnvironmentWithoutNames(environment, new Set([field.name]));

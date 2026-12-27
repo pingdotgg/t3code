@@ -1,10 +1,9 @@
+import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   ProjectMonogramText,
-  sameThreadGroup,
   type ProjectIconColor,
   type ProjectIconOverride,
-  type ThreadGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { countProjectMonogramGraphemes, projectMonogram } from "@t3tools/shared/projectMonogram";
 import * as Schema from "effect/Schema";
