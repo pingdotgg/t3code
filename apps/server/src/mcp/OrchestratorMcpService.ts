@@ -33,7 +33,10 @@ import {
   orchestratorMcpThreadReadOnly,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpContextUsage,
   type OrchestratorMcpModelOption,
+  type OrchestratorMcpProviderQuota,
+  type OrchestratorMcpTokenUsage,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
@@ -78,6 +81,7 @@ import {
   type RuntimeMode,
   ProviderRequestKind,
 } from "@t3tools/contracts/providerPolicy";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import {
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
@@ -132,6 +136,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -140,6 +145,7 @@ import {
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { clampPercent } from "@t3tools/provider-core/server/usageLimits";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -469,6 +475,31 @@ function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, reques
   return `Advertised models: ${listed.map((model) => model.slug).join(", ")}${
     omitted > 0 ? ` and ${omitted} more; orchestrator_capabilities with search finds them` : ""
   }.`;
+}
+
+function capabilityProviderQuota(
+  usageLimits: ServerProviderUsageLimits | undefined,
+): OrchestratorMcpProviderQuota | undefined {
+  if (usageLimits === undefined) return undefined;
+  const unavailableReason = usageLimits.needsUsageAccess
+    ? ("needsUsageAccess" as const)
+    : usageLimits.unavailable?.reason;
+  return {
+    checkedAt: usageLimits.checkedAt,
+    windows: usageLimits.windows.map((window) => ({
+      id: window.id,
+      kind: window.kind,
+      label: window.label,
+      remainingPercent: clampPercent(100 - window.usedPercent),
+      usedPercent: window.usedPercent,
+      ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),
+      ...(window.windowDurationMins === undefined
+        ? {}
+        : { windowDurationMins: window.windowDurationMins }),
+      ...(window.modelIds === undefined ? {} : { modelIds: [...window.modelIds] }),
+    })),
+    ...(unavailableReason === undefined ? {} : { unavailableReason }),
+  };
 }
 
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
@@ -1359,7 +1390,7 @@ function threadDetail(
   scope: McpInvocationScope,
   projection: Pick<
     OrchestrationV2ThreadProjection,
-    "thread" | "runs" | "runtimeRequests" | "providerTurns"
+    "thread" | "runs" | "runtimeRequests" | "providerTurns" | "providerThreads"
   >,
   runCount: number,
   itemCount: number,
@@ -1370,6 +1401,7 @@ function threadDetail(
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
+  const contextUsage = projectContextUsage(projection);
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
@@ -1426,6 +1458,7 @@ function threadDetail(
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
+    ...(contextUsage === undefined ? {} : { contextUsage }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -1440,11 +1473,92 @@ function runExecutedModel(
     : (latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.model ?? null);
 }
 
-function threadRun(
+function projectContextUsage(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread"> & {
+    readonly providerThreads?: OrchestrationV2ThreadProjection["providerThreads"];
+  },
+  preferredProviderThreadId?: OrchestrationV2Run["providerThreadId"],
+): OrchestratorMcpContextUsage | undefined {
+  const threads = projection.providerThreads ?? [];
+  const targetId = preferredProviderThreadId ?? projection.thread.activeProviderThreadId;
+  const providerThread =
+    (targetId === null ? undefined : threads.find((candidate) => candidate.id === targetId)) ??
+    threads.findLast((candidate) => candidate.contextUsage != null);
+  const snapshot = providerThread?.contextUsage;
+  if (snapshot == null) return undefined;
+  return {
+    usedTokens: snapshot.usedTokens,
+    ...(snapshot.maxTokens === undefined
+      ? {}
+      : {
+          maxTokens: snapshot.maxTokens,
+          usedPercent: Math.round((snapshot.usedTokens / snapshot.maxTokens) * 1000) / 10,
+        }),
+    ...(snapshot.cost === undefined ? {} : { cost: snapshot.cost }),
+  };
+}
+
+function projectRunTokenUsage(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  run: Pick<OrchestrationV2Run, "activeAttemptId" | "startedAt" | "completedAt"> | undefined,
+): OrchestratorMcpTokenUsage | undefined {
+  if (run === undefined) return undefined;
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId);
+  const turnUsage = turn?.turnTokenUsage;
+  const legacyUsage = turn?.tokenUsage;
+  const inputTokens = turnUsage?.inputTokens ?? legacyUsage?.inputTokens;
+  const cachedInputTokens = turnUsage?.cachedInputTokens ?? legacyUsage?.cachedInputTokens;
+  const cacheCreationTokens = turnUsage?.cacheCreationTokens;
+  const outputTokens = turnUsage?.outputTokens ?? legacyUsage?.outputTokens;
+  const reasoningTokens = turnUsage?.reasoningTokens ?? legacyUsage?.reasoningOutputTokens;
+  const totalTokens =
+    inputTokens !== undefined || outputTokens !== undefined
+      ? (inputTokens ?? 0) + (outputTokens ?? 0)
+      : undefined;
+  const durationMs =
+    turn?.startedAt != null && turn?.completedAt != null
+      ? Math.max(
+          0,
+          Math.round(
+            DateTime.toEpochMillis(turn.completedAt) - DateTime.toEpochMillis(turn.startedAt),
+          ),
+        )
+      : run.startedAt != null && run.completedAt != null
+        ? Math.max(
+            0,
+            Math.round(
+              DateTime.toEpochMillis(run.completedAt) - DateTime.toEpochMillis(run.startedAt),
+            ),
+          )
+        : undefined;
+  if (
+    inputTokens === undefined &&
+    cachedInputTokens === undefined &&
+    cacheCreationTokens === undefined &&
+    outputTokens === undefined &&
+    reasoningTokens === undefined &&
+    totalTokens === undefined &&
+    durationMs === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
+    ...(cacheCreationTokens === undefined ? {} : { cacheCreationTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
+}
+
+function threadRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "providerThreads">,
   run: OrchestrationV2Run,
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
+  const tokenUsage = projectRunTokenUsage(projection, run);
   return {
     runId: run.id,
     ordinal: run.ordinal,
@@ -1455,6 +1569,7 @@ function threadRun(
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
+    ...(tokenUsage === undefined ? {} : { tokenUsage }),
   };
 }
 
@@ -2069,6 +2184,7 @@ const make = Effect.gen(function* () {
       const target = yield* threadManagement
         .getProjectThreadRecords(input, [
           "runs",
+          "providerThreads",
           "providerTurns",
           "runtimeRequests",
           "contextTransfers",
@@ -2078,11 +2194,15 @@ const make = Effect.gen(function* () {
     }
     // Long threads hold thousands of runs; the read shows only the recent and active ones.
     const [records, runCount] = yield* Effect.all([
-      threadManagement.getProjectThreadRecords(input, ["runs", "runtimeRequests"], {
-        latestRunLimit: runLimit,
-        runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
-        runtimeRequestStatuses: ["pending"],
-      }),
+      threadManagement.getProjectThreadRecords(
+        input,
+        ["runs", "providerThreads", "runtimeRequests"],
+        {
+          latestRunLimit: runLimit,
+          runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+          runtimeRequestStatuses: ["pending"],
+        },
+      ),
       threadManagement.getRunCount(shell.id),
     ]).pipe(Effect.mapError(threadManagementFailure));
     const { providerTurns } =
@@ -2579,6 +2699,9 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const tokenUsage = projectRunTokenUsage(childControls, executionRun);
+    const contextUsage = projectContextUsage(childControls, executionRun?.providerThreadId);
+    const taskOutput = executionRun?.output?.value ?? childRun?.output?.value;
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2619,6 +2742,9 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(tokenUsage === undefined ? {} : { tokenUsage }),
+      ...(contextUsage === undefined ? {} : { contextUsage }),
+      ...(taskOutput === undefined ? {} : { output: taskOutput }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
@@ -3439,6 +3565,9 @@ const make = Effect.gen(function* () {
           );
         }
       }
+      if (input.refreshQuota === true) {
+        yield* providerRegistry.refreshUsageLimits();
+      }
       const cachedProviders = yield* loadProviders;
       // Periodic health checks need a client lease, so a headless or peer-driven host re-probes here.
       const unhealthy =
@@ -3534,6 +3663,7 @@ const make = Effect.gen(function* () {
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               isFavorite(model),
           });
+          const quota = capabilityProviderQuota(provider.usageLimits);
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -3557,6 +3687,7 @@ const make = Effect.gen(function* () {
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
+            ...(quota === undefined ? {} : { quota }),
           };
         }),
         features: {
@@ -3572,12 +3703,26 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
+      if (input.outputSchema !== undefined) {
+        const schemaProblem = outputRequestProblem(input.outputSchema, {
+          text: taskPrompt(input),
+        });
+        if (schemaProblem !== null) {
+          return yield* failure("invalid_request", schemaProblem);
+        }
+      }
       const title = firstLineTitle(input.title);
       const environmentId =
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
+        if (input.outputSchema !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            "outputSchema is not supported on remote delegated tasks.",
+          );
+        }
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
@@ -3744,6 +3889,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.
