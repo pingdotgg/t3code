@@ -1,3 +1,4 @@
+import { ButtonChip } from "../../ui/MenuChips.tsx";
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -43,7 +44,7 @@ import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
 import { EnvironmentDoctor } from "./EnvironmentDoctor.tsx";
 import { ListeningPorts } from "./ListeningPorts.tsx";
 import { ProviderLibrary } from "./ProviderLibrary.tsx";
-import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis.tsx";
+import { StorageAnalysis } from "./StorageAnalysis.tsx";
 import { Note, TextBlock } from "./controls.tsx";
 
 export function SystemMonitorScreen() {
@@ -451,21 +452,43 @@ function Storage({
   const canAnalyze = useAtomValue(serverEnvironment.analyzeStorage.permissionAtom(environmentId));
   const [mount, setMount] = useState<string | null>(null);
   const disks = summary?.disks ?? [];
-  if (canAnalyze && mount !== null && disks.some((disk) => disk.mount === mount)) {
+  const volume = disks.find((d) => d.mount === mount) ?? disks[0];
+  if (canAnalyze && volume)
     return (
-      <StorageAnalysis
-        key={mount}
-        environmentId={environmentId}
-        mount={mount}
-        onBack={() => setMount(null)}
-      />
+      <>
+        {disks.length > 1 && (
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {disks.map((d) => (
+              <ButtonChip
+                key={d.mount}
+                chip={{
+                  id: d.mount,
+                  label: d.displayName,
+                  icon: "internaldrive",
+                  active: d === volume,
+                  onPress: () => setMount(d.mount),
+                }}
+              />
+            ))}
+          </View>
+        )}
+        <Meter
+          label={volume.displayName}
+          percent={volume.usedPercent}
+          detail={m(
+            msg`${{ used: formatBytes(volume.usedBytes) }} of ${{ total: formatBytes(volume.totalBytes) }} used`,
+          )}
+        />
+        <StorageAnalysis
+          key={JSON.stringify([environmentId, volume.mount])}
+          environmentId={environmentId}
+          disks={disks}
+          mount={volume.mount}
+        />
+      </>
     );
-  }
   return (
     <View layout={{ gap: 16 }}>
-      {canAnalyze && disks.length > 0 && (
-        <StorageFootprint key={environmentId} environmentId={environmentId} disks={disks} />
-      )}
       <View
         layout={{
           flexDirection: "row",
@@ -498,14 +521,6 @@ function Storage({
             )}
           />
           {disk.displayName !== disk.mount ? <TextBlock lines={[disk.mount]} /> : null}
-          {canAnalyze ? (
-            <GroupedRow
-              icon="internaldrive"
-              title={m(msg("Analyze storage"))}
-              chevron
-              onPress={() => setMount(disk.mount)}
-            />
-          ) : null}
         </View>
       ))}
     </View>

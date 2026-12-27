@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-const MAC_TCC_USER_RELATIVE_PATHS = [
+export const MAC_TCC_USER_RELATIVE_PATHS = [
   "Desktop",
   "Documents",
   "Downloads",
@@ -66,13 +66,15 @@ function isSameOrChildPosix(parent: string, candidate: string): boolean {
  * macOS permission dialog when probed without Full Disk Access.
  */
 export function isMacTccProtectedPath(filePath: string, homeDir: string): boolean {
-  const normalized = NodePath.posix.resolve(filePath);
-  if (normalized.startsWith("/Volumes/") && normalized.length > "/Volumes/".length) {
+  const normalized = NodePath.posix.resolve(filePath).toLowerCase();
+  if (normalized.startsWith("/volumes/") && normalized.length > "/Volumes/".length) {
     return true;
   }
   const normalizedHome = NodePath.posix.resolve(homeDir);
   for (const relative of MAC_TCC_USER_RELATIVE_PATHS) {
-    if (isSameOrChildPosix(NodePath.posix.join(normalizedHome, relative), normalized)) {
+    if (
+      isSameOrChildPosix(NodePath.posix.join(normalizedHome, relative).toLowerCase(), normalized)
+    ) {
       return true;
     }
   }

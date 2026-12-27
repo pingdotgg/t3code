@@ -189,6 +189,13 @@ Open **Listening ports** from a thread or choose **System → Ports** to find de
 
 ### Issue Auto-Fix Automations & Unified Storage Cleanup
 
+In **Settings → System → Storage**, choose a disk and select **Analyze storage**. **Quick Clean** groups safe worktrees, build artifacts and regenerable developer caches for review. **Disk Explorer** uses [Byron/dua-cli](https://github.com/Byron/dua-cli) (`dua-core`, MIT) for parallel scans. Select any folder in the path to jump back to it. **Footprint** shows app data, projects and worktrees across drives.
+
+<p align="center">
+  <img src="./docs/screenshots/ak-dark-storage-quick-clean.png" width="85%" alt="Quick Clean with a reclaimable space estimate and cleanup actions" />
+  <img src="./docs/screenshots/ak-dark-storage-explorer.png" width="85%" alt="Disk Explorer with clickable folder paths and proportional usage bars" />
+</p>
+
 <table>
   <tr>
     <td width="50%">

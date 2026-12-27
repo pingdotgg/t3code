@@ -9,27 +9,32 @@ import {
   artifactRows,
   artifactTarget,
   artifactTitle,
-  createArtifactCleaner,
   mobileArtifactReview,
 } from "@t3tools/client-runtime/buildArtifacts";
 import {
-  createDevCacheCleaner,
   devCacheDate,
   devCacheFilters,
   devCacheLabels,
   devCacheReview,
   devCacheTitle,
 } from "@t3tools/client-runtime/hostDevCaches";
-import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
+import {
+  createStorageManager,
+  storageTabs,
+  storageTotals,
+  storageBreadcrumbs,
+  type StorageTab,
+  type StorageManager,
+} from "@t3tools/client-runtime/storageManager";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { percentOf, type HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
   selectEnvironmentQueryData,
   atomCommandFailureMessage,
   runAtomCommand,
-  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { isUnknownRequestTag } from "@t3tools/client-runtime/state/server";
 import {
-  createWorktreeScan,
   storageOverview,
   compactStorageBubbles,
   worktreeBreakdown,
@@ -42,8 +47,6 @@ import {
 } from "@t3tools/client-runtime/worktreeStorage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  HostStorageAnalyzeInput,
-  HostStorageAnalysis,
   HostStorageEntry,
   HostStorageManageInput,
 } from "@t3tools/contracts/resourceTelemetry";
@@ -71,20 +74,24 @@ import { pushSettingsPage } from "./settings-navigation";
 export function StorageAnalysis({
   environmentId,
   mount,
-  onBack,
+  disks,
 }: {
   readonly environmentId: EnvironmentId;
   readonly mount: string;
-  readonly onBack: () => void;
+  readonly disks: HostStorageSummary["disks"];
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [request, setRequest] = useState<HostStorageAnalyzeInput>({
-    mount,
-  });
-  const [result, setResult] = useState<AtomCommandResult<HostStorageAnalysis, unknown> | null>(
-    null,
+  const projects = useProjects();
+  const threads = useVisibleThreadShells();
+  const [tab, setTab] = useState<StorageTab>("clean");
+  const [manager] = useState(() =>
+    createStorageManager(appAtomRegistry, environmentId, mount, serverEnvironment, vcsEnvironment),
   );
+  const state = useSyncExternalStore(manager.subscribe, manager.getSnapshot);
+  const { folder, scanning, durationMs, trees } = state;
+  const { summary, measured, reclaimable } = storageTotals(state, environmentId, threads);
+  const refresh = () => void manager.analyze(projects, disks, m);
   const [limit, setLimit] = useState(50);
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,29 +102,17 @@ export function StorageAnalysis({
   const canManage = useAtomValue(permission);
   const host =
     useEnvironments().presentationById.get(environmentId)?.entry.target.label ?? environmentId;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The host scan belongs to this selected folder and must end when it leaves the screen.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Discard host edit prompts after navigating away from their listing.
   useEffect(() => {
+    if (!folder) return;
     const controller = new AbortController();
     active.current = controller;
-    if (appAtomRegistry.get(serverEnvironment.analyzeStorage.permissionAtom(environmentId))) {
-      void runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.analyzeStorage,
-        { environmentId, input: request },
-        { signal: controller.signal, reportFailure: false },
-      ).then((response) => {
-        if (!controller.signal.aborted) setResult(response);
-      });
-    }
     return () => controller.abort();
-  }, [environmentId, request]);
-  const folder = result?._tag === "Success" ? result.value : null;
-  const path = folder?.path ?? request.path ?? mount;
+  }, [folder]);
+  const path = folder?.path ?? mount;
   const open = (next: string) => {
-    active.current?.abort();
-    setResult(null);
     setLimit(50);
-    setRequest({ mount, path: next });
+    void manager.open(next, m);
   };
   const manage = (entry: HostStorageEntry, action: HostStorageManageInput["action"]) => {
     const controller = active.current;
@@ -181,138 +176,177 @@ export function StorageAnalysis({
   };
   return (
     <>
-      <ListSection
-        problem={
-          result?._tag === "Failure"
-            ? isUnknownRequestTag(result.cause)
-              ? gt`Update the client and server to compatible versions.`
-              : atomCommandFailureMessage(result, m)
-            : undefined
-        }
-      >
+      <ListSection problem={state.error ?? undefined}>
         <ListActionRow
-          label={gt`All disks`}
-          icon="internaldrive"
-          disabled={busy}
-          onPress={onBack}
-        />
-        <View className="gap-1.5 px-4 py-3">
-          <Text selectable className="font-t3-medium text-foreground">
-            {path}
-          </Text>
-          {folder ? (
-            <Text textRole="footnote" className="text-foreground-muted">
-              {formatBytes(folder.totalBytes)}
-            </Text>
-          ) : null}
-          {folder?.partial ? (
-            <Text
-              textRole="footnote"
-              className="text-foreground-muted"
-            >{gt`Partial results. Some files could not be measured.`}</Text>
-          ) : null}
-        </View>
-        <ListActionRow
-          label={gt`Copy path`}
-          icon="doc.on.doc"
-          onPress={() => void Clipboard.setStringAsync(path)}
-        />
-        {folder?.parent ? (
-          <ListActionRow
-            label={gt`Parent folder`}
-            icon="folder"
-            disabled={busy}
-            onPress={() => open(folder.parent!)}
-          />
-        ) : null}
-        <ListActionRow
-          label={result ? gt`Rescan` : gt`Analyzing storage…`}
+          label={scanning ? gt`Cancel` : durationMs === null ? gt`Analyze storage` : gt`Rescan`}
           icon="arrow.clockwise"
-          loading={result === null || busy}
-          onPress={() => open(path)}
+          disabled={busy || state.cleaning}
+          onPress={scanning ? manager.cancel : refresh}
         />
+        {durationMs !== null && (
+          <Text className="px-4 py-2 text-foreground-muted" textRole="footnote">
+            {[
+              gt`${{ size: formatBytes(reclaimable) }} reclaimable`,
+              measured === null ? null : gt`AK Code footprint · ${{ size: formatBytes(measured) }}`,
+              gt`Scan time · ${{ seconds: (durationMs / 1000).toFixed(2) }} s`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+        )}
       </ListSection>
-      <DevCacheSection key={environmentId} environmentId={environmentId} host={host} />
-      {canScanArtifacts && (
-        <ArtifactSection
-          key={JSON.stringify([environmentId, mount])}
-          environmentId={environmentId}
-          mount={mount}
-          host={host}
-        />
+      <SegmentedControl
+        role="tab"
+        size="compact"
+        options={storageTabs.map(({ value, label }) => ({ value, label: m(label) }))}
+        selected={tab}
+        onSelect={setTab}
+      />
+      {tab === "footprint" && (
+        <StorageFootprint environmentId={environmentId} disks={disks} scan={manager.footprint} />
       )}
-      {folder ? (
-        <ListSection title={gt`Files and folders`}>
-          {folder.entries.length === 0 ? (
-            <Text className="p-4 text-foreground-muted">{gt`No entries found`}</Text>
+      {tab === "clean" && (
+        <>
+          {summary.safe.length > 0 && (
+            <ListSection>
+              <BulkCleanup
+                environmentId={environmentId}
+                plan={summary}
+                scan={manager.footprint}
+                cleaning={trees.cleaning}
+                disabled={scanning}
+                onRefresh={refresh}
+              />
+            </ListSection>
+          )}
+          {canScanArtifacts && (
+            <ArtifactSection
+              environmentId={environmentId}
+              mount={mount}
+              host={host}
+              cleaner={manager.artifacts}
+            />
+          )}
+          <DevCacheSection environmentId={environmentId} host={host} cleaner={manager.caches} />
+        </>
+      )}
+      {tab === "explorer" && (
+        <>
+          <ListSection>
+            <View className="flex-row flex-wrap gap-2 p-3">
+              {storageBreadcrumbs(mount, path).map((crumb) => (
+                <Chip
+                  key={crumb.path}
+                  selected={crumb.path === path}
+                  label={crumb.name}
+                  disabled={busy || !folder}
+                  onPress={() => open(crumb.path)}
+                />
+              ))}
+            </View>
+            {folder ? (
+              <ListActionRow
+                label={gt`Copy path`}
+                detail={formatBytes(folder.totalBytes)}
+                icon="doc.on.doc"
+                onPress={() => void Clipboard.setStringAsync(path)}
+              />
+            ) : (
+              <Text className="p-4 text-foreground-muted">
+                {state.opening
+                  ? gt`Measuring folders…`
+                  : gt`Analyze storage to explore files and folders on this disk.`}
+              </Text>
+            )}
+            {folder?.partial && (
+              <Text
+                textRole="footnote"
+                className="p-4 text-foreground-muted"
+              >{gt`Partial results. Some files could not be measured.`}</Text>
+            )}
+          </ListSection>
+          {folder ? (
+            <ListSection title={gt`Files and folders`}>
+              {folder.entries.length === 0 ? (
+                <Text className="p-4 text-foreground-muted">{gt`No entries found`}</Text>
+              ) : null}
+              {folder.entries.slice(0, limit).map((entry) => {
+                const size =
+                  folder.partial && entry.bytes === 0 ? gt`Unknown` : formatBytes(entry.bytes);
+                const optionsLabel = gt`Manage ${{ name: entry.name }}`;
+                return (
+                  <View key={entry.path} className="flex-row items-center pr-3">
+                    <View className="flex-1">
+                      {entry.directory ? (
+                        <ListRow
+                          icon="folder"
+                          label={entry.name}
+                          detail={size}
+                          disabled={busy}
+                          onPress={() => open(entry.path)}
+                        />
+                      ) : (
+                        <ListActionRow
+                          icon="doc.on.doc"
+                          label={entry.name}
+                          detail={size}
+                          description={gt`Copy path`}
+                          onPress={() => void Clipboard.setStringAsync(entry.path)}
+                        />
+                      )}
+                      <View
+                        className="h-1 bg-primary"
+                        style={{
+                          width: `${percentOf(entry.bytes / Math.max(1, folder.totalBytes))}%`,
+                        }}
+                      />
+                    </View>
+                    {canManage && entry.revision && !busy ? (
+                      <Menu
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel={optionsLabel}
+                        title={entry.name}
+                        actions={[
+                          { id: "copy", title: gt`Copy path`, image: "doc.on.doc" },
+                          { id: "rename", title: gt`Rename`, image: "pencil" },
+                          { id: "move", title: gt`Move`, image: "folder" },
+                          {
+                            id: "trash",
+                            title: gt`Move to Trash`,
+                            image: "trash",
+                            attributes: { destructive: true },
+                          },
+                        ]}
+                        onPressAction={({ nativeEvent: { event } }) => {
+                          if (event === "copy") void Clipboard.setStringAsync(entry.path);
+                          if (event === "rename" || event === "move" || event === "trash")
+                            manage(entry, event);
+                        }}
+                      >
+                        <ControlPill icon="ellipsis" accessibilityLabel={optionsLabel} />
+                      </Menu>
+                    ) : null}
+                  </View>
+                );
+              })}
+              {folder.entries.length > limit ? (
+                <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 50)} />
+              ) : null}
+            </ListSection>
           ) : null}
-          {folder.entries.slice(0, limit).map((entry) => {
-            const size =
-              folder.partial && entry.bytes === 0 ? gt`Unknown` : formatBytes(entry.bytes);
-            const optionsLabel = gt`Manage ${{ name: entry.name }}`;
-            return (
-              <View key={entry.path} className="flex-row items-center pr-3">
-                <View className="flex-1">
-                  {entry.directory ? (
-                    <ListRow
-                      icon="folder"
-                      label={entry.name}
-                      detail={size}
-                      disabled={busy}
-                      onPress={() => open(entry.path)}
-                    />
-                  ) : (
-                    <ListActionRow
-                      icon="doc.on.doc"
-                      label={entry.name}
-                      detail={size}
-                      description={gt`Copy path`}
-                      onPress={() => void Clipboard.setStringAsync(entry.path)}
-                    />
-                  )}
-                </View>
-                {canManage && entry.revision && !busy ? (
-                  <Menu
-                    accessible
-                    accessibilityRole="button"
-                    accessibilityLabel={optionsLabel}
-                    title={entry.name}
-                    actions={[
-                      { id: "copy", title: gt`Copy path`, image: "doc.on.doc" },
-                      { id: "rename", title: gt`Rename`, image: "pencil" },
-                      { id: "move", title: gt`Move`, image: "folder" },
-                      {
-                        id: "trash",
-                        title: gt`Move to Trash`,
-                        image: "trash",
-                        attributes: { destructive: true },
-                      },
-                    ]}
-                    onPressAction={({ nativeEvent: { event } }) => {
-                      if (event === "copy") void Clipboard.setStringAsync(entry.path);
-                      if (event === "rename" || event === "move" || event === "trash")
-                        manage(entry, event);
-                    }}
-                  >
-                    <ControlPill icon="ellipsis" accessibilityLabel={optionsLabel} />
-                  </Menu>
-                ) : null}
-              </View>
-            );
-          })}
-          {folder.entries.length > limit ? (
-            <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 50)} />
-          ) : null}
-        </ListSection>
-      ) : null}
+        </>
+      )}
     </>
   );
 }
 
-export function StorageFootprint({
+function StorageFootprint({
   environmentId,
   disks,
+  scan,
 }: {
+  scan: WorktreeScan;
   environmentId: EnvironmentId;
   disks: HostStorageSummary["disks"];
 }) {
@@ -325,11 +359,8 @@ export function StorageFootprint({
     serverEnvironment.databaseStorage({ environmentId, input: {} }),
     selectEnvironmentQueryData,
   );
-  const [scan] = useState(() =>
-    createWorktreeScan(appAtomRegistry, environmentId, vcsEnvironment, serverEnvironment),
-  );
   const state = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
-  const { loading, worktrees: all, appData, cleaning } = state;
+  const { worktrees: all, appData, cleaning } = state;
   const [mount, setMount] = useState("all");
   const {
     summary,
@@ -379,12 +410,7 @@ export function StorageFootprint({
           label={gt`Maintenance`}
           onPress={() => pushSettingsPage(navigation, "SettingsEnvironmentMaintenance")}
         />
-        <ListActionRow
-          label={loading ? gt`Cancel scan` : all ? gt`Rescan` : gt`Scan storage`}
-          icon="arrow.clockwise"
-          disabled={cleaning !== null}
-          onPress={loading ? scan.cancel : refresh}
-        />
+
         {all && (
           <View className="gap-1 px-4 py-3">
             <Text className="font-t3-medium text-foreground">
@@ -550,7 +576,9 @@ function ArtifactSection({
   environmentId,
   mount,
   host,
+  cleaner,
 }: {
+  cleaner: StorageManager["artifacts"];
   environmentId: EnvironmentId;
   mount: string;
   host: string;
@@ -559,225 +587,271 @@ function ArtifactSection({
   const canClean = useAtomValue(
     serverEnvironment.cleanBuildArtifacts.permissionAtom(environmentId),
   );
-  const [cleaner] = useState(() =>
-    createArtifactCleaner(appAtomRegistry, environmentId, mount, serverEnvironment),
-  );
+
   const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
   const { scanning, cleaning, result, selected } = state;
   const busy = scanning || cleaning;
   const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
   const permanent = permanentSelection === selected;
+  const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(20);
   const rows = artifactRows(result?.entries ?? [], "size");
   const review = mobileArtifactReview(state, host, permanent, m);
-  const submit = async () => {
-    setPermanentSelection(null);
-    const response = await cleaner.clean(selected, permanent ? "permanent" : "trash", m);
-    if (!response) return;
-    const { title, problem } = artifactFeedback(response, permanent, m, formatBytes);
-
-    Dialog.alert(title, problem ?? "");
-  };
   const gt = useGT();
-  const confirm = () =>
-    void Dialog.confirm({
-      title: review.title,
-      message: review.message,
-      confirmText: review.title,
+  const confirm = async (quick = false) => {
+    if (quick) cleaner.select(rows.map((entry) => entry.path));
+    const current = cleaner.getSnapshot();
+    const permanent = current.selected === permanentSelection && !quick;
+    const copy = mobileArtifactReview(current, host, permanent, m);
+    const submit = async () => {
+      setPermanentSelection(null);
+      const response = await cleaner.clean(current.selected, permanent ? "permanent" : "trash", m);
+      if (!response) return;
+      const { title, problem } = artifactFeedback(response, permanent, m, formatBytes);
+      Dialog.alert(title, problem ?? "");
+    };
+    await Dialog.confirm({
+      title: copy.title,
+      message: copy.message,
+      confirmText: copy.title,
       destructive: true,
       onConfirm: () => void submit(),
     });
+  };
   return (
     <ListSection title={m(artifactTitle)} problem={review.problem}>
-      <View className="flex-row flex-wrap gap-2 p-3">
-        {artifactProfiles.map((profile) => (
-          <Chip
-            key={profile}
-            label={m(artifactLabels[profile])}
-            selected={state.profiles.includes(profile)}
-            disabled={busy}
-            onPress={() => cleaner.toggleProfile(profile)}
-          />
-        ))}
-      </View>
-      <View className="flex-row flex-wrap gap-2 px-3 pb-2">
-        <Chip
-          label={gt`Registered projects`}
-          selected={!state.disk}
-          disabled={busy}
-          onPress={() => cleaner.setDisk(false)}
-        />
-        <Chip
-          label={gt`Selected disk`}
-          selected={state.disk}
-          disabled={busy}
-          onPress={() => cleaner.setDisk(true)}
-        />
-      </View>
-      {state.disk && <Text className="px-4 text-foreground-muted">{mount}</Text>}
       <ListActionRow
-        label={scanning ? gt`Cancel scan` : gt`Scan caches`}
+        label={expanded ? gt`Hide details` : gt`Review`}
         {...(review.summary ? { detail: review.summary } : {})}
-        disabled={cleaning || !state.profiles.length}
-        onPress={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
+        icon={expanded ? "chevron.up" : "chevron.down"}
+        onPress={() => setExpanded(!expanded)}
       />
-      {result && !rows.length && (
-        <Text className="p-4 text-foreground-muted">{gt`No matching caches found.`}</Text>
-      )}
-      {rows.slice(0, limit).map((entry) => (
-        <ListRow
-          key={entry.path}
-          label={entry.projectName + " · " + artifactTarget(entry)}
-          description={entry.projectPath}
-          detail={formatBytes(entry.sizeBytes) + " · " + artifactAge(entry, state.measuredAt, m)}
-          selected={selected.has(entry.path)}
-          disabled={busy || !canClean}
-          onPress={() => cleaner.toggle(entry.path)}
+      {canClean && rows.length > 0 && (
+        <ListActionRow
+          label={gt`Clean build artifacts`}
+          icon="trash"
+          disabled={busy}
+          onPress={() => void confirm(true)}
         />
-      ))}
-      {rows.length > limit && (
-        <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 20)} />
       )}
-      {canClean && selected.size > 0 && (
+
+      {expanded && (
         <>
           <View className="flex-row flex-wrap gap-2 p-3">
+            {artifactProfiles.map((profile) => (
+              <Chip
+                key={profile}
+                label={m(artifactLabels[profile])}
+                selected={state.profiles.includes(profile)}
+                disabled={busy}
+                onPress={() => cleaner.toggleProfile(profile)}
+              />
+            ))}
+          </View>
+          <View className="flex-row flex-wrap gap-2 px-3 pb-2">
             <Chip
-              label={gt`Move to Trash`}
-              selected={!permanent}
+              label={gt`Registered projects`}
+              selected={!state.disk}
               disabled={busy}
-              onPress={() => setPermanentSelection(null)}
+              onPress={() => cleaner.setDisk(false)}
             />
             <Chip
-              label={gt`Delete permanently`}
-              selected={permanent}
+              label={gt`Selected disk`}
+              selected={state.disk}
               disabled={busy}
-              onPress={() => setPermanentSelection(selected)}
+              onPress={() => cleaner.setDisk(true)}
             />
           </View>
-          <ListActionRow
-            label={review.label}
-            tone="danger"
-            disabled={busy}
-            loading={cleaning}
-            onPress={confirm}
-          />
+          {state.disk && <Text className="px-4 text-foreground-muted">{mount}</Text>}
+
+          {result && !rows.length && (
+            <Text className="p-4 text-foreground-muted">{gt`No matching caches found.`}</Text>
+          )}
+          {rows.slice(0, limit).map((entry) => (
+            <ListRow
+              key={entry.path}
+              label={entry.projectName + " · " + artifactTarget(entry)}
+              description={entry.projectPath}
+              detail={
+                formatBytes(entry.sizeBytes) + " · " + artifactAge(entry, state.measuredAt, m)
+              }
+              selected={selected.has(entry.path)}
+              disabled={busy || !canClean}
+              onPress={() => cleaner.toggle(entry.path)}
+            />
+          ))}
+          {rows.length > limit && (
+            <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 20)} />
+          )}
+          {canClean && selected.size > 0 && (
+            <>
+              <View className="flex-row flex-wrap gap-2 p-3">
+                <Chip
+                  label={gt`Move to Trash`}
+                  selected={!permanent}
+                  disabled={busy}
+                  onPress={() => setPermanentSelection(null)}
+                />
+                <Chip
+                  label={gt`Delete permanently`}
+                  selected={permanent}
+                  disabled={busy}
+                  onPress={() => setPermanentSelection(selected)}
+                />
+              </View>
+              <ListActionRow
+                label={review.label}
+                tone="danger"
+                disabled={busy}
+                loading={cleaning}
+                onPress={() => void confirm()}
+              />
+            </>
+          )}
         </>
       )}
     </ListSection>
   );
 }
 
-function DevCacheSection({ environmentId, host }: { environmentId: EnvironmentId; host: string }) {
+function DevCacheSection({
+  environmentId,
+  host,
+  cleaner,
+}: {
+  cleaner: StorageManager["caches"];
+  environmentId: EnvironmentId;
+  host: string;
+}) {
   const m = useMessages();
   const gt = useGT();
   const canScan = useAtomValue(serverEnvironment.scanHostDevCaches.permissionAtom(environmentId));
   const canClean = useAtomValue(serverEnvironment.cleanHostDevCaches.permissionAtom(environmentId));
-  const [cleaner] = useState(() =>
-    createDevCacheCleaner(appAtomRegistry, environmentId, serverEnvironment),
-  );
+
   const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
   const { selected, scanning, cleaning, result } = state;
   const busy = scanning || cleaning;
+  const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(20);
   const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
   const permanent = permanentSelection === selected;
   const review = devCacheReview(state, host, permanent, m);
-  const submit = () => void cleaner.clean(selected, permanent, m);
 
-  const confirm = () =>
-    void Dialog.confirm({
-      title: review.title,
-      message: review.message,
-      confirmText: review.label,
+  const confirm = async (quick = false) => {
+    if (quick) cleaner.selectSafe();
+    const current = cleaner.getSnapshot();
+    const permanent = current.selected === permanentSelection && !quick;
+    const copy = devCacheReview(current, host, permanent, m);
+    const submit = async () => {
+      setPermanentSelection(null);
+      await cleaner.clean(current.selected, permanent, m);
+    };
+    await Dialog.confirm({
+      title: copy.title,
+      message: copy.message,
+      confirmText: copy.label,
       destructive: true,
-      onConfirm: submit,
+      onConfirm: () => void submit(),
     });
-
+  };
   if (!canScan) return null;
   return (
     <ListSection title={m(devCacheTitle)} problem={review.problem ?? undefined}>
-      <View className="flex-row flex-wrap gap-2 p-3">
-        {devCacheFilters.map((filter) => (
-          <Chip
-            key={filter}
-            label={m(devCacheLabels[filter])}
-            selected={state.filter === filter}
-            disabled={busy}
-            onPress={() => cleaner.filter(filter)}
-          />
-        ))}
-      </View>
       <ListActionRow
-        label={scanning ? gt`Cancel scan` : gt`Scan host caches`}
-        {...(result ? { detail: review.summary } : {})}
-        disabled={cleaning}
-        onPress={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
+        label={expanded ? gt`Hide details` : gt`Review`}
+        {...((result ? review.summary : undefined) ? { detail: review.summary } : {})}
+        icon={expanded ? "chevron.up" : "chevron.down"}
+        onPress={() => setExpanded(!expanded)}
       />
-      {state.feedback && <Text className="p-3 text-foreground-muted">{state.feedback}</Text>}
-      {result && !review.rows.length && (
-        <Text className="p-3 text-foreground-muted">{gt`No matching caches found.`}</Text>
-      )}
-      {canClean && review.rows.length > 0 && (
-        <View className="flex-row flex-wrap gap-2 p-3">
-          <Chip
-            label={gt`Select safe`}
-            selected={false}
-            disabled={busy}
-            onPress={() => cleaner.selectSafe()}
-          />
-          <Chip
-            label={gt`Clear selection`}
-            selected={false}
-            disabled={busy}
-            onPress={() => cleaner.clear()}
-          />
-        </View>
-      )}
-      {review.rows.slice(0, limit).map((entry) => (
-        <ListRow
-          key={entry.id}
-          label={m(entry.label) + (entry.detail ? " · " + entry.detail : "")}
-          description={[
-            entry.safety === "review" ? gt`Review` : gt`Safe`,
-            m(entry.explanation),
-            devCacheDate(entry, m),
-            entry.path,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-          detail={entry.sizeBytes === null ? gt`Unknown` : formatBytes(entry.sizeBytes)}
-          selected={selected.has(entry.id)}
-          disabled={busy || !canClean}
-          onPress={() => cleaner.toggle(entry.id)}
+      {canClean && review.rows.some((e) => e.safety === "regenerable") && (
+        <ListActionRow
+          label={gt`Clean safe caches`}
+          icon="trash"
+          disabled={busy}
+          onPress={() => void confirm(true)}
         />
-      ))}
-      {review.rows.length > limit && (
-        <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 20)} />
       )}
-      {canClean && selected.size > 0 && (
+      {state.feedback && <Text className="p-3 text-foreground-muted">{state.feedback}</Text>}
+      {expanded && (
         <>
-          {review.files && (
+          <View className="flex-row flex-wrap gap-2 p-3">
+            {devCacheFilters.map((filter) => (
+              <Chip
+                key={filter}
+                label={m(devCacheLabels[filter])}
+                selected={state.filter === filter}
+                disabled={busy}
+                onPress={() => cleaner.filter(filter)}
+              />
+            ))}
+          </View>
+
+          {result && !review.rows.length && (
+            <Text className="p-3 text-foreground-muted">{gt`No matching caches found.`}</Text>
+          )}
+          {canClean && review.rows.length > 0 && (
             <View className="flex-row flex-wrap gap-2 p-3">
               <Chip
-                label={gt`Move files to Trash`}
-                selected={!permanent}
+                label={gt`Select safe`}
+                selected={false}
                 disabled={busy}
-                onPress={() => setPermanentSelection(null)}
+                onPress={() => cleaner.selectSafe()}
               />
               <Chip
-                label={gt`Delete files permanently`}
-                selected={permanent}
+                label={gt`Clear selection`}
+                selected={false}
                 disabled={busy}
-                onPress={() => setPermanentSelection(selected)}
+                onPress={() => cleaner.clear()}
               />
             </View>
           )}
-          <ListActionRow
-            label={cleaning ? gt`Cleaning…` : review.label}
-            tone="danger"
-            disabled={busy}
-            onPress={() => void confirm()}
-          />
+          {review.rows.slice(0, limit).map((entry) => (
+            <ListRow
+              key={entry.id}
+              label={m(entry.label) + (entry.detail ? " · " + entry.detail : "")}
+              description={[
+                entry.safety === "review" ? gt`Review` : gt`Safe`,
+                m(entry.explanation),
+                devCacheDate(entry, m),
+                entry.path,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              detail={entry.sizeBytes === null ? gt`Unknown` : formatBytes(entry.sizeBytes)}
+              selected={selected.has(entry.id)}
+              disabled={busy || !canClean}
+              onPress={() => cleaner.toggle(entry.id)}
+            />
+          ))}
+          {review.rows.length > limit && (
+            <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 20)} />
+          )}
+          {canClean && selected.size > 0 && (
+            <>
+              {review.files && (
+                <View className="flex-row flex-wrap gap-2 p-3">
+                  <Chip
+                    label={gt`Move files to Trash`}
+                    selected={!permanent}
+                    disabled={busy}
+                    onPress={() => setPermanentSelection(null)}
+                  />
+                  <Chip
+                    label={gt`Delete files permanently`}
+                    selected={permanent}
+                    disabled={busy}
+                    onPress={() => setPermanentSelection(selected)}
+                  />
+                </View>
+              )}
+              <ListActionRow
+                label={cleaning ? gt`Cleaning…` : review.label}
+                tone="danger"
+                disabled={busy}
+                onPress={() => void confirm()}
+              />
+            </>
+          )}
         </>
       )}
     </ListSection>

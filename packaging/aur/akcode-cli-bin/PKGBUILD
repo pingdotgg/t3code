@@ -10,6 +10,7 @@ url="https://github.com/akshaynexus/akcode"
 license=('MIT')
 depends=('glibc' 'gcc-libs')
 optdepends=(
+  'dua-cli: optional parallel disk usage scanner'
   'akcode-bin: AK Code desktop AppImage with GNOME launcher'
   'tailscale: private remote access across devices'
 )

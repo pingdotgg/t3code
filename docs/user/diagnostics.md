@@ -6,7 +6,7 @@ Control how aggressively T3 Code runs background checks, keep your computer awak
 
 Open **Thread details** for a quick look at the machine running the thread. Open **Settings → System** and select an environment to see CPU, memory, GPU and disk usage. This works over local connections, Tailscale and T3 Connect. The readings come from the selected server, even when you're using a phone. Some GPU drivers report only the device name or memory use.
 
-Under **Storage**, choose a disk and select **Scan disk**. Open a folder to see its largest items. Scans skip links, private T3 data and other mounted drives. A partial result means some entries were unreadable or the scan reached a limit.
+Under **Storage**, choose a disk and select **Analyze storage**. Review reclaimable space in **Quick Clean**, browse the largest folders in **Disk Explorer** or select **Footprint** for app and worktree usage across drives. Select a folder in the path to jump back to it. Scans skip links, private T3 data and other mounted drives. A partial result means some entries were unreadable or the scan reached a limit.
 
 With permission to manage files, use the item menu to rename an item, move it to another folder on the same disk or send it to Trash. Check the machine and path before confirming. Restore items or empty Trash on that machine. Emptying Trash frees the space. Use [Manage worktrees](./project-settings.md#worktree-settings) for Git checkouts.
 

@@ -8,27 +8,32 @@ import {
   artifactRows,
   artifactTarget,
   artifactTitle,
-  createArtifactCleaner,
   mobileArtifactReview,
 } from "@t3tools/client-runtime/buildArtifacts";
 import {
-  createDevCacheCleaner,
   devCacheDate,
   devCacheFilters,
   devCacheLabels,
   devCacheReview,
   devCacheTitle,
 } from "@t3tools/client-runtime/hostDevCaches";
-import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
+import {
+  createStorageManager,
+  storageTabs,
+  storageTotals,
+  storageBreadcrumbs,
+  type StorageTab,
+  type StorageManager,
+} from "@t3tools/client-runtime/storageManager";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { percentOf, type HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
   selectEnvironmentQueryData,
   atomCommandFailureMessage,
   runAtomCommand,
-  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { isUnknownRequestTag } from "@t3tools/client-runtime/state/server";
 import {
-  createWorktreeScan,
   storageOverview,
   compactStorageBubbles,
   worktreeBreakdown,
@@ -41,8 +46,6 @@ import {
 } from "@t3tools/client-runtime/worktreeStorage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  HostStorageAnalyzeInput,
-  HostStorageAnalysis,
   HostStorageEntry,
   HostStorageManageInput,
 } from "@t3tools/contracts/resourceTelemetry";
@@ -70,19 +73,24 @@ import { TextBlock } from "./controls.tsx";
 export function StorageAnalysis({
   environmentId,
   mount,
-  onBack,
+  disks,
 }: {
   readonly environmentId: EnvironmentId;
   readonly mount: string;
-  readonly onBack: () => void;
+  readonly disks: HostStorageSummary["disks"];
 }) {
   const m = useMessages();
-  const [request, setRequest] = useState<HostStorageAnalyzeInput>({
-    mount,
-  });
-  const [result, setResult] = useState<AtomCommandResult<HostStorageAnalysis, unknown> | null>(
-    null,
+  const theme = useTheme();
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
+  const [tab, setTab] = useState<StorageTab>("clean");
+  const [manager] = useState(() =>
+    createStorageManager(appAtomRegistry, environmentId, mount, serverEnvironment, vcsEnvironment),
   );
+  const state = useSyncExternalStore(manager.subscribe, manager.getSnapshot);
+  const { folder, scanning, durationMs, trees } = state;
+  const { summary, measured, reclaimable } = storageTotals(state, environmentId, threads);
+  const refresh = () => void manager.analyze(projects, disks, m);
   const [limit, setLimit] = useState(50);
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,27 +105,15 @@ export function StorageAnalysis({
       (hosts) => hosts.get(environmentId)?.entry.target.label,
     ) ?? environmentId;
   useEffect(() => {
+    if (!folder) return;
     const controller = new AbortController();
     active.current = controller;
-    if (appAtomRegistry.get(serverEnvironment.analyzeStorage.permissionAtom(environmentId))) {
-      void runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.analyzeStorage,
-        { environmentId, input: request },
-        { signal: controller.signal, reportFailure: false },
-      ).then((response) => {
-        if (!controller.signal.aborted) setResult(response);
-      });
-    }
     return () => controller.abort();
-  }, [environmentId, request]);
-  const folder = result?._tag === "Success" ? result.value : null;
-  const path = folder?.path ?? request.path ?? mount;
+  }, [folder]);
+  const path = folder?.path ?? mount;
   const open = (next: string) => {
-    active.current?.abort();
-    setResult(null);
     setLimit(50);
-    setRequest({ mount, path: next });
+    void manager.open(next, m);
   };
   const manage = async (entry: HostStorageEntry, action: HostStorageManageInput["action"]) => {
     const controller = active.current;
@@ -183,112 +179,177 @@ export function StorageAnalysis({
   };
   return (
     <View layout={{ gap: 16 }}>
-      <GroupedSection
-        problem={
-          result?._tag === "Failure"
-            ? isUnknownRequestTag(result.cause)
-              ? m(msg("Update the client and server to compatible versions."))
-              : atomCommandFailureMessage(result, m)
-            : undefined
-        }
-      >
+      <GroupedSection problem={state.error ?? undefined}>
         <GroupedRow
-          title={m(msg("All disks"))}
-          icon="internaldrive"
-          disabled={busy}
-          onPress={onBack}
-        />
-        <TextBlock
-          title={path}
-          lines={[
-            folder ? formatBytes(folder.totalBytes) : null,
-            folder?.partial ? m(msg("Partial results. Some files could not be measured.")) : null,
-          ]}
-        />
-        <GroupedRow title={m(msg("Copy path"))} icon="doc.on.doc" onPress={() => copyText(path)} />
-        {folder?.parent ? (
-          <GroupedRow
-            title={m(msg("Parent folder"))}
-            icon="folder"
-            disabled={busy}
-            onPress={() => open(folder.parent!)}
-          />
-        ) : null}
-        <GroupedRow
-          title={result ? m(msg("Rescan")) : m(msg("Analyzing storage…"))}
+          title={
+            scanning
+              ? m(msg("Cancel"))
+              : durationMs === null
+                ? m(msg("Analyze storage"))
+                : m(msg("Rescan"))
+          }
           icon="arrow.clockwise"
-          disabled={result === null || busy}
-          onPress={() => open(path)}
+          disabled={busy || state.cleaning}
+          onPress={scanning ? manager.cancel : refresh}
         />
+        {durationMs !== null && (
+          <TextBlock
+            lines={[
+              m(msg`${{ size: formatBytes(reclaimable) }} reclaimable`),
+              measured === null
+                ? null
+                : m(msg`AK Code footprint · ${{ size: formatBytes(measured) }}`),
+              m(msg`Scan time · ${{ seconds: (durationMs / 1000).toFixed(2) }} s`),
+            ]}
+          />
+        )}
       </GroupedSection>
-      <DevCacheSection key={environmentId} environmentId={environmentId} host={host} />
-      {canScanArtifacts && (
-        <ArtifactSection
-          key={JSON.stringify([environmentId, mount])}
-          environmentId={environmentId}
-          mount={mount}
-          host={host}
-        />
+      <SegmentedControl
+        compact
+        options={storageTabs.map(({ value, label }) => ({ value, label: m(label) }))}
+        selected={tab}
+        onSelect={setTab}
+      />
+      {tab === "footprint" && (
+        <StorageFootprint environmentId={environmentId} disks={disks} scan={manager.footprint} />
       )}
-      {folder ? (
-        <GroupedSection title={m(msg("Files and folders"))}>
-          {folder.entries.length === 0 ? <TextBlock lines={[m(msg("No entries found"))]} /> : null}
-          {folder.entries.slice(0, limit).map((entry) => (
-            <View
-              key={entry.path}
-              layout={{ flexDirection: "row", alignItems: "center", paddingRight: 8 }}
-            >
-              <View layout={{ flex: 1 }}>
-                <GroupedRow
-                  icon={entry.directory ? "folder" : "doc.on.doc"}
-                  title={entry.name}
-                  detail={
-                    folder.partial && entry.bytes === 0
-                      ? m(msg("Unknown"))
-                      : formatBytes(entry.bytes)
-                  }
-                  {...(!entry.directory ? { subtitle: m(msg("Copy path")) } : {})}
-                  chevron={entry.directory}
-                  disabled={busy}
-                  onPress={() => (entry.directory ? open(entry.path) : copyText(entry.path))}
-                />
-              </View>
-              {canManage && entry.revision ? (
-                <EllipsisMenu
-                  accessibilityTitle={m(msg`Manage ${{ name: entry.name }}`)}
-                  disabled={busy}
-                  items={[
-                    { id: "copy", title: m(msg("Copy path")), systemImage: "doc.on.doc" },
-                    { id: "rename", title: m(msg("Rename")), systemImage: "pencil" },
-                    { id: "move", title: m(msg("Move")), systemImage: "folder" },
-                    {
-                      id: "trash",
-                      title: m(msg("Move to Trash")),
-                      systemImage: "trash",
-                      destructive: true,
+      {tab === "clean" && (
+        <>
+          {summary.safe.length > 0 && (
+            <GroupedSection>
+              <BulkCleanup
+                environmentId={environmentId}
+                plan={summary}
+                scan={manager.footprint}
+                cleaning={trees.cleaning}
+                disabled={scanning}
+                onRefresh={refresh}
+              />
+            </GroupedSection>
+          )}
+          {canScanArtifacts && (
+            <ArtifactSection
+              environmentId={environmentId}
+              mount={mount}
+              host={host}
+              cleaner={manager.artifacts}
+            />
+          )}
+          <DevCacheSection environmentId={environmentId} host={host} cleaner={manager.caches} />
+        </>
+      )}
+      {tab === "explorer" && (
+        <>
+          <GroupedSection>
+            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 12 }}>
+              {storageBreadcrumbs(mount, path).map((crumb) => (
+                <ButtonChip
+                  key={crumb.path}
+                  chip={{
+                    id: crumb.path,
+                    label: crumb.name,
+                    icon: "folder",
+                    active: crumb.path === path,
+                    onPress: () => {
+                      if (!busy && folder) open(crumb.path);
                     },
-                  ]}
-                  onSelect={(id) => {
-                    if (id === "copy") copyText(entry.path);
-                    if (id === "rename" || id === "move" || id === "trash") void manage(entry, id);
                   }}
                 />
-              ) : null}
+              ))}
             </View>
-          ))}
-          {folder.entries.length > limit ? (
-            <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 50)} />
+            {folder ? (
+              <GroupedRow
+                title={m(msg("Copy path"))}
+                detail={formatBytes(folder.totalBytes)}
+                icon="doc.on.doc"
+                onPress={() => copyText(path)}
+              />
+            ) : (
+              <TextBlock
+                lines={[
+                  state.opening
+                    ? m(msg("Measuring folders…"))
+                    : m(msg("Analyze storage to explore files and folders on this disk.")),
+                ]}
+              />
+            )}
+            {folder?.partial && (
+              <TextBlock lines={[m(msg("Partial results. Some files could not be measured."))]} />
+            )}
+          </GroupedSection>
+          {folder ? (
+            <GroupedSection title={m(msg("Files and folders"))}>
+              {folder.entries.length === 0 ? (
+                <TextBlock lines={[m(msg("No entries found"))]} />
+              ) : null}
+              {folder.entries.slice(0, limit).map((entry) => (
+                <View
+                  key={entry.path}
+                  layout={{ flexDirection: "row", alignItems: "center", paddingRight: 8 }}
+                >
+                  <View layout={{ flex: 1 }}>
+                    <GroupedRow
+                      icon={entry.directory ? "folder" : "doc.on.doc"}
+                      title={entry.name}
+                      detail={
+                        folder.partial && entry.bytes === 0
+                          ? m(msg("Unknown"))
+                          : formatBytes(entry.bytes)
+                      }
+                      {...(!entry.directory ? { subtitle: m(msg("Copy path")) } : {})}
+                      chevron={entry.directory}
+                      disabled={busy}
+                      onPress={() => (entry.directory ? open(entry.path) : copyText(entry.path))}
+                    />
+                    <View
+                      layout={{
+                        height: 3,
+                        width: `${percentOf(entry.bytes / Math.max(1, folder.totalBytes))}%`,
+                      }}
+                      style={{ background: theme.primary }}
+                    />
+                  </View>
+                  {canManage && entry.revision ? (
+                    <EllipsisMenu
+                      accessibilityTitle={m(msg`Manage ${{ name: entry.name }}`)}
+                      disabled={busy}
+                      items={[
+                        { id: "copy", title: m(msg("Copy path")), systemImage: "doc.on.doc" },
+                        { id: "rename", title: m(msg("Rename")), systemImage: "pencil" },
+                        { id: "move", title: m(msg("Move")), systemImage: "folder" },
+                        {
+                          id: "trash",
+                          title: m(msg("Move to Trash")),
+                          systemImage: "trash",
+                          destructive: true,
+                        },
+                      ]}
+                      onSelect={(id) => {
+                        if (id === "copy") copyText(entry.path);
+                        if (id === "rename" || id === "move" || id === "trash")
+                          void manage(entry, id);
+                      }}
+                    />
+                  ) : null}
+                </View>
+              ))}
+              {folder.entries.length > limit ? (
+                <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 50)} />
+              ) : null}
+            </GroupedSection>
           ) : null}
-        </GroupedSection>
-      ) : null}
+        </>
+      )}
     </View>
   );
 }
 
-export function StorageFootprint({
+function StorageFootprint({
   environmentId,
   disks,
+  scan,
 }: {
+  scan: WorktreeScan;
   environmentId: EnvironmentId;
   disks: HostStorageSummary["disks"];
 }) {
@@ -301,11 +362,8 @@ export function StorageFootprint({
     serverEnvironment.databaseStorage({ environmentId, input: {} }),
     selectEnvironmentQueryData,
   );
-  const [scan] = useState(() =>
-    createWorktreeScan(appAtomRegistry, environmentId, vcsEnvironment, serverEnvironment),
-  );
   const state = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
-  const { loading, worktrees: all, appData, cleaning } = state;
+  const { worktrees: all, appData, cleaning } = state;
   const [mount, setMount] = useState("all");
   const {
     summary,
@@ -348,12 +406,7 @@ export function StorageFootprint({
           chevron
           onPress={() => openTabDetail("SettingsTab", "ServerSettings", { page: "maintenance" })}
         />
-        <GroupedRow
-          title={loading ? m(msg("Cancel scan")) : all ? m(msg("Rescan")) : m(msg("Scan storage"))}
-          icon="arrow.clockwise"
-          disabled={cleaning !== null}
-          onPress={loading ? scan.cancel : refresh}
-        />
+
         {all && (
           <TextBlock
             title={
@@ -519,7 +572,9 @@ function ArtifactSection({
   environmentId,
   mount,
   host,
+  cleaner,
 }: {
+  cleaner: StorageManager["artifacts"];
   environmentId: EnvironmentId;
   mount: string;
   host: string;
@@ -528,275 +583,320 @@ function ArtifactSection({
   const canClean = useAtomValue(
     serverEnvironment.cleanBuildArtifacts.permissionAtom(environmentId),
   );
-  const [cleaner] = useState(() =>
-    createArtifactCleaner(appAtomRegistry, environmentId, mount, serverEnvironment),
-  );
+
   const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
   const { scanning, cleaning, result, selected } = state;
   const busy = scanning || cleaning;
   const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
   const permanent = permanentSelection === selected;
+  const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(20);
   const rows = artifactRows(result?.entries ?? [], "size");
   const review = mobileArtifactReview(state, host, permanent, m);
-  const submit = async () => {
-    setPermanentSelection(null);
-    const response = await cleaner.clean(selected, permanent ? "permanent" : "trash", m);
-    if (!response) return;
-    const { title, problem } = artifactFeedback(response, permanent, m, formatBytes);
-
-    alert(title, problem ?? "");
-  };
-  const confirm = async () => {
+  const theme = useTheme();
+  const confirm = async (quick = false) => {
+    if (quick) cleaner.select(rows.map((entry) => entry.path));
+    const current = cleaner.getSnapshot();
+    const permanent = current.selected === permanentSelection && !quick;
+    const copy = mobileArtifactReview(current, host, permanent, m);
+    const submit = async () => {
+      setPermanentSelection(null);
+      const response = await cleaner.clean(current.selected, permanent ? "permanent" : "trash", m);
+      if (!response) return;
+      const { title, problem } = artifactFeedback(response, permanent, m, formatBytes);
+      alert(title, problem ?? "");
+    };
     if (
       await confirmAlert({
-        title: review.title,
-        message: review.message,
-        confirmTitle: review.title,
+        title: copy.title,
+        message: copy.message,
+        confirmTitle: copy.title,
         destructive: true,
       })
     )
       await submit();
   };
-  const theme = useTheme();
   return (
     <GroupedSection title={m(artifactTitle)} problem={review.problem}>
-      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
-        {artifactProfiles.map((profile) => (
-          <ButtonChip
-            key={profile}
-            chip={{
-              id: profile,
-              label: m(artifactLabels[profile]),
-              active: state.profiles.includes(profile),
-              icon: state.profiles.includes(profile) ? "checkmark" : "circle",
-              onPress: () => cleaner.toggleProfile(profile),
-            }}
-          />
-        ))}
-      </View>
-      <View
-        layout={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 8,
-          paddingLeft: 12,
-          paddingRight: 12,
-          paddingBottom: 8,
-        }}
-      >
-        <ButtonChip
-          chip={{
-            id: "projects",
-            label: m(msg("Registered projects")),
-            active: !state.disk,
-            icon: "folder",
-            onPress: () => cleaner.setDisk(false),
-          }}
-        />
-        <ButtonChip
-          chip={{
-            id: "disk",
-            label: m(msg("Selected disk")),
-            active: state.disk,
-            icon: "internaldrive",
-            onPress: () => cleaner.setDisk(true),
-          }}
-        />
-      </View>
-      {state.disk && <TextBlock lines={[mount]} />}
       <GroupedRow
-        title={scanning ? m(msg("Cancel scan")) : m(msg("Scan caches"))}
+        title={expanded ? m(msg("Hide details")) : m(msg("Review"))}
         {...(review.summary ? { detail: review.summary } : {})}
-        disabled={cleaning || !state.profiles.length}
-        onPress={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
+        icon={expanded ? "chevron.up" : "chevron.down"}
+        onPress={() => setExpanded(!expanded)}
       />
-      {result && !rows.length && <TextBlock lines={[m(msg("No matching caches found."))]} />}
-      {rows.slice(0, limit).map((entry) => (
+      {canClean && rows.length > 0 && (
         <GroupedRow
-          key={entry.path}
-          title={entry.projectName + " · " + artifactTarget(entry)}
-          subtitle={entry.projectPath}
-          detail={formatBytes(entry.sizeBytes) + " · " + artifactAge(entry, state.measuredAt, m)}
-          icon={selected.has(entry.path) ? "checkmark.circle.fill" : "circle"}
-          disabled={busy || !canClean}
-          onPress={() => cleaner.toggle(entry.path)}
+          title={m(msg("Clean build artifacts"))}
+          icon="trash"
+          disabled={busy}
+          onPress={() => void confirm(true)}
         />
-      ))}
-      {rows.length > limit && (
-        <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 20)} />
       )}
-      {canClean && selected.size > 0 && (
+
+      {expanded && (
         <>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+            {artifactProfiles.map((profile) => (
+              <ButtonChip
+                key={profile}
+                chip={{
+                  id: profile,
+                  label: m(artifactLabels[profile]),
+                  active: state.profiles.includes(profile),
+                  icon: state.profiles.includes(profile) ? "checkmark" : "circle",
+                  onPress: () => cleaner.toggleProfile(profile),
+                }}
+              />
+            ))}
+          </View>
+          <View
+            layout={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              gap: 8,
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingBottom: 8,
+            }}
+          >
             <ButtonChip
               chip={{
-                id: "trash",
-                label: m(msg("Move to Trash")),
-                active: !permanent,
-                icon: "trash",
-                onPress: () => setPermanentSelection(null),
+                id: "projects",
+                label: m(msg("Registered projects")),
+                active: !state.disk,
+                icon: "folder",
+                onPress: () => cleaner.setDisk(false),
               }}
             />
             <ButtonChip
               chip={{
-                id: "permanent",
-                label: m(msg("Delete permanently")),
-                active: permanent,
-                icon: "exclamationmark.triangle",
-                onPress: () => setPermanentSelection(selected),
+                id: "disk",
+                label: m(msg("Selected disk")),
+                active: state.disk,
+                icon: "internaldrive",
+                onPress: () => cleaner.setDisk(true),
               }}
             />
           </View>
-          <GroupedRow
-            title={cleaning ? m(msg("Cleaning…")) : review.label}
-            tint={theme.danger}
-            disabled={busy}
-            onPress={() => void confirm()}
-          />
+          {state.disk && <TextBlock lines={[mount]} />}
+
+          {result && !rows.length && <TextBlock lines={[m(msg("No matching caches found."))]} />}
+          {rows.slice(0, limit).map((entry) => (
+            <GroupedRow
+              key={entry.path}
+              title={entry.projectName + " · " + artifactTarget(entry)}
+              subtitle={entry.projectPath}
+              detail={
+                formatBytes(entry.sizeBytes) + " · " + artifactAge(entry, state.measuredAt, m)
+              }
+              icon={selected.has(entry.path) ? "checkmark.circle.fill" : "circle"}
+              disabled={busy || !canClean}
+              onPress={() => cleaner.toggle(entry.path)}
+            />
+          ))}
+          {rows.length > limit && (
+            <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 20)} />
+          )}
+          {canClean && selected.size > 0 && (
+            <>
+              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+                <ButtonChip
+                  chip={{
+                    id: "trash",
+                    label: m(msg("Move to Trash")),
+                    active: !permanent,
+                    icon: "trash",
+                    onPress: () => setPermanentSelection(null),
+                  }}
+                />
+                <ButtonChip
+                  chip={{
+                    id: "permanent",
+                    label: m(msg("Delete permanently")),
+                    active: permanent,
+                    icon: "exclamationmark.triangle",
+                    onPress: () => setPermanentSelection(selected),
+                  }}
+                />
+              </View>
+              <GroupedRow
+                title={cleaning ? m(msg("Cleaning…")) : review.label}
+                tint={theme.danger}
+                disabled={busy}
+                onPress={() => void confirm()}
+              />
+            </>
+          )}
         </>
       )}
     </GroupedSection>
   );
 }
 
-function DevCacheSection({ environmentId, host }: { environmentId: EnvironmentId; host: string }) {
+function DevCacheSection({
+  environmentId,
+  host,
+  cleaner,
+}: {
+  cleaner: StorageManager["caches"];
+  environmentId: EnvironmentId;
+  host: string;
+}) {
   const m = useMessages();
   const canScan = useAtomValue(serverEnvironment.scanHostDevCaches.permissionAtom(environmentId));
   const canClean = useAtomValue(serverEnvironment.cleanHostDevCaches.permissionAtom(environmentId));
-  const [cleaner] = useState(() =>
-    createDevCacheCleaner(appAtomRegistry, environmentId, serverEnvironment),
-  );
+
   const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
   const { selected, scanning, cleaning, result } = state;
   const busy = scanning || cleaning;
+  const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(20);
   const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
   const permanent = permanentSelection === selected;
   const review = devCacheReview(state, host, permanent, m);
-  const submit = () => void cleaner.clean(selected, permanent, m);
-
   const theme = useTheme();
-  const confirm = async () => {
+  const confirm = async (quick = false) => {
+    if (quick) cleaner.selectSafe();
+    const current = cleaner.getSnapshot();
+    const permanent = current.selected === permanentSelection && !quick;
+    const copy = devCacheReview(current, host, permanent, m);
+    const submit = async () => {
+      setPermanentSelection(null);
+      await cleaner.clean(current.selected, permanent, m);
+    };
     if (
       await confirmAlert({
-        title: review.title,
-        message: review.message,
-        confirmTitle: review.label,
+        title: copy.title,
+        message: copy.message,
+        confirmTitle: copy.label,
         destructive: true,
       })
     )
-      submit();
+      await submit();
   };
-
   if (!canScan) return null;
   return (
     <GroupedSection title={m(devCacheTitle)} problem={review.problem ?? undefined}>
-      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
-        {devCacheFilters.map((filter) => (
-          <ButtonChip
-            key={filter}
-            chip={{
-              id: filter,
-              label: m(devCacheLabels[filter]),
-              active: state.filter === filter,
-              icon: state.filter === filter ? "checkmark" : "circle",
-              onPress: () => {
-                if (!busy) cleaner.filter(filter);
-              },
-            }}
-          />
-        ))}
-      </View>
       <GroupedRow
-        title={scanning ? m(msg("Cancel scan")) : m(msg("Scan host caches"))}
-        {...(result ? { detail: review.summary } : {})}
-        disabled={cleaning}
-        onPress={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
+        title={expanded ? m(msg("Hide details")) : m(msg("Review"))}
+        {...((result ? review.summary : undefined) ? { detail: review.summary } : {})}
+        icon={expanded ? "chevron.up" : "chevron.down"}
+        onPress={() => setExpanded(!expanded)}
       />
-      {state.feedback && <TextBlock lines={[state.feedback]} />}
-      {result && !review.rows.length && <TextBlock lines={[m(msg("No matching caches found."))]} />}
-      {canClean && review.rows.length > 0 && (
-        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
-          <ButtonChip
-            chip={{
-              id: "safe",
-              label: m(msg("Select safe")),
-              active: false,
-              icon: "checkmark.circle",
-              onPress: () => {
-                if (!busy) cleaner.selectSafe();
-              },
-            }}
-          />
-          <ButtonChip
-            chip={{
-              id: "clear",
-              label: m(msg("Clear selection")),
-              active: false,
-              icon: "xmark.circle",
-              onPress: () => {
-                if (!busy) cleaner.clear();
-              },
-            }}
-          />
-        </View>
-      )}
-      {review.rows.slice(0, limit).map((entry) => (
+      {canClean && review.rows.some((e) => e.safety === "regenerable") && (
         <GroupedRow
-          key={entry.id}
-          title={m(entry.label) + (entry.detail ? " · " + entry.detail : "")}
-          subtitle={[
-            entry.safety === "review" ? m(msg("Review")) : m(msg("Safe")),
-            m(entry.explanation),
-            devCacheDate(entry, m),
-            entry.path,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-          detail={entry.sizeBytes === null ? m(msg("Unknown")) : formatBytes(entry.sizeBytes)}
-          icon={selected.has(entry.id) ? "checkmark.circle.fill" : "circle"}
-          disabled={busy || !canClean}
-          onPress={() => cleaner.toggle(entry.id)}
+          title={m(msg("Clean safe caches"))}
+          icon="trash"
+          disabled={busy}
+          onPress={() => void confirm(true)}
         />
-      ))}
-      {review.rows.length > limit && (
-        <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 20)} />
       )}
-      {canClean && selected.size > 0 && (
+      {state.feedback && <TextBlock lines={[state.feedback]} />}
+      {expanded && (
         <>
-          {review.files && (
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+            {devCacheFilters.map((filter) => (
+              <ButtonChip
+                key={filter}
+                chip={{
+                  id: filter,
+                  label: m(devCacheLabels[filter]),
+                  active: state.filter === filter,
+                  icon: state.filter === filter ? "checkmark" : "circle",
+                  onPress: () => {
+                    if (!busy) cleaner.filter(filter);
+                  },
+                }}
+              />
+            ))}
+          </View>
+
+          {result && !review.rows.length && (
+            <TextBlock lines={[m(msg("No matching caches found."))]} />
+          )}
+          {canClean && review.rows.length > 0 && (
             <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
               <ButtonChip
                 chip={{
-                  id: "trash",
-                  label: m(msg("Move files to Trash")),
-                  active: !permanent,
-                  icon: !permanent ? "checkmark" : "circle",
+                  id: "safe",
+                  label: m(msg("Select safe")),
+                  active: false,
+                  icon: "checkmark.circle",
                   onPress: () => {
-                    if (!busy) setPermanentSelection(null);
+                    if (!busy) cleaner.selectSafe();
                   },
                 }}
               />
               <ButtonChip
                 chip={{
-                  id: "permanent",
-                  label: m(msg("Delete files permanently")),
-                  active: permanent,
-                  icon: permanent ? "checkmark" : "circle",
+                  id: "clear",
+                  label: m(msg("Clear selection")),
+                  active: false,
+                  icon: "xmark.circle",
                   onPress: () => {
-                    if (!busy) setPermanentSelection(selected);
+                    if (!busy) cleaner.clear();
                   },
                 }}
               />
             </View>
           )}
-          <GroupedRow
-            title={cleaning ? m(msg("Cleaning…")) : review.label}
-            tint={theme.danger}
-            disabled={busy}
-            onPress={() => void confirm()}
-          />
+          {review.rows.slice(0, limit).map((entry) => (
+            <GroupedRow
+              key={entry.id}
+              title={m(entry.label) + (entry.detail ? " · " + entry.detail : "")}
+              subtitle={[
+                entry.safety === "review" ? m(msg("Review")) : m(msg("Safe")),
+                m(entry.explanation),
+                devCacheDate(entry, m),
+                entry.path,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              detail={entry.sizeBytes === null ? m(msg("Unknown")) : formatBytes(entry.sizeBytes)}
+              icon={selected.has(entry.id) ? "checkmark.circle.fill" : "circle"}
+              disabled={busy || !canClean}
+              onPress={() => cleaner.toggle(entry.id)}
+            />
+          ))}
+          {review.rows.length > limit && (
+            <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 20)} />
+          )}
+          {canClean && selected.size > 0 && (
+            <>
+              {review.files && (
+                <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+                  <ButtonChip
+                    chip={{
+                      id: "trash",
+                      label: m(msg("Move files to Trash")),
+                      active: !permanent,
+                      icon: !permanent ? "checkmark" : "circle",
+                      onPress: () => {
+                        if (!busy) setPermanentSelection(null);
+                      },
+                    }}
+                  />
+                  <ButtonChip
+                    chip={{
+                      id: "permanent",
+                      label: m(msg("Delete files permanently")),
+                      active: permanent,
+                      icon: permanent ? "checkmark" : "circle",
+                      onPress: () => {
+                        if (!busy) setPermanentSelection(selected);
+                      },
+                    }}
+                  />
+                </View>
+              )}
+              <GroupedRow
+                title={cleaning ? m(msg("Cleaning…")) : review.label}
+                tint={theme.danger}
+                disabled={busy}
+                onPress={() => void confirm()}
+              />
+            </>
+          )}
         </>
       )}
     </GroupedSection>

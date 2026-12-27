@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
   artifactFeedback,
   artifactAge,
@@ -7,8 +7,7 @@ import {
   artifactRows,
   artifactSelection,
   artifactTarget,
-  artifactTitle,
-  createArtifactCleaner,
+  type createArtifactCleaner,
   olderArtifacts,
   type ArtifactSort,
 } from "@t3tools/client-runtime/buildArtifacts";
@@ -19,10 +18,10 @@ import {
   ArrowUpIcon,
   CheckIcon,
   PackageOpenIcon,
-  ScanSearchIcon,
+  ChevronDownIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useContext, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { formatBytes } from "../../lib/formatBytes";
 import { serverEnvironment } from "../../state/server";
 import { Badge } from "../ui/badge";
@@ -47,13 +46,15 @@ import { useOptionalSettingsScope } from "./SettingsScopeContext";
 export function BuildArtifactCleaner({
   environmentId,
   mount,
+  cleaner,
 }: {
+  cleaner: ReturnType<typeof createArtifactCleaner>;
   environmentId: EnvironmentId;
   mount: string;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const registry = useContext(RegistryContext);
+
   const settingsScope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
   const host =
@@ -64,9 +65,7 @@ export function BuildArtifactCleaner({
   const canClean = useAtomValue(
     serverEnvironment.cleanBuildArtifacts.permissionAtom(environmentId),
   );
-  const [cleaner] = useState(() =>
-    createArtifactCleaner(registry, environmentId, mount, serverEnvironment),
-  );
+  const [expanded, setExpanded] = useState(false);
   const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
   const { result, selected, scanning, cleaning } = state;
   const busy = scanning || cleaning;
@@ -123,59 +122,84 @@ export function BuildArtifactCleaner({
         <div className="space-y-1">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <PackageOpenIcon className="size-4 shrink-0 text-muted-foreground" />
-            {m(artifactTitle)}
+            {gt`Build artifacts`}
           </h3>
-          <p className="text-xs text-muted-foreground">{gt`Find files you can rebuild or reinstall. Age is based on the project folder.`}</p>
+          <p className="text-xs text-muted-foreground">
+            {result
+              ? gt`${{ count: rows.length }} caches · ${{ size: formatBytes(result.totalBytes) }} reclaimable`
+              : gt`Find files you can rebuild or reinstall.`}
+          </p>
         </div>
-        <Button
-          size="sm"
-          variant={scanning ? "outline" : "default"}
-          disabled={cleaning || !state.profiles.length}
-          onClick={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
-        >
-          {scanning ? <Spinner /> : <ScanSearchIcon />}
-          {scanning ? gt`Cancel` : gt`Scan caches`}
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5">
-          {artifactProfiles.map((profile) => {
-            const enabled = state.profiles.includes(profile);
-            return (
-              <Button
-                key={profile}
-                size="xs-pill"
-                variant={enabled ? "secondary" : "outline"}
-                aria-pressed={enabled}
-                disabled={busy}
-                onClick={() => cleaner.toggleProfile(profile)}
-              >
-                {enabled && <CheckIcon />}
-                {profile === "node"
-                  ? gt`Node.js · npkill`
-                  : profile === "flutter"
-                    ? gt`Flutter · flutterkill`
-                    : m(artifactLabels[profile])}
-              </Button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          {scanning && <span className="text-xs text-muted-foreground">{gt`Scanning…`}</span>}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? gt`Hide details` : gt`Review`}
+            <ChevronDownIcon />
+          </Button>
+          {canClean && rows.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                cleaner.select(rows.map((e) => e.path));
+                setMode("trash");
+              }}
+            >
+              <Trash2Icon />
+              {gt`Clean ${{ size: formatBytes(result?.totalBytes ?? 0) }}`}
+            </Button>
+          )}
         </div>
-        <ToggleGroup
-          aria-label={gt`Scan location`}
-          disabled={busy}
-          value={[state.disk ? "disk" : "projects"]}
-          onValueChange={([value]) => {
-            if (value) cleaner.setDisk(value === "disk");
-          }}
-        >
-          <Toggle value="projects">{gt`Registered projects`}</Toggle>
-          <Toggle value="disk">{gt`Selected disk`}</Toggle>
-        </ToggleGroup>
       </div>
-      {state.disk && (
-        <p className="wrap-anywhere font-mono text-xs text-muted-foreground" dir="ltr">
-          {mount}
-        </p>
+      {expanded && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {artifactProfiles.map((profile) => {
+                const enabled = state.profiles.includes(profile);
+                return (
+                  <Button
+                    key={profile}
+                    size="xs-pill"
+                    variant={enabled ? "secondary" : "outline"}
+                    aria-pressed={enabled}
+                    disabled={busy}
+                    onClick={() => cleaner.toggleProfile(profile)}
+                  >
+                    {enabled && <CheckIcon />}
+                    {profile === "node"
+                      ? gt`Node.js · npkill`
+                      : profile === "flutter"
+                        ? gt`Flutter · flutterkill`
+                        : m(artifactLabels[profile])}
+                  </Button>
+                );
+              })}
+            </div>
+            <ToggleGroup
+              aria-label={gt`Scan location`}
+              disabled={busy}
+              value={[state.disk ? "disk" : "projects"]}
+              onValueChange={([value]) => {
+                if (value) cleaner.setDisk(value === "disk");
+              }}
+            >
+              <Toggle value="projects">{gt`Registered projects`}</Toggle>
+              <Toggle value="disk">{gt`Selected disk`}</Toggle>
+            </ToggleGroup>
+          </div>
+          {state.disk && (
+            <p className="wrap-anywhere font-mono text-xs text-muted-foreground" dir="ltr">
+              {mount}
+            </p>
+          )}
+        </>
       )}
       {state.error && (
         <p role="alert" className="wrap-anywhere text-xs text-destructive-foreground">
@@ -191,7 +215,7 @@ export function BuildArtifactCleaner({
           className="text-sm text-muted-foreground"
         >{gt`No matching caches found.`}</p>
       )}
-      {result && rows.length > 0 && (
+      {expanded && result && rows.length > 0 && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
             <div role="status" className="flex items-baseline gap-2">

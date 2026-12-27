@@ -1,3 +1,4 @@
+import { Chip } from "../../components/ui/Chip";
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -43,7 +44,7 @@ import { ThreadProgressCard } from "../threads/ThreadProgressCard";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
 import { ListeningPorts } from "./ListeningPorts";
 import { ProviderLibrary } from "./ProviderLibrary";
-import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis";
+import { StorageAnalysis } from "./StorageAnalysis";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { pushSettingsPage } from "./settings-navigation";
 
@@ -464,21 +465,37 @@ function Storage({
   const canAnalyze = useAtomValue(serverEnvironment.analyzeStorage.permissionAtom(environmentId));
   const [mount, setMount] = useState<string | null>(null);
   const disks = summary?.disks ?? [];
-  if (canAnalyze && mount !== null && disks.some((disk) => disk.mount === mount)) {
+  const volume = disks.find((d) => d.mount === mount) ?? disks[0];
+  if (canAnalyze && volume)
     return (
-      <StorageAnalysis
-        key={mount}
-        environmentId={environmentId}
-        mount={mount}
-        onBack={() => setMount(null)}
-      />
+      <>
+        {disks.length > 1 && (
+          <View className="flex-row flex-wrap gap-2">
+            {disks.map((d) => (
+              <Chip
+                key={d.mount}
+                label={d.displayName}
+                selected={d === volume}
+                onPress={() => setMount(d.mount)}
+              />
+            ))}
+          </View>
+        )}
+        <Meter
+          label={volume.displayName}
+          percent={volume.usedPercent}
+          detail={gt`${{ used: formatBytes(volume.usedBytes) }} of ${{ total: formatBytes(volume.totalBytes) }} used`}
+        />
+        <StorageAnalysis
+          key={JSON.stringify([environmentId, volume.mount])}
+          environmentId={environmentId}
+          disks={disks}
+          mount={volume.mount}
+        />
+      </>
     );
-  }
   return (
     <>
-      {canAnalyze && disks.length > 0 && (
-        <StorageFootprint key={environmentId} environmentId={environmentId} disks={disks} />
-      )}
       <View className="flex-row items-center justify-between gap-2 px-1">
         <Text className="font-t3-medium text-foreground">{gt`Disks`}</Text>
         <Button
@@ -506,13 +523,6 @@ function Storage({
             <Text selectable textRole="footnote" className="px-4 pb-2 text-foreground-muted">
               {disk.mount}
             </Text>
-          ) : null}
-          {canAnalyze ? (
-            <ListRow
-              icon="internaldrive"
-              label={gt`Analyze storage`}
-              onPress={() => setMount(disk.mount)}
-            />
           ) : null}
         </View>
       ))}

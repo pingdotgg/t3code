@@ -12,7 +12,10 @@ import {
 import { isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import { isNetworkPath } from "@t3tools/shared/path";
 
+import type { StorageEngine } from "./storageEngine.ts";
+
 export interface Volume {
+  readonly engine?: StorageEngine;
   readonly mount: string;
   readonly platform: NodeJS.Platform;
   readonly home: string;
@@ -50,6 +53,14 @@ export async function metadata(file: string) {
   });
 }
 
+function denied(volume: Volume, path: string) {
+  return (
+    volume.platform === "darwin" &&
+    volume.fullDiskAccess === false &&
+    isMacTccProtectedPath(path, volume.home)
+  );
+}
+
 function insideVolume(volume: Volume, file: string) {
   return (
     NodePath.isAbsolute(file) &&
@@ -64,6 +75,7 @@ function insideVolume(volume: Volume, file: string) {
 }
 
 export async function directory(volume: Volume, value: string) {
+  if (denied(volume, value)) refuse("Full Disk Access is required for this folder.");
   if (!insideVolume(volume, value) || NodePath.resolve(value) !== value)
     refuse("Choose a folder on the selected disk.");
   const root = await NodeFSP.realpath(value);
@@ -75,6 +87,7 @@ export async function directory(volume: Volume, value: string) {
 export function editable(volume: Volume, file: string) {
   const systemDrive = NodePath.parse(volume.home).root === volume.mount;
   return (
+    !denied(volume, file) &&
     insideVolume(volume, file) &&
     file !== volume.mount &&
     (!systemDrive || within(volume.home, file)) &&
@@ -95,15 +108,11 @@ export async function canChange(volume: Volume, file: string, info: NodeFS.BigIn
   return !info.isDirectory() || !(await metadata(NodePath.join(file, ".git")));
 }
 
-// A native recursive size query crosses mount boundaries. Walk in process at those
-// boundaries and on Windows, where fast-folder-size requires an extra executable.
+// The legacy fast-folder-size fallback cannot prune nested mounts or private directories.
 async function walk(volume: Volume, dir: string, signal: AbortSignal) {
   const key = (file: string) => (volume.platform === "win32" ? file.toLowerCase() : file);
   const excluded = new Set([...volume.mounts, ...volume.privatePaths].map(key));
-  const skipTcc =
-    volume.platform === "darwin" &&
-    volume.fullDiskAccess === false &&
-    !isMacTccProtectedPath(dir, volume.home);
+
   const pending = [dir];
   let bytes = 0;
   let partial = false;
@@ -115,7 +124,7 @@ async function walk(volume: Volume, dir: string, signal: AbortSignal) {
       if (--remaining < 0) return { bytes, partial: true };
       const file = NodePath.join(current, entry.name);
       if (entry.isSymbolicLink() || excluded.has(key(file))) continue;
-      if (skipTcc && file !== dir && isMacTccProtectedPath(file, volume.home)) {
+      if (denied(volume, file)) {
         partial = true;
         continue;
       }
@@ -126,7 +135,25 @@ async function walk(volume: Volume, dir: string, signal: AbortSignal) {
   return { bytes, partial };
 }
 
-export async function folderSize(volume: Volume, dir: string, signal: AbortSignal) {
+export async function folderSize(
+  volume: Volume,
+  dir: string,
+  signal: AbortSignal,
+  skipNative = false,
+) {
+  signal.throwIfAborted();
+  if (denied(volume, dir)) return { bytes: 0, partial: true };
+  const engine = volume.engine?.forVolume(volume);
+  if (engine) {
+    if (!skipNative) {
+      const size = await engine.scan(dir, signal, false).catch(() => undefined);
+      if (size) return { bytes: size.bytes, partial: size.partial };
+    }
+    signal.throwIfAborted();
+    const aggregate = await engine.aggregate(dir, signal);
+    signal.throwIfAborted();
+    if (aggregate) return aggregate;
+  }
   if (
     volume.platform === "win32" ||
     (volume.platform === "darwin" && volume.fullDiskAccess === false) ||
@@ -150,10 +177,11 @@ export async function folderSize(volume: Volume, dir: string, signal: AbortSigna
 // The disk browser must never list private files or offer edits inside the app directory.
 export async function analyzeStoragePath(
   volume: Volume,
-  value: string,
+  value: string | undefined,
   config: { baseDir: string; stateDir: string; worktreesDir: string; secretsDir: string },
   signal: AbortSignal,
 ): Promise<HostStorageAnalysis> {
+  if (value === undefined) return analyzeDirectory(volume, volume.mount, signal, true);
   if (value === APP_STORAGE_PATH) {
     const { baseDir, stateDir, worktreesDir, secretsDir } = config;
     const base = await analyzeDirectory(
@@ -218,16 +246,16 @@ export async function analyzeDirectory(
   volume: Volume,
   value: string,
   signal: AbortSignal,
+  refresh = false,
 ): Promise<HostStorageAnalysis> {
   const root = await directory(volume, value);
-  const skipTcc =
-    volume.platform === "darwin" &&
-    volume.fullDiskAccess === false &&
-    !isMacTccProtectedPath(root, volume.home);
+
   const entries: HostStorageEntry[] = [];
   let partial = false;
   let scanned = 0;
   const folders: number[] = [];
+  let linked = false;
+  const files: string[] = [];
   for await (const item of await NodeFSP.opendir(root)) {
     signal.throwIfAborted();
     if (++scanned > MAX_ENTRIES) {
@@ -236,26 +264,66 @@ export async function analyzeDirectory(
     }
     const file = NodePath.join(root, item.name);
     if (item.isSymbolicLink() || !item.name.trim() || !insideVolume(volume, file)) continue;
-    if (skipTcc && isMacTccProtectedPath(file, volume.home)) {
+    if (denied(volume, file)) {
       partial = true;
       continue;
     }
+    files.push(file);
+  }
+  const inspect = async (file: string) => {
     const info = await metadata(file).catch(() => null);
     if (!info || (!info.isFile() && !info.isDirectory())) {
       partial = true;
-      continue;
+      return;
     }
+    if (info.isFile() && info.nlink > 1n) linked = true;
     const change = await canChange(volume, file, info).catch(() => false);
     if (info.isDirectory()) folders.push(entries.length);
     entries.push({
-      name: item.name,
+      name: NodePath.basename(file),
       path: file,
       directory: info.isDirectory(),
       bytes: info.isFile() ? Number(info.size) : 0,
       revision: change ? revision(info) : null,
     });
+  };
+  for (let i = 0; i < files.length; i += 32) {
+    signal.throwIfAborted();
+    await Promise.all(files.slice(i, i + 32).map(inspect));
   }
   const deadline = AbortSignal.timeout(120_000);
+  const engine = volume.engine?.forVolume(volume);
+  if (engine && (folders.length || linked)) {
+    const cached = folders.map((i) => engine.get(entries[i]!.path));
+    if (!linked && !refresh && cached.every((size) => size !== undefined)) {
+      for (const [index, size] of cached.entries()) {
+        const i = folders[index]!;
+        entries[i] = { ...entries[i]!, bytes: size.bytes };
+        partial ||= size.partial;
+      }
+      folders.length = 0;
+    } else {
+      const measured = await engine
+        .scan(root, AbortSignal.any([deadline, signal]), true)
+        .catch(() => undefined);
+      if (measured) {
+        partial ||= measured.partial;
+        for (const [i, entry] of entries.entries()) {
+          const item = measured.entries.get(entry.path);
+          if (item?.directory === entry.directory) entries[i] = { ...entry, bytes: item.bytes };
+          else partial = true;
+        }
+        folders.length = 0;
+      } else if (!deadline.aborted && !signal.aborted) {
+        const aggregate = await engine.aggregate(root, AbortSignal.any([signal, deadline]));
+        if (aggregate && entries.every((entry) => aggregate.entries.has(entry.path))) {
+          for (const [i, entry] of entries.entries())
+            entries[i] = { ...entry, bytes: aggregate.entries.get(entry.path)! };
+          folders.length = 0;
+        }
+      }
+    }
+  }
   let next = 0;
   async function measureNext() {
     while (next < folders.length && !deadline.aborted) {
@@ -266,6 +334,7 @@ export async function analyzeDirectory(
         volume,
         entry.path,
         AbortSignal.any([signal, deadline, AbortSignal.timeout(45_000)]),
+        true,
       ).catch(() => null);
       if (!size || size.partial) partial = true;
       if (size) entries[index] = { ...entry, bytes: size.bytes };
@@ -273,7 +342,7 @@ export async function analyzeDirectory(
   }
   await Promise.all([measureNext(), measureNext()]);
   signal.throwIfAborted();
-  entries.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+  entries.sort((a, b) => b.bytes - a.bytes || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return {
     mount: volume.mount,
     path: root,

@@ -13,6 +13,7 @@ conflicts=('t3code-bin')
 replaces=('t3code-bin')
 depends=('fuse2' 'gtk3' 'libsecret' 'nss' 'alsa-lib' 'hicolor-icon-theme')
 optdepends=(
+  'dua-cli: optional parallel disk usage scanner'
   'akcode-cli-bin: standalone headless akcode CLI and systemd user service'
   'libappindicator-gtk3: system tray support on GNOME and Wayland'
 )

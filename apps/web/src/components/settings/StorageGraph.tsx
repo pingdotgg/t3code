@@ -1,5 +1,5 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -23,7 +23,6 @@ import {
   worktreeCleanupMessage,
 } from "@t3tools/client-runtime/worktreeManagement";
 import {
-  createWorktreeScan,
   worktreeBreakdown,
   storageOverview,
   cleanupCopy,
@@ -36,8 +35,8 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
-import { type ReactNode, useContext, useState, useSyncExternalStore } from "react";
+import { ArrowLeftIcon, Trash2Icon } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
@@ -54,7 +53,6 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
@@ -62,16 +60,16 @@ export function StorageGraph({
   environmentId,
   disks,
   mount,
-  diskPicker,
+  scan,
 }: {
   environmentId: EnvironmentId;
   disks: HostStorageSummary["disks"];
   mount: string;
-  diskPicker: ReactNode;
+  scan: WorktreeScan;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const registry = useContext(RegistryContext);
+
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const canRead = useAtomValue(vcsEnvironment.listWorktrees.permissionAtom(environmentId));
@@ -79,11 +77,8 @@ export function StorageGraph({
     serverEnvironment.databaseStorage({ environmentId, input: {} }),
     selectEnvironmentQueryData,
   );
-  const [scan] = useState(() =>
-    createWorktreeScan(registry, environmentId, vcsEnvironment, serverEnvironment),
-  );
   const state = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
-  const { loading, worktrees, appData, cleaning } = state;
+  const { worktrees, appData, cleaning } = state;
   const [scope, setScope] = useState("all");
   const { summary, items, partial, measured, runningPaths } = storageOverview(
     state,
@@ -104,18 +99,9 @@ export function StorageGraph({
           <p className="text-xs text-muted-foreground">
             {total
               ? gt`${{ total }} measured across all drives`
-              : gt`Scan app data, projects and worktrees across all drives. This can take several minutes.`}
+              : gt`Analyze storage to see app data, projects and worktrees across all drives.`}
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={cleaning !== null}
-          onClick={loading ? scan.cancel : refresh}
-        >
-          {loading ? <Spinner /> : <RefreshCwIcon />}
-          {loading ? gt`Cancel scan` : worktrees ? gt`Rescan` : gt`Scan storage`}
-        </Button>
       </div>
       <div className="space-y-3 border-t border-border/60 pt-3 text-xs">
         <div className="grid grid-cols-3 gap-2">
@@ -211,7 +197,6 @@ export function StorageGraph({
                 <Toggle value="all">{gt`All drives`}</Toggle>
                 <Toggle value="disk">{gt`This disk only`}</Toggle>
               </ToggleGroup>
-              {scope === "disk" && diskPicker}
             </div>
           </div>
           {items?.length ? (

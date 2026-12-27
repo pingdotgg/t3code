@@ -200,15 +200,22 @@ The panel, fixed-contrast trust prompts and delayed spinners were inspired by [s
 
 ## 13. Unified Storage Footprint, Build Artifact Cleaner (`npkill` · `flutterkill` · AOSP) & Host Dev Caches
 
+In **Settings → System → Storage**, choose a disk and select **Analyze storage**. **Quick Clean** groups safe worktrees, build artifacts and regenerable developer caches for review. **Disk Explorer** uses [Byron/dua-cli](https://github.com/Byron/dua-cli) (`dua-core`, MIT) for parallel scans. Select any folder in the path to jump back to it. **Footprint** shows app data, projects and worktrees across drives.
+
+<p align="center">
+  <img src="./screenshots/ak-dark-storage-quick-clean.png" width="85%" alt="Quick Clean with a reclaimable space estimate and cleanup actions" />
+  <img src="./screenshots/ak-dark-storage-explorer.png" width="85%" alt="Disk Explorer with clickable folder paths and proportional usage bars" />
+</p>
+
 <p align="center">
   <img src="./screenshots/ak-dark-storage-footprint.png" width="85%" alt="Unified AK Code storage footprint across all drives" />
 </p>
 
 - **All-drive AK Code / T3 footprint:** View `~/.t3` internal data (SQLite DB, attachments, logs, caches), all projects, and all Git worktrees across every mounted drive in one view with **All drives / This disk only** filtering, inline worktree sizes in **Settings → Worktrees**, and confirmed one-click **Clean safe worktrees** bulk reclaim.
-- **WizTree/TreeSize-style folder scanning:** Inspect mounted drives and recursively calculate folder sizes using native OS utilities (`fast-folder-size` on POSIX, Node FS on Windows), excluding nested mount points and private T3 internals.
+- The bundled resource monitor includes the scanner. Hosts without it can use `dua` on PATH or set `T3CODE_DUA_PATH` to the executable. Disk Explorer skips links, nested mounts and private app directories. Folder totals can be reused for up to one minute.
 - **In-app file actions:** Browse directories, rename or move items, and perform **Trash-backed recoverable deletion** with confirmation and clear error reporting on headless mounts.
 
-In **Settings → System → Storage**, select **Scan caches** to find Node.js and Flutter caches in registered projects. You can also include Rust, Android and Python, or scan the selected disk. Choose **Android ROM · AOSP** to find the top-level `out` folder in Android ROM and Linux kernel source trees. On the system disk, the cleaner stays inside your home folder. The age shortcut uses the project folder’s modification date. Review the paths before cleaning because older projects may still be in use.
+Under **Quick Clean**, expand **Build artifacts** to review Node.js and Flutter caches in registered projects. You can also include Rust, Android and Python, or scan the selected disk. Choose **Android ROM · AOSP** to find the top-level `out` folder in Android ROM and Linux kernel source trees. On the system disk, the cleaner stays inside your home folder. The age shortcut uses the project folder’s modification date. Review the paths before cleaning because older projects may still be in use.
 
 Trash is the default. Empty Trash on the host to free space. Permanent deletion skips Trash and cannot be undone. You may need to reinstall dependencies or rebuild the project.
 
@@ -216,7 +223,7 @@ Trash is the default. Empty Trash on the host to free space. Permanent deletion 
 
 The Node.js and Flutter profiles draw on [npkill](https://github.com/voidcosmos/npkill) and [flutterkill](https://github.com/akshaynexus/flutterkill), both MIT licensed.
 
-Choose **Scan host caches** to inspect developer caches across the selected host. Under **Languages**, ccache stores compiled C and C++ objects, including Android ROM and kernel builds. Cleaning it can slow down your next build. **Select all safe** skips items marked **Review**, including device backups and Xcode archives. Keep the dSYMs for production releases. Docker and simulator cleanup always runs through the native tools and permanently removes the selected data. Docker reports estimated sizes.
+Expand **Host dev caches** to inspect developer caches across the selected host. Under **Languages**, ccache stores compiled C and C++ objects, including Android ROM and kernel builds. Cleaning it can slow down your next build. **Select all safe** skips items marked **Review**, including device backups and Xcode archives. Keep the dSYMs for production releases. Docker and simulator cleanup always runs through the native tools and permanently removes the selected data. Docker reports estimated sizes.
 
 ![Host developer caches with five safe items selected](./screenshots/ak-dark-dev-caches.png)
 

@@ -1,6 +1,6 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
-  createDevCacheCleaner,
+  type createDevCacheCleaner,
   devCacheDate,
   devCacheFilters,
   devCacheLabels,
@@ -9,8 +9,8 @@ import {
 } from "@t3tools/client-runtime/hostDevCaches";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react";
-import { HardDriveIcon, ScanSearchIcon, Trash2Icon } from "lucide-react";
-import { useContext, useState, useSyncExternalStore } from "react";
+import { HardDriveIcon, ChevronDownIcon, Trash2Icon } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
 import { formatBytes } from "../../lib/formatBytes";
 import { serverEnvironment } from "../../state/server";
 import { Badge } from "../ui/badge";
@@ -29,10 +29,16 @@ import { Spinner } from "../ui/spinner";
 import { useEnvironments } from "../../state/environments";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 
-export function HostDevCacheCleaner({ environmentId }: { environmentId: EnvironmentId }) {
+export function HostDevCacheCleaner({
+  environmentId,
+  cleaner,
+}: {
+  environmentId: EnvironmentId;
+  cleaner: ReturnType<typeof createDevCacheCleaner>;
+}) {
   const gt = useGT();
   const m = useMessages();
-  const registry = useContext(RegistryContext);
+
   const settingsScope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
   const host =
@@ -41,9 +47,7 @@ export function HostDevCacheCleaner({ environmentId }: { environmentId: Environm
     environmentId;
   const canScan = useAtomValue(serverEnvironment.scanHostDevCaches.permissionAtom(environmentId));
   const canClean = useAtomValue(serverEnvironment.cleanHostDevCaches.permissionAtom(environmentId));
-  const [cleaner] = useState(() =>
-    createDevCacheCleaner(registry, environmentId, serverEnvironment),
-  );
+  const [expanded, setExpanded] = useState(false);
   const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
   const { selected, scanning, cleaning, result } = state;
   const busy = scanning || cleaning;
@@ -61,31 +65,57 @@ export function HostDevCacheCleaner({ environmentId }: { environmentId: Environm
             <HardDriveIcon className="size-4 text-muted-foreground" />
             {m(devCacheTitle)}
           </h3>
-          <p className="text-xs text-muted-foreground">{gt`Find caches and developer tools across this host. Review personal data before cleaning.`}</p>
+          <p className="text-xs text-muted-foreground">
+            {result
+              ? gt`${{ count: review.rows.length }} items · ${{ size: review.summary }} estimated`
+              : gt`Review developer tools and caches across this host.`}
+          </p>
         </div>
-        <Button
-          size="sm"
-          disabled={cleaning}
-          onClick={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
-        >
-          {scanning ? <Spinner /> : <ScanSearchIcon />}
-          {scanning ? gt`Cancel scan` : gt`Scan host caches`}
-        </Button>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {devCacheFilters.map((filter) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {scanning && <span className="text-xs text-muted-foreground">{gt`Scanning…`}</span>}
           <Button
-            key={filter}
-            size="xs-pill"
-            variant={filter === state.filter ? "secondary" : "outline"}
-            aria-pressed={filter === state.filter}
-            disabled={busy}
-            onClick={() => cleaner.filter(filter)}
+            size="sm"
+            variant="ghost"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
           >
-            {m(devCacheLabels[filter])}
+            {expanded ? gt`Hide details` : gt`Review`}
+            <ChevronDownIcon />
           </Button>
-        ))}
+          {canClean && review.rows.some((e) => e.safety === "regenerable") && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                cleaner.selectSafe();
+                setMode("trash");
+              }}
+            >
+              <Trash2Icon />
+              {gt`Clean safe caches`}
+            </Button>
+          )}
+        </div>
       </div>
+      {expanded && (
+        <>
+          <div className="flex flex-wrap gap-1.5">
+            {devCacheFilters.map((filter) => (
+              <Button
+                key={filter}
+                size="xs-pill"
+                variant={filter === state.filter ? "secondary" : "outline"}
+                aria-pressed={filter === state.filter}
+                disabled={busy}
+                onClick={() => cleaner.filter(filter)}
+              >
+                {m(devCacheLabels[filter])}
+              </Button>
+            ))}
+          </div>
+        </>
+      )}
       {review.problem && (
         <p role="alert" className="text-xs text-warning-foreground">
           {review.problem}
@@ -99,7 +129,7 @@ export function HostDevCacheCleaner({ environmentId }: { environmentId: Environm
       {result && !review.rows.length && (
         <p className="text-xs text-muted-foreground">{gt`No matching caches found.`}</p>
       )}
-      {result && review.rows.length > 0 && (
+      {expanded && result && review.rows.length > 0 && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
             <div className="flex items-baseline gap-2">

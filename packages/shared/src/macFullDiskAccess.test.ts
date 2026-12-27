@@ -10,6 +10,7 @@ describe("macFullDiskAccess", () => {
   it("identifies macOS TCC-protected user folders, MobileSync, and /Volumes mounts", () => {
     const home = "/Users/alex";
     expect(isMacTccProtectedPath("/Users/alex/Desktop", home)).toBe(true);
+    expect(isMacTccProtectedPath("/Users/alex/dEsKtOp/project", home)).toBe(true);
     expect(isMacTccProtectedPath("/Users/alex/Documents/project", home)).toBe(true);
     expect(isMacTccProtectedPath("/Users/alex/Downloads/archive.zip", home)).toBe(true);
     expect(

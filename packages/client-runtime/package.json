@@ -9,6 +9,7 @@
     "./issueAutoFix": "./src/issueAutoFix.ts",
     "./providerFallback": "./src/providerFallback.ts",
     "./storageGraph.logic": "./src/storageGraph.logic.ts",
+    "./storageManager": "./src/storageManager.ts",
     "./storageFocus.logic": "./src/storageFocus.logic.ts",
     "./hostDevCaches": "./src/hostDevCaches.ts",
     "./buildArtifacts": "./src/buildArtifacts.ts",

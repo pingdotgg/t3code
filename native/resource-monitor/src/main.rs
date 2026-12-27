@@ -1220,7 +1220,12 @@ fn write_history(
     Ok(())
 }
 
+mod disk_usage;
+
 fn main() -> io::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--disk-usage")) {
+        return disk_usage::run();
+    }
     let mut writer = BufWriter::new(io::stdout().lock());
     write_event(
         &mut writer,

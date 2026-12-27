@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { storageBreadcrumbs } from "./storageManager.ts";
 import { summarizeHostStorage } from "./hostStorage.ts";
 
 const GiB = 1024 ** 3;
@@ -33,4 +34,17 @@ describe("summarizeHostStorage", () => {
     });
     expect(storage?.primary).toEqual(storage?.combined);
   });
+});
+
+it("keeps explorer breadcrumbs on the host mount regardless of client platform", () => {
+  expect(storageBreadcrumbs("/mnt/data", "/mnt/data/Studio/Builds")).toEqual([
+    { name: "/mnt/data", path: "/mnt/data" },
+    { name: "Studio", path: "/mnt/data/Studio" },
+    { name: "Builds", path: "/mnt/data/Studio/Builds" },
+  ]);
+  expect(storageBreadcrumbs("D:\\", "D:\\Projects\\app").map((item) => item.path)).toEqual([
+    "D:\\",
+    "D:\\Projects",
+    "D:\\Projects\\app",
+  ]);
 });

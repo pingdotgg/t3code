@@ -13,7 +13,7 @@ import {
   type HostStorageManageInput,
 } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { hasMacFullDiskAccess } from "@t3tools/shared/macFullDiskAccess";
+import { hasMacFullDiskAccess, isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
@@ -29,6 +29,8 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as DevCaches from "./hostDevCaches.ts";
 import * as Artifacts from "./buildArtifacts.ts";
+import * as ResourceMonitorBinary from "./ResourceMonitorBinary.ts";
+import { createStorageEngine } from "./storageEngine.ts";
 import * as HostResources from "./HostResources.ts";
 import { analyzeStoragePath, planStorageChange, type Volume } from "./storageFiles.ts";
 
@@ -95,9 +97,21 @@ const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const scans = yield* Semaphore.make(1);
+  const monitor = yield* ResourceMonitorBinary.ResourceMonitorBinary;
+  const engine = createStorageEngine(
+    yield* monitor.resolve.pipe(Effect.orElseSucceed(() => undefined)),
+    environment.T3CODE_DUA_PATH || "dua",
+  );
+  const scans = yield* Semaphore.make(4);
   const edits = yield* Semaphore.make(1);
 
+  const edit = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    edits.withPermits(1)(
+      Effect.sync(engine.invalidate).pipe(
+        Effect.andThen(effect),
+        Effect.ensuring(Effect.sync(engine.invalidate)),
+      ),
+    );
   const storage = Effect.fnUntraced(function* (selected?: string) {
     const allDisks = (yield* host.read).disks ?? [];
     const disks = allDisks.filter(
@@ -114,8 +128,12 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: 3 },
     ).pipe(Effect.mapError(failed("Could not verify the protected folders on this disk.")));
+    const realHome = yield* fs.realPath(home).pipe(Effect.orElseSucceed(() => home));
+    const fullDiskAccess = yield* Effect.promise(() =>
+      hasMacFullDiskAccess(realHome, platform),
+    ).pipe(Effect.orElseSucceed(() => platform !== "darwin"));
     const real = (target: string) =>
-      isNetworkPath(target)
+      isNetworkPath(target) || (!fullDiskAccess && isMacTccProtectedPath(target, realHome))
         ? Effect.succeed(target)
         : fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
     const projectRoots = shells.flatMap((project) => [
@@ -142,16 +160,13 @@ const make = Effect.gen(function* () {
       ],
       real,
     );
-    const realHome = yield* real(home);
-    const fullDiskAccess = yield* Effect.promise(() =>
-      hasMacFullDiskAccess(realHome, platform),
-    ).pipe(Effect.orElseSucceed(() => platform !== "darwin"));
     const volumes = disks
       .sort((a, b) => b.mount.length - a.mount.length)
       .map(
         ({ mount }) =>
           ({
             mount,
+            engine,
             platform,
             home: realHome,
             fullDiskAccess,
@@ -171,7 +186,7 @@ const make = Effect.gen(function* () {
   ) {
     const selected = (yield* storage(input.mount)).volumes[0]!;
     return yield* Effect.tryPromise({
-      try: (signal) => analyzeStoragePath(selected, input.path ?? input.mount, config, signal),
+      try: (signal) => analyzeStoragePath(selected, input.path, config, signal),
       catch: failed("Could not scan the selected folder. Check access and try again."),
     });
   }, scans.withPermits(1));
@@ -240,7 +255,7 @@ const make = Effect.gen(function* () {
       }
     },
     Effect.uninterruptible,
-    edits.withPermits(1),
+    edit,
   );
   const scanBuildArtifacts: HostStorage["Service"]["scanBuildArtifacts"] = Effect.fn(
     "HostStorage.scanBuildArtifacts",
@@ -261,7 +276,7 @@ const make = Effect.gen(function* () {
   )(function* (input, beforeChange) {
     const { volumes } = yield* storage();
     return yield* Artifacts.cleanBuildArtifacts(volumes, input, recycle, beforeChange);
-  }, edits.withPermits(1));
+  }, edit);
   const run = (command: string, args: readonly string[], write = false) =>
     runner
       .run({
@@ -325,7 +340,7 @@ const make = Effect.gen(function* () {
     "HostStorage.cleanHostDevCaches",
   )(function* (input, beforeChange) {
     return yield* DevCaches.cleanHostDevCaches(yield* cacheHost, input, recycle, beforeChange);
-  }, edits.withPermits(1));
+  }, edit);
   return HostStorage.of({
     analyze,
     manage,
@@ -336,4 +351,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(HostStorage, make);
+export const layer = Layer.effect(HostStorage, make).pipe(
+  Layer.provide(ResourceMonitorBinary.layer),
+);
