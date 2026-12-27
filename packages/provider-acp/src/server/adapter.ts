@@ -3120,8 +3120,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         >(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Map<object, ActiveAcpTurn>();
-        // Turns whose native session a rewind dropped. Their open prompts still hold the process.
-        const rewoundTurns = new WeakSet<ActiveAcpTurn>();
+        // Open prompts of sessions a rewind dropped. They still hold the process.
+        const rewoundWirePrompts = new Set<object>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -4149,6 +4149,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
         const clearTerminatedBackgroundWork = Effect.fnUntraced(function* () {
           pendingWirePrompts.clear();
+          rewoundWirePrompts.clear();
           yield* endReleasedTools("failed");
           agentRequests.clear();
           yield* cancelPendingRuntimeRequests();
@@ -10305,8 +10306,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         // A new process is only needed when this one is gone or belongs to another thread:
         // replacing it ends the agent's terminals, and with them any dev server it started.
+        const freshSessionKeepsProcess = (threadId: ThreadId | null) =>
+          Effect.map(
+            Ref.get(runtimeRestartRequired),
+            (restartRequired) => threadId === runtimeThreadId && !restartRequired,
+          );
         const startFreshSession = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-          if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
+          if (!(yield* freshSessionKeepsProcess(threadId))) {
             return yield* startReplacementAcpRuntime(threadId);
           }
           const started = yield* runtime.newSession(
@@ -12306,6 +12312,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (pending) =>
               Effect.sync(() => {
                 pendingWirePrompts.delete(pending);
+                rewoundWirePrompts.delete(pending);
               }),
           ).pipe(
             // Settle the wire before the completion callback's permit so a settled-soft
@@ -13578,12 +13585,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
 
         const readPendingBackgroundWork = Effect.fnUntraced(function* (ignoreRewound: boolean) {
+          if (!ignoreRewound && rewoundWirePrompts.size > 0) return true;
           const active = yield* Ref.get(activeTurn);
           const activeForegroundTurn = active !== null && !active.finalized;
           // An active non-finalized turn's own prompt is foreground work, not background work;
           // prompts that outlive their turn (or belong to another turn) still hold the session.
           for (const owner of pendingWirePrompts.values()) {
-            if (ignoreRewound && rewoundTurns.has(owner)) continue;
             if (owner !== active || owner.finalized) return true;
           }
           // Releasing the session cancels unanswered approvals and questions.
@@ -13633,9 +13640,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return false;
         });
         const sessionHasPendingBackgroundWork = readPendingBackgroundWork(false);
-        // The same thread's fresh session reuses the process, so a rewound prompt keeps running.
+        // A rewound prompt keeps running when the fresh session reuses the process.
         const freshSessionLosesWork = (threadId: ThreadId | null) =>
-          Effect.suspend(() => readPendingBackgroundWork(threadId === runtimeThreadId));
+          Effect.flatMap(freshSessionKeepsProcess(threadId), readPendingBackgroundWork);
         const sessionRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: options.instanceId,
           driver,
@@ -14458,7 +14465,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   rootForegroundWork = undefined;
                   agentRequests.clear();
                   nativeChildren.clear();
-                  for (const owner of pendingWirePrompts.values()) rewoundTurns.add(owner);
+                  for (const pending of pendingWirePrompts.keys()) rewoundWirePrompts.add(pending);
+                  pendingWirePrompts.clear();
                   if (!keepPrewarmed) {
                     yield* Ref.set(prewarmedSession, null);
                     yield* Ref.set(activeSessionId, null);
