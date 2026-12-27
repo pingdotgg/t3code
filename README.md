@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://akshaynexus.github.io/akcode/"><strong>Website &amp; Gallery</strong></a> ·
   <a href="https://github.com/akshaynexus/akcode/releases/latest"><strong>Download Latest Release</strong></a> ·
   <a href="./docs/AKCODE.md">What AK Code Adds</a> ·
   <a href="./docs/operations/06_fork.md">Switching &amp; Builds</a> ·
@@ -21,7 +22,7 @@
 > **Unofficial Fork Notice:** AK Code is an independent, unofficial personal fork of [T3 Code](https://github.com/pingdotgg/t3code), built under the MIT source license. It is **not affiliated with, endorsed by, or maintained by T3 Tools, Inc.** All user-facing branding, icons, and package identifiers have been replaced with AK Code branding per [TRADEMARK.md](./TRADEMARK.md), while internal data paths (`~/.t3`, `t3code-v2`, `akcode` + `t3` CLI alias, `t3_*` MCP tools) remain compatible so you can switch back and forth with zero data duplication.
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-home.png" width="100%" alt="AK Code workspace home screen" />
+  <img src="./docs/screenshots/akcode-home.png" width="100%" alt="AK Code workspace home screen" />
 </p>
 
 AK Code runs the coding agents already installed on your machine (Claude Code, Codex, Antigravity, OpenCode, Grok Build, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent) behind one fast desktop, web, and mobile interface — extending upstream T3 Code with multi-provider `/swarm` orchestration, live Progress & ETA bars, spatial Infinity canvas, pooled quota forecasts, Point & Comment annotations, unified drag-and-drop references, one-answer timeline folding, host observability, Arch Linux AUR packages, and a single-command parallel release pipeline.
@@ -60,11 +61,11 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
 <table>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-usage.png" alt="Pooled quota forecast chart and segmented even-pace limit bars" />
+      <img src="./docs/screenshots/ak-better-usage.png" alt="Pooled quota forecast chart and segmented even-pace limit bars" />
       <br /><sub>Pooled quota forecast, burn rate, depletion ETA &amp; even-pace bars</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-usage-calendar.png" alt="Usage custom date-range picker and cost breakdown" />
+      <img src="./docs/screenshots/ak-better-usage-calendar.png" alt="Usage custom date-range picker and cost breakdown" />
       <br /><sub>Custom date-range picker &amp; per-model token/cost breakdown</sub>
     </td>
   </tr>
@@ -75,21 +76,21 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
 <table>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-point-comment.png" alt="Point and Comment region selection box and inline comment popover" />
+      <img src="./docs/screenshots/ak-better-point-comment.png" alt="Point and Comment region selection box and inline comment popover" />
       <br /><sub>Point &amp; Comment (<code>Alt+Mod+C</code>) over images, PDFs &amp; HTML previews</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-drag-drop.png" alt="Unified Drag and Drop reference chip over composer drop target" />
+      <img src="./docs/screenshots/ak-better-drag-drop.png" alt="Unified Drag and Drop reference chip over composer drop target" />
       <br /><sub>Drag any file, thread, subagent, PR, or issue straight into the composer</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-one-answer.png" alt="One-Answer collapsed and expanded updates bar above final reply" />
+      <img src="./docs/screenshots/ak-better-one-answer.png" alt="One-Answer collapsed and expanded updates bar above final reply" />
       <br /><sub>One-Answer timeline folding (collapsed &amp; expanded intermediate wakes)</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-progress-eta.png" alt="Live Progress and ETA bar during an Android ROM Ninja build" />
+      <img src="./docs/screenshots/ak-dark-progress-eta.png" alt="Live Progress and ETA bar during an Android ROM Ninja build" />
       <br /><sub>Live Progress &amp; ETA bar for Ninja, Android ROM &amp; <code>oneios-tool</code> builds</sub>
     </td>
   </tr>
@@ -100,21 +101,21 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
 <table>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-swarm.png" alt="Multi-provider parallel agent swarm running probe-first workers and cross-provider verifier" />
+      <img src="./docs/screenshots/ak-dark-swarm.png" alt="Multi-provider parallel agent swarm running probe-first workers and cross-provider verifier" />
       <br /><sub><code>/swarm</code> probe-first multi-provider execution &amp; cross-provider verifier</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-infinity.png" alt="AK Code Infinity spatial multi-thread canvas with minimap" />
+      <img src="./docs/screenshots/ak-dark-infinity.png" alt="AK Code Infinity spatial multi-thread canvas with minimap" />
       <br /><sub>AK Code Infinity spatial canvas (<code>/infinity</code>) with minimap &amp; focused reply</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-storage-graph.png" alt="Zoomable Worktree Space bubble storage graph" />
+      <img src="./docs/screenshots/ak-dark-storage-graph.png" alt="Zoomable Worktree Space bubble storage graph" />
       <br /><sub>Zoomable Worktree Space bubble graph (safe to clean, unsaved, idle)</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-issues-focus.png" alt="Issues view focused on recent threads with multi-select batch fix button" />
+      <img src="./docs/screenshots/ak-dark-issues-focus.png" alt="Issues view focused on recent threads with multi-select batch fix button" />
       <br /><sub>Recent-threads Issues focus &amp; multi-select <strong>Fix in new thread</strong></sub>
     </td>
   </tr>
@@ -125,21 +126,21 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
 <table>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-watch-gates.png" alt="PR Auto-Fix CI status and Zero-Token Scheduled Watch Gate" />
+      <img src="./docs/screenshots/ak-dark-watch-gates.png" alt="PR Auto-Fix CI status and Zero-Token Scheduled Watch Gate" />
       <br /><sub>PR Auto-Fix CI &amp; Zero-Token Scheduled Watch Gates (<code>pr-checks</code> / <code>branch-head</code> / URL)</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-mermaid.png" alt="Fullscreen zoomable Mermaid diagram viewer" />
+      <img src="./docs/screenshots/ak-dark-mermaid.png" alt="Fullscreen zoomable Mermaid diagram viewer" />
       <br /><sub>Fullscreen zoomable Mermaid diagram viewer with source toggle</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-appearance-blur.png" alt="Hyprland compositor translucency toggle and Linux window controls" />
+      <img src="./docs/screenshots/ak-dark-appearance-blur.png" alt="Hyprland compositor translucency toggle and Linux window controls" />
       <br /><sub>Hyprland / Linux native window controls &amp; translucent compositor blur</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-quick-chat.png" alt="Global Quick Chat shortcut, macOS Notch Island and AC Keep Awake settings" />
+      <img src="./docs/screenshots/ak-dark-quick-chat.png" alt="Global Quick Chat shortcut, macOS Notch Island and AC Keep Awake settings" />
       <br /><sub>Global Quick Chat (<code>Shift+Cmd+Space</code>), macOS Notch Island &amp; AC Keep Awake</sub>
     </td>
   </tr>
@@ -150,21 +151,21 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
 <table>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-btop-top.png" alt="Live btop-style System Performance monitor showing 32-core CPU grid, memory, swap, network, and disk I/O" />
+      <img src="./docs/screenshots/akcode-btop-top.png" alt="Live btop-style System Performance monitor showing 32-core CPU grid, memory, swap, network, and disk I/O" />
       <br /><sub>Per-core CPU grid, live sparkline, memory/swap, network &amp; disk I/O</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-btop-gpu-procs.png" alt="Multi-GPU telemetry and sortable live processes table" />
+      <img src="./docs/screenshots/akcode-btop-gpu-procs.png" alt="Multi-GPU telemetry and sortable live processes table" />
       <br /><sub>Multi-GPU telemetry (AMD Radeon + NVIDIA) &amp; sortable processes</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-bottom-right-icon.png" alt="Bottom-right System Performance icon and sidebar icon" />
+      <img src="./docs/screenshots/akcode-bottom-right-icon.png" alt="Bottom-right System Performance icon and sidebar icon" />
       <br /><sub>One-click access from the bottom-right bar &amp; sidebar utility icon</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-settings-system.png" alt="Settings System view with configurable refresh interval and disks" />
+      <img src="./docs/screenshots/akcode-settings-system.png" alt="Settings System view with configurable refresh interval and disks" />
       <br /><sub>Settings → System with configurable 1s–15s refresh interval</sub>
     </td>
   </tr>
@@ -175,41 +176,41 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
 <table>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-wizard-step1.png" alt="All-in-One Migration Wizard step 1" />
+      <img src="./docs/screenshots/akcode-wizard-step1.png" alt="All-in-One Migration Wizard step 1" />
       <br /><sub>Guided migration, GNOME launcher &amp; opt-in data directory relocation</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-wizard-qr.png" alt="One-scan multi-device mobile QR pairing" />
+      <img src="./docs/screenshots/akcode-wizard-qr.png" alt="One-scan multi-device mobile QR pairing" />
       <br /><sub>One-scan QR pairing for all direct/LAN/Tailscale hosts</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-provider-fallback.png" alt="Provider fallback priorities and per-device overrides" />
+      <img src="./docs/screenshots/akcode-provider-fallback.png" alt="Provider fallback priorities and per-device overrides" />
       <br /><sub>Provider fallback order, thresholds &amp; per-device overrides</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-clone-folder.png" alt="Default Git clone folder setting" />
+      <img src="./docs/screenshots/akcode-clone-folder.png" alt="Default Git clone folder setting" />
       <br /><sub>Remembered default Git clone folder in Settings → Threads</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/markdown-dialog.png" alt="Markdown preview dialog" />
+      <img src="./docs/screenshots/markdown-dialog.png" alt="Markdown preview dialog" />
       <br /><sub>Markdown floating Dialog preview (default)</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/markdown-side.png" alt="Markdown side panel preview" />
+      <img src="./docs/screenshots/markdown-side.png" alt="Markdown side panel preview" />
       <br /><sub>Markdown Side panel preview alongside the thread</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/storage.png" alt="WizTree-style storage analyzer with Trash deletion" />
+      <img src="./docs/screenshots/storage.png" alt="WizTree-style storage analyzer with Trash deletion" />
       <br /><sub>Recursive folder-size scanner &amp; Trash-backed file manager</sub>
     </td>
     <td width="50%">
-      <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/worktrees.png" alt="Worktree management and safe cleanup" />
+      <img src="./docs/screenshots/worktrees.png" alt="Worktree management and safe cleanup" />
       <br /><sub>Safe Git worktree inspection &amp; cleanup</sub>
     </td>
   </tr>

@@ -25,8 +25,8 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 2. Usage Forecasts, Even-Pace Limit Bars & Custom Date Ranges
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-usage.png" width="49%" alt="AK Code pooled quota forecast and even-pace limit bars" />
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-usage-calendar.png" width="49%" alt="AK Code usage custom date-range picker and breakdown" />
+  <img src="./screenshots/ak-better-usage.png" width="49%" alt="AK Code pooled quota forecast and even-pace limit bars" />
+  <img src="./screenshots/ak-better-usage-calendar.png" width="49%" alt="AK Code usage custom date-range picker and breakdown" />
 </p>
 
 - **Pooled quota forecast & burn rate:** Combines accounts per provider (`packages/shared/src/limitForecast.ts`) to plot historical remaining capacity, hourly burn rate, projected depletion (`Runs out`), and next reset recovery (`Next reset`) across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
@@ -39,7 +39,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 3. Point & Comment (`Alt+Mod+C`) on Previews
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-point-comment.png" width="85%" alt="AK Code Point and Comment region annotation over a preview" />
+  <img src="./screenshots/ak-better-point-comment.png" width="85%" alt="AK Code Point and Comment region annotation over a preview" />
 </p>
 
 - Press **`Alt+Mod+C`** (configurable in **Settings → Keybindings**) or click the region-comment toolbar button on any image, PDF, video, or HTML preview.
@@ -52,7 +52,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 4. Unified Drag & Drop Composer References
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-drag-drop.png" width="85%" alt="AK Code unified drag and drop reference chip over composer" />
+  <img src="./screenshots/ak-better-drag-drop.png" width="85%" alt="AK Code unified drag and drop reference chip over composer" />
 </p>
 
 - Drag any visible file link, chat/thread, subagent, pull request, issue, or right-panel tab directly onto any chat composer (main window or thread pop-out) to insert a structured reference chip the agent can follow.
@@ -65,7 +65,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 5. One-Answer Timeline Folding, Voice Guard & Attention Badge
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-one-answer.png" width="85%" alt="AK Code One-Answer collapsed and expanded updates bar" />
+  <img src="./screenshots/ak-better-one-answer.png" width="85%" alt="AK Code One-Answer collapsed and expanded updates bar" />
 </p>
 
 - **One answer at a time:** When a user turn spans multiple wakes (subagent completions, background commands, or intermediate status replies), AK Code folds earlier superseded replies and their work into one compact expandable bar directly above the final answer (showing update count, concise headline, and timestamps) while preserving long substantive reports.
@@ -79,7 +79,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 6. `/swarm` Multi-Provider Parallel Agent Swarms
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-swarm.png" width="85%" alt="AK Code multi-provider parallel agent swarm panel" />
+  <img src="./screenshots/ak-dark-swarm.png" width="85%" alt="AK Code multi-provider parallel agent swarm panel" />
 </p>
 
 - Run `/swarm <goal>` to plan up to 100 parallel tasks across multiple providers (e.g., Claude + Codex).
@@ -93,8 +93,8 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 7. AK Code Infinity Spatial Canvas & Zoomable Bubble Storage Graph
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-infinity.png" width="49%" alt="AK Code Infinity spatial multi-thread canvas" />
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-storage-graph.png" width="49%" alt="AK Code zoomable worktree space bubble graph" />
+  <img src="./screenshots/ak-dark-infinity.png" width="49%" alt="AK Code Infinity spatial multi-thread canvas" />
+  <img src="./screenshots/ak-dark-storage-graph.png" width="49%" alt="AK Code zoomable worktree space bubble graph" />
 </p>
 
 - **AK Code Infinity (`/infinity`):** Arrange multiple live agent threads side-by-side on a zoomable spatial canvas with a minimap, saved layouts per device, and quick replies to whichever pane is focused.
@@ -107,7 +107,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 8. Recent-Threads Issues & PRs Focus + Multi-Select Batch Fix
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-issues-focus.png" width="85%" alt="AK Code Issues view focused on recent threads with multi-select Fix button" />
+  <img src="./screenshots/ak-dark-issues-focus.png" width="85%" alt="AK Code Issues view focused on recent threads with multi-select Fix button" />
 </p>
 
 - Defaults Issues & Pull Requests views to your **Recent threads (20)** (with quick switches to **Last 10** and **All projects**) so noisy repos stay out of your way.
@@ -118,7 +118,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 9. PR Auto-Fix CI & Zero-Token Scheduled Watch Gates
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-watch-gates.png" width="85%" alt="AK Code PR Auto-Fix CI and Zero-Token Scheduled Watch Gate" />
+  <img src="./screenshots/ak-dark-watch-gates.png" width="85%" alt="AK Code PR Auto-Fix CI and Zero-Token Scheduled Watch Gate" />
 </p>
 
 - **PR Auto-Fix CI:** Opt-in per linked pull request thread — watches GitHub checks, dispatches the agent when CI fails (requiring a clean checkout matching PR head), pushes fixes, and pauses automatically at the 3-attempt guard.
@@ -131,7 +131,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 10. Live Progress & ETA Reporter + Companion Rust Crate (`akcode-progress`)
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
+  <img src="./screenshots/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
 </p>
 
 - Open **System → Overview** to monitor active builds across threads in the selected environment. On Web and Desktop, the build count next to System performance opens the same list. Select the arrow on a build to jump to its thread.
@@ -146,12 +146,12 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 11. Desktop Native Polish: macOS Notch Island, Quick Chat, Hyprland Blur & Mermaid Viewer
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-quick-chat.png" width="49%" alt="AK Code Global Quick Chat, Notch Island and AC Keep Awake settings" />
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-appearance-blur.png" width="49%" alt="AK Code Hyprland compositor blur and Linux window controls" />
+  <img src="./screenshots/ak-dark-quick-chat.png" width="49%" alt="AK Code Global Quick Chat, Notch Island and AC Keep Awake settings" />
+  <img src="./screenshots/ak-dark-appearance-blur.png" width="49%" alt="AK Code Hyprland compositor blur and Linux window controls" />
 </p>
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-mermaid.png" width="85%" alt="AK Code fullscreen zoomable Mermaid diagram viewer" />
+  <img src="./screenshots/ak-dark-mermaid.png" width="85%" alt="AK Code fullscreen zoomable Mermaid diagram viewer" />
 </p>
 
 - **Global Quick Chat (`Shift+Cmd+Space`) & Spotlight Mini Chat:** Fire off prompts from any app or Space and expand into an always-on-top panel.
@@ -167,8 +167,8 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 12. Live btop-Style System Performance Monitor (`/system`)
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-btop-top.png" width="49%" alt="AK Code System Performance monitor CPU, Memory, Network, Disk I/O" />
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-btop-gpu-procs.png" width="49%" alt="AK Code System Performance monitor multi-GPU and live processes" />
+  <img src="./screenshots/akcode-btop-top.png" width="49%" alt="AK Code System Performance monitor CPU, Memory, Network, Disk I/O" />
+  <img src="./screenshots/akcode-btop-gpu-procs.png" width="49%" alt="AK Code System Performance monitor multi-GPU and live processes" />
 </p>
 
 - **Dedicated System Performance UI:** Open `/system` from the **bottom-right status bar icon**, the **sidebar utility icon**, or **Settings → System → Open System Monitor**.
@@ -180,7 +180,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 13. Storage Analyzer & Recoverable File Manager
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/storage.png" width="85%" alt="AK Code WizTree-style storage analyzer and file manager" />
+  <img src="./screenshots/storage.png" width="85%" alt="AK Code WizTree-style storage analyzer and file manager" />
 </p>
 
 - **WizTree/TreeSize-style folder scanning:** Inspect mounted drives and recursively calculate folder sizes using native OS utilities (`fast-folder-size` on POSIX, Node FS on Windows), excluding nested mount points and private T3 internals.
@@ -191,8 +191,8 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 14. All-in-One Migration Wizard, GNOME Launcher, Data Dir Mover & One-Scan Mobile QR
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-wizard-step1.png" width="49%" alt="AK Code Migration Wizard step 1" />
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-wizard-qr.png" width="49%" alt="AK Code Migration Wizard one-scan multi-device QR" />
+  <img src="./screenshots/akcode-wizard-step1.png" width="49%" alt="AK Code Migration Wizard step 1" />
+  <img src="./screenshots/akcode-wizard-qr.png" width="49%" alt="AK Code Migration Wizard one-scan multi-device QR" />
 </p>
 
 - **Migrate to AK Code / Migrate back:** Guided desktop wizard that switches local and connected environments between T3 Code and AK Code, installs the Linux AppImage + GNOME desktop launcher, and deploys the headless `akcode` CLI runtime.
@@ -204,7 +204,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 15. Provider Fallback Priorities, Reset Credits & Subagent Takeover
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-provider-fallback.png" width="85%" alt="AK Code Provider fallback settings" />
+  <img src="./screenshots/akcode-provider-fallback.png" width="85%" alt="AK Code Provider fallback settings" />
 </p>
 
 - **Ordered fallback policies:** Configure up to 32 `(provider instance, model, options)` targets in **Settings → Providers → Provider fallback** with `enabled`, `autoRedeem`, `includeMainThreads`, `switchBelowPercent`, `minimumTargetPercent`, and **Service default** vs **This device** overrides.
@@ -229,13 +229,13 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 ## 16. Markdown Preview Modes, Worktrees, Default Clone Folder & Antigravity Fix
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/markdown-dialog.png" width="49%" alt="Markdown preview floating dialog" />
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/markdown-side.png" width="49%" alt="Markdown preview side panel" />
+  <img src="./screenshots/markdown-dialog.png" width="49%" alt="Markdown preview floating dialog" />
+  <img src="./screenshots/markdown-side.png" width="49%" alt="Markdown preview side panel" />
 </p>
 
 <p align="center">
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/worktrees.png" width="49%" alt="Git worktree management" />
-  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-clone-folder.png" width="49%" alt="Default Git clone folder setting" />
+  <img src="./screenshots/worktrees.png" width="49%" alt="Git worktree management" />
+  <img src="./screenshots/akcode-clone-folder.png" width="49%" alt="Default Git clone folder setting" />
 </p>
 
 - **Markdown preview modes:** Open Markdown links directly in a floating **Dialog** (default) or **Side panel** (**Settings → Appearance → Open Markdown files in**) with rendered/source toggle and line jumps.
