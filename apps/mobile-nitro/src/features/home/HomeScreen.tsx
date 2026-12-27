@@ -1795,7 +1795,7 @@ function ChatsContent() {
     void Actions.unsettleThreads(bulkPlan.unsettle);
   };
   const handleBulkSnooze = useCallback(
-    (snoozedUntil: string | (() => string)) => {
+    (nextWake: () => string) => {
       const current = latestBulkStateRef.current;
       if (
         !current.selectionMode ||
@@ -1805,7 +1805,7 @@ function ChatsContent() {
         return;
       }
       cancelSelection();
-      void Actions.snoozeThreads(current.bulkPlan.snooze, snoozedUntil);
+      void Actions.snoozeThreads(current.bulkPlan.snooze, nextWake);
     },
     [cancelSelection],
   );

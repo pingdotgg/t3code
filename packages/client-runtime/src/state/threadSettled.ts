@@ -464,7 +464,11 @@ function pickRandomSnooze(
   now: Date,
 ): SnoozePreset | undefined {
   const first = shown.find((preset) => preset.id !== RANDOM_SNOOZE_ID);
-  const start = Math.max(Date.parse(first?.snoozedUntil ?? random.snoozedUntil), now.getTime());
+  // A menu left open can pass its first option. The server rejects a wake that is not ahead of its clock.
+  const start = Math.max(
+    Date.parse(first?.snoozedUntil ?? random.snoozedUntil),
+    now.getTime() + 60_000,
+  );
   const end = Date.parse(random.snoozedUntil);
   if (end <= start) return undefined;
   const startDay = new Date(start);
@@ -506,12 +510,13 @@ export function pickSnoozePreset(input: {
   const ahead =
     original && Date.parse(original.snoozedUntil) > input.now.getTime() ? original : undefined;
   const setting = (input.presets ?? DEFAULT_SNOOZE_PRESETS).find(
-    (candidate) => candidate.kind === "after" && snoozePresetId(candidate) === input.id,
+    (candidate): candidate is SnoozePresetSetting =>
+      candidate.kind === "after" && snoozePresetId(candidate) === input.id,
   );
   return (
-    (setting?.kind === "after"
-      ? resolveSnoozePreset(setting, input.now, input.formatTime, input.resolve, input.locale)
-      : null) ?? ahead
+    (setting &&
+      resolveSnoozePreset(setting, input.now, input.formatTime, input.resolve, input.locale)) ??
+    ahead
   );
 }
 

@@ -186,7 +186,7 @@ export async function runThreadGroupHeadingAction(
       return void (await Actions.unsnoozeThreads(plan.threads));
     case "snooze":
       if (typeof choice !== "string")
-        await Actions.snoozeThreads(plan.threads, choice.snoozedUntil);
+        await Actions.snoozeThreads(plan.threads, () => choice.snoozedUntil);
       return;
     case "cannot-snooze":
       alert(m(msg("Could not snooze group")), m(plan.reason));

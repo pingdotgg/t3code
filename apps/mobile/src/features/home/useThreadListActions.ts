@@ -296,8 +296,7 @@ export function useThreadListActions(): {
   readonly unsettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly snoozeThreads: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
-    /** A function gives each thread its own wake time. */
-    snoozedUntil: string | (() => string),
+    nextWake: () => string,
   ) => Promise<number>;
   readonly unsnoozeThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly pinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
@@ -1119,7 +1118,7 @@ export function useThreadListActions(): {
 
   const snoozeThreads = async (
     inputThreads: ReadonlyArray<EnvironmentThreadShell>,
-    snoozedUntil: string | (() => string),
+    nextWake: () => string,
   ) => {
     const threads = deduplicateLiveThreads(inputThreads);
     if (threads.length === 0) return 0;
@@ -1177,7 +1176,7 @@ export function useThreadListActions(): {
             environmentId: thread.environmentId,
             input: {
               threadId: thread.id,
-              snoozedUntil: typeof snoozedUntil === "string" ? snoozedUntil : snoozedUntil(),
+              snoozedUntil: nextWake(),
             },
           });
           if (result._tag === "Failure") {

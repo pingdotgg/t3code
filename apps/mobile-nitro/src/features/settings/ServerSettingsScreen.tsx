@@ -646,7 +646,12 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
+  const toggle = (
+    key: BooleanSettingKey,
+    title: string,
+    description: string,
+    unsupportedReason?: string,
+  ) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
@@ -656,9 +661,9 @@ export function ServerSettingsScreen() {
     return (
       <ToggleRow
         title={title}
-        description={lockedReason ?? envOnlyNote}
+        description={unsupportedReason ?? lockedReason ?? envOnlyNote}
         value={uniform(key)}
-        disabled={disabledFor(key)}
+        disabled={unsupportedReason !== undefined || disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
     );
@@ -744,22 +749,18 @@ export function ServerSettingsScreen() {
             </GroupedSection>
             {projectSelected ? null : (
               <GroupedSection title={m(msg("Snooze"))}>
-                <ToggleRow
-                  title={m(msg("Random snooze"))}
-                  description={
-                    randomSnoozeSupported
-                      ? (managed("randomSnooze") ??
-                        m(
-                          msg(
-                            "Put Random first in snooze menus. It wakes a thread at a random time between your first and last snooze options, from 8:00 to 20:00 when it can.",
-                          ),
-                        ))
-                      : m(msg("Update the T3 Code server to use Random."))
-                  }
-                  value={uniform("randomSnooze")}
-                  disabled={!randomSnoozeSupported || disabledFor("randomSnooze")}
-                  onChange={(value) => write({ randomSnooze: value })}
-                />
+                {toggle(
+                  "randomSnooze",
+                  m(msg("Random snooze")),
+                  m(
+                    msg(
+                      "Put Random first in snooze menus. It wakes a thread at a random time between your first and last snooze options, from 8:00 to 20:00 when it can.",
+                    ),
+                  ),
+                  randomSnoozeSupported
+                    ? undefined
+                    : m(msg("Update the T3 Code server to use Random.")),
+                )}
               </GroupedSection>
             )}
             {!projectSelected && autoSettleRef !== null ? (

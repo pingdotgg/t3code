@@ -305,25 +305,34 @@ describe("resolveSnoozePresets", () => {
 describe("pickSnoozePreset", () => {
   it.each([
     // 20:00 to Thursday 9:00 has daytime only from 8:00.
-    { now: localDate(2026, 4, 8, 19), roll: 0, wake: localDate(2026, 4, 9, 8) },
     { now: localDate(2026, 4, 8, 19), roll: 0.5, wake: localDate(2026, 4, 9, 8, 30) },
     // 15:00 to 20:00, then 8:00 to 9:00: an even roll over both days' daytime.
     { now: localDate(2026, 4, 8, 14), roll: 0.5, wake: localDate(2026, 4, 8, 18) },
     // 3:00 to 7:00 has no daytime, so the whole window counts.
     { now: localDate(2026, 4, 8, 2), last: "07:00", roll: 0.5, wake: localDate(2026, 4, 8, 5) },
-  ])("rolls Random over the daytime of its window: $wake", ({ now, last, roll, wake }) => {
-    const presets: ReadonlyArray<SnoozeMenuSetting> = [
-      { kind: "random" },
-      { kind: "after", minutes: 60 },
-      last
-        ? { kind: "at", day: "today", time: last }
-        : { kind: "at", day: "tomorrow", time: "09:00" },
-    ];
-    using _random = vi.spyOn(Math, "random").mockReturnValue(roll);
-    const shown = resolveSnoozePresets(now, { presets });
-    const picked = pickSnoozePreset({ shown, id: "random", now, presets });
-    expect(picked?.snoozedUntil).toBe(wake.toISOString());
-  });
+    // Picked from a menu left open past its first option.
+    {
+      now: localDate(2026, 4, 8, 9),
+      picked: localDate(2026, 4, 8, 14),
+      roll: 0,
+      wake: localDate(2026, 4, 8, 14, 1),
+    },
+  ])(
+    "rolls Random over the daytime ahead in its window: $wake",
+    ({ now, picked, last, roll, wake }) => {
+      const presets: ReadonlyArray<SnoozeMenuSetting> = [
+        { kind: "random" },
+        { kind: "after", minutes: 60 },
+        last
+          ? { kind: "at", day: "today", time: last }
+          : { kind: "at", day: "tomorrow", time: "09:00" },
+      ];
+      using _random = vi.spyOn(Math, "random").mockReturnValue(roll);
+      const shown = resolveSnoozePresets(now, { presets });
+      const random = pickSnoozePreset({ shown, id: "random", now: picked ?? now, presets });
+      expect(random?.snoozedUntil).toBe(wake.toISOString());
+    },
+  );
 });
 
 it("dismisses a wake at its timestamp without hiding a later wake", () => {

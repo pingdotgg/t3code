@@ -74,7 +74,7 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
-import { RandomSnoozeRow, SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
+import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState, useRunningAppVersion } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
@@ -2155,6 +2155,9 @@ export function ThreadsSettingsPanel() {
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
+  const supportsRandomSnooze = connectedEnvironments.every(
+    (target) => target.serverConfig?.environment.capabilities.randomSnooze === true,
+  );
 
   const textGenerationTargets = useTextGenerationTargets({
     environmentId,
@@ -2265,7 +2268,25 @@ export function ThreadsSettingsPanel() {
       {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt`Snooze`}>
           <SnoozePresetsRow />
-          <RandomSnoozeRow />
+          <SettingsRow
+            serverScoped
+            settingKeys={["randomSnooze"]}
+            {...setting("random-snooze")}
+            description={
+              supportsRandomSnooze
+                ? gt`Put Random first in snooze menus. It wakes a thread at a random time between your first and last snooze options, from 8:00 to 20:00 when it can.`
+                : gt`Update the T3 Code server to use Random.`
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["randomSnooze"]}
+                checked={settings.randomSnooze}
+                disabled={!supportsRandomSnooze}
+                onCheckedChange={(checked) => updateSettings({ randomSnooze: Boolean(checked) })}
+                aria-label={gt`Random snooze`}
+              />
+            }
+          />
         </SettingsSection>
       ) : null}
 

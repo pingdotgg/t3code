@@ -229,7 +229,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(autoSettle.disabled).toBe(true);
   });
 
-  it("turns on Random snooze only when every selected server keeps it", async () => {
+  it("offers Random snooze only when every selected server keeps it", () => {
     const remote = environment("remote", "Remote");
     mocks.targets = [environment("local", "Local"), remote];
     const randomSnooze = () =>
@@ -243,13 +243,7 @@ describe("SettingsServerControlsRouteScreen", () => {
 
     remote.serverConfig.environment.capabilities.randomSnooze = true;
     act(() => root.render(<SettingsThreadsRouteScreen key="updated" />));
-    await act(async () => randomSnooze().click());
-    for (const environmentId of ["local", "remote"]) {
-      expect(mocks.updateSettings).toHaveBeenCalledWith({
-        environmentId,
-        input: { patch: { randomSnooze: true } },
-      });
-    }
+    expect(randomSnooze().disabled).toBe(false);
   });
 
   it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {

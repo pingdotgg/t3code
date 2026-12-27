@@ -51,7 +51,7 @@ export interface BulkThreadListHandlers {
   readonly unsettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly snoozeThreads: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
-    snoozedUntil: string | (() => string),
+    nextWake: () => string,
   ) => Promise<number>;
   readonly unsnoozeThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly pinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
@@ -217,10 +217,10 @@ export function useThreadListSelection(input: {
     cancelSelection();
     void input.actions.unsettleThreads(plan.unsettle);
   };
-  const handleSnooze = (snoozedUntil: string | (() => string)) => {
+  const handleSnooze = (nextWake: () => string) => {
     if (deleting || plan.snooze.length === 0) return;
     cancelSelection();
-    void input.actions.snoozeThreads(plan.snooze, snoozedUntil);
+    void input.actions.snoozeThreads(plan.snooze, nextWake);
   };
   const handleUnsnooze = () => {
     if (deleting || plan.unsnooze.length === 0) return;
@@ -313,7 +313,7 @@ function ThreadListSelectionBar(props: {
   readonly onToggleSelectAll: () => void;
   readonly onSettle: () => void;
   readonly onUnsettle: () => void;
-  readonly onSnooze: (snoozedUntil: string | (() => string)) => void;
+  readonly onSnooze: (nextWake: () => string) => void;
   readonly onUnsnooze: () => void;
   readonly onPin: () => void;
   readonly onUnpin: () => void;
@@ -354,7 +354,8 @@ function ThreadListSelectionBar(props: {
       resolve: m,
     });
     if (selection._tag === "selected") {
-      props.onSnooze(selection.preset.reroll ?? selection.preset.snoozedUntil);
+      const { preset } = selection;
+      props.onSnooze(preset.reroll ?? (() => preset.snoozedUntil));
     } else if (selection._tag === "expired") {
       Dialog.alert(
         gt`Could not snooze thread`,
@@ -689,7 +690,7 @@ function ThreadListSelectionBar(props: {
           onClose={() => setCustomSnoozeOpen(false)}
           onSnooze={(snoozedUntil) => {
             setCustomSnoozeOpen(false);
-            props.onSnooze(snoozedUntil);
+            props.onSnooze(() => snoozedUntil);
           }}
         />
       ) : null}

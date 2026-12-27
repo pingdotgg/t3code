@@ -1047,8 +1047,7 @@ export async function unsettleThreads(inputThreads: ReadonlyArray<Thread>): Prom
 
 export async function snoozeThreads(
   inputThreads: ReadonlyArray<Thread>,
-  /** A function gives each thread its own wake time. */
-  snoozedUntil: string | (() => string),
+  nextWake: () => string,
 ): Promise<number> {
   const threads = deduplicateLiveThreads(inputThreads);
   if (threads.length === 0) return 0;
@@ -1109,7 +1108,7 @@ export async function snoozeThreads(
             environmentId: thread.environmentId,
             input: {
               threadId: thread.id,
-              snoozedUntil: typeof snoozedUntil === "string" ? snoozedUntil : snoozedUntil(),
+              snoozedUntil: nextWake(),
             },
           },
           { reportFailure: false },
