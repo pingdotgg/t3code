@@ -1189,9 +1189,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T15:20:39Z sender=s/task-7 priority=MESSAGE_PRIORITY_HIGH content=Task id "s/task-7" finished with result:\nDuration: 1m10s\n</SYSTEM_MESSAGE>';
     const quoted =
       "The log stops here:\n\n<SYSTEM_MESSAGE>\n[Message] sender=s/task-1 content=\n\nThe body is missing. Check the writer for a short write.";
+    const fenced = `Example:\n~~~text\n${notice}\n~~~\nEnd.`;
     const transcript = [
       `Training is still running.\n\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n${notice}`,
       quoted,
+      fenced,
     ]
       .map((content, index) =>
         JSON.stringify({
@@ -1207,7 +1209,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       transcriptToSubagentEntries(transcript, { prompt: "Train the model" }).map((entry) =>
         entry.kind === "assistant_message" ? entry.text : entry.kind,
       ),
-    ).toEqual(["Training is still running.", quoted]);
+    ).toEqual(["Training is still running.", quoted, fenced]);
   });
 
   it("does not project a swarm worker's opening board wake and assignment as follow-up user messages", () => {

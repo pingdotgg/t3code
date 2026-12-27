@@ -1021,9 +1021,13 @@ function makeFabricatedNoticeFilter() {
   // An undecided line start, or while dropping the tail a closing tag could straddle.
   let pending = "";
   let dropping = false;
-  // Backticks seen so far at the start of the current line; -1 once past the line's start.
-  let head = 0;
-  let fenced = false;
+  // Where the current line is: its indent, a run of fence marks, what follows a closing run, or past those.
+  let phase: "indent" | "run" | "close" | "body" = "indent";
+  let indent = 0;
+  let mark = "";
+  let run = 0;
+  // The open Markdown code fence: a closing run has the same mark and is at least as long.
+  let fence: { readonly mark: string; readonly run: number } | undefined;
   return {
     push: (chunk: string) => {
       const text = pending + chunk;
@@ -1058,20 +1062,49 @@ function makeFabricatedNoticeFilter() {
         }
         const from = at;
         while (at < text.length) {
-          if (head >= 0) {
-            while (head < 3 && text[at] === "`") {
-              head += 1;
+          const char = text[at]!;
+          if (phase === "indent") {
+            if (char === " " && indent < 3) {
+              indent += 1;
               at += 1;
+              continue;
             }
-            if (at === text.length && head < 3) break;
-            if (head === 3) fenced = !fenced;
-            candidate = head === 0 && !fenced && (text[at] === "T" || text[at] === "<");
-            head = -1;
+            if (char === "`" || char === "~") {
+              mark = char;
+              run = 1;
+              phase = "run";
+              at += 1;
+              continue;
+            }
+            phase = "body";
+            candidate = indent === 0 && fence === undefined && (char === "T" || char === "<");
             if (candidate) break;
+          } else if (phase === "run") {
+            if (char === mark) {
+              run += 1;
+              at += 1;
+              continue;
+            }
+            if (run < 3) phase = "body";
+            else if (fence === undefined) {
+              fence = { mark, run };
+              phase = "body";
+            } else phase = fence.mark === mark && run >= fence.run ? "close" : "body";
+            continue;
+          } else if (phase === "close") {
+            if (char === " " || char === "\t" || char === "\r") {
+              at += 1;
+              continue;
+            }
+            if (char === "\n") fence = undefined;
+            phase = "body";
           }
           const newline = text.indexOf("\n", at);
           at = newline === -1 ? text.length : newline + 1;
-          if (newline !== -1) head = 0;
+          if (newline !== -1) {
+            phase = "indent";
+            indent = 0;
+          }
         }
         out += text.slice(from, at);
         if (!candidate) return out;
@@ -1083,8 +1116,9 @@ function makeFabricatedNoticeFilter() {
       const held = headerEnd === undefined || headerEnd === -1 ? pending : "";
       pending = "";
       dropping = false;
-      head = 0;
-      fenced = false;
+      phase = "indent";
+      indent = 0;
+      fence = undefined;
       return held;
     },
   };
@@ -1097,21 +1131,21 @@ export function withoutFabricatedAntigravityTaskNotices(text: string) {
 }
 
 /**
- * Keeps finish notices the model wrote itself out of its streamed reply. `usage_update` ends a
- * reply; `end` covers a prompt that ends without one.
+ * Keeps finish notices the model wrote itself out of its streamed reply. A reply ends at
+ * `usage_update` or when the message id changes; `end` covers a prompt that ends without either.
  */
 export function makeAntigravityFabricatedTaskNotices() {
   const filter = makeFabricatedNoticeFilter();
   let last: EffectAcpSchema.SessionNotification | undefined;
-  const withText = (text: string): ReadonlyArray<EffectAcpSchema.SessionNotification> =>
-    text === "" || last === undefined
+  const withText = (text: string): ReadonlyArray<EffectAcpSchema.SessionNotification> => {
+    const update = last?.update;
+    return text === "" ||
+      last === undefined ||
+      update?.sessionUpdate !== "agent_message_chunk" ||
+      update.content.type !== "text"
       ? []
-      : [
-          {
-            ...last,
-            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-          },
-        ];
+      : [{ ...last, update: { ...update, content: { ...update.content, text } } }];
+  };
   const end = () => withText(filter.end());
   return {
     apply: (
@@ -1122,8 +1156,16 @@ export function makeAntigravityFabricatedTaskNotices() {
       if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
         return [notification];
       }
+      const previous = last?.update;
+      // Text held from the message before is decided and sent under that message's id.
+      const held =
+        previous?.sessionUpdate === "agent_message_chunk" &&
+        (previous.messageId ?? null) !== (update.messageId ?? null)
+          ? end()
+          : [];
       last = notification;
-      return withText(filter.push(update.content.text));
+      const text = filter.push(update.content.text);
+      return [...held, ...(text === update.content.text ? [notification] : withText(text))];
     },
     end,
   };

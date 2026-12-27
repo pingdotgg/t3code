@@ -3512,6 +3512,41 @@ describe("AntigravityAdapter model-written system messages", () => {
   );
 });
 
+describe("AntigravityAdapter consecutive text steps", () => {
+  it.effect("keeps two replies with different message ids as two messages", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onPrompt: Effect.fn("steps.onPrompt")(function* (_p, _o, ctrl) {
+            for (const [messageId, text] of [
+              ["step-1", "I'll check the build first."],
+              ["step-2", "The build passes."],
+            ] as const) {
+              yield* ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({
+                  sessionId: SESSION_ID,
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    messageId,
+                    content: { type: "text", text },
+                  },
+                }).update,
+              );
+            }
+            yield* ctrl.emitSessionUpdate(AGY_USAGE);
+            return END_TURN;
+          }),
+        },
+      });
+      yield* agy.thread.turn("Check the build.");
+      assert.deepEqual(
+        agy.harness.turnItems().flatMap((i) => (i.type === "assistant_message" ? [i.text] : [])),
+        ["I'll check the build first.", "The build passes."],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter mid-turn restart recovery", () => {
   // regression: #47620 silent prompt after usage_update once native log finishes recycles runtime
   it.effect(

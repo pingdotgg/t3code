@@ -1310,6 +1310,15 @@ describe("finish notices the Antigravity model wrote itself", () => {
       "a notice in a code fence",
       `It looked like this:\n\n\`\`\`text\n${LEAD}\n\n${NOTICE}\n\`\`\`\n`,
     ],
+    ["a notice in a tilde fence", `Example:\n~~~text\n${NOTICE}\n~~~\nEnd.`],
+    [
+      "a notice in an indented fence",
+      `Example:\n\n   \`\`\`\`\n\`\`\`\n${NOTICE}\n   \`\`\`\`\`  \nEnd.`,
+    ],
+    [
+      "a notice in a fence with other fence marks inside",
+      `~~~\n\`\`\`\n~~\n~~~ not a close\n${NOTICE}\n~~~`,
+    ],
     ["a notice inside a line", `The runtime sends \`${NOTICE}\` to the model.`],
     ["an opening that never ends its line", `<SYSTEM_MESSAGE>\n[Message] ${"x".repeat(1500)}`],
     ["a reply that stops inside the tag", "Wait.\n<SYSTEM_MESS"],
@@ -1318,6 +1327,34 @@ describe("finish notices the Antigravity model wrote itself", () => {
       expect(streamed(reply, size)).toBe(reply);
       expect(streamed(reply, size, false)).toBe(reply);
     }
+  });
+
+  it("drops one after a fence closed", () => {
+    const reply = `~~~text\n${NOTICE}\n~~~~\n${NOTICE}\nEnd.`;
+    for (const size of [1, 11, reply.length]) {
+      expect(streamed(reply, size)).toBe(`~~~text\n${NOTICE}\n~~~~\n\nEnd.`);
+    }
+  });
+
+  it("leaves every other field of an update as sent and ends a message when its id changes", () => {
+    const notices = makeAntigravityFabricatedTaskNotices();
+    const message = (messageId: string, text: string): EffectAcpSchema.SessionNotification => ({
+      sessionId: "s",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        messageId,
+        content: { type: "text", text, annotations: { priority: 1 } },
+        _meta: { step: messageId },
+      },
+    });
+    const first = message("a", "First");
+    expect(notices.apply(first)).toEqual([first]);
+    expect(notices.apply(message("a", `\n<SYSTEM_MESS`))).toEqual([message("a", "\n")]);
+    expect(notices.apply(message("b", "Second"))).toEqual([
+      message("a", "<SYSTEM_MESS"),
+      message("b", "Second"),
+    ]);
+    expect(notices.apply(message("b", `\n${NOTICE}\nDone.`))).toEqual([message("b", "\n\nDone.")]);
   });
 
   it("starts the next reply fresh after one that ended inside a notice", () => {
