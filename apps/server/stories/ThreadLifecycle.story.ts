@@ -557,4 +557,41 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       );
     },
   );
+
+  it.effect(
+    "[#66252] archiving a restarting turn that holds a delegated result leaves it interrupted",
+    () => {
+      const story = Story.make({
+        name: "lifecycle-archive-restarting-cohort",
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: {
+              turns: { supportsActiveSteering: false, supportsSteeringByInterruptRestart: true },
+            },
+          },
+        },
+      });
+      const parent = Thread.ref("archive-restarting-parent");
+      const child = Thread.ref("archive-restarting-child");
+      return story(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // The steer puts the run back to starting while its old turn is being interrupted.
+        Story.when(Thread.steer(parent, "redirect")),
+        Story.when(Thread.archive(parent)),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(parent)),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(parent, ["interrupted", "cancelled"]),
+        Story.when(Thread.unarchive(parent)),
+        Story.shell(parent, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
 });
