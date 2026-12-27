@@ -66,6 +66,7 @@ const SECRET_COMMAND_DESCRIPTION = msg("Add a key or password, kept out of chat"
 const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
+const SETTLE_COMMAND_DESCRIPTION = msg("Settle thread");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
 const WRAPPED_COMMAND_DESCRIPTION = msg("Open your T3 Code Wrapped 2026");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
@@ -85,6 +86,7 @@ export function useComposerMenuItems({
   sideChatDisabledReason,
   freshSessionAvailable,
   forkAvailable,
+  settleAvailable,
   secretAvailable,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
@@ -108,6 +110,7 @@ export function useComposerMenuItems({
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
   readonly forkAvailable: boolean;
+  readonly settleAvailable: boolean;
   readonly secretAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
@@ -337,6 +340,17 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        ...(settleAvailable
+          ? ([
+              {
+                id: "slash:settle",
+                type: "slash-command",
+                command: "settle",
+                label: "/settle",
+                description: messages(SETTLE_COMMAND_DESCRIPTION),
+              },
+            ] as const)
+          : []),
         ...(freshSessionAvailable
           ? ([
               {
@@ -383,6 +397,7 @@ export function useComposerMenuItems({
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           item.command.name !== "fork" &&
+          item.command.name.toLowerCase() !== "settle" &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(

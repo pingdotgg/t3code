@@ -63,6 +63,7 @@ import {
   type ComposerTrigger,
   isClearComposerCommand,
   isForkComposerCommand,
+  isSettleComposerCommand,
   isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
@@ -1257,17 +1258,18 @@ export const Composer = memo(function Composer(props: {
       setUsageOpenedAt(Date.now());
       return;
     }
+    const settlesThread = threadCommand && isSettleComposerCommand(text);
     if (
-      local.handlesFork &&
+      (settlesThread || (local.handlesFork && isForkComposerCommand(text))) &&
       sending.length === 0 &&
-      records.length === 0 &&
-      isForkComposerCommand(text)
+      records.length === 0
     ) {
-      if (!local.forkLatest) {
-        setError(m(FORK_UNAVAILABLE));
+      const run = settlesThread ? local.settleThread : local.forkLatest;
+      if (!run) {
+        setError(m(settlesThread ? msg("Could not settle thread") : FORK_UNAVAILABLE));
         return;
       }
-      await local.forkLatest(() => {
+      await run(() => {
         if (
           !navigation.isFocused() ||
           shownDraftKey.current !== draftKey ||

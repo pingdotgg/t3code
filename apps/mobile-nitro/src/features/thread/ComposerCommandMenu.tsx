@@ -131,7 +131,15 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "fork" | "usage" | "secret" | "wrapped";
+      readonly command:
+        | "side"
+        | "btw"
+        | "clear"
+        | "fork"
+        | "settle"
+        | "usage"
+        | "secret"
+        | "wrapped";
       readonly label: string;
       readonly description: string;
     }
@@ -310,7 +318,7 @@ function slashItems(input: {
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
   const local = (
-    command: "side" | "btw" | "clear" | "fork" | "usage" | "secret" | "wrapped",
+    command: Extract<CommandItem, { type: "command" }>["command"],
     description: string,
   ) => {
     if (command.includes(query)) {
@@ -334,6 +342,9 @@ function slashItems(input: {
   if (input.atPromptStart && input.local.forkLatest) {
     local("fork", resolve(msg("Fork from the last response")));
   }
+  if (input.atPromptStart && input.local.settleThread) {
+    local("settle", resolve(msg({ context: "verb, thread action" })`Settle`));
+  }
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
@@ -345,7 +356,7 @@ function slashItems(input: {
     );
     for (const command of commands) {
       if (!foldSearchText(command.name).includes(query)) continue;
-      if (command.name.toLowerCase() === "fork") continue;
+      if (["fork", "settle"].includes(command.name.toLowerCase())) continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -988,10 +999,10 @@ function MenuPopover(props: {
       default:
         break;
     }
-    if (item.type === "command" && item.command === "fork") {
-      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+    if (item.type === "command" && (item.command === "fork" || item.command === "settle")) {
+      // Sending either refuses a draft with attachments or context; the menu matches it.
       const draftKey = props.draftKey;
-      void props.local.forkLatest?.(
+      void (item.command === "fork" ? props.local.forkLatest : props.local.settleThread)?.(
         () =>
           readDraftAttachments(draftKey).length === 0 &&
           !draftImportsPending(draftKey) &&

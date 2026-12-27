@@ -1,3 +1,4 @@
+import { threadTitleActions } from "@t3tools/client-runtime/state/thread-list";
 import { type M, msg, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
@@ -757,6 +758,17 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         }),
       );
     };
+  const settleActiveThread = () => {
+    if (!activeThreadRef || settleAndAdvance(activeThreadRef)) return;
+    void settleThread(activeThreadRef).then(
+      toastThreadActionFailure(messages(msg("Failed to settle thread"))),
+    );
+  };
+  const canSettleActiveThread =
+    canTriageThread &&
+    serverConfigLoaded &&
+    activeThreadShell !== null &&
+    threadTitleActions(activeThreadShell, snoozeClock)?.primary === "settleThread";
   const shortcuts = {
     "thread.toggleRead": ({ event }) => {
       if (
@@ -800,10 +812,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         void handleUnsettleActiveThread();
         return;
       }
-      if (settleAndAdvance(activeThreadRef)) return;
-      void settleThread(activeThreadRef).then(
-        toastThreadActionFailure(messages(msg("Failed to settle thread"))),
-      );
+      settleActiveThread();
     },
     "thread.pin": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
@@ -872,6 +881,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     onOpenRelatedThread,
     onOpenRelatedThreadStable,
     sendStandaloneCommand,
+    settleActiveThread: canSettleActiveThread ? settleActiveThread : undefined,
     setBranchMismatchDismissTick,
     showBranchMismatchBanner,
     threadStatusLine,

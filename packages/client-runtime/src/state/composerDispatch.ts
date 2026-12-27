@@ -1,6 +1,7 @@
 import {
   isClearComposerCommand,
   isForkComposerCommand,
+  isSettleComposerCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
@@ -83,7 +84,7 @@ export function composerRunsDraftLocally(input: {
   return (
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
-    (input.fork && isForkComposerCommand(commandText)) ||
+    (input.fork && (isForkComposerCommand(commandText) || isSettleComposerCommand(commandText))) ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
 }

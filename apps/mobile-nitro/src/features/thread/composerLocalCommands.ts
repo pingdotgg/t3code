@@ -9,6 +9,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { threadTitleActions } from "@t3tools/client-runtime/state/thread-list";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   type CodexFeedbackSubmission,
@@ -38,6 +39,8 @@ import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
 
 import { confirm, showAlert } from "../../ui/uikit.ts";
+import { settleThread } from "../home/threadListActions.ts";
+import { useThreadListNow } from "../../state/threadList.ts";
 import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -112,6 +115,15 @@ export function useComposerLocalCommands(
     else if (consumeCommand()) await fork(target);
   };
   const config = picks.config;
+  const now = useThreadListNow(shell ? [shell] : []);
+  const canSettle =
+    handlesFork &&
+    config !== null &&
+    shell !== null &&
+    threadTitleActions(shell, now)?.primary === "settleThread";
+  const settleFromComposer = async (consumeCommand: () => boolean) => {
+    if (shell && consumeCommand()) await settleThread(shell);
+  };
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
     null;
@@ -136,6 +148,7 @@ export function useComposerLocalCommands(
     sideChatUnavailableReason,
     handlesFork,
     forkLatest: forkTarget && !busy ? forkLatest : undefined,
+    settleThread: canSettle ? settleFromComposer : undefined,
     offersFreshSession:
       hasThread &&
       !editingQueuedMessage &&
