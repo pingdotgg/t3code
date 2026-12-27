@@ -782,6 +782,26 @@ it("delivers a queued submission for a persistent draft after switching owners",
   expect(mocks.storedDraft).toBe("dictated");
 });
 
+it("delivers a queued raw recording for a persistent draft after switching owners", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    const submit = vi.fn();
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await using screen = await render(<Probe ownerKey="thread-a" persistent acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await act(async () => {
+      mocks.voice.submitAfterDictation(submit);
+      await screen.rerender(<Probe ownerKey="thread-b" persistent acceptsAudio />);
+    });
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
 it("cancels a persistent recording immediately on owner switch when the stored draft is gone", async () => {
   setup({ destination: "env-a" });
   await using screen = await render(<Probe ownerKey="thread-a" persistent />);
