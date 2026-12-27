@@ -14,7 +14,7 @@ The composer renders Markdown live as you type and reveals raw markers when your
 - Disable live styling, list continuation and nesting, and wrapping of selected text in **Settings → Chat → Rich text composer**.
 - Standard Markdown triggers (`- `, `1. `, `- [ ] `, `> `, `# `, `---`, and ` ``` ` + Enter) create lists, quotes, headings, rules, and code blocks.
 - In lists/quotes, `Shift+Enter` continues (or exits on an empty line), and `Tab` / `Shift+Tab` indents or outdents.
-- In code blocks, `Enter` keeps indentation, `Tab` / `Shift+Tab` indents selected lines, and closing ` ``` ` + Enter (or two blank lines) exits the block. On web and desktop, `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) sends from inside the block; shortcuts that normally use that key, such as **Send and go to next**, need `Shift` as well.
+- In code blocks, `Enter` keeps indentation, `Tab` / `Shift+Tab` indents selected lines, and closing ` ``` ` + Enter (or two blank lines) exits the block. On web and desktop, press `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) to send from inside the block. If the queue is paused and you use the default shortcuts, `Ctrl+Enter` sends the oldest queued message and keeps your draft. Add `Shift` for shortcuts that normally use the same keys, such as **Send and go to next**.
 
 ## Attach files
 
