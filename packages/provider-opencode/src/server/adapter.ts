@@ -4290,15 +4290,16 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           return undefined;
         });
 
-        // Another client can prompt a fork as soon as it exists, which also fails the boundary
-        // check. Delete only what still holds nothing but the source's own history.
+        // OpenCode cannot delete a session only if it is unchanged, so on an external server a
+        // prompt from another client could be lost. T3's own server has no other clients, but its
+        // database does: delete only what still holds nothing but the source's own history.
         const discardRejectedFork = Effect.fn("OpencodeAdapter.discardRejectedFork")(
           function* (sourceId: string, forkId: string) {
-            if (forkId === sourceId) return;
+            if (connection.external || forkId === sourceId) return;
+            const source = yield* readMessages(sourceId);
             const params = { sessionID: forkId };
-            const [source, session, messages, children] = yield* Effect.all(
+            const [session, messages, children] = yield* Effect.all(
               [
-                readMessages(sourceId),
                 readSession(forkId),
                 readMessages(forkId),
                 sdkCall("session.children", params, (signal) =>
