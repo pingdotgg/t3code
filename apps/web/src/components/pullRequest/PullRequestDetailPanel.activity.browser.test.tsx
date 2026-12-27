@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
 import type {
   PullRequestActivity,
   PullRequestDetail,
@@ -25,6 +26,15 @@ const harness = vi.hoisted(() => ({
     Atom.Writable<AsyncResult.AsyncResult<PullRequestActivity, unknown>>
   >(),
   command: vi.fn(),
+  assets: [] as Array<AssetResource | null>,
+}));
+
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrlState: (_environmentId, resource) => {
+    harness.assets.push(resource);
+    return { _tag: "Loading" };
+  },
 }));
 
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
@@ -187,13 +197,13 @@ const makeActivity = (body: string): PullRequestActivity => ({
   reactions: [],
 });
 
-const renderPanel = (number: number, background: boolean) => (
+const renderPanel = (number: number, background: boolean, host = "github.com") => (
   <BackgroundThreadContext value={background}>
     <PullRequestDetailPanel
       environmentId={environmentId}
       reference={{
         projectId,
-        host: "github.com",
+        host,
         repository: "owner/repo",
         number,
       }}
@@ -307,4 +317,28 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await screen.rerender(renderPanel(2, false));
   await expect.element(screen.getByRole("heading", { name: "Pull request #2" })).toBeVisible();
   await expect.element(screen.getByText("Original comment body")).not.toBeInTheDocument();
+});
+
+it("loads an image committed to a GitHub Enterprise Server repository through the server", async () => {
+  const host = "github.example.com";
+  harness.assets.length = 0;
+  const image = `https://${host}/owner/repo/raw/${"a".repeat(40)}/docs/shot.png`;
+  harness.detailAtoms.set(
+    8,
+    Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success({
+        ...makeDetail(8),
+        url: `https://${host}/owner/repo/pull/8`,
+        body: `Description text\n\n![shot](${image})`,
+      }),
+    ),
+  );
+  await using screen = await render(renderPanel(8, false, host));
+  await expect.element(screen.getByText("Description text")).toBeVisible();
+  expect(
+    [...screen.container.querySelectorAll("img")].map((element) => element.getAttribute("src")),
+  ).not.toContain(image);
+  expect(harness.assets).toContainEqual(
+    expect.objectContaining({ _tag: SOURCE_CONTROL_MEDIA_ASSET, repository: "owner/repo" }),
+  );
 });
