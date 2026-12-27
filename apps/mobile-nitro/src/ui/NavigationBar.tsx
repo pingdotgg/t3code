@@ -5,12 +5,12 @@ import {
   type NavigationMenuItem,
 } from "app-t3uikit";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { useMessages } from "../i18n/messages.ts";
-import { useInspectorPane } from "../navigation/splitView.ts";
+import { ChatsButtonContext, useInspectorPane } from "../navigation/splitView.ts";
 import { useTheme } from "./theme.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -264,6 +264,7 @@ export function NavigationBar(props: {
 }) {
   const { search, filters, actions, title, menu, menus, confirm } = props;
   const inspectorPane = useInspectorPane();
+  const chats = use(ChatsButtonContext);
   const m = useMessages();
   const theme = useTheme();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -289,6 +290,16 @@ export function NavigationBar(props: {
     !props.hideInspectorClose &&
     actions?.items.some((item) => item.id === "inspector-close") !== true;
   const effectiveActions: NavigationAction[] = [
+    ...(chats && !inspectorPane
+      ? [
+          {
+            id: "show-chats",
+            title: m(msg`Chats (${{ count: chats.count }})`),
+            systemImage:
+              Platform.OS === "ios" && chats.count <= 50 ? `${chats.count}.circle.fill` : "",
+          },
+        ]
+      : []),
     ...(props.menusFirst === true ? inlineMenuActions : []),
     ...(actions === undefined ? [] : actions.items),
     ...(props.menusFirst === true ? [] : inlineMenuActions),
@@ -329,6 +340,10 @@ export function NavigationBar(props: {
   const effectiveMenuTitle =
     menu?.title ?? (encodeInlineMenus ? undefined : visibleMenus[0]?.title);
   const onAction = (id: string) => {
+    if (id === "show-chats") {
+      chats?.show();
+      return;
+    }
     if (id === "inspector-close" && inspectorPane !== null) {
       inspectorPane.close();
       return;

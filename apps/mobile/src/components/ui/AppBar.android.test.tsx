@@ -2,7 +2,13 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+vi.mock("./AppText", () => ({ AppText: (props: { children: ReactNode }) => props.children }));
 vi.mock("react-native", () => ({
+  Pressable: (props: { children: ReactNode; accessibilityLabel: string; onPress: () => void }) => (
+    <button aria-label={props.accessibilityLabel} onClick={props.onPress}>
+      {props.children}
+    </button>
+  ),
   View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
   Keyboard: { dismiss: () => {} },
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
@@ -15,7 +21,12 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => useIsFocusedMock(),
 }));
 vi.mock("./AndroidScreenHeader.android", () => ({
-  AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,
+  AndroidScreenHeader: (props: { readonly title: string; leading?: ReactNode }) => (
+    <>
+      {props.leading}
+      <h1>{props.title}</h1>
+    </>
+  ),
 }));
 vi.mock("./WorkspaceAppBar.android", () => ({
   useHasWorkspaceAppBar: () => false,
@@ -42,7 +53,15 @@ vi.mock("./useToolbarLayout", () => ({
   useToolbarLayout: () => ({ height: 48, paddingTop: 0, paddingBottom: 0 }),
 }));
 vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
-vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
+const toggle = vi.hoisted(() => vi.fn());
+vi.mock("../../features/layout/useSidebarToggle", () => ({
+  useSidebarToggle: () => ({
+    count: 102,
+    accessibilityLabel: "Show sidebar, 102 finished",
+    onPress: toggle,
+    icon: "sidebar.left",
+  }),
+}));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
@@ -88,4 +107,14 @@ it("keeps the refresh button while searching in a bottom sheet", () => {
 
   const refresh = container.querySelector<HTMLButtonElement>('[aria-label="Refresh branches"]');
   expect(refresh?.disabled).toBe(true);
+});
+
+it("caps the visual badge but keeps the full count on the Android sidebar action", () => {
+  const container = render(<AppBar title="Thread" />);
+  const button = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Show sidebar, 102 finished"]',
+  );
+  expect(button?.textContent).toBe("99+");
+  act(() => button?.click());
+  expect(toggle).toHaveBeenCalledOnce();
 });

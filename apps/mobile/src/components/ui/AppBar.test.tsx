@@ -2,16 +2,27 @@ import { act, createContext, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-const header = vi.hoisted(() => ({ options: {} as Record<string, unknown> }));
+const header = vi.hoisted(() => ({
+  options: {} as Record<string, unknown>,
+  visible: false,
+  toggle: vi.fn(),
+}));
 
 vi.mock("react-native", () => ({
+  Pressable: (props: { children: ReactNode; accessibilityLabel: string; onPress: () => void }) => (
+    <button aria-label={props.accessibilityLabel} onClick={props.onPress}>
+      {props.children}
+    </button>
+  ),
   View: (props: { readonly children?: ReactNode }) => props.children,
 }));
-vi.mock("gt-react-native", () => ({
-  useGT: () => (text: unknown) => String(text),
-  useLocale: () => "en",
-  useMessages: () => (message: string) => message,
-}));
+vi.mock("./AppText", () => ({ AppText: (props: { children: ReactNode }) => props.children }));
+vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useLocale: () => "en", useMessages: () => gt.mSource };
+});
 vi.mock("@react-navigation/native", () => ({
   NavigationContext: createContext(undefined),
   NavigationRouteContext: createContext(undefined),
@@ -25,12 +36,16 @@ vi.mock("../../native/StackHeader", () => ({
   useScreenOptionsWriter: () => null,
 }));
 vi.mock("./Toolbar", () => {
-  const Toolbar = () => null;
-  return { Toolbar: Object.assign(Toolbar, { Button: () => null, Custom: () => null }) };
+  const Toolbar = (props: { children: ReactNode }) => props.children;
+  return { Toolbar: Object.assign(Toolbar, { Button: () => null, Custom: Toolbar }) };
 });
 vi.mock("./AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("./nativeHeaderMenu.ios", () => ({ createNativeHeaderMenu: () => null }));
-vi.mock("./ScreenHeaderButton", () => ({ ScreenHeaderButton: () => null }));
+vi.mock("./ScreenHeaderButton", () => ({
+  ScreenHeaderButton: (props: { accessibilityLabel: string }) => (
+    <button aria-label={props.accessibilityLabel} />
+  ),
+}));
 vi.mock("./useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) }));
 vi.mock("../../native/NativeWorkspaceColumns", () => ({
   useNativeWorkspaceColumnsSupported: () => false,
@@ -42,7 +57,27 @@ vi.mock("../../native/use-native-mail-search-toolbar", () => ({
 vi.mock("../../features/layout/AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
 }));
-vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
+vi.mock("./Pane", () => ({ usePaneRole: () => "content" }));
+vi.mock("../../features/layout/adaptive-workspace-context", () => ({
+  useAdaptiveWorkspaceLayout: () => ({
+    layout: { variant: "expanded" },
+    togglePrimarySidebar: header.toggle,
+  }),
+  useWorkspacePaneState: () => ({
+    sidebarToggleable: true,
+    panes: { primarySidebarVisible: header.visible },
+  }),
+}));
+vi.mock("../../state/threads", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const { makeThreadShellFixture } = await import("../../test-fixtures");
+  return {
+    environmentThreadShells: {
+      quietThreadShellsAtom: Atom.make([makeThreadShellFixture({ hasPendingApprovals: true })]),
+      delegatedUnderParentAtom: Atom.make(new Set<string>()),
+    },
+  };
+});
 vi.mock("../../features/layout/inspector-bar-store", () => ({
   InspectorCloseContext: createContext(null),
 }));
@@ -62,6 +97,8 @@ afterEach(() => {
   if (root) act(() => root?.unmount());
   root = null;
   header.options = {};
+  header.visible = false;
+  header.toggle.mockClear();
 });
 
 it("turns swipe-back on again when a guarded form has nothing left to lose", () => {
@@ -78,4 +115,22 @@ it("turns swipe-back on again when a guarded form has nothing left to lose", () 
 
   render(false);
   expect(header.options).toMatchObject({ gestureEnabled: true, headerBackVisible: true });
+});
+
+it("announces attention on the collapsed sidebar and clears the badge when opened", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const appBarRoot = createRoot(container);
+  root = appBarRoot;
+  const render = () => act(() => appBarRoot.render(<AppBar title="Thread" />));
+  render();
+  const button = container.querySelector("button");
+  expect(button?.getAttribute("aria-label")).toBe("Show sidebar, Awaiting your attention: 1");
+  expect(button?.textContent).toBe("1");
+  act(() => button?.click());
+  expect(header.toggle).toHaveBeenCalledOnce();
+  header.visible = true;
+  render();
+  expect(container.textContent).toBe("");
+  expect(container.querySelector("button")?.getAttribute("aria-label")).toBe("Maximize content");
 });

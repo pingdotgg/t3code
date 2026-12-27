@@ -4,6 +4,7 @@ import { createStackNavigator } from "nitro-ui-navigation";
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
+import { ActiveBuildsScreen } from "../features/home/ActiveBuilds.tsx";
 import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
@@ -295,6 +296,11 @@ export function detailScreens(m: MessageResolver) {
         name="InfinityCanvas"
         component={InfinityScreen}
         options={{ title: m(msg("Spatial Canvas")) }}
+      />
+      <DetailStack.Screen
+        name="ActiveBuilds"
+        component={ActiveBuildsScreen}
+        options={{ title: m(msg("Active Builds & Lanes")) }}
       />
       <DetailStack.Screen
         name="SystemMonitor"

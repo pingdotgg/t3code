@@ -163,6 +163,7 @@ import {
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
+import { ActiveBuildsPill } from "./ActiveBuilds.tsx";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -1432,6 +1433,7 @@ function ChatsContent() {
                 };
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [buildsClearance, setBuildsClearance] = useState(0);
   const [noticeClearance, setNoticeClearance] = useState(0);
   // Only subscribe to the top safe area on iOS when rows could fit in one screen (shelf gap),
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
@@ -1442,7 +1444,10 @@ function ChatsContent() {
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
   const bottomInset = useBottomInset();
-  const listBottomPadding = useListBottomPadding(LIST_END_GAP, noticeClearance);
+  const listBottomPadding = useListBottomPadding(
+    LIST_END_GAP,
+    Math.max(buildsClearance, noticeClearance),
+  );
   const listHeight =
     height -
     listBottomPadding -
@@ -1919,6 +1924,12 @@ function ChatsContent() {
           />
         </View>
       ) : null}
+      {focused && !selectionMode && (
+        <ActiveBuildsPill
+          noticeClearance={noticeClearance}
+          onClearanceChange={setBuildsClearance}
+        />
+      )}
       {selectionMode ? (
         <ThreadListSelectionBar
           plan={bulkPlan}

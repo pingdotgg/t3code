@@ -9,6 +9,7 @@ import {
   FILE_INSPECTOR_MIN_VIEWPORT_WIDTH,
   getTabSplitController,
   getTabSplitLayout,
+  isChatsListVisible,
   openInspectorVisibility,
   reconcileInspectorVisibility,
   reconcileMountedInspectorPanes,
@@ -22,6 +23,15 @@ import {
   type TabSplitController,
   unregisterTabSplitController,
 } from "./splitView.logic.ts";
+
+it("badges Chats only when another tab or a detail hides the thread list", () => {
+  const beside = { isCollapsed: false, displayMode: "sidebarBesideDetail" as const };
+  expect(isChatsListVisible("Chats", beside, 2)).toBe(true);
+  expect(isChatsListVisible("IssuesTab", beside, 1)).toBe(false);
+  expect(isChatsListVisible("Chats", { ...beside, displayMode: "detailOnly" }, 2)).toBe(false);
+  expect(isChatsListVisible("Chats", { ...beside, isCollapsed: true }, 2)).toBe(false);
+  expect(isChatsListVisible("Chats", { ...beside, isCollapsed: true }, 1)).toBe(true);
+});
 
 describe("shouldHideComposeTabBar", () => {
   it("hides the tab bar on compact phones only when a base detail route is pushed", () => {

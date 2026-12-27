@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { SidebarAttentionButton } from "../../components/ui/SidebarAttentionButton";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { withNativeGlassHeaderItem } from "./native-glass-header-items";
 import { useSidebarToggle } from "./useSidebarToggle";
@@ -7,6 +9,9 @@ export function useWorkspaceSidebarHeaderItem() {
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const toggle = useSidebarToggle();
   if (!toggle) return null;
+  if (toggle.count > 0) {
+    return { type: "custom" as const, element: createElement(SidebarAttentionButton, { toggle }) };
+  }
   return withNativeGlassHeaderItem({
     axisBehavior: usesNativeWorkspaceColumns ? "horizontalOnly" : undefined,
     accessibilityLabel: toggle.accessibilityLabel,

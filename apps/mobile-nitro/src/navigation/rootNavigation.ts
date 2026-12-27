@@ -38,6 +38,7 @@ import {
   getTabSplitController,
   getTabSplitLayout,
   shouldHideComposeTabBar,
+  isChatsListVisible,
   useIsSplitExpanded,
 } from "./splitView.ts";
 
@@ -54,6 +55,8 @@ export interface SelectedSplitDetail {
   readonly name: string;
   readonly params: Readonly<Record<string, unknown>>;
 }
+
+export const chatsVisibleAtom = Atom.make(false).pipe(Atom.keepAlive);
 
 export const activeNavigationRouteAtom = Atom.make<ActiveNavigationRoute>({
   name: null,
@@ -160,6 +163,10 @@ export function syncComposeTabVisibility(): void {
   const splitLayout =
     selected === undefined ? null : getTabSplitLayout(selected.name as keyof TabRoutes);
   const platform = Platform.OS === "android" ? "android" : "ios";
+  appAtomRegistry.set(
+    chatsVisibleAtom,
+    isChatsListVisible(selected?.name, splitLayout, visibleBaseRouteCount),
+  );
   setComposeTabHidden(shouldHideComposeTabBar({ platform, splitLayout, visibleBaseRouteCount }));
 }
 

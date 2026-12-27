@@ -1,0 +1,168 @@
+import { useAtomValue } from "@effect/atom-react";
+import { progressOverview } from "@t3tools/client-runtime/progress-reporter";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { msg } from "gt-i18n";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
+import { useEffect } from "react";
+
+import { useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
+import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { serverEnvironment } from "../../state/server.ts";
+import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { ProgressTaskRows } from "../thread/ThreadProgressCard.tsx";
+
+const hostTasks = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(serverEnvironment.progressTasks({ environmentId, input: {} }), (result) =>
+    AsyncResult.isSuccess(result) ? result.value.tasks : null,
+  ),
+);
+const buildsAtom = Atom.make((get) =>
+  get(connectedEnvironmentIdsAtom).flatMap((environmentId) => {
+    const tasks = get(hostTasks(environmentId));
+    return tasks?.length ? [{ environmentId, tasks }] : [];
+  }),
+);
+const noBuildsAtom = Atom.make([]);
+
+function useBuildHosts() {
+  const foreground = useAppForeground();
+  const focused = useIsFocused();
+  return useAtomValue(foreground && focused ? buildsAtom : noBuildsAtom);
+}
+
+export function ActiveBuildsPill({
+  noticeClearance,
+  onClearanceChange,
+}: {
+  noticeClearance: number;
+  onClearanceChange: (height: number) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const role = useSplitRole();
+  const hosts = useBuildHosts();
+  const summary = progressOverview(
+    hosts.flatMap((host) => host.tasks),
+    m,
+  );
+  const insets = useSafeArea("left", "right");
+  const bottom = Math.max(useFloatingBottom(12), noticeClearance);
+  const clearance = summary.tasks.length ? bottom + 44 + 8 : 0;
+  useEffect(() => {
+    onClearanceChange(clearance);
+    return () => onClearanceChange(0);
+  }, [clearance, onClearanceChange]);
+  if (!summary.tasks.length) return null;
+  return (
+    <Pressable
+      accessibilityTitle={m(msg`Active Builds & Lanes, ${{ summary: summary.title }}`)}
+      onPress={() =>
+        selectSplitDetail<DetailRoutes, "ActiveBuilds">(navigation, role, "ActiveBuilds")
+      }
+      layout={{
+        position: "absolute",
+        left: insets.left + 16,
+        right: insets.right + 16,
+        bottom,
+        height: 44,
+        paddingHorizontal: 14,
+        gap: 8,
+        borderWidth: 1,
+        flexDirection: "row",
+        alignItems: "center",
+      }}
+      style={{ background: theme.cardAlt, borderColor: theme.border, cornerRadius: 22 }}
+    >
+      <Icon name="hammer" size={16} color={theme.primaryText} />
+      <Text
+        layout={{ flex: 1, minWidth: 0 }}
+        fontSize={13}
+        fontWeight="medium"
+        color={theme.foreground}
+        numberOfLines={1}
+      >
+        {summary.title}
+      </Text>
+      <Icon name="chevron.right" size={12} color={theme.muted} />
+    </Pressable>
+  );
+}
+
+export function ActiveBuildsScreen() {
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const groups = useBuildHosts().flatMap(({ environmentId, tasks }) => {
+    const overview = progressOverview(tasks, m);
+    return overview.tasks.length ? [{ environmentId, overview }] : [];
+  });
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar title={{ text: m(msg("Active Builds & Lanes")) }} />
+      <ScrollPage gap={16} paddingTop={16} paddingHorizontal={16} paddingBottom={24}>
+        {!groups.length && (
+          <Text fontSize={14} color={theme.muted}>
+            {m(msg("No active builds"))}
+          </Text>
+        )}
+        {groups.map(({ environmentId, overview }) => (
+          <View key={environmentId} layout={{ gap: 8 }}>
+            <BuildHostName environmentId={environmentId} />
+            {overview.tasks.map((task) => (
+              <Pressable
+                key={task.id}
+                layout={{ paddingHorizontal: 12, paddingBottom: 12, gap: 4 }}
+                style={{ background: theme.subtle, cornerRadius: 12 }}
+                onPress={() => {
+                  if (!task.threadId) navigation.push("SystemMonitor", { environmentId });
+                  else
+                    navigation.push("Thread", {
+                      environmentId,
+                      threadId: ThreadId.make(task.threadId),
+                      title: "",
+                      subtitle: "",
+                    });
+                }}
+              >
+                <ProgressTaskRows task={task} expanded />
+                <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Text fontSize={12} fontWeight="medium" color={theme.primaryText}>
+                    {task.threadId ? m(msg("Open thread")) : m(msg("System monitor"))}
+                  </Text>
+                  <Icon name="arrow.up.right" size={12} color={theme.primaryText} />
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        ))}
+      </ScrollPage>
+    </View>
+  );
+}
+
+function BuildHostName({ environmentId }: { environmentId: EnvironmentId }) {
+  const theme = useTheme();
+  const label = useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (host) => host?.entry.target.label,
+  );
+  return (
+    <Text fontSize={14} fontWeight="medium" color={theme.muted}>
+      {label}
+    </Text>
+  );
+}

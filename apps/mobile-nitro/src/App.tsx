@@ -38,6 +38,7 @@ import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WrappedScreen } from "./features/wrapped/WrappedScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
+import { chatsAttentionAtom } from "./navigation/chatsAttention.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
 import {
@@ -82,10 +83,12 @@ const visibleTabsKeyAtom = Atom.map(preferencesAtom, (prefs) =>
 ).pipe(Atom.keepAlive);
 
 function ChatsTab() {
+  const attention = useAtomValue(chatsAttentionAtom);
   const m = useMessages();
   return (
     <TabStack.Navigator
       tabName="Chats"
+      chatsAttention={attention}
       initialRouteName="Chats"
       screenOptions={routePresentation}
       placeholder={<SplitEmptyDetail kind="chats" />}
@@ -249,6 +252,7 @@ function NativeChromeSync() {
 }
 
 function TabsScreen() {
+  const attention = useAtomValue(chatsAttentionAtom);
   const m = useMessages();
   const visibleTabsKey = useAtomValue(visibleTabsKeyAtom);
   const visibleTabs = (
@@ -302,6 +306,7 @@ function TabsScreen() {
                   component={ChatsTab}
                   options={{
                     title: m(NAVIGATION_TAB_LABELS.threads),
+                    tabBarBadge: attention || undefined,
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "text.bubble" },
                       android: commentIcon,

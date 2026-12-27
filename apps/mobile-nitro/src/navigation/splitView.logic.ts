@@ -295,6 +295,17 @@ export function shouldAutoRevealInspector(input: {
   return input.revealedByRoute.get(input.routeKey) !== input.revealKey;
 }
 
+export function isChatsListVisible(
+  tab: string | undefined,
+  splitLayout: TabSplitLayoutState | null,
+  visibleBaseRouteCount: number,
+): boolean {
+  if (tab !== "Chats") return false;
+  return splitLayout && !splitLayout.isCollapsed
+    ? splitLayout.displayMode !== "detailOnly"
+    : visibleBaseRouteCount <= 1;
+}
+
 /**
  * Computes whether the floating/bottom tab bar should be hidden for the active tab.
  * Compact stacks hide it whenever a non-sheet screen is pushed; expanded split views keep it

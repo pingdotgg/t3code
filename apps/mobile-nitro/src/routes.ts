@@ -245,6 +245,7 @@ export type DetailRoutes = AddProjectRoutes & {
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadDetails: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   InfinityCanvas: undefined;
+  ActiveBuilds: undefined;
   SystemMonitor: { readonly environmentId?: EnvironmentId };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitBranches: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

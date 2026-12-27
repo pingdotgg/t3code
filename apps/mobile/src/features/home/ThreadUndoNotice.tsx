@@ -17,6 +17,7 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { StoreUpdateToast } from "../app-store/StoreUpdateToast";
+import { ActiveBuildsPill } from "./ActiveBuildsPill";
 import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
@@ -64,6 +65,7 @@ export function ThreadUndoNotice(props: {
       : 8;
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
+  const buildsHeight = useRef(0);
   // Kept while the undo notice stands in for the pill; cleared once the slot is empty.
   const pillHeight = useRef<number | null>(null);
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
@@ -99,8 +101,9 @@ export function ThreadUndoNotice(props: {
         ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
   const reportClearance = (measuredHeight?: number) => {
-    const height = measuredHeight ?? pillHeight.current;
-    props.onClearanceChange(height === null ? 0 : bottom + height + 8);
+    const noticeHeight = measuredHeight ?? pillHeight.current ?? 0;
+    const height = hasSelectionBar ? noticeHeight : buildsHeight.current + noticeHeight;
+    props.onClearanceChange(height ? bottom + height + 8 : 0);
   };
   const reportPillHeight = (height: number) => {
     pillHeight.current = height;
@@ -141,46 +144,60 @@ export function ThreadUndoNotice(props: {
             : gt`Unpinned thread`;
   return (
     <View
-      key={hasSelectionBar ? "selection-bar" : instance.key}
       collapsable={false}
       className="absolute z-[100]"
       style={{ bottom, ...horizontalInsets }}
       pointerEvents="box-none"
-      // Also fires when the slot moves, such as above the keyboard, so the clearance follows it.
-      onLayout={(event) => {
-        const height = event.nativeEvent.layout.height;
-        if (hasSelectionBar) {
-          reportClearance(height > 0 ? height : undefined);
-          return;
-        }
-        if (height === 0) pillHeight.current = null;
-        reportClearance();
-      }}
+      // The whole slot moves above the keyboard, even when neither pill resizes.
+      onLayout={(event) =>
+        reportClearance(hasSelectionBar ? event.nativeEvent.layout.height : undefined)
+      }
     >
-      {hasSelectionBar ? (
-        props.selectionBar
-      ) : notice === null ? (
-        <HostPressurePill
-          onOpenThread={props.onOpenThread}
-          onCollapsedHeightChange={reportPillHeight}
-          fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
-        />
-      ) : (
-        <Toast
-          message={undoMessage}
-          action={{
-            label: gt`Undo`,
-            onPress: () => {
-              void notice.undo();
-            },
+      {!hasSelectionBar && (
+        <View
+          onLayout={(event) => {
+            buildsHeight.current = event.nativeEvent.layout.height;
+            reportClearance();
           }}
-          dismissMode="swipe"
-          onDismiss={() => {
-            // A newer action can replace the notice while the swipe is animating out.
-            if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
-          }}
-        />
+        >
+          <ActiveBuildsPill onOpenThread={props.onOpenThread} />
+        </View>
       )}
+      <View
+        key={hasSelectionBar ? "selection-bar" : instance.key}
+        pointerEvents="box-none"
+        onLayout={(event) => {
+          const height = event.nativeEvent.layout.height;
+          if (hasSelectionBar) return;
+          if (height === 0) pillHeight.current = null;
+          reportClearance();
+        }}
+      >
+        {hasSelectionBar ? (
+          props.selectionBar
+        ) : notice === null ? (
+          <HostPressurePill
+            onOpenThread={props.onOpenThread}
+            onCollapsedHeightChange={reportPillHeight}
+            fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
+          />
+        ) : (
+          <Toast
+            message={undoMessage}
+            action={{
+              label: gt`Undo`,
+              onPress: () => {
+                void notice.undo();
+              },
+            }}
+            dismissMode="swipe"
+            onDismiss={() => {
+              // A newer action can replace the notice while the swipe is animating out.
+              if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
+            }}
+          />
+        )}
+      </View>
     </View>
   );
 }

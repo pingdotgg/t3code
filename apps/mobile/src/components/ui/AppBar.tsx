@@ -1,3 +1,4 @@
+import { SidebarAttentionButton } from "./SidebarAttentionButton";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 
@@ -277,13 +278,19 @@ export function AppBar(props: AppBarProps) {
           ) : null}
           {splitBack ? <ScreenHeaderButton {...splitBack} /> : null}
           {sidebarToggle ? (
-            <ScreenHeaderButton
-              axisBehavior={usesNativeWorkspaceColumns ? "horizontalOnly" : undefined}
-              accessibilityLabel={sidebarToggle.accessibilityLabel}
-              icon={sidebarToggle.icon}
-              onPress={sidebarToggle.onPress}
-              separateBackground={splitBack ? splitBack.separateBackground : true}
-            />
+            sidebarToggle.count > 0 ? (
+              <Toolbar.Custom>
+                <SidebarAttentionButton toggle={sidebarToggle} />
+              </Toolbar.Custom>
+            ) : (
+              <ScreenHeaderButton
+                axisBehavior={usesNativeWorkspaceColumns ? "horizontalOnly" : undefined}
+                accessibilityLabel={sidebarToggle.accessibilityLabel}
+                icon={sidebarToggle.icon}
+                onPress={sidebarToggle.onPress}
+                separateBackground={splitBack ? splitBack.separateBackground : true}
+              />
+            )
           ) : null}
         </Toolbar>
       ) : null}

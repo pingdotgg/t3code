@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { progressOverview, progressRow } from "@t3tools/client-runtime/progress-reporter";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProgressLaneSnapshot } from "@t3tools/contracts/progress";
+import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -87,6 +87,28 @@ function ProgressRow({ row, onDismiss }: { row: ProgressLaneSnapshot; onDismiss?
   );
 }
 
+export function ProgressTaskRows({
+  task,
+  expanded,
+  onDismiss,
+}: {
+  task: ProgressTaskSnapshot;
+  expanded: boolean;
+  onDismiss?: () => void;
+}) {
+  return (
+    <View layout={{ gap: 8, paddingVertical: 8 }}>
+      <ProgressRow row={task} {...(onDismiss ? { onDismiss } : {})} />
+      {expanded &&
+        task.lanes.map((lane) => (
+          <View key={lane.id} layout={{ paddingLeft: 12 }}>
+            <ProgressRow row={lane} />
+          </View>
+        ))}
+    </View>
+  );
+}
+
 export function ThreadProgressCard({
   environmentId,
   threadId,
@@ -108,27 +130,21 @@ export function ThreadProgressCard({
   const [expanded, setExpanded] = useState(!threadId);
   if (!view.tasks.length) return null;
   const cards = view.tasks.map((task) => (
-    <View key={task.id} layout={{ gap: 8, paddingVertical: 8 }}>
-      <ProgressRow
-        row={task}
-        {...(threadId && allowed
-          ? {
-              onDismiss: () => {
-                void runAtomCommand(appAtomRegistry, serverEnvironment.dismissProgressTask, {
-                  environmentId,
-                  input: { id: task.id },
-                });
-              },
-            }
-          : {})}
-      />
-      {expanded &&
-        task.lanes.map((lane) => (
-          <View key={lane.id} layout={{ paddingLeft: 12 }}>
-            <ProgressRow row={lane} />
-          </View>
-        ))}
-    </View>
+    <ProgressTaskRows
+      key={task.id}
+      task={task}
+      expanded={expanded}
+      {...(threadId && allowed
+        ? {
+            onDismiss: () => {
+              void runAtomCommand(appAtomRegistry, serverEnvironment.dismissProgressTask, {
+                environmentId,
+                input: { id: task.id },
+              });
+            },
+          }
+        : {})}
+    />
   ));
   return (
     <View

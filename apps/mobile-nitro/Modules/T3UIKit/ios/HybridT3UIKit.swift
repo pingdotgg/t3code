@@ -944,6 +944,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   private var observation: NSKeyValueObservation?
   /// Tab icons that load asynchronously (bundled images) arrive after the items are built.
   private var imageObservations: [NSKeyValueObservation] = []
+  private var badgeObservations: [NSKeyValueObservation] = []
 
   static func setPostureListener(_ listener: (any Callback<(String), Void>)?) {
     postureListener = listener
@@ -1458,6 +1459,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
         item.selectedImage = Self.tabIcon(selectedImage)
       }
       return item
+    }
+    badgeObservations = zip(children, tabItems).map { child, item in
+      child.tabBarItem.observe(\.badgeValue, options: [.initial, .new]) { [weak item] source, _ in
+        MainActor.assumeIsolated { item?.badgeValue = source.badgeValue }
+      }
     }
     tabBar.items = tabItems
     updateSelection()

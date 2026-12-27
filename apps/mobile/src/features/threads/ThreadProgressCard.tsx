@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { progressOverview, progressRow } from "@t3tools/client-runtime/progress-reporter";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProgressLaneSnapshot } from "@t3tools/contracts/progress";
+import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -71,6 +71,28 @@ function ProgressRow({ row, onDismiss }: { row: ProgressLaneSnapshot; onDismiss?
   );
 }
 
+export function ProgressTaskRows({
+  task,
+  expanded,
+  onDismiss,
+}: {
+  task: ProgressTaskSnapshot;
+  expanded: boolean;
+  onDismiss?: () => void;
+}) {
+  return (
+    <View className="gap-2 border-t border-border py-2">
+      <ProgressRow row={task} {...(onDismiss ? { onDismiss } : {})} />
+      {expanded &&
+        task.lanes.map((lane) => (
+          <View key={lane.id} className="ml-1 border-l border-border pl-3">
+            <ProgressRow row={lane} />
+          </View>
+        ))}
+    </View>
+  );
+}
+
 export function ThreadProgressCard({
   environmentId,
   threadId,
@@ -88,24 +110,18 @@ export function ThreadProgressCard({
   const [expanded, setExpanded] = useState(!threadId);
   if (!view.tasks.length) return null;
   const cards = view.tasks.map((task) => (
-    <View key={task.id} className="gap-2 border-t border-border py-2">
-      <ProgressRow
-        row={task}
-        {...(threadId && allowed
-          ? {
-              onDismiss: () => {
-                void dismiss({ environmentId, input: { id: task.id } }).then(() => query.refresh());
-              },
-            }
-          : {})}
-      />
-      {expanded &&
-        task.lanes.map((lane) => (
-          <View key={lane.id} className="ml-1 border-l border-border pl-3">
-            <ProgressRow row={lane} />
-          </View>
-        ))}
-    </View>
+    <ProgressTaskRows
+      key={task.id}
+      task={task}
+      expanded={expanded}
+      {...(threadId && allowed
+        ? {
+            onDismiss: () => {
+              void dismiss({ environmentId, input: { id: task.id } }).then(() => query.refresh());
+            },
+          }
+        : {})}
+    />
   ));
   return (
     <View

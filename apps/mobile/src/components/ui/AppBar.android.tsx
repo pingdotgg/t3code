@@ -1,3 +1,4 @@
+import { SidebarAttentionButton } from "./SidebarAttentionButton";
 import { useGT } from "gt-react-native";
 import { type RefObject, use, useRef, useState } from "react";
 import { Keyboard, type TextInputInstance, View } from "react-native";
@@ -241,11 +242,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         props.leading ??
         // Only a real button: any leading content takes the bar's navigation slot.
         (sidebarToggle && !props.sheet ? (
-          <AndroidHeaderIconButton
-            accessibilityLabel={sidebarToggle.accessibilityLabel}
-            icon={sidebarToggle.icon}
-            onPress={sidebarToggle.onPress}
-          />
+          sidebarToggle.count > 0 ? (
+            <SidebarAttentionButton toggle={sidebarToggle} />
+          ) : (
+            <AndroidHeaderIconButton
+              accessibilityLabel={sidebarToggle.accessibilityLabel}
+              icon={sidebarToggle.icon}
+              onPress={sidebarToggle.onPress}
+            />
+          )
         ) : undefined)
       }
       embedded={props.sheet}
