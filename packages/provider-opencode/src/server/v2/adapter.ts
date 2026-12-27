@@ -2980,23 +2980,28 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const caller of callers) {
         for (const report of caller.reports.values()) caller.stoppedChildren.add(report.childId);
       }
-      // The event lock is held here, so one slow job must not add to the next one's wait.
-      yield* Effect.forEach(
-        [...lateShells, ...lateScripts],
-        (stop) => stop.pipe(Effect.ignore({ log: true })),
+      const lateCalls = runningCalls(state)
+        .filter((call) => call.background && !call.stopped)
+        .map(
+          Effect.fnUntraced(function* (call) {
+            call.stopped = true;
+            const reached = yield* Effect.forEach(
+              childrenOf(call),
+              (id) => stopChild(call.state, id),
+              { concurrency: "unbounded" },
+            );
+            if (reached.every(Boolean)) yield* settleCall(call, "interrupted");
+          }),
+        );
+      // The event lock is held here, so one slow stop must not add to the next one's wait.
+      yield* Effect.all(
+        [
+          ...[...lateShells, ...lateScripts].map((stop) => stop.pipe(Effect.ignore({ log: true }))),
+          ...lateCalls,
+        ],
         { concurrency: "unbounded", discard: true },
       );
-      yield* Effect.forEach(
-        runningCalls(state).filter((call) => call.background && !call.stopped),
-        Effect.fnUntraced(function* (call) {
-          call.stopped = true;
-          const reached = yield* Effect.forEach(childrenOf(call), (id) =>
-            stopChild(call.state, id),
-          );
-          if (reached.every(Boolean)) yield* settleCall(call, "interrupted");
-        }),
-        { concurrency: "unbounded", discard: true },
-      );
+      yield* syncRosterAncestors(state);
     });
 
     const finishTurn = Effect.fnUntraced(function* (
@@ -3115,11 +3120,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? {}
           : { tokenUsage: stepTokenUsage(lastStep, window, completedAt) }),
       });
-      // These requests can take seconds, so the turn's end is recorded first. The terminal waits:
-      // it says whether background work continues.
-      if (turn.stoppedJobs !== undefined && !endsBackground) {
-        yield* stopLateLaunches(state, turn.stoppedJobs);
-      }
       // Subagent turns are runless; their calls own settlement.
       if (state.subagent !== undefined) {
         const call = state.subagent.call;
@@ -3145,6 +3145,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         updatedAt: completedAt,
       };
       yield* emitProviderThread(state);
+      // The turn's end is already recorded, so slow stops cannot extend it. The terminal waits for
+      // them: once it is out, the server no longer reads how this turn's background work ended.
+      if (turn.stoppedJobs !== undefined && !endsBackground && state.publishedBackgroundWork) {
+        yield* stopLateLaunches(state, turn.stoppedJobs);
+      }
       const anyActive = [...threads.values()].some(
         (candidate) => candidate.subagent === undefined && candidate.active !== undefined,
       );
@@ -6275,7 +6280,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         stoppedJobs?.add(id);
         yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
       }
-      const calls = runningCalls(state).filter((call) => call.background);
+      // OpenCode can still be creating an unnamed call's child, so the marked turn's end stops it.
+      const calls = runningCalls(state).filter(
+        (call) => call.background && (call.child !== undefined || stoppedJobs === undefined),
+      );
       for (const call of calls) call.stopped = true;
       const callers = sessionsOf(state);
       for (const caller of callers) {
