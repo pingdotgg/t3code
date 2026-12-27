@@ -177,6 +177,38 @@ export const makeWorkflow = Effect.gen(function* () {
       );
   });
 
+  const claimBranch = Effect.fn("IssueAutoFixService.claimBranch")(
+    function* (run: IssueAutoFixRun, rule: IssueAutoFixRule) {
+      const project = yield* projects.getShell(run.projectId);
+      if (Option.isNone(project)) return false;
+      const cwd = project.value.workspaceRoot;
+      const { commitSha } = yield* git.resolveCommit({ cwd, revision: rule.workflow.baseBranch });
+      const ref = "refs/heads/" + run.branch;
+      // The empty lease forbids even a fast-forward. Git also exits zero for an
+      // identical ref, so only the porcelain '*' (new ref) grants ownership.
+      const refspec = commitSha + ":" + ref;
+      const result = yield* git.execute({
+        cwd,
+        operation: "IssueAutoFixService.claimBranch",
+        args: [
+          "push",
+          "--porcelain",
+          "--no-follow-tags",
+          "--force-with-lease=" + ref + ":",
+          "origin",
+          refspec,
+        ],
+        timeoutMs: 15000,
+        maxOutputBytes: 4096,
+      });
+      return (
+        !result.stdoutTruncated &&
+        result.stdout.split("\n").some((line) => line.startsWith("*\t" + refspec + "\t"))
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const launch = Effect.fn("IssueAutoFixService.launch")(function* (
     run: IssueAutoFixRun,
     rule: IssueAutoFixRule,
@@ -416,7 +448,8 @@ export const makeWorkflow = Effect.gen(function* () {
     const ref = "refs/heads/" + run.branch;
     if ((yield* read(["symbolic-ref", "HEAD"])) !== ref) return false;
     const head = yield* read(["rev-parse", "--verify", "HEAD"]);
-    if (!head || !(yield* read(["rev-list", "-1", "refs/heads/" + base + "..HEAD"]))) return false;
+    const { commitSha } = yield* git.resolveCommit({ cwd, revision: base });
+    if (!head || !(yield* read(["rev-list", "-1", commitSha + "..HEAD"]))) return false;
     return (yield* read(["ls-remote", "--refs", "origin", ref])) === head + "\t" + ref;
   });
 
@@ -699,6 +732,7 @@ export const makeWorkflow = Effect.gen(function* () {
     stopRepair,
     observe,
     availableBranch,
+    claimBranch,
     getThreadShell: orchestrator.getThreadShell,
   };
 });

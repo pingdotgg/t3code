@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useGT, plural, part } from "gt-react";
 import { FileCodeIcon, LayersIcon, FileTextIcon } from "lucide-react";
 import { use, type ReactNode } from "react";
@@ -106,7 +107,11 @@ export function ToolStackTrace({
                     <InlineButton
                       key={frame.index}
                       onClick={() =>
-                        open(thread, resolvePanelFilePath(thread, path, root), frame.line)
+                        open(
+                          thread,
+                          resolvePanelFilePath(thread, projectPanelPath(path), root),
+                          frame.line,
+                        )
                       }
                     >
                       {line}
