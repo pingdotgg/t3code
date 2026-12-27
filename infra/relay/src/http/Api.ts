@@ -1636,13 +1636,19 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
       yield* managedEndpointProvider.deprovision({ ...key, forceDisconnect: true });
       return yield* new HttpApiError.Unauthorized({});
     }
-    if (provisioned.runtime.tunnelId !== undefined) {
-      yield* allocations.enableRecovery({
+    const { tunnelId } = provisioned.runtime;
+    const enabled =
+      tunnelId !== undefined &&
+      (yield* allocations.enableRecovery({
         ...key,
-        tunnelId: provisioned.runtime.tunnelId,
+        tunnelId,
         environmentPublicKey: input.environmentPublicKey,
         origin: input.origin,
-      });
+      }));
+    if (!enabled) {
+      // Turned off or unlinked meanwhile, so the link must not name a tunnel that is gone.
+      yield* turnOffEnvironmentTunnelRecord(key);
+      return { endpoint: provisioned.endpoint, endpointRuntime: null };
     }
     return { endpoint: provisioned.endpoint, endpointRuntime: provisioned.runtime };
   },
