@@ -1,4 +1,4 @@
-import { useDeveloperTools } from "../../hooks/useResearchTools";
+import { useDeveloperTools } from "../../kepler/useResearchTools";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,

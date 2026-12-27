@@ -1,3 +1,6 @@
+import { TeamPicker } from "./TeamPicker";
+import { Link } from "@tanstack/react-router";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { useState, useRef } from "react";
 import { T, useGT } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -5,9 +8,9 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { firstGroupAnswer, maxRoomCharacters } from "@t3tools/client-runtime/research-room";
 import { useThreadProjection } from "../state/entities";
 import { newThreadId } from "../lib/utils";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Textarea } from "./ui/textarea";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import { Textarea } from "../components/ui/textarea";
 import { readPaper } from "./researchPapers";
 import {
   analysis,
@@ -38,6 +41,8 @@ const field = "w-full rounded-lg border bg-background p-2";
 const note = "text-xs text-muted-foreground break-words";
 const now = () => new Date().toISOString();
 type Props = {
+  active: boolean;
+  openSources: () => void;
   scope: string;
   root: string;
   sources: StudioSource[];
@@ -75,6 +80,15 @@ function Report({
   return (
     <article className={box}>
       <strong>{job.role}</strong>
+      {thread && (
+        <Link
+          className="ml-3 text-xs underline"
+          to="/$environmentId/$threadId"
+          params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
+        >
+          <T>Open chat</T>
+        </Link>
+      )}
       <p className={note}>
         {job.actual ?? job.label} · {job.collected ?? run?.status ?? gt`Waiting or unavailable`}
       </p>
@@ -173,13 +187,32 @@ function Report({
     </article>
   );
 }
-export function ResearchStudio({ scope, root, sources, choices, threads, launch }: Props) {
+async function readStudyText(scope: string, f: File, artifact: boolean) {
+  if (f.size > 64000000) throw new Error();
+  const text =
+    !artifact && /\.pdf$/iu.test(f.name)
+      ? (await readPaper(scope, f)).pages.join("\n\n")
+      : await f.text();
+  if (!text.trim() || text.length > 500000) throw new Error();
+  return text;
+}
+
+export function ResearchStudio({
+  active,
+  openSources,
+  scope,
+  root,
+  sources,
+  choices,
+  threads,
+  launch,
+}: Props) {
   const gt = useGT();
   const key = scope + ":studio:1";
   const [book, setBook] = useState(() => loadBook(key));
   const [notice, setNotice] = useState("");
   const [outline, setOutline] = useState("");
-  const [opened, setOpened] = useState(false);
+  const [step, setStep] = useState<"draft" | "review" | "export">("draft");
   const [selected, setSelected] = useState<string[]>([]);
   const [task, setTask] = useState<Task>("Review swarm");
   const [stage, setStage] = useState<Stage>("review");
@@ -187,6 +220,7 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [by, setBy] = useState("");
+  if (!active) return null;
   if (!book)
     return (
       <p role="alert">
@@ -248,35 +282,27 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
     if (!save({ draft, history: [next, ...history.slice(stage === "review" ? 0 : 1)] })) return;
     lock.current = true;
     setBusy(true);
-    try {
-      const results = await Promise.allSettled(
-        jobs.map(async (j, i) => launch(team[i]!, ids[i]!, j.prompt, j.role + " · " + draft.title)),
-      );
-      if (results.some((r) => r.status === "rejected" || !r.value))
-        setNotice(gt`One or more launches were not confirmed. Inspect chats before retrying.`);
-    } finally {
+    const results = await Promise.allSettled(
+      jobs.map(async (j, i) => launch(team[i]!, ids[i]!, j.prompt, j.role + " · " + draft.title)),
+    ).finally(() => {
       setBusy(false);
       lock.current = false;
       setStage("review");
-    }
+    });
+    if (results.some((r) => r.status === "rejected" || !r.value))
+      setNotice(gt`One or more launches were not confirmed. Inspect chats before retrying.`);
   }
   async function file(f: File, artifact: boolean) {
     setBusy(true);
     try {
-      if (f.size > 64000000) throw new Error();
-      const text =
-        !artifact && /\.pdf$/iu.test(f.name)
-          ? (await readPaper(scope, f)).pages.join("\n\n")
-          : await f.text();
-      if (!text.trim() || text.length > 500000) throw new Error();
+      const text = await readStudyText(scope, f, artifact);
       if (artifact) edit({ filename: f.name, artifact: text });
       else if (!draft.body || window.confirm(gt`Replace the current draft?`))
         edit({ body: text, title: f.name });
     } catch {
       setNotice(gt`Cannot read file. Use searchable PDF or text up to 500,000 characters.`);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   async function download() {
     try {
@@ -291,20 +317,50 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
     }
   }
   const rows = scan(draft);
+  const reason = !draft.body.trim()
+    ? gt`Add a manuscript or outline in Draft first.`
+    : !team.length
+      ? gt`Choose a reviewer to see a preview.`
+      : team.length !== selected.length
+        ? gt`Remove any unavailable reviewers.`
+        : stage === "review" &&
+            task === "Review swarm" &&
+            new Set(team.map((t) => t.provider.driver)).size < 2
+          ? gt`Choose models from two different providers, or use Audit my study for one reviewer.`
+          : (stage === "verification" || task === "Verify all citations") &&
+              !draft.sources.some((item) => item.text.trim())
+            ? gt`Attach a passage or abstract in Draft. A citation alone has no text to check.`
+            : task === "Reproduce my analysis" && !draft.artifact.trim()
+              ? gt`In Draft, open Analysis input and add a CSV or analysis file.`
+              : task === "Respond to reviewers" && !draft.notes.trim()
+                ? gt`Paste the reviewer comments into the notes field in Draft.`
+                : jobs.some((j) => j.prompt.length > maxRoomCharacters)
+                  ? gt`Shorten your inputs to fit 80,000 characters per reviewer.`
+                  : gt`Record all completed reports below before continuing.`;
+  const headings = (outlines[draft.template as keyof typeof outlines] ?? "").split("|").join("\n");
+  const words = draft.body.trim() ? draft.body.trim().split(/\s+/u).length : 0;
   return (
-    <details
-      onToggle={(e) => setOpened(e.currentTarget.open)}
-      className="rounded-xl border bg-background p-4"
-    >
-      <summary className="cursor-pointer font-semibold">
-        <T>Manuscript studio</T> ·{" "}
+    <fieldset disabled={busy} className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+        <div className="flex flex-wrap gap-1">
+          {(["draft", "review", "export"] as const).map((id, i) => (
+            <Button
+              key={id}
+              aria-pressed={step === id}
+              variant={step === id ? "default" : "ghost"}
+              onClick={() => setStep(id)}
+            >
+              {i + 1} · {[gt`Draft`, gt`Review`, gt`Export`][i]}
+            </Button>
+          ))}
+        </div>
         <span className={note}>
-          <T>Draft, review and prepare submission</T>
+          {words} <T>words</T> · {draft.sources.length} <T>sources</T>
         </span>
-      </summary>
-      {opened && (
-        <fieldset disabled={busy} className="mt-4 min-w-0 space-y-4">
-          {notice && <p role="alert">{notice}</p>}
+      </div>
+      {notice && <p role="alert">{notice}</p>}
+      {step === "draft" && (
+        <>
           <p className={note}>
             <T>
               Saved locally in this profile. Use a dedicated project folder. Export regularly to
@@ -314,6 +370,7 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
           <div className="grid gap-3 lg:grid-cols-[3fr_2fr]">
             <div className="min-w-0 space-y-2">
               <Input
+                aria-label={gt`Study title`}
                 value={draft.title}
                 placeholder={gt`Study title`}
                 onChange={(e) => edit({ title: e.target.value })}
@@ -333,11 +390,13 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
               </label>
               <Textarea
                 className="min-h-72"
+                aria-label={gt`Manuscript text`}
                 value={draft.body}
                 onChange={(e) => edit({ body: e.target.value })}
                 placeholder={gt`Paste your manuscript. Cite attached sources as [S1], [S2]…`}
               />
               <Textarea
+                aria-label={gt`Notes and reviewer comments`}
                 value={draft.notes}
                 onChange={(e) => edit({ notes: e.target.value })}
                 placeholder={gt`Author notes, journal requirements or reviewer comments`}
@@ -375,6 +434,7 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
               </strong>
               <select
                 className={field}
+                aria-label={gt`Manuscript template`}
                 value={draft.template}
                 onChange={(e) => {
                   edit({ template: e.target.value });
@@ -385,11 +445,8 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
                   <option key={t}>{t}</option>
                 ))}
               </select>
-              <Button
-                variant="outline"
-                onClick={() => setOutline(outlines[draft.template as keyof typeof outlines] ?? "")}
-              >
-                <T>Load headings</T>
+              <Button variant="outline" onClick={() => setOutline(headings)}>
+                <T>Edit template headings</T>
               </Button>
               <Textarea
                 value={outline}
@@ -403,13 +460,13 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
                 <T>Extract headings only</T>
               </Button>
               <Button
-                disabled={!outline.trim()}
+                disabled={!outline.trim() && !headings}
                 onClick={() => {
                   if (!draft.body || window.confirm(gt`Replace draft with these headings?`))
-                    edit({ body: scaffold(outline) });
+                    edit({ body: scaffold(outline.trim() || headings) });
                 }}
               >
-                <T>Use outline</T>
+                {outline.trim() ? gt`Use outline` : gt`Use template`}
               </Button>
               <p className={note}>
                 <T>
@@ -419,6 +476,7 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
               </p>
               <select
                 className={field}
+                aria-label={gt`Reporting checklist`}
                 value={draft.guide}
                 onChange={(e) => edit({ guide: e.target.value as Draft["guide"] })}
               >
@@ -431,8 +489,8 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
               </strong>
               <p className={note}>
                 <T>
-                  Add sources from the library below. Removing a source renumbers citations. Check
-                  all markers again.
+                  Use Sources to save papers first. Removing a source renumbers citations. Check all
+                  markers again.
                 </T>
               </p>
               {draft.sources.map((s, i) => (
@@ -465,6 +523,9 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
                     </option>
                   ))}
               </select>
+              <Button variant="outline" onClick={openSources}>
+                <T>Find or import sources</T>
+              </Button>
             </div>
           </div>
           <details className={box}>
@@ -481,6 +542,13 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
               </div>
             ))}
           </details>
+          <Button onClick={() => setStep("review")}>
+            <T>Continue to review</T>
+          </Button>
+        </>
+      )}
+      {step === "review" && (
+        <>
           <div className={box}>
             <strong>
               <T>Research workflows</T>
@@ -500,36 +568,11 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
                 </Button>
               ))}
             </div>
-            <p className={note}>{tasks[task]}</p>
-            <select
-              className={field}
-              value=""
-              onChange={(e) => {
-                if (e.target.value) setSelected([...selected, e.target.value]);
-              }}
-              disabled={selected.length >= 5}
-            >
-              <option value="">{gt`Add a reviewer from Providers`}</option>
-              {choices.map((c) => (
-                <option key={c.key} value={c.key} disabled={selected.includes(c.key)}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-            {selected.map((k) => (
-              <button
-                type="button"
-                key={k}
-                className="block text-xs"
-                onClick={() => setSelected(selected.filter((x) => x !== k))}
-              >
-                − {choices.find((c) => c.key === k)?.label ?? gt`Unavailable`}
-              </button>
-            ))}
+            <TeamPicker review choices={choices} picks={selected} change={setSelected} />
             <p className={note}>
               <T>
-                Swarm needs two provider types. Synthesis and verification use the first selected
-                model. Each launch shares the preview and project access. Usage charges may apply.
+                Each model gets its own chat with project access. Usage charges may apply. The first
+                reviewer handles consolidation and verification.
               </T>{" "}
               {root}
             </p>
@@ -549,12 +592,8 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
               <T>Preview</T> · {stage}
             </Button>
             {!valid && (
-              <p className={note}>
-                <T>
-                  Check draft, providers and task inputs. Verification needs evidence text,
-                  reproduction needs a file, responses need comments. Record all reports before the
-                  next stage. Limit 80,000 characters per request.
-                </T>
+              <p role="status" className={note}>
+                {reason}
               </p>
             )}
             {valid && preview === fingerprint && (
@@ -642,6 +681,18 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
               )}
             </div>
           )}
+          <Button variant="outline" onClick={() => setStep("export")}>
+            <T>Continue to export</T>
+          </Button>
+        </>
+      )}
+      {step === "export" && (
+        <>
+          <p className={box}>
+            {current?.approval
+              ? gt`Local approval recorded for this revision.`
+              : gt`Draft only. No human approval recorded for this revision.`}
+          </p>
           <details>
             <summary className="cursor-pointer">
               <T>Review history</T> · {history.length}
@@ -666,8 +717,8 @@ export function ResearchStudio({ scope, root, sources, choices, threads, launch 
               Review contents before sharing. Nothing is published.
             </T>
           </p>
-        </fieldset>
+        </>
       )}
-    </details>
+    </fieldset>
   );
 }

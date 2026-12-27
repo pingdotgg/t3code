@@ -31,7 +31,7 @@ if (native && platform !== "linux")
   throw new Error("Use the desktop artifact builder for macOS and Windows");
 const bundle = native ? join(app, "resources/app") : mac ? join(app, "Resources") : app;
 const server = join(root, "apps/server");
-const version = native ? "0.3.0" : "0.2.1";
+const version = native ? "0.3.1" : "0.2.1";
 const name = "Kepler-" + version + "-" + platform + "-" + arch;
 const run = (cmd, args) => NodeChildProcess.execFileSync(cmd, args, { stdio: "inherit" });
 function write(path, body, mode = 0o644) {

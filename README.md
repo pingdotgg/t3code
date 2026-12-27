@@ -18,16 +18,20 @@ For later sessions run `node kepler/chat.mjs`. Open the private one-time link in
 
 The launcher creates a local Research folder under `~/.kepler` on first use. You can also add another project folder. Use only material you are allowed to share. Agents can have access to project files and tools. Keep sensitive data, private records and secrets out of the project.
 
+### First visit
+
+Use **Start with papers and notes** to work before connecting AI. Choose **Open research room** when available or select a dedicated study folder. In **Sources**, you can search by topic, look up an identifier, index a local PDF or save a passage with its page number. Only checked passages join the next chat. In the studio, attach sources to the manuscript separately.
+
 ### Connect existing accounts
 
 Open **Settings → Providers**. Use the host’s existing provider sign-in flows. For [Codex](docs/user/providers-codex.md), select sign-in with an eligible ChatGPT account. For [Claude Code](docs/user/providers-claude.md), choose Claude subscription when offered. Check the active account and how usage will be charged before sending. API credentials and provider console billing are separate choices. Kepler does not pool subscriptions, bypass quotas, or turn arbitrary consumer chat plans into API access.
 
 ### Work with a team
 
-1. Choose a local project in **Research room**. **Show developer tools** reveals Git, issues, pull request and terminal controls if you need them. Hiding controls does not restrict agent permissions.
+1. Choose a study in **Research room**. **Ask AI** opens your conversations, **Sources** keeps your references, and **Manuscript studio** guides you through drafting, review and export. **Show developer tools** reveals Git, issues, pull request and terminal controls if you need them. Hiding controls does not restrict agent permissions.
 2. Select up to four models. **Group chat** sends your question to each in its own supervised chat. Review the recipients, workspace and user message before every send. Look for approvals or errors under **Open chat**.
 3. On a follow-up, all selected recipients see the earlier group questions and completed answers, even if a model just joined. They do not see private follow-ups from individual chats unless you include them. Pending replies block review unless you explicitly skip them. Changing the context during review requires a fresh review. Every round is started by you. There is no background model loop.
-4. **Ask** starts an independent round. For **Critique** or **Synthesize**, check the replies to share in Project conversations. **Verify** also requires checked evidence and asks the selected models to assess each claim against it. These actions create separate chats.
+4. **Independent answers** starts a round without group history. For **Critique** or **Synthesize**, check the replies to share in Project conversations. **Verify** also requires checked evidence and asks the selected models to assess each claim against it. These actions create separate chats.
 5. The 80,000-character limit covers the entire outgoing message. Keep just the latest exchange to shorten an ongoing discussion. **New discussion** clears the local group transcript and keeps the individual chats.
 
 The browser remembers a discussion per project. It stores prior answers locally and retrieves the latest group replies from the host. A fresh browser will see the host chats but will not inherit local group history, bookmarks or indexed pages. Treat model responses as untrusted. Shared project files and provider tools can expose material outside the preview. This setup cannot guarantee blinded conditions.
@@ -45,10 +49,16 @@ The browser remembers a discussion per project. It stores prior answers locally 
 Open a dedicated project folder, then **Research room → Manuscript studio**. The project is accessible to provider tools. Keep confidential files elsewhere. The working draft, reviews and local sign-off live in the current browser or desktop profile. They do not sync across devices. Clearing site data removes them.
 
 1. Import a text PDF, Markdown or plain text. Pick a structure or paste an example into the outline field, extract its headings and inspect them before replacing a draft. Journal starters and short CONSORT, STROBE and PRISMA prompts are incomplete aids. Check current instructions independently.
-2. In **Source library**, search papers or import public metadata from arXiv, Zenodo, Crossref, OpenAlex, Semantic Scholar, PubMed, ORCID or GitHub. Enter the identifier first, even for saved API responses. Some services restrict browser requests or rate-limit users. Zenodo file lists and GitHub commit references identify artifacts without downloading them. Attach saved sources in the studio. Cite them as [S1], [S2] in attachment order. Recheck all markers after removal.
+2. In **Sources**, search papers or import public metadata from arXiv, Zenodo, Crossref, OpenAlex, Semantic Scholar, PubMed, ORCID or GitHub. Enter the identifier first, even for saved API responses. Some services restrict browser requests or rate-limit users. Zenodo file lists and GitHub commit references identify artifacts without downloading them. Attach saved sources in the studio. Cite them as [S1], [S2] in attachment order. Recheck all markers after removal.
 3. Pick a workflow and reviewers. Preview exactly what goes to each provider before launching. Swarm uses at least two provider drivers in separate chats. The drivers can still share underlying models, tools and project context. Open each chat for any approval requests. Record completed reports before starting another study. Earlier snapshots are read-only.
 4. Consolidate and verify in separate supervised stages. Check the original source for each claim. Automatic flags cover up to 100 S markers. Exact quotation matching cannot determine support. Resolve each report with evidence, review the checklist and record a local sign-off. This record is editable local data, not a digital signature.
 5. Export the private working ZIP regularly. It includes prior drafts and prompts. Only send individually reviewed files to journals or archives. The Zenodo plan is local. There are no remote writes. Reproduction computes descriptive summaries for simple CSV files and requests a model audit. Other analyses need a separate execution environment.
+
+### Maintaining the fork
+
+Keep researcher-facing behavior in [the web module](apps/web/src/kepler/), [shared research logic](packages/client-runtime/src/kepler/), [desktop identity](apps/desktop/src/kepler/) and [local launchers](kepler/). The web module calls the existing supervised thread service through a single launch hook. It still depends on T3 for provider accounts, projects, routing, chat state and permissions. Preserve the existing storage keys and the public research-room export when updating T3.
+
+After merging upstream, run `vp test run apps/web/src/kepler/ packages/client-runtime/src/kepler/ apps/web/src/components/ChatView.browser.test.tsx` and check desktop startup. Review the small integration changes in onboarding, home navigation, provider controls, branding, server startup and packaging. Generated translation catalogs also change with interface copy.
 
 ### Native desktop preview
 

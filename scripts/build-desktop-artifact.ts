@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import -- Node's typed junction API avoids Windows symlink privileges while keeping the probe isolated.
 
+import { keplerIdentity } from "../apps/desktop/src/kepler/identity.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
@@ -2964,11 +2965,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const kepler = yield* KeplerDesktop;
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: kepler ? "com.kaventures.kepler" : DESKTOP_APP_ID,
-    productName: kepler ? "Kepler" : resolveDesktopProductName(version),
-    artifactName: kepler
-      ? "Kepler-${version}-${os}-${arch}.${ext}"
-      : "T3-Code-${version}-${arch}.${ext}",
+    appId: kepler ? keplerIdentity.appId : DESKTOP_APP_ID,
+    productName: kepler ? keplerIdentity.branding.baseName : resolveDesktopProductName(version),
+    artifactName: kepler ? keplerIdentity.artifactName : "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3092,7 +3091,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
       // Finder caches DMG backgrounds by volume name; give each installer its own.
-      title: `${kepler ? "Kepler" : resolveDesktopProductName(version)} ${version} Installer`,
+      title: `${kepler ? keplerIdentity.branding.baseName : resolveDesktopProductName(version)} ${version} Installer`,
       ...(kepler ? {} : { background: `dmg/dmg-background-${updateChannel}.png` }),
       window: {
         width: 640,
@@ -4024,13 +4023,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const appVersion =
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
   const kepler = yield* KeplerDesktop;
-  const iconAssets = kepler
-    ? {
-        linuxIconPng: "kepler/icon.png",
-        macIconPng: "kepler/icon.png",
-        windowsIconIco: "kepler/icon.ico",
-      }
-    : resolveDesktopBuildIconAssets(appVersion);
+  const iconAssets = kepler ? keplerIdentity.icons : resolveDesktopBuildIconAssets(appVersion);
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
@@ -4305,11 +4298,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     kepler
       ? {
           ...stagePackageJson,
-          name: "kepler-research",
-          main: "electron.cjs",
-          homepage: "https://github.com/KAVentures/Kepler",
-          author: "KAVentures",
-          description: "A local workspace for research, manuscripts and independent AI review.",
+          ...keplerIdentity.manifest,
         }
       : stagePackageJson,
   );
@@ -4480,9 +4469,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "win") {
     yield* validateWindowsPackagedPayload({
       stageDistDir,
-      appExecutableName: kepler ? "Kepler.exe" : `${resolveDesktopProductName(appVersion)}.exe`,
-      // Unsigned Kepler previews ship 371 loose files on x64. Keep native probes and a separate size budget.
-      ...(kepler ? { fileLimit: 390 } : {}),
+      appExecutableName: kepler
+        ? keplerIdentity.branding.baseName + ".exe"
+        : `${resolveDesktopProductName(appVersion)}.exe`,
+      ...(kepler ? { fileLimit: keplerIdentity.windowsFileLimit } : {}),
       targetArch: options.arch,
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,

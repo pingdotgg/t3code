@@ -9,8 +9,8 @@ import {
   type Paper,
   type Publication,
 } from "./researchPapers";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 
 const hint = "text-xs leading-relaxed text-muted-foreground";
 const list = "max-h-80 overflow-y-auto space-y-3 break-words";

@@ -1,3 +1,4 @@
+import { keplerIdentity } from "../kepler/identity.ts";
 import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
@@ -171,9 +172,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     input.isPackaged && input.platform === "win32"
       ? path.join(input.resourcesPath, "server.asar")
       : appRoot;
-  const kepler = Option.getOrNull(config.appUserModelIdOverride) === "com.kaventures.kepler";
+  const kepler = Option.getOrNull(config.appUserModelIdOverride) === keplerIdentity.appId;
   const branding = kepler
-    ? { baseName: "Kepler", stageLabel: "Beta" as const, displayName: "Kepler (Beta)" }
+    ? keplerIdentity.branding
     : resolveDesktopAppBranding({
         isDevelopment,
         appVersion: input.appVersion,
@@ -202,7 +203,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     appPath: input.appPath,
     resourcesPath,
     homeDirectory,
-    appDataDirectory: kepler ? path.join(appDataDirectory, "Kepler Research") : appDataDirectory,
+    appDataDirectory: kepler
+      ? path.join(appDataDirectory, keplerIdentity.profile)
+      : appDataDirectory,
     userDataDirectoryOverride: isDevelopment
       ? Option.getOrUndefined(config.userDataDirectoryOverride)
       : undefined,
@@ -243,7 +246,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
       isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
     ),
     linuxDesktopEntryName: kepler
-      ? "kepler-research.desktop"
+      ? keplerIdentity.linuxEntry
       : resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,

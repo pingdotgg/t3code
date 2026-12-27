@@ -1,3 +1,4 @@
+import { keplerIdentity } from "../kepler/identity.ts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -163,8 +164,8 @@ export function resolveEarlyLinuxElectronOptions(
   return {
     isDevelopment,
     linuxDesktopEntryName:
-      input.env.T3CODE_DESKTOP_APP_USER_MODEL_ID === "com.kaventures.kepler"
-        ? "kepler-research.desktop"
+      input.env.T3CODE_DESKTOP_APP_USER_MODEL_ID === keplerIdentity.appId
+        ? keplerIdentity.linuxEntry
         : resolveLinuxDesktopEntryName(isDevelopment),
     passwordStore: resolveLinuxPasswordStoreSwitch({
       preference,

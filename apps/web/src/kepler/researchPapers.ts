@@ -39,7 +39,7 @@ export function matchingPages(paper: Paper, query: string) {
 }
 export async function readPaper(scope: string, file: File) {
   if (file.size > 64 * 1024 * 1024) throw new Error("PDF size limit");
-  const { openPdf } = await import("./files/pdfDocument");
+  const { openPdf } = await import("../components/files/pdfDocument");
   const task = openPdf(await file.arrayBuffer());
 
   try {

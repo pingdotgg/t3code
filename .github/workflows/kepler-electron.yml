@@ -7,9 +7,9 @@ on:
       - ".github/workflows/kepler-electron.yml"
       - "kepler/electron.cjs"
       - "kepler/package.mjs"
-      - "apps/web/src/components/ResearchStudio.tsx"
-      - "apps/web/src/components/manuscriptWorkflow.ts"
-      - "apps/web/src/components/researchPlatforms.ts"
+      - "apps/desktop/src/kepler/**"
+      - "apps/web/src/kepler/**"
+      - "packages/client-runtime/src/kepler/**"
 permissions:
   contents: read
 jobs:
@@ -34,7 +34,7 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
       - run: vp run build:desktop:bundle
       - if: runner.os != 'Linux'
-        run: node scripts/build-desktop-artifact.ts ${{ matrix.args }} --build-version 0.3.0 --skip-build --output-dir dist/native
+        run: node scripts/build-desktop-artifact.ts ${{ matrix.args }} --build-version 0.3.1 --skip-build --output-dir dist/native
       - if: runner.os == 'Linux'
         name: Build and launch the installed desktop
         run: |
@@ -60,7 +60,7 @@ jobs:
             exit 1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Kepler-0.3.0-${{ runner.os }}-${{ runner.arch }}
+          name: Kepler-0.3.1-${{ runner.os }}-${{ runner.arch }}
           path: |
             dist/native/Kepler-*.deb
             dist/native/Kepler-*.dmg

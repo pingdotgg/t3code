@@ -64,7 +64,13 @@ export function roomChoices(providers: readonly ServerProvider[]) {
           p.status,
           m.slug,
         ]),
-        label: `${p.displayName || p.driver} · ${p.instanceId} / ${m.slug}`,
+        label: [
+          (p.displayName || p.driver) === p.instanceId ? "" : p.displayName || p.driver,
+          p.instanceId,
+          m.slug,
+        ]
+          .filter(Boolean)
+          .join(" · "),
         modelSelection: { instanceId: p.instanceId, model: m.slug },
         provider: p,
       }));

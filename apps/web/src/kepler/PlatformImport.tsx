@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { T, useGT } from "gt-react";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import {
   examples,
   publicRequest,
@@ -32,9 +32,8 @@ export function PlatformImport({ save }: { save: (source: Omit<StudioSource, "id
         );
     } catch {
       setNotice(gt`Unable to read this record. Check the format and the 5 MB limit.`);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   return (
     <details className="space-y-2 border-b pb-3">

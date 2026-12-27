@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./research-room": "./src/researchRoom.ts",
+    "./research-room": "./src/kepler/researchRoom.ts",
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./access-matrix": "./src/accessMatrix.ts",

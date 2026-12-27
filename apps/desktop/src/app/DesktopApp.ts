@@ -1,3 +1,4 @@
+import { keplerIdentity } from "../kepler/identity.ts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Deferred from "effect/Deferred";
@@ -225,7 +226,7 @@ const startLocalBackend = Effect.gen(function* () {
   yield* installDesktopIpcHandlers();
   yield* logBootstrapInfo("bootstrap ipc handlers registered");
   // Before any window: the preload merges these items before the app reads storage.
-  if (environment.appUserModelId !== "com.kaventures.kepler")
+  if (environment.appUserModelId !== keplerIdentity.appId)
     yield* (yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage).load(
       yield* (yield* DesktopAppIdentity.DesktopAppIdentity).resolveUserDataPath,
     );
@@ -348,7 +349,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
   // no cached one. Without it, the command is left to Settings.
   const installCli =
-    environment.appUserModelId === "com.kaventures.kepler"
+    environment.appUserModelId === keplerIdentity.appId
       ? Effect.void
       : (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
   yield* Effect.forkScoped(
@@ -482,7 +483,7 @@ const startup = Effect.gen(function* () {
     Effect.ensuring(Deferred.succeed(languageReady, undefined)),
   );
   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
-  if (environment.appUserModelId !== "com.kaventures.kepler")
+  if (environment.appUserModelId !== keplerIdentity.appId)
     yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
   yield* bootstrap(backendStarted).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),

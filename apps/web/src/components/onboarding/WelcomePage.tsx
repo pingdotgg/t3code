@@ -1,3 +1,4 @@
+import { ResearchIntro } from "../../kepler/ResearchIntro";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -332,6 +333,12 @@ export function WelcomePage({
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
+            {isPrimary &&
+              !reviewProjects &&
+              !agentReady &&
+              setupInstanceId === undefined &&
+              !onCancel &&
+              selected.length === 0 && <ResearchIntro open={start} disabled={isImporting} />}
             <AgentsSection
               environmentId={environmentId}
               label={label}

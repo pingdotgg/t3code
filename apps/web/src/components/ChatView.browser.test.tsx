@@ -89,6 +89,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
+import { registerResearchWorkspaceTests } from "../../test/kepler/workspace";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, fakeTimers, stubGlobal } from "../../test/render";
 
@@ -1845,38 +1846,6 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
-it("launches one supervised chat per selected provider only after review", async () => {
-  using _environment = installFakeEnvironment([], { providers: [CODEX_PROVIDER, CLAUDE_PROVIDER] });
-  const calls: unknown[] = [];
-  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input) => {
-    calls.push(input);
-    return Effect.never;
-  });
-  await using _app = await openApp("/");
-  await expect.element(page.getByRole("heading", { name: "Research room" })).toBeVisible();
-  const models = page.getByRole("combobox", { name: "Add a model" });
-  await page.getByLabelText("Research question").fill("Which estimates disagree?");
-  await models.selectOptions(page.getByRole("option", { name: /gpt-5\.4/i }));
-  await models.selectOptions(page.getByRole("option", { name: /claude-opus-4-6/i }));
-  await page.getByRole("button", { name: "Review message" }).click();
-  expect(calls).toHaveLength(0);
-  await page.getByRole("button", { name: "Send to selected models" }).click();
-  await vi.waitFor(() => expect(calls).toHaveLength(2));
-  for (const instanceId of ["codex", "claudeAgent"]) {
-    expect(calls).toContainEqual(
-      expect.objectContaining({
-        projectId: PROJECT_ID,
-        modelSelection: expect.objectContaining({ instanceId }),
-        initialMessage: expect.objectContaining({
-          text: expect.stringContaining("Which estimates disagree?"),
-        }),
-        runtimeMode: "approval-required",
-        workspaceStrategy: { type: "root" },
-      }),
-    );
-  }
-});
-
 it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("cite-preview", 1);
@@ -1990,29 +1959,5 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
 });
-it("previews distinct manuscript reviewer roles before launching two independent chats", async () => {
-  using _environment = installFakeEnvironment([], { providers: [CODEX_PROVIDER, CLAUDE_PROVIDER] });
-  const calls: unknown[] = [];
-  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input) => {
-    calls.push(input);
-    return Effect.never;
-  });
-  await using _app = await openApp("/");
-  await page.getByText("Manuscript studio", { exact: false }).first().click();
-  await page.getByPlaceholder(/Paste your manuscript/).fill("A replication study");
-  const models = page
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: "Add a reviewer from Providers" }) });
-  await models.selectOptions(models.getByRole("option", { name: /gpt-5\.4/i }));
-  await models.selectOptions(models.getByRole("option", { name: /claude-opus-4-6/i }));
-  await page.getByRole("button", { name: /Preview · review/ }).click();
-  expect(calls).toHaveLength(0);
-  await page.getByRole("button", { name: "Launch supervised chats" }).click();
-  await vi.waitFor(() => expect(calls).toHaveLength(2));
-  for (const role of ["Methods and design", "Statistics and uncertainty"])
-    expect(calls).toContainEqual(
-      expect.objectContaining({
-        initialMessage: expect.objectContaining({ text: expect.stringContaining("Role: " + role) }),
-      }),
-    );
-});
+
+registerResearchWorkspaceTests();
