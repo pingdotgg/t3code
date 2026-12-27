@@ -70,7 +70,6 @@ const DiffStats = memo(function DiffStats(props: {
 /** apps/mobile's PullRequestListRow: status, repository line, title, then labels and status glyphs. */
 export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly entry: EnvironmentPullRequestListEntry;
-  readonly nowMs: number;
   readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
@@ -117,7 +116,6 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
         </>
       }
       updatedAt={entry.updatedAt}
-      nowMs={props.nowMs}
       title={entry.title}
       labels={entry.labels}
       reserveFooter

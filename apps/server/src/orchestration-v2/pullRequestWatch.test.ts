@@ -471,13 +471,13 @@ describe("evaluatePullRequestWatch", () => {
     const first = evaluatePullRequestWatch(watch(), detail({ checks: [test, staging] }), noRemarks);
     assert.deepEqual(first.changes, [{ kind: "checks-awaiting-approval", checks: [staging] }]);
 
-    // Older versions saved the run URL for a held job.
+    // v0.1.17 saved the bare run URL even when the first read sent no notice.
     const legacy = evaluatePullRequestWatch(
-      { ...first.next, awaitingApproval: [run(1)] },
+      watch({ headSha: first.next.headSha, awaitingApproval: [run(1)] }),
       detail({ checks: [test, staging] }),
       noRemarks,
     );
-    assert.deepEqual(legacy.changes, []);
+    assert.deepEqual(legacy.changes, first.changes);
     assert.deepEqual(legacy.next.awaitingApproval, first.next.awaitingApproval);
 
     const missed = evaluatePullRequestWatch(first.next, detail({ checks: [test] }), noRemarks);
@@ -526,6 +526,15 @@ describe("evaluatePullRequestWatch", () => {
     const gated = detail({ checks: [bot, approval] });
     const first = evaluatePullRequestWatch(watch(), gated, noRemarks);
     assert.deepEqual(first.changes, [{ kind: "checks-awaiting-approval", checks: [approval] }]);
+
+    const heldOnly = detail({ checks: [approval] });
+    const upgraded = evaluatePullRequestWatch(
+      watch({ headSha: first.next.headSha, awaitingApproval: [run(1)] }),
+      heldOnly,
+      noRemarks,
+    );
+    assert.deepEqual(upgraded.changes, first.changes);
+    assert.deepEqual(evaluatePullRequestWatch(upgraded.next, heldOnly, noRemarks).changes, []);
 
     // GitHub's approval read can answer empty while the rest of the checks read fine.
     const missing = evaluatePullRequestWatch(first.next, detail({ checks: [bot] }), noRemarks);
@@ -884,6 +893,55 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
     assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
+  });
+
+  it("skips routine Vercel deployments but reports actionable edits to the same table", () => {
+    const updated =
+      '<relative-time datetime="2026-10-02T12:05:00.000Z">Oct 2, 2026 12:05pm UTC</relative-time>';
+    const deployment = (status: string, actions = "") =>
+      `| [app](https://vercel.com/app) | ![${status}](https://vercel.com/static/status/icon.svg) [${status}](https://vercel.com/app) | ${actions} | ${updated} |`;
+    const ready = deployment(
+      "Ready",
+      "[Preview](https://app.vercel.app), [v0](https://v0.app/app)",
+    );
+    const button =
+      '<a href="https://vercel.com/vercel-agent/request-review?owner=o&repo=r&pr=1" rel="noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://agents-vade-review.vercel.sh/request-review-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://agents-vade-review.vercel.sh/request-review-light.svg"><img src="https://agents-vade-review.vercel.sh/request-review-light.svg" alt="Request Review"></picture></a>';
+    const summary: PullRequestComment = {
+      ...remark(
+        "vercel",
+        "2026-10-02T12:05:00Z",
+        `[vc]: #metadata
+The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more).
+
+| Project | Deployment | Actions | Updated |
+| :--- | :----- | :------ | :------ |
+${ready}
+${deployment("Skipped")}
+
+${button}`,
+      ),
+      kind: "issue-comment",
+      path: null,
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [summary]);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.wakes, 0);
+    assert.equal(first.next.remarksThrough, summary.createdAt);
+
+    for (const [routine, actionable] of [
+      [ready, deployment("Error")],
+      [ready, deployment("Ready", "[v0](https://v0.app/app),[Inspect](https://vercel.com/error)")],
+      [ready, ready.replace(updated, "Action required")],
+      [button, `<a href="https://vercel.com/app">Action required</a> ${button}`],
+    ] as const) {
+      const edited = {
+        ...summary,
+        body: summary.body.replace(routine, actionable),
+        editedAt: "2026-10-02T12:06:00Z",
+      };
+      const report = evaluatePullRequestWatch(first.next, detail(), [edited]);
+      assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [edited] }]);
+    }
   });
 
   it("records Codex progress without waking the agent and reports findings and the edited result", () => {
