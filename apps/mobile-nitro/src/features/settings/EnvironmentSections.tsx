@@ -394,7 +394,7 @@ export function ServerUpdateSection(props: {
           onPress={() => void runCheck()}
         />
       )}
-      {scheduled !== null && !running && props.connected && canMaintain ? (
+      {scheduled !== null && props.connected && canMaintain ? (
         <>
           {updatesDenial !== undefined ? null : (
             <ActionRow

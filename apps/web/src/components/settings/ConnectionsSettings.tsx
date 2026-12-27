@@ -471,8 +471,6 @@ function ConnectionsSettingsContent({
     serverEnvironment.updateStateAtom(primaryEnvironmentId),
   );
   const primaryScheduledUpdate = useAtomValue(primaryScheduledUpdateAtom);
-  const shownScheduledUpdate =
-    primaryServerUpdateState.status === "running" ? null : primaryScheduledUpdate;
   const [isAdvertisedEndpointListExpanded, setIsAdvertisedEndpointListExpanded] = useState(false);
   const defaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.defaultAdvertisedEndpointKey,
@@ -1242,8 +1240,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <SettingsRow
                 title={gt`Version`}
                 description={
-                  shownScheduledUpdate !== null ? (
-                    <ScheduledServerUpdateText scheduled={shownScheduledUpdate} />
+                  primaryScheduledUpdate !== null ? (
+                    <ScheduledServerUpdateText scheduled={primaryScheduledUpdate} />
                   ) : primaryServerUpdateState.status !== "idle" ? (
                     <ServerUpdateProgress state={primaryServerUpdateState} />
                   ) : (
@@ -1260,11 +1258,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   )
                 }
                 control={
-                  shownScheduledUpdate !== null && primaryEnvironmentId !== null ? (
+                  primaryScheduledUpdate !== null && primaryEnvironmentId !== null ? (
                     <ScheduledServerUpdateActions
                       environmentId={primaryEnvironmentId}
                       serverLabel={primaryEnvironment?.label ?? gt`server`}
-                      scheduled={shownScheduledUpdate}
+                      scheduled={primaryScheduledUpdate}
                     />
                   ) : primaryVersionMismatch &&
                     primaryEnvironmentId !== null &&

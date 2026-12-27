@@ -66,6 +66,8 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
   let restarting = false;
   /** Cancel or a newer request replaces it, so an older one can no longer restart the server. */
   let wanted: ServerSelfUpdateInput | null = null;
+  /** What a client may still commit to restart the desktop app now. */
+  let clientToken: string | undefined;
   const blockerChanges = yield* KeepAwake.restartBlockerChanges;
   const readBlockers = KeepAwake.restartBlockers.pipe(
     Effect.provideService(SqlClient.SqlClient, sql),
@@ -251,9 +253,10 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
     return yield* prepareRestart(input, reportProgress).pipe(
       Effect.tapError(() => keepReplaced),
       // Its client may never commit a desktop restart.
-      Effect.tap(({ desktopUpdateToken }) =>
-        desktopUpdateToken === undefined ? Effect.void : keepReplaced,
-      ),
+      Effect.tap(({ desktopUpdateToken }) => {
+        clientToken = desktopUpdateToken;
+        return desktopUpdateToken === undefined ? Effect.void : keepReplaced;
+      }),
     );
   }, requests.withPermits(1));
 
@@ -268,9 +271,16 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
         : outliveClient(requestRestart(input, reportProgress)),
     ),
     scheduled: SubscriptionRef.changes(scheduled).pipe(Stream.changes),
-    cancel: outliveClient(clear.pipe(requests.withPermits(1))).pipe(
-      Effect.withSpan("ScheduledServerUpdate.cancel"),
-    ),
+    cancel: outliveClient(
+      clear.pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            clientToken === undefined ? Effect.void : desktopAppUpdate.release(clientToken),
+          ),
+        ),
+        requests.withPermits(1),
+      ),
+    ).pipe(Effect.withSpan("ScheduledServerUpdate.cancel")),
   });
 });
 

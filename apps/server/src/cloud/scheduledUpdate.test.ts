@@ -328,6 +328,12 @@ it.effect("restarts the desktop app on the server's word, never the client's", (
     expect((yield* service.update(request)).desktopUpdateToken).toBe("token");
     expect(yield* Queue.take(states)).toBeNull();
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
+    // Once someone cancels, that client is too late.
+    yield* service.cancel;
+    expect(released).toEqual(["token", "token"]);
+    expect(yield* Queue.take(states)).toBeNull();
+    yield* service.update(whenIdle);
+    expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
 
     yield* setRun("thread-1", "completed");
     expect(yield* Queue.take(states)).toMatchObject({ threads: 0 });

@@ -376,8 +376,8 @@ function SidebarUpdateControl() {
     isConfirmingEverything && action === "download",
   );
   const scheduledMachines = everything.machines.flatMap(
-    ({ environmentId, label, scheduledUpdate }) =>
-      scheduledUpdate == null ? [] : [{ environmentId, label, scheduledUpdate }],
+    ({ environmentId, label, connected, scheduledUpdate }) =>
+      !connected || scheduledUpdate == null ? [] : [{ environmentId, label, scheduledUpdate }],
   );
   const checkProviderUpdates = useCheckProviderUpdates();
   const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
