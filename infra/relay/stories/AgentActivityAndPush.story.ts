@@ -101,6 +101,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         apsEnvironment: "production",
         pushToken: "push-prod-1",
         pushToStartToken: "pts-prod-1",
+        preferences: { notifyOnInput: false },
       });
       const pushOnlyPad = Story.Device.ios("ios-push-only", {
         label: "Push-only iPad",
@@ -188,6 +189,38 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             );
             expect(state.ctx.http.apnsRequests.length).toBe(beforeDup);
           }),
+        ),
+
+        Story.advance("4 minutes"),
+        Story.Host.publishActivity(box, "thread-1", {
+          clockOffsetSeconds: 60,
+          updatedAt: DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME + 5 * 60_000)),
+        }),
+        Story.drainApns(),
+        Story.advance("2 minutes"),
+        Story.Host.publishActivity(box, "other", { phase: "waiting_for_input" }),
+        Story.drainApns(),
+        Story.advance("2 minutes"),
+        Story.Host.publishActivity(box, "thread-1"),
+        Story.drainApns(),
+        Story.expect(
+          "a quiet wait cannot renew work or suppress its next silent refresh",
+          ({ ctx }) => {
+            const updates = ctx.http.apnsRequests.filter((req) =>
+              req.url.includes("la-prod-token-1"),
+            );
+            expect(updates.map((req) => req.headers["apns-priority"])).toEqual([
+              "5",
+              "5",
+              "5",
+              "10",
+            ]);
+            expect(decodeJson(updates[2]!.bodyText).aps).toHaveProperty(
+              "stale-date",
+              Story.DEFAULT_START_TIME / 1_000 + 14 * 60,
+            );
+            expect(decodeJson(updates[3]!.bodyText).aps).not.toHaveProperty("alert");
+          },
         ),
 
         // Completion sends sandbox alert push to push-only iPad and still skips quiet device.

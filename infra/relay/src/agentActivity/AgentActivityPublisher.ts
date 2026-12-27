@@ -216,8 +216,16 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
       });
+      const now = yield* DateTime.now;
+      // Bound a fast host's heartbeat once. Clamping it on every delivery lets an unrelated
+      // thread advance the deadline without any new work.
+      const state =
+        (input.state?.phase === "running" || input.state?.phase === "starting") &&
+        Date.parse(input.state.updatedAt) > now.epochMilliseconds
+          ? { ...input.state, updatedAt: DateTime.formatIso(now) }
+          : input.state;
       // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
-      const applied = yield* rows.write(input);
+      const applied = yield* rows.write({ ...input, state });
       if (!applied) {
         return yield* new AgentActivityPublishReplayed({
           environmentId: input.environmentId,
@@ -229,14 +237,13 @@ const make = Effect.gen(function* () {
         environmentId: input.environmentId,
         environmentPublicKey: input.environmentPublicKey,
       });
-      const now = yield* DateTime.now;
       const deliveriesByUser = yield* Effect.forEach(
         deliveryTargets,
         ({ deliveryUser, targets }) =>
           publishForDeliveryUser({
             deliveryUser,
             targets,
-            state: input.state,
+            state,
             nowMs: now.epochMilliseconds,
           }),
         { concurrency: 4 },

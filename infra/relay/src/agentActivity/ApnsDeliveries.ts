@@ -457,6 +457,8 @@ function makeLiveActivityDeliveryRequest(
   apns: Apns.ApnsClient["Service"],
   input: SendLiveActivityDeliveryInput,
   now: DateTime.DateTime,
+  previousState: RelayAgentActivityAggregateState | null,
+  lastDeliveryAt: string | null,
 ) {
   const epochSeconds = Math.floor(now.epochMilliseconds / 1_000);
   const base = {
@@ -473,6 +475,8 @@ function makeLiveActivityDeliveryRequest(
           ...base,
           event: deliveryEvent(input.kind),
           state: input.aggregate,
+          previousState,
+          lastDeliveryAt,
           alert: input.alert ?? null,
         }),
       };
@@ -701,10 +705,10 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
     if (alert) {
       const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
         !preferences?.notificationsEnabled || !aggregate
           ? null
@@ -766,6 +770,8 @@ const make = Effect.gen(function* () {
       apns,
       { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,
       now,
+      previousAggregate,
+      currentTarget.last_live_activity_delivery_at,
     );
     const result = yield* apns
       .sendLiveActivityRequest({
