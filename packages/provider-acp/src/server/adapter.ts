@@ -3677,7 +3677,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const carryoverSubagents = yield* Ref.make<AcpCarryoverSubagents | null>(null);
         // Released outliving tool calls → the completed turn that owns their row. Ended calls stay,
         // bounded, so a later authoritative terminal still corrects the row on its run.
-        const detachedUnawaitedTools = yield* Ref.make<ReadonlyMap<string, ActiveAcpTurn>>(
+        // Tool ids are unique only within a session, so this and the two below use sessionScopedId.
+        type DetachedAcpTool = { readonly toolCallId: string; readonly owner: ActiveAcpTurn };
+        const detachedUnawaitedTools = yield* Ref.make<ReadonlyMap<string, DetachedAcpTool>>(
           new Map(),
         );
         // Commands detached when their post-settle hold expired. Their exit may never be reported,
@@ -3685,7 +3687,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const holdExpiredCommandIds = new Set<string>();
         // Detached outliving commands that were still awaited when the turn settled post-reply,
         // each with the clock millis of its latest progress.
-        const detachedAwaitedToolIds = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+        const detachedAwaitedToolIds = yield* Ref.make<
+          ReadonlyMap<string, { readonly toolCallId: string; readonly progressAt: number }>
+        >(new Map());
         // Ended detached awaited command ids not yet claimed by an offered continuation wake.
         const unassignedEndedDetachedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         // Ended detached awaited command ids owned by the currently offered continuation wake.
@@ -3718,11 +3722,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           },
         ) {
           const detached = yield* Ref.get(detachedUnawaitedTools);
-          for (const [toolCallId, owner] of detached) {
+          for (const [key, { toolCallId, owner }] of detached) {
             if (rewoundTurns.has(owner)) {
               if (options?.excludeRewound === true) continue;
             } else if (sessionId !== null && owner.nativeThreadId !== sessionId) continue;
-            if (options?.excludeHoldExpired === true && holdExpiredCommandIds.has(toolCallId)) {
+            if (options?.excludeHoldExpired === true && holdExpiredCommandIds.has(key)) {
               continue;
             }
             const tool = owner.tools.get(toolCallId);
@@ -3758,13 +3762,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           };
           if (activeContext !== undefined && activeContext.nativeThreadId === nativeThreadId) {
-            for (const toolCallId of awaitedIds.keys()) {
+            for (const [key, { toolCallId }] of awaitedIds) {
+              if (key !== sessionScopedId(nativeThreadId, toolCallId)) continue;
               appendIfRunning(toolCallId, activeContext.tools.get(toolCallId));
             }
           }
           const detached = yield* Ref.get(detachedUnawaitedTools);
-          for (const toolCallId of awaitedIds.keys()) {
-            const owner = detached.get(toolCallId);
+          for (const [key, { toolCallId }] of awaitedIds) {
+            const owner = detached.get(key)?.owner;
             if (owner === undefined) continue;
             if (owner.nativeThreadId !== nativeThreadId && !rewoundTurns.has(owner)) continue;
             appendIfRunning(toolCallId, owner.tools.get(toolCallId));
@@ -3978,25 +3983,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.update(detachedUnawaitedTools, (current) => {
             const next = new Map(current);
             for (const toolCallId of context.unawaitedToolCallIds) {
-              if (context.tools.has(toolCallId)) next.set(toolCallId, context);
+              if (!context.tools.has(toolCallId)) continue;
+              next.set(sessionScopedId(context.nativeThreadId, toolCallId), {
+                toolCallId,
+                owner: context,
+              });
             }
-            const ended = [...next].filter(([toolCallId, turn]) => {
-              const tool = turn.tools.get(toolCallId);
+            const ended = [...next].filter(([, { toolCallId, owner }]) => {
+              const tool = owner.tools.get(toolCallId);
               const status = tool === undefined ? "completed" : toolStatus(tool.status);
               return status !== "pending" && status !== "running";
             });
-            for (const [toolCallId] of ended.slice(0, -endedDetachedToolLimit)) {
-              next.delete(toolCallId);
+            for (const [key] of ended.slice(0, -endedDetachedToolLimit)) {
+              next.delete(key);
             }
             return next;
           });
         });
 
         const failedTurnKeepsCommand = (
-          detached: ReadonlyMap<string, ActiveAcpTurn>,
+          detached: ReadonlyMap<string, DetachedAcpTool>,
           nativeThreadId: string | undefined,
         ) =>
-          detached.entries().some(([toolCallId, owner]) => {
+          detached.values().some(({ toolCallId, owner }) => {
             const tool = owner.tools.get(toolCallId);
             return (
               owner.finalizedStatus === "failed" &&
@@ -4157,31 +4166,39 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           options?: { readonly keepRewoundCommands: boolean },
         ) {
           const active = yield* Ref.get(activeTurn);
-          const kept = new Map<string, ActiveAcpTurn>();
-          const owners = new Map<string, ActiveAcpTurn>();
-          for (const [toolCallId, owner] of yield* Ref.get(detachedUnawaitedTools)) {
+          const kept = new Map<string, DetachedAcpTool>();
+          const ending = new Map<string, DetachedAcpTool>();
+          for (const [key, detached] of yield* Ref.get(detachedUnawaitedTools)) {
+            const { toolCallId, owner } = detached;
             const tool = owner.tools.get(toolCallId);
             const keeps =
               options?.keepRewoundCommands === true &&
               rewoundTurns.has(owner) &&
               tool !== undefined &&
               isDetachableOpenPromptCommand(tool);
-            (keeps ? kept : owners).set(toolCallId, owner);
+            (keeps ? kept : ending).set(key, detached);
           }
           yield* Ref.set(detachedUnawaitedTools, kept);
-          for (const toolCallId of holdExpiredCommandIds) {
-            if (!kept.has(toolCallId)) holdExpiredCommandIds.delete(toolCallId);
+          for (const key of holdExpiredCommandIds) {
+            if (!kept.has(key)) holdExpiredCommandIds.delete(key);
           }
           if (active !== null) {
-            for (const toolCallId of active.unawaitedToolCallIds) owners.set(toolCallId, active);
+            for (const toolCallId of active.unawaitedToolCallIds) {
+              ending.set(sessionScopedId(active.nativeThreadId, toolCallId), {
+                toolCallId,
+                owner: active,
+              });
+            }
           }
-          for (const [toolCallId, owner] of owners) {
+          for (const { toolCallId, owner } of ending.values()) {
             const tool = owner.tools.get(toolCallId);
             const status = tool === undefined ? undefined : toolStatus(tool.status);
             if (tool !== undefined && (status === "pending" || status === "running"))
               yield* emitTool(owner, tool, terminalStatus);
           }
-          for (const owner of new Set(owners.values())) yield* reportKeptCommandEnded(owner);
+          for (const owner of new Set([...ending.values()].map((tool) => tool.owner))) {
+            yield* reportKeptCommandEnded(owner);
+          }
         });
         const clearStoppedBackgroundThreads = Effect.fnUntraced(function* (setIdle = false) {
           const terminatedAt = yield* DateTime.now;
@@ -7863,16 +7880,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
             return none;
           }
-          if (active?.finalized === false && active.tools.has(update.toolCallId)) return none;
+          const key = sessionScopedId(notification.sessionId, update.toolCallId);
+          const detachedOwner = (yield* Ref.get(detachedUnawaitedTools)).get(key)?.owner;
+          const rewound = detachedOwner !== undefined && rewoundTurns.has(detachedOwner);
+          if (!rewound && active?.finalized === false && active.tools.has(update.toolCallId)) {
+            return none;
+          }
           if (yield* Ref.get(stoppedRunQuarantine)) return none;
-          const detachedOwner = (yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId);
-          const rewound =
-            detachedOwner !== undefined &&
-            rewoundTurns.has(detachedOwner) &&
-            detachedOwner.nativeThreadId === notification.sessionId;
           if (!rewound && notification.sessionId !== (yield* Ref.get(activeSessionId))) return none;
           const owner =
-            (active?.finalized === true &&
+            (!rewound &&
+            active?.finalized === true &&
             active.finalizedStatus === "completed" &&
             active.unawaitedToolCallIds.has(update.toolCallId) &&
             active.tools.has(update.toolCallId)
@@ -7889,18 +7907,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (updatedStatus === "pending" || updatedStatus === "running") {
             const progressAt = yield* Clock.currentTimeMillis;
             yield* Ref.update(detachedAwaitedToolIds, (current) =>
-              current.has(update.toolCallId)
-                ? new Map(current).set(update.toolCallId, progressAt)
+              current.has(key)
+                ? new Map(current).set(key, { toolCallId: update.toolCallId, progressAt })
                 : current,
             );
           } else {
-            const wasAwaited = (yield* Ref.get(detachedAwaitedToolIds)).has(update.toolCallId);
+            const wasAwaited = (yield* Ref.get(detachedAwaitedToolIds)).has(key);
             if (wasAwaited) {
               detachedAwaitedEnded = true;
               yield* Ref.update(detachedAwaitedToolIds, (current) => {
-                if (!current.has(update.toolCallId)) return current;
+                if (!current.has(key)) return current;
                 const next = new Map(current);
-                next.delete(update.toolCallId);
+                next.delete(key);
                 return next;
               });
               if (rewound) {
@@ -11555,16 +11573,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // agy keeps a detached command's stdin open, so one that reads stdin never exits. Stop
         // awaiting it once it has been silent for the post-settle hold; the command keeps running.
         const releaseSilentDetachedAwaitedCommands = Effect.fnUntraced(function* (
-          toolCallIds: ReadonlyArray<string>,
+          keys: ReadonlyArray<string>,
         ) {
           const hold = flavor.postSettleCommandHold;
           if (hold === undefined) return;
           const timeoutMillis = Duration.toMillis(hold.timeout);
           while (true) {
             const awaited = yield* Ref.get(detachedAwaitedToolIds);
-            const watched = toolCallIds.flatMap((toolCallId) => {
-              const progressAt = awaited.get(toolCallId);
-              return progressAt === undefined ? [] : [{ toolCallId, progressAt }];
+            const watched = keys.flatMap((key) => {
+              const tool = awaited.get(key);
+              return tool === undefined ? [] : [{ key, ...tool }];
             });
             if (watched.length === 0) return;
             const now = yield* Clock.currentTimeMillis;
@@ -11574,14 +11592,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Effect.sleep(Duration.millis(remaining));
               continue;
             }
-            const released = new Set(
-              watched
-                .filter(({ progressAt }) => progressAt + timeoutMillis <= now)
-                .map(({ toolCallId }) => toolCallId),
-            );
+            const expired = watched.filter(({ progressAt }) => progressAt + timeoutMillis <= now);
+            const released = new Set(expired.map(({ toolCallId }) => toolCallId));
             yield* Ref.update(detachedAwaitedToolIds, (current) => {
               const next = new Map(current);
-              for (const toolCallId of released) next.delete(toolCallId);
+              for (const { key } of expired) next.delete(key);
               return next;
             });
             yield* Effect.logWarning("orchestration-v2.acp-detached-awaited-command-released", {
@@ -11592,8 +11607,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const owners = yield* Ref.get(detachedUnawaitedTools);
             const rewound = new Set<string>();
             const nativeThreadIds = new Set(
-              [...released].flatMap((toolCallId) => {
-                const owner = owners.get(toolCallId);
+              expired.flatMap(({ key, toolCallId }) => {
+                const owner = owners.get(key)?.owner;
                 if (owner === undefined) return [];
                 if (!rewoundTurns.has(owner)) return [owner.nativeThreadId];
                 rewound.add(toolCallId);
@@ -11643,20 +11658,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           outlivesTurn: (tool: AcpToolCallState) => boolean,
         ) {
-          const toolCallIds = [...context.tools.values()].flatMap((tool) =>
+          const tools = [...context.tools.values()].flatMap((tool) =>
             outlivesTurn(tool) && !context.unawaitedToolCallIds.has(tool.toolCallId)
-              ? [tool.toolCallId]
+              ? [
+                  {
+                    key: sessionScopedId(context.nativeThreadId, tool.toolCallId),
+                    toolCallId: tool.toolCallId,
+                  },
+                ]
               : [],
           );
-          if (toolCallIds.length === 0) return;
+          if (tools.length === 0) return;
           const awaitedAt = yield* Clock.currentTimeMillis;
-          for (const toolCallId of toolCallIds) context.unawaitedToolCallIds.add(toolCallId);
+          for (const { toolCallId } of tools) context.unawaitedToolCallIds.add(toolCallId);
           yield* Ref.update(
             detachedAwaitedToolIds,
             (current) =>
-              new Map([...current, ...toolCallIds.map((id) => [id, awaitedAt] as const)]),
+              new Map([
+                ...current,
+                ...tools.map(
+                  ({ key, toolCallId }) => [key, { toolCallId, progressAt: awaitedAt }] as const,
+                ),
+              ]),
           );
-          yield* releaseSilentDetachedAwaitedCommands(toolCallIds).pipe(
+          yield* releaseSilentDetachedAwaitedCommands(tools.map(({ key }) => key)).pipe(
             Effect.forkIn(sessionScope),
           );
         });
@@ -11855,7 +11880,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   for (const tool of context.tools.values()) {
                     if (!isRunningCommand(tool)) continue;
                     context.unawaitedToolCallIds.add(tool.toolCallId);
-                    holdExpiredCommandIds.add(tool.toolCallId);
+                    holdExpiredCommandIds.add(
+                      sessionScopedId(context.nativeThreadId, tool.toolCallId),
+                    );
                   }
                   yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
                   return;
@@ -14588,7 +14615,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* resetPublishedCatalogKey;
                   }
                   yield* cancelPendingRuntimeRequests();
-                  for (const owner of (yield* Ref.get(detachedUnawaitedTools)).values()) {
+                  for (const { owner } of (yield* Ref.get(detachedUnawaitedTools)).values()) {
                     rewoundTurns.add(owner);
                   }
                   yield* clearConversationState({ keepRewoundCommands: true });
