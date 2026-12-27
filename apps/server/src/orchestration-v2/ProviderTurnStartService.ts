@@ -1002,7 +1002,7 @@ export const layer: Layer.Layer<
       // Kept for a later turn only while it still fits the session and nothing asked to compact.
       if (reason === null && matches && input.message !== "compaction") return "unused" as const;
       // Taking the copy now would drop it, and the next turn would pay for another.
-      if (reason === "compaction_due" && (yield* input.blocked)) return "unused" as const;
+      if (reason === "copy_ready" && (yield* input.blocked)) return "unused" as const;
       // Keep the copy visible to invalidation until the write. The taker owns all cleanup.
       let committed = false;
       const applyTaken = Effect.gen(function* () {

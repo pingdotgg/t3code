@@ -204,9 +204,9 @@ export function backgroundCompactionTokenCounts(
 
 /**
  * Why the starting run switches to the copy, `does_not_fit` once it never can, or null for later.
- * A bare /compact takes it, other slash commands never do, and other runs only when the last
- * run's growth would pass the compaction point. The copy plus the tail must stay below a known
- * point.
+ * A bare /compact takes it, other slash commands never do, and any other run takes it once ready:
+ * the session moves only between turns, and one turn can grow past the compaction point.
+ * The copy plus the tail must stay below a known point.
  */
 export function backgroundCompactionApplyReason(input: {
   readonly compaction: PreparedBackgroundCompaction;
@@ -214,7 +214,7 @@ export function backgroundCompactionApplyReason(input: {
   readonly message: "compaction" | "other_slash" | "normal";
   readonly usageByRun: ReadonlyArray<OrchestrationV2ProviderTurnTokenUsage>;
   readonly sessionThreshold?: number | undefined;
-}): "compaction_command" | "compaction_due" | "does_not_fit" | null {
+}): "compaction_command" | "copy_ready" | "does_not_fit" | null {
   if (input.message === "other_slash") return null;
   const latest = input.usageByRun.at(-1);
   const threshold = latest?.autoCompactThreshold ?? input.sessionThreshold;
@@ -224,8 +224,5 @@ export function backgroundCompactionApplyReason(input: {
     if (counts.afterTokenCount >= threshold) return "does_not_fit";
   }
   if (input.message === "compaction") return "compaction_command";
-  const previous = input.usageByRun.at(-2);
-  if (latest === undefined || previous === undefined || threshold === undefined) return null;
-  const growth = Math.max(0, latest.usedTokens - previous.usedTokens);
-  return latest.usedTokens + growth >= threshold ? "compaction_due" : null;
+  return latest === undefined || threshold === undefined ? null : "copy_ready";
 }

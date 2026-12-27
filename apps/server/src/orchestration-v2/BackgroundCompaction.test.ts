@@ -275,24 +275,46 @@ describe("backgroundCompactionMatches", () => {
 });
 
 describe("backgroundCompactionApplyReason", () => {
-  it("applies to a compaction run, and to another run only when the next growth reaches the point", () => {
-    const growing = [usage(40_000, 1), usage(50_000, 2)];
-    const due = [usage(50_000, 1), usage(60_000, 2)];
-    const withoutPoint = due.map(({ autoCompactThreshold: _point, ...rest }) => rest);
+  it("applies to a compaction run, and to any other run but a slash command once it fits", () => {
+    // Repeating the last turn's growth stays 56k below the point; the next turn grew 90k.
+    const point = 467_000;
+    const runs = [337_115, 373_832].map((usedTokens, index) => ({
+      ...usage(usedTokens, index + 1),
+      autoCompactThreshold: point,
+    }));
+    const withoutPoint = runs.map(({ autoCompactThreshold: _point, ...rest }) => rest);
+    const ready: PreparedBackgroundCompaction = {
+      ...compaction,
+      usedTokensAtCut: 305_000,
+      prepared: { ...compaction.prepared, afterTokenCount: 45_000 },
+    };
     const reason = (
       message: "normal" | "compaction" | "other_slash",
-      usageByRun: typeof growing,
+      usageByRun: typeof withoutPoint,
       sessionThreshold?: number,
-    ) => backgroundCompactionApplyReason({ compaction, message, usageByRun, sessionThreshold });
+    ) =>
+      backgroundCompactionApplyReason({
+        compaction: ready,
+        message,
+        usageByRun,
+        sessionThreshold,
+      });
 
-    expect(reason("compaction", growing)).toBe("compaction_command");
-    expect(reason("normal", growing)).toBeNull();
-    expect(reason("normal", due)).toBe("compaction_due");
+    expect(reason("compaction", runs)).toBe("compaction_command");
+    expect(reason("normal", runs)).toBe("copy_ready");
+    expect(reason("normal", runs.slice(-1))).toBe("copy_ready");
+    expect(reason("other_slash", runs)).toBeNull();
     expect(reason("normal", withoutPoint)).toBeNull();
     expect(reason("compaction", withoutPoint)).toBeNull();
-    expect(reason("other_slash", due)).toBeNull();
-    expect(reason("normal", withoutPoint, 67_000)).toBe("compaction_due");
-    expect(reason("normal", [usage(66_000, 2)])).toBeNull();
+    expect(reason("normal", withoutPoint, point)).toBe("copy_ready");
+    expect(reason("normal", [])).toBeNull();
+    expect(
+      backgroundCompactionApplyReason({
+        compaction: { ...ready, prepared: { ...ready.prepared, afterTokenCount: 400_000 } },
+        message: "normal",
+        usageByRun: runs,
+      }),
+    ).toBe("does_not_fit");
   });
 
   it("counts the whole tail from the cut, including tool calls already in flight", () => {
