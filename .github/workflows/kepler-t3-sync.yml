@@ -115,7 +115,7 @@ jobs:
       MAIN: ${{ needs.check.outputs.main }}
       COMMIT: ${{ needs.check.outputs.upstream }}
       COUNT: ${{ needs.check.outputs.count }}
-      # GitHub's own token cannot push T3's workflow edits. See README, "Maintaining the fork".
+      # GitHub's own token cannot push T3's workflow edits. See docs/operations/06_kepler.md.
       GH_TOKEN: ${{ secrets.KEPLER_SYNC_TOKEN || github.token }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -130,7 +130,7 @@ jobs:
           git merge -q --no-edit "$MAIN"
           git merge -q --no-edit -m "Merge T3 Code through ${COMMIT:0:8}" "$COMMIT"
           if ! git push origin "HEAD:refs/heads/$BRANCH"; then
-            echo "The update passed its checks but could not be pushed. If GitHub mentions workflows above, add the KEPLER_SYNC_TOKEN secret described in the README." >> "$GITHUB_STEP_SUMMARY"
+            echo "The update passed its checks but could not be pushed. If GitHub mentions workflows above, add the KEPLER_SYNC_TOKEN secret described in docs/operations/06_kepler.md." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           if [ -n "$(gh pr list --state open --head "$BRANCH" --json number --jq '.[].number')" ]; then

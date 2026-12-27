@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kepler: several AIs, one research project</title>
+    <meta
+      name="description"
+      content="Ask Claude, ChatGPT and Gemini the same research question, let them challenge each other, and check what they cite. Free and open source."
+    />
+    <meta property="og:title" content="Kepler: several AIs, one research project" />
+    <meta
+      property="og:description"
+      content="Ask several AIs the same research question, let them challenge each other, and check what they cite."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://kaventures.github.io/Kepler/" />
+    <meta property="og:image" content="https://kaventures.github.io/Kepler/images/social.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="images/icon.png" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --green: #11574d;
+        --lime: #e0ff9c;
+        --bg: light-dark(#ffffff, #0b1f1c);
+        --ink: light-dark(#10211e, #eef5ee);
+        --soft: light-dark(#4b5f5a, #a9bdb6);
+        --line: light-dark(#d5dfda, #28443e);
+        --link: light-dark(#11574d, #e0ff9c);
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          17px/1.6 "Avenir Next",
+          Avenir,
+          "Segoe UI Variable Text",
+          "Segoe UI",
+          system-ui,
+          sans-serif;
+        overflow-x: clip;
+      }
+      .wrap {
+        max-width: 1180px;
+        margin-inline: auto;
+        padding-inline: max(20px, 4vw);
+      }
+      img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+      }
+      a {
+        color: var(--link);
+        text-underline-offset: 3px;
+      }
+      a:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid currentColor;
+        outline-offset: 3px;
+      }
+      h1,
+      h2 {
+        font-weight: 650;
+        letter-spacing: -0.02em;
+        line-height: 1.08;
+        margin: 0;
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(36px, 5.2vw, 60px);
+        max-width: 17ch;
+      }
+      h2 {
+        font-size: clamp(28px, 3.2vw, 40px);
+      }
+      p {
+        margin: 16px 0 0;
+        max-width: 62ch;
+      }
+      .hero {
+        background: var(--green);
+        color: #fff;
+        position: relative;
+        overflow: clip;
+        padding-bottom: 72px;
+      }
+      .hero a {
+        color: #fff;
+      }
+      .orbit {
+        position: absolute;
+        right: -90px;
+        top: -110px;
+        width: min(760px, 78vw);
+        opacity: 0.9;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 24px;
+        padding-block: 20px;
+        position: relative;
+      }
+      nav a {
+        text-decoration: none;
+        padding-block: 8px;
+      }
+      nav strong {
+        font-size: 21px;
+        margin-right: auto;
+      }
+      .intro {
+        position: relative;
+        padding-block: clamp(40px, 6vw, 84px) 48px;
+      }
+      .intro p {
+        font-size: 19px;
+        max-width: 50ch;
+      }
+      .go {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-top: 28px;
+      }
+      .go a {
+        border: 2px solid #fff;
+        border-radius: 999px;
+        padding: 11px 24px;
+        text-decoration: none;
+        font-weight: 600;
+      }
+      .go a:first-child {
+        background: var(--lime);
+        border-color: var(--lime);
+        color: #10312b;
+      }
+      figure {
+        margin: 0;
+        position: relative;
+      }
+      figure img {
+        border-radius: 12px;
+        width: 100%;
+        background: #fcfcfc;
+      }
+      figcaption {
+        font-size: 15px;
+        margin-top: 14px;
+        max-width: 75ch;
+      }
+      .shot img {
+        border: 1px solid var(--line);
+      }
+      .shot figcaption,
+      .soft {
+        color: var(--soft);
+      }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        gap: clamp(28px, 5vw, 72px);
+        align-items: center;
+        padding-block: clamp(44px, 6vw, 84px);
+        border-bottom: 1px solid var(--line);
+      }
+      .row.flip > :first-child {
+        order: 2;
+      }
+      .row.flip {
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      }
+      .files {
+        background: var(--lime);
+        color: #10312b;
+      }
+      .files .wrap {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: clamp(28px, 5vw, 72px);
+        align-items: center;
+        padding-block: clamp(44px, 6vw, 84px);
+      }
+      pre {
+        margin: 0;
+        overflow-x: auto;
+        font:
+          15px/1.75 ui-monospace,
+          SFMono-Regular,
+          Consolas,
+          monospace;
+        background: #11574d;
+        color: #f4faef;
+        border-radius: 12px;
+        padding: 22px 24px;
+      }
+      code {
+        font-size: 0.92em;
+      }
+      .start {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 36px clamp(28px, 5vw, 72px);
+        margin-top: 32px;
+      }
+      h3 {
+        font-size: 20px;
+        margin: 0;
+      }
+      section {
+        scroll-margin-top: 16px;
+      }
+      .pad {
+        padding-block: clamp(44px, 6vw, 84px);
+      }
+      ol {
+        padding-left: 1.3em;
+        margin: 14px 0 0;
+      }
+      li + li {
+        margin-top: 8px;
+      }
+      .faq {
+        margin-top: 24px;
+        border-top: 1px solid var(--line);
+      }
+      details {
+        border-bottom: 1px solid var(--line);
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        padding-block: 16px;
+      }
+      details p {
+        margin: 0 0 20px;
+        max-width: 72ch;
+      }
+      footer {
+        background: var(--green);
+        color: #fff;
+        font-size: 15px;
+        padding-block: 36px;
+      }
+      footer a {
+        color: #fff;
+      }
+      @media (max-width: 820px) {
+        .row,
+        .row.flip,
+        .files .wrap,
+        .start {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .row.flip > :first-child {
+          order: 0;
+        }
+        .orbit {
+          display: none;
+        }
+        .hero {
+          padding-bottom: 44px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="hero">
+      <svg class="orbit" viewBox="0 0 760 620" aria-hidden="true">
+        <ellipse
+          cx="400"
+          cy="310"
+          rx="370"
+          ry="190"
+          transform="rotate(-36 400 310)"
+          fill="none"
+          stroke="#2b7568"
+          stroke-width="26"
+        />
+        <circle cx="478" cy="262" r="92" fill="#e0ff9c" />
+        <circle cx="141" cy="342" r="40" fill="#fff" />
+      </svg>
+      <div class="wrap">
+        <nav aria-label="Main">
+          <strong>Kepler</strong>
+          <a href="#start">Get started</a>
+          <a href="#faq">FAQ</a>
+          <a href="https://github.com/KAVentures/Kepler">GitHub</a>
+        </nav>
+        <div class="intro">
+          <h1>Let your AIs argue before your reviewers do</h1>
+          <p>
+            Ask Claude, ChatGPT and Gemini the same research question. Each one reads what the
+            others said, and Kepler checks their citations against your sources.
+          </p>
+          <div class="go">
+            <a href="#start">Get started</a>
+            <a href="https://github.com/KAVentures/Kepler">View on GitHub</a>
+          </div>
+        </div>
+        <figure>
+          <img
+            src="images/discussion.webp"
+            width="1600"
+            height="1009"
+            alt="Two assistants answer whether sleep improves memory. Kepler flags one claim for a check of its direction."
+          />
+          <figcaption>
+            Assistant A says the benefit lasted 30 days. Its source says the opposite, and Kepler
+            flags it. The answers and papers on this page are made up for the demo.
+          </figcaption>
+        </figure>
+      </div>
+    </header>
+    <main>
+      <div class="wrap">
+        <div class="row">
+          <div>
+            <h2>They read each other's answers</h2>
+            <p>
+              Ask a follow-up and every model sees the whole discussion, so it can disagree or
+              change its mind. You start each round, and you see the exact message before it goes
+              out.
+            </p>
+            <p>Attach any file: Word, Excel, PDFs, figures, R or Python scripts, SPSS data.</p>
+          </div>
+          <figure class="shot">
+            <img
+              loading="lazy"
+              src="images/followup.webp"
+              width="1600"
+              height="998"
+              alt="In a follow-up, Assistant A withdraws a claim after reading the other answer."
+            />
+          </figure>
+        </div>
+        <div class="row flip">
+          <div>
+            <h2>Get criticism while you can still fix it</h2>
+            <p>
+              Send your draft to several AI reviewers. Mark each point as fixed, not needed or still
+              open, then sign off on the exact text you approved.
+            </p>
+          </div>
+          <figure class="shot">
+            <img
+              loading="lazy"
+              src="images/review.webp"
+              width="1600"
+              height="660"
+              alt="Two reviewer reports. One notes that the abstract says 45% while the source reports 20%."
+            />
+          </figure>
+        </div>
+        <div class="row">
+          <div>
+            <h2>Keep every source in one place</h2>
+            <p>
+              Search Crossref and Europe PMC, import from arXiv, PubMed or Zenodo, or search your
+              own PDFs. Each source keeps one number, from the first question to the final draft.
+            </p>
+          </div>
+          <figure class="shot">
+            <img
+              loading="lazy"
+              src="images/sources.webp"
+              width="1600"
+              height="1127"
+              alt="The source library with paper search and two saved passages."
+            />
+          </figure>
+        </div>
+      </div>
+      <div class="files">
+        <div class="wrap">
+          <div>
+            <h2>Your paper stays a Word file</h2>
+            <p>
+              Kepler saves to an ordinary folder on your computer. <code>Main.docx</code> is your
+              main copy, and each version you save is a separate Word file you can go back to.
+            </p>
+            <p>Edit in Word whenever you like. Kepler won't write over changes it hasn't seen.</p>
+          </div>
+          <pre>
+My study/
+└─ Kepler/
+   ├─ Main.docx
+   ├─ Versions/
+   │  ├─ v001 First draft.docx
+   │  └─ v002 After supervisor comments.docx
+   └─ data/</pre>
+        </div>
+      </div>
+      <section id="start" class="wrap pad">
+        <h2>Get started</h2>
+        <p class="soft">
+          Kepler is free and open source. It's an early preview, so keep backups and check every
+          source yourself.
+        </p>
+        <div class="start">
+          <div>
+            <h3>Windows and Linux</h3>
+            <ol>
+              <li>
+                Sign in to GitHub and open the latest
+                <a
+                  href="https://github.com/KAVentures/Kepler/actions/workflows/kepler-electron.yml?query=branch%3Amain"
+                  >desktop build</a
+                >.
+              </li>
+              <li>Under Artifacts, download the file for your system and unzip it.</li>
+              <li>
+                Run the installer. It isn't signed yet, so Windows may warn you about an unknown
+                publisher.
+              </li>
+            </ol>
+          </div>
+          <div>
+            <h3>Mac</h3>
+            <p>
+              There's no Mac installer yet. You can run Kepler with a few Terminal commands from the
+              <a href="https://github.com/KAVentures/Kepler#mac-or-the-newest-version-on-any-system"
+                >setup steps</a
+              >.
+            </p>
+            <p>
+              Then connect an AI under Settings → Providers. The
+              <a href="https://github.com/KAVentures/Kepler/blob/main/docs/user/kepler.md">guide</a>
+              covers the rest.
+            </p>
+          </div>
+        </div>
+      </section>
+      <section id="faq" class="wrap" style="padding-bottom: 84px">
+        <h2>Questions</h2>
+        <div class="faq">
+          <details open>
+            <summary>Do I need API keys?</summary>
+            <p>
+              No. You can sign in with an eligible Claude or ChatGPT plan, and with several other
+              providers. API keys work too. Your providers' limits and charges apply, and a group
+              question uses every model you select.
+            </p>
+          </details>
+          <details>
+            <summary>Is it fully local?</summary>
+            <p>
+              The app and your files are on your computer, but the AIs are not. Your question, the
+              sources you tick and the files you attach go to every provider you select, and
+              assistants can read the study folder. Kepler's own usage reporting is off by default.
+            </p>
+          </details>
+          <details>
+            <summary>Can I use it with patient data or other confidential material?</summary>
+            <p>
+              Not without approval. Anything you share goes to outside AI providers, so follow your
+              institution's rules and your data agreements.
+            </p>
+          </details>
+          <details>
+            <summary>Can I trust the citation check?</summary>
+            <p>
+              Use it as a warning light, not proof. It compares wording and numbers with the passage
+              you saved. It can miss an unsupported claim or flag a fair paraphrase, so always read
+              the original.
+            </p>
+          </details>
+          <details>
+            <summary>Which AIs work with it?</summary>
+            <p>
+              Claude, ChatGPT (through Codex), Gemini (through Antigravity), Grok, GitHub Copilot
+              and others that T3 Code supports.
+            </p>
+          </details>
+          <details>
+            <summary>How is it related to T3 Code?</summary>
+            <p>
+              Kepler is an unofficial fork of T3 Code, an app for programming with AI. It adds the
+              research tools and is not made or endorsed by the T3 team.
+            </p>
+          </details>
+        </div>
+        <p>
+          <a href="https://github.com/KAVentures/Kepler#faq">More questions and answers</a>
+        </p>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        Kepler is an unofficial fork of
+        <a href="https://github.com/pingdotgg/t3code">T3 Code</a>. It is independent of T3 Tools,
+        Inc. and is neither affiliated with nor endorsed by it. Claude, ChatGPT, Gemini and other
+        names belong to their owners.
+        <a href="https://github.com/KAVentures/Kepler/blob/main/LICENSE">MIT license</a>.
+      </div>
+    </footer>
+  </body>
+</html>
