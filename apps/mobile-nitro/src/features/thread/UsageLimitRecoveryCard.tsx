@@ -272,7 +272,11 @@ function RecoveryAction(props: {
       disabled={props.disabled}
       layout={{ minHeight: 44, justifyContent: "center" }}
     >
-      <Text fontSize={14} fontWeight="medium" color={props.disabled ? theme.muted : theme.primary}>
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        color={props.disabled ? theme.muted : theme.primaryText}
+      >
         {props.label}
       </Text>
     </Pressable>

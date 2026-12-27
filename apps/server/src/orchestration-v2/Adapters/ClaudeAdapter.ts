@@ -14429,6 +14429,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (message.type === "system" && message.subtype === "compact_boundary")
           ) {
             context.resumableEntryUuid = undefined;
+          } else if (
+            context.resumableEntryUuid === undefined &&
+            input.replayed !== true &&
+            message.uuid !== undefined &&
+            isClaudeLocalCommandEcho(message) &&
+            field(field(message, "local_command_run"), "command") === "compact"
+          ) {
+            // A finished /compact ends on its echoed output, not an assistant message. Resuming there
+            // keeps the summary and the messages Claude preserved.
+            context.nativeMessageCursor = message.uuid;
+            context.resumableEntryUuid = message.uuid;
           }
 
           if (message.type === "assistant" && input.replayed !== true) {
