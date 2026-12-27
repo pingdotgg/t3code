@@ -13,6 +13,8 @@ import {
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
 import {
+  FILE_PREVIEW_EDIT_PARAM,
+  FILE_PREVIEW_EDIT_SCRIPT,
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
@@ -281,6 +283,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
+    readonly standalonePreview?: boolean;
     readonly htmlRenderScript?: string;
   },
   rangeHeader?: string,
@@ -320,6 +323,22 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       proof === undefined || isFrameNavigation ? injectMcpAppDocumentBootstrap(html, proof) : html,
     );
     return bytesOrHeadResponse(body, headers, method);
+  }
+  if (
+    asset.standalonePreview &&
+    asset.file &&
+    !asset.download &&
+    headers["Content-Type"] === "text/html; charset=utf-8"
+  ) {
+    // Keep the exact-file handle. Reopening the pathname would lose the identity check.
+    const { size } = yield* statMediaFile(asset.path, asset.file);
+    const script = new TextEncoder().encode(FILE_PREVIEW_EDIT_SCRIPT);
+    headers["Cache-Control"] = "private, no-store";
+    headers["Content-Length"] = String(size + BigInt(script.byteLength));
+    if (method === "HEAD") return HttpServerResponse.stream(Stream.empty, { headers });
+    const body = size === 0n ? Stream.empty : streamMediaFile(asset.file, 0n, size);
+    if (!body) return HttpServerResponse.text("File is too large to preview.", { status: 413 });
+    return HttpServerResponse.stream(body.pipe(Stream.concat(Stream.make(script))), { headers });
   }
   const isFilePreviewHtml =
     isFilePreview && !asset.download && headers["Content-Type"] === "text/html; charset=utf-8";
@@ -917,6 +936,7 @@ export const layerAssetRoute = HttpRouter.add(
     return yield* assetFileResponse(
       {
         ...asset,
+        standalonePreview: url.value.searchParams.has(FILE_PREVIEW_EDIT_PARAM),
         htmlRenderScript:
           (url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
             ? HTML_RENDER_ESCAPE_SCRIPT

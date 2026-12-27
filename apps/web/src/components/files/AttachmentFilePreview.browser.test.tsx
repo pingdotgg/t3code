@@ -1459,7 +1459,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   }
 });
 
-it("keeps a standalone HTML file mounted when its exact-file grant renews", async () => {
+it.each(["edited", "untouched"] as const)("renews an %s standalone HTML preview", async (state) => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   const preview = (mutation: string, refreshRevision = 0) => (
     <WorkspaceBrowserPreview
@@ -1486,11 +1486,26 @@ it("keeps a standalone HTML file mounted when its exact-file grant renews", asyn
   await using screen = await render(preview("first"));
   const opened = screen.container.querySelector("iframe");
   expect(opened).not.toBeNull();
+  const edit = (source: Window | null) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source,
+        data: { jsonrpc: "2.0", method: "t3/notifications/file-preview-edited" },
+      }),
+    );
+  await act(() => {
+    edit(state === "edited" ? (opened?.contentWindow ?? null) : window);
+  });
   grant("renewed", 90);
   await screen.rerender(preview("second"));
   await act(() => vi.advanceTimersByTime(59 * 60_000));
+  if (state === "untouched") {
+    expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,renewed/);
+    return;
+  }
   expect(screen.container.querySelector("iframe")).toBe(opened);
   expect(opened?.getAttribute("src")).toMatch(/^data:text\/html,original/);
+  expect(screen.container.querySelector('[role="status"]')).not.toBeNull();
 
   await screen.rerender(preview("second", 1));
   expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,renewed/);

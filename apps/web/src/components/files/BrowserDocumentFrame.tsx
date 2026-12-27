@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
 import {
@@ -16,6 +17,7 @@ import {
 import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
+  isFilePreviewEdited,
   isFilePreviewScrollRestored,
   isHtmlRenderSelectionScrolled,
   readFilePreviewScroll,
@@ -183,6 +185,8 @@ export function BrowserDocumentFrame(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
   readonly documentKey?: string | undefined;
+  /** Standalone HTML may defer grant-only reloads after a user edit. */
+  readonly standaloneRenewal?: number | undefined;
   /** Resource identity without its revision, so PDF reloads can retain the reading position. */
   readonly documentId?: string | undefined;
   /** Raised when the connection came back: a PDF that had not loaded by then loads from `src`. */
@@ -215,6 +219,7 @@ export function BrowserDocumentFrame(props: {
     />
   ) : (
     <FileDocument
+      standaloneRenewal={props.standaloneRenewal}
       key={props.documentId ?? key}
       documentKey={key}
       src={props.src}
@@ -224,6 +229,7 @@ export function BrowserDocumentFrame(props: {
 }
 
 interface FileDocumentRevision {
+  readonly documentKey: string;
   readonly key: string;
   readonly src: string;
 }
@@ -273,19 +279,35 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
 // revision loads beneath the page on screen, takes its scroll position and replaces it once
 // painted, so no blank frame shows and the reader keeps their place.
 function FileDocument(props: {
+  readonly standaloneRenewal?: number | undefined;
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
 }) {
+  const gt = useGT();
+  const key =
+    props.standaloneRenewal === undefined
+      ? props.documentKey
+      : `${props.documentKey}:grant:${props.standaloneRenewal}`;
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
-    shown: { key: props.documentKey, src: props.src },
+    shown: { key, documentKey: props.documentKey, src: props.src },
     next: null,
   }));
-  if ((frames.next ?? frames.shown).key !== props.documentKey) {
+  const [edited, setEdited] = useState<FileDocumentRevision | null>(null);
+  // A different file revision, explicit refresh or reconnect always takes precedence.
+  const hold =
+    edited === frames.shown &&
+    props.standaloneRenewal !== undefined &&
+    frames.shown.documentKey === props.documentKey &&
+    frames.shown.key !== key;
+  const target = hold ? frames.shown.key : key;
+  if ((frames.next ?? frames.shown).key !== target) {
     setFrames({
       shown: frames.shown,
       next:
-        frames.shown.key === props.documentKey ? null : { key: props.documentKey, src: props.src },
+        frames.shown.key === target
+          ? null
+          : { key: target, documentKey: props.documentKey, src: props.src },
     });
   }
   const view = useOwnerWindow();
@@ -304,6 +326,14 @@ function FileDocument(props: {
       view.requestAnimationFrame(() => setFrames(showRevision(revision))),
     );
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
+    if (
+      props.standaloneRenewal !== undefined &&
+      event.source === shownFrame.current?.contentWindow &&
+      isFilePreviewEdited(event.data)
+    ) {
+      setEdited(frames.shown);
+      return;
+    }
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
       if (event.source === shownFrame.current?.contentWindow) {
@@ -332,7 +362,7 @@ function FileDocument(props: {
     return () => clearTimeout(timer);
   }, [next]);
   // The shown frame stays last so it paints on top and is never moved, which would reload it.
-  return (
+  const preview = (
     <div className="relative min-h-0 flex-1">
       {[next, frames.shown].map((revision) =>
         revision === null ? null : (
@@ -362,6 +392,22 @@ function FileDocument(props: {
         ),
       )}
     </div>
+  );
+  return (
+    <>
+      {hold ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+        >
+          {gt`Unsaved changes`}
+          <button type="button" className="underline" onClick={() => setEdited(null)}>
+            {gt`Reload`}
+          </button>
+        </div>
+      ) : null}
+      {preview}
+    </>
   );
 }
 
