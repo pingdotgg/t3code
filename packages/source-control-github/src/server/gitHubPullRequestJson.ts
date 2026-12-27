@@ -1163,6 +1163,7 @@ export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
   readonly pendingStatuses?: number;
+  readonly passedStatuses?: number;
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
@@ -1187,30 +1188,31 @@ const PENDING_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
 
 /**
  * Counts cannot show two checks trading states. Among passed runs and passed or pending statuses
- * a trade hides no failure, so only then is the number of pending statuses given.
+ * a trade hides no failure, so only then are the pending and passed statuses counted.
  */
-function pendingStatusCount(runs: StateCounts, statuses: StateCounts): number | undefined {
+function waitingStatusCounts(runs: StateCounts, statuses: StateCounts) {
   // GitHub lists every run state, at zero without runs, so a missing list is one it did not give.
   if (runs === null || statuses === null) return undefined;
   if (runs.some(({ state, count }) => count > 0 && !PASSED_RUN_STATES.has(state))) return undefined;
-  let pending = 0;
+  let pendingStatuses = 0;
+  let passedStatuses = 0;
   for (const { state, count } of statuses) {
-    if (PENDING_STATUS_STATES.has(state)) pending += count;
-    else if (count > 0 && state !== "SUCCESS") return undefined;
+    if (PENDING_STATUS_STATES.has(state)) pendingStatuses += count;
+    else if (state === "SUCCESS") passedStatuses += count;
+    else if (count > 0) return undefined;
   }
-  return pending > 0 ? pending : undefined;
+  return pendingStatuses > 0 ? { pendingStatuses, passedStatuses } : undefined;
 }
 
 export function toPullRequestWatchFingerprint(
   pr: WatchedPullRequest,
 ): GitHubPullRequestWatchFingerprint {
   const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
-  const pendingStatuses = pendingStatusCount(
-    contexts?.checkRunCountsByState ?? null,
-    contexts?.statusContextCountsByState ?? null,
-  );
   return {
-    ...(pendingStatuses !== undefined && { pendingStatuses }),
+    ...waitingStatusCounts(
+      contexts?.checkRunCountsByState ?? null,
+      contexts?.statusContextCountsByState ?? null,
+    ),
     status: [
       pr.state,
       pr.mergeable,

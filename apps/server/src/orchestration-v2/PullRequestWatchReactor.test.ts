@@ -1694,6 +1694,59 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }),
   );
 
+  it.effect("wakes when a required status passes as an optional one starts again", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { threadId, key } = yield* createWatchedThread("status-trade");
+      let traded = false;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              // The counts stay at one pending and one passed status through the trade.
+              watchFingerprint: () =>
+                Effect.succeed({
+                  status: "unchanged",
+                  remarks: "",
+                  pendingStatuses: 1,
+                  passedStatuses: 1,
+                }),
+              detail: () =>
+                Effect.sync(() => ({
+                  ...watchedPullRequestDetail({
+                    projectId: ProjectId.make(`${threadId}-project`),
+                    number: key.number,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  checks: [true, false].map((required) => ({
+                    name: required ? "gate" : "preview",
+                    status: required === traded ? ("success" as const) : ("pending" as const),
+                    description: null,
+                    url: null,
+                    required,
+                  })),
+                })),
+            }),
+          ),
+        ),
+      );
+      const summaries = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
+      );
+      yield* reactor.sweep;
+      yield* worker.drain();
+      assert.deepEqual(yield* summaries, []);
+      traded = true;
+      yield* reactor.sweep;
+      yield* worker.drain();
+      assert.deepEqual(yield* summaries, [`#${key.number}: checks passed`]);
+    }),
+  );
+
   it.effect.each(["left on", "turned off and on"] as const)(
     "tells a busy thread of a failed check after its turn with the watch %s",
     (mode) =>

@@ -225,14 +225,26 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .join("\n");
 
 /** Whether the pending commit statuses the fingerprint counted are all the detail has unfinished. */
-function awaitsOnlyStatuses(checks: PullRequestDetail["checks"], pendingStatuses: number) {
+function awaitsOnlyStatuses(
+  checks: PullRequestDetail["checks"],
+  pendingStatuses: number,
+  passedStatuses: number,
+) {
   let pending = 0;
+  let requiredPending = false;
+  let optionalPassed = false;
   for (const check of checks) {
     // Runs awaiting approval, and a failed read of them, stay out of GitHub's rollup.
     if (check.status === "action-required") return false;
-    if (check.status === "pending") pending += 1;
+    if (check.status === "pending") {
+      pending += 1;
+      requiredPending ||= check.required === true;
+    } else if (check.status === "success" && check.required !== true) {
+      optionalPassed = true;
+    }
   }
-  return pending === pendingStatuses;
+  // A required status passing as an optional one starts again keeps the counts and passes the gate.
+  return pending === pendingStatuses && !(passedStatuses > 0 && requiredPending && optionalPassed);
 }
 
 function planRead(
@@ -899,7 +911,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       awaitsStatuses:
         fingerprint?.pendingStatuses !== undefined &&
         detail.mergeability !== "unknown" &&
-        awaitsOnlyStatuses(detail.checks, fingerprint.pendingStatuses),
+        awaitsOnlyStatuses(
+          detail.checks,
+          fingerprint.pendingStatuses,
+          fingerprint.passedStatuses ?? 0,
+        ),
       // GitHub's rollup can miss approval changes until the workflow creates jobs.
       inFlight:
         detail.mergeability === "unknown" ||

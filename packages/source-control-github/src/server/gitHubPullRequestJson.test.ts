@@ -1309,18 +1309,25 @@ describe("pull request watch fingerprints", () => {
 
   // Two checks trading states leave the counts alike, which only hides news when one can fail.
   it.each([
-    { name: "passed runs", runs: { SUCCESS: 2, SKIPPED: 1 }, statuses: { PENDING: 1 }, pending: 1 },
+    {
+      name: "passed runs and statuses",
+      runs: { SUCCESS: 2, SKIPPED: 1 },
+      statuses: { PENDING: 1, SUCCESS: 2 },
+      pending: 1,
+      passed: 2,
+    },
     {
       name: "a status not yet reported",
       runs: {},
       statuses: { EXPECTED: 1, PENDING: 1 },
       pending: 2,
+      passed: 0,
     },
     { name: "a failed run", runs: { SUCCESS: 1, FAILURE: 1 }, statuses: { PENDING: 1 } },
     { name: "a running run", runs: { IN_PROGRESS: 1 }, statuses: { PENDING: 1 } },
     { name: "a failed status", runs: {}, statuses: { PENDING: 1, ERROR: 1 } },
     { name: "no pending status", runs: { SUCCESS: 1 }, statuses: { SUCCESS: 1 } },
-  ])("counts pending statuses beside $name as $pending", ({ runs, statuses, pending }) => {
+  ])("counts pending statuses beside $name as $pending", ({ runs, statuses, pending, passed }) => {
     const counts = (states: Record<string, number>) =>
       Object.entries({ SUCCESS: 0, ...states }).map(([state, count]) => ({ state, count }));
     const fingerprint = toPullRequestWatchFingerprint(
@@ -1348,6 +1355,7 @@ describe("pull request watch fingerprints", () => {
       }),
     );
     expect(fingerprint.pendingStatuses).toBe(pending);
+    expect(fingerprint.passedStatuses).toBe(passed);
   });
 });
 
