@@ -4632,6 +4632,7 @@
   "e7f363994e0dcf7b": "Der Anbieter hat deine E-Mail-Adresse nicht bestätigt. Bestätige sie dort und versuche es dann erneut.",
   "b763aebef19f9ec1": "Der Anbieter hat deine E-Mail-Adresse nicht weitergegeben. Bitte deine Administration, das zu erlauben, und versuche es dann erneut.",
   "778019e7e27bf4fd": "Du hast noch kein Konto auf diesem Server. Bitte deine Administration um eine Einladung.",
+  "ddd9bf60d23e75ee": "Dein Konto auf diesem Server ist deaktiviert. Wende dich an deine Administration.",
   "7f78da824eb7719a": "Die Anmeldung wurde beim Anbieter abgebrochen.",
   "d1a5709785492239": "Die Anmeldung über den Anbieter wurde abgelehnt. Verwende ein Konto, dessen E-Mail-Domain dieser Server akzeptiert, oder frage deine Administration.",
   "857c613f1c7bb186": ["Weiter mit ", ["provider"]],

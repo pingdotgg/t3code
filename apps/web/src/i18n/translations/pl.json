@@ -4942,6 +4942,7 @@
   "e7f363994e0dcf7b": "Dostawca nie zweryfikował Twojego adresu e-mail. Zweryfikuj go u dostawcy i spróbuj ponownie.",
   "b763aebef19f9ec1": "Dostawca nie udostępnił Twojego adresu e-mail. Poproś administratora o zezwolenie na to i spróbuj ponownie.",
   "778019e7e27bf4fd": "Nie masz jeszcze konta na tym serwerze. Poproś administratora o zaproszenie.",
+  "ddd9bf60d23e75ee": "Twoje konto na tym serwerze jest wyłączone. Skontaktuj się z administratorem.",
   "7f78da824eb7719a": "Logowanie zostało anulowane u dostawcy.",
   "d1a5709785492239": "Logowanie przez dostawcę zostało odrzucone. Użyj konta z domeną e-mail akceptowaną przez ten serwer lub skontaktuj się z administratorem.",
   "857c613f1c7bb186": ["Kontynuuj z ", ["provider"]],

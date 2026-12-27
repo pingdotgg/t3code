@@ -4402,6 +4402,7 @@
   "e7f363994e0dcf7b": "O provedor não verificou seu e-mail. Verifique-o lá e tente novamente.",
   "b763aebef19f9ec1": "O provedor não compartilhou seu e-mail. Peça ao administrador para permitir isso e tente novamente.",
   "778019e7e27bf4fd": "Você ainda não tem uma conta neste servidor. Peça um convite ao administrador.",
+  "ddd9bf60d23e75ee": "Sua conta neste servidor está desativada. Fale com o administrador.",
   "7f78da824eb7719a": "O login foi cancelado no provedor.",
   "d1a5709785492239": "O login pelo provedor foi recusado. Use uma conta cujo domínio de e-mail este servidor aceite ou fale com o administrador.",
   "857c613f1c7bb186": ["Continuar com ", ["provider"]],

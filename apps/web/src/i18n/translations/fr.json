@@ -4439,6 +4439,7 @@
   "e7f363994e0dcf7b": "Le fournisseur n’a pas vérifié votre adresse e-mail. Vérifiez-la chez lui, puis réessayez.",
   "b763aebef19f9ec1": "Le fournisseur n’a pas communiqué votre adresse e-mail. Demandez à votre administrateur de l’autoriser, puis réessayez.",
   "778019e7e27bf4fd": "Vous n’avez pas encore de compte sur ce serveur. Demandez à votre administrateur de vous inviter.",
+  "ddd9bf60d23e75ee": "Votre compte sur ce serveur est désactivé. Contactez votre administrateur.",
   "7f78da824eb7719a": "La connexion a été annulée chez le fournisseur.",
   "d1a5709785492239": "La connexion via le fournisseur a été refusée. Utilisez un compte dont le domaine e-mail est accepté par ce serveur ou contactez votre administrateur.",
   "857c613f1c7bb186": ["Continuer avec ", ["provider"]],

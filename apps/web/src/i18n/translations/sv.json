@@ -4166,6 +4166,7 @@
   "e7f363994e0dcf7b": "Leverantören har inte verifierat din e-postadress. Verifiera den där och försök igen.",
   "b763aebef19f9ec1": "Leverantören delade inte din e-postadress. Be din administratör att tillåta det och försök igen.",
   "778019e7e27bf4fd": "Du har inget konto på den här servern än. Be din administratör att bjuda in dig.",
+  "ddd9bf60d23e75ee": "Ditt konto på den här servern är inaktiverat. Kontakta din administratör.",
   "7f78da824eb7719a": "Inloggningen avbröts hos leverantören.",
   "d1a5709785492239": "Inloggningen via leverantören nekades. Använd ett konto med en e-postdomän som servern godkänner eller kontakta din administratör.",
   "857c613f1c7bb186": ["Fortsätt med ", ["provider"]],

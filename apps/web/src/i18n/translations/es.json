@@ -4438,6 +4438,7 @@
   "e7f363994e0dcf7b": "El proveedor no ha verificado tu correo electrónico. Verifícalo allí y vuelve a intentarlo.",
   "b763aebef19f9ec1": "El proveedor no compartió tu correo electrónico. Pide a tu administrador que lo permita y vuelve a intentarlo.",
   "778019e7e27bf4fd": "Todavía no tienes una cuenta en este servidor. Pide a tu administrador que te invite.",
+  "ddd9bf60d23e75ee": "Tu cuenta en este servidor está desactivada. Consulta a tu administrador.",
   "7f78da824eb7719a": "El inicio de sesión se canceló en el proveedor.",
   "d1a5709785492239": "Se rechazó el inicio de sesión del proveedor. Usa una cuenta cuyo dominio de correo acepte este servidor o consulta a tu administrador.",
   "857c613f1c7bb186": ["Continuar con ", ["provider"]],

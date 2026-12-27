@@ -3927,6 +3927,7 @@
   "e7f363994e0dcf7b": "The provider has not verified your email address. Verify it there, then try again.",
   "b763aebef19f9ec1": "The provider did not share your email address. Ask your administrator to allow it, then try again.",
   "778019e7e27bf4fd": "You have no account on this server yet. Ask your administrator to invite you.",
+  "ddd9bf60d23e75ee": "Your account on this server is disabled. Ask your administrator.",
   "7f78da824eb7719a": "Sign-in was canceled at the provider.",
   "d1a5709785492239": "The provider's sign-in was refused. Use an account whose email domain this server accepts, or ask your administrator.",
   "857c613f1c7bb186": ["Continue with ", ["provider"]],

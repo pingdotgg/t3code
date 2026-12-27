@@ -38,6 +38,7 @@ export async function signInWithProvider(providerId: string, returnHref?: string
   if (returnHref !== undefined) window.sessionStorage.setItem(RETURN_STORAGE_KEY, returnHref);
 }
 
+// The cloud's own codes are in `checkSsoUser` (apps/cloud/src/auth/sso.ts), the others are Better Auth's.
 const REFUSALS: Readonly<Record<string, string>> = {
   account_not_linked: msg(
     "An account with this email address already exists and is not connected to that provider. Sign in with your password, or ask your administrator to connect it.",
@@ -51,14 +52,15 @@ const REFUSALS: Readonly<Record<string, string>> = {
   signup_disabled: msg(
     "You have no account on this server yet. Ask your administrator to invite you.",
   ),
-  INVITATION_REQUIRED: msg(
+  invitation_required: msg(
     "You have no account on this server yet. Ask your administrator to invite you.",
   ),
+  account_disabled: msg("Your account on this server is disabled. Ask your administrator."),
   access_denied: msg("Sign-in was canceled at the provider."),
 };
 
 // Anyone can write this page's URL, so its description of the error is never shown.
-function refusalMessage(code: string, m: MessageResolver): string {
+export function refusalMessage(code: string, m: MessageResolver): string {
   return m(
     REFUSALS[code] ??
       msg(
