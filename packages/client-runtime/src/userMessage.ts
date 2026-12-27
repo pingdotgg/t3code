@@ -41,19 +41,29 @@ export const IDLE_COMPACTION_TITLES = {
 /** The command stands in for the provider's compaction row, including while sending. */
 export function resolveCompactionCommand(
   message: Parameters<typeof isCompactionCommandMessage>[0] & { readonly runId: RunId | null },
-  activeRunId: RunId | null,
-  sending = false,
+  input: {
+    readonly activeRunId: RunId | null;
+    readonly status: OrchestrationV2TurnItem["status"] | undefined;
+    readonly sending?: boolean | undefined;
+  },
 ) {
-  if ((message.runId === null && !sending) || !isCompactionCommandMessage(message)) return null;
-  const active = message.runId === null || message.runId === activeRunId;
+  if ((message.runId === null && !input.sending) || !isCompactionCommandMessage(message)) {
+    return null;
+  }
+  // A queued command whose turn could not start never gets a compaction row to say so.
+  const failed = input.status === "failed";
+  const active = !failed && (message.runId === null || message.runId === input.activeRunId);
   const reason = idleCompactionOf(message);
   return {
     active,
-    label: !active
-      ? msg("Context compaction")
-      : reason === undefined
-        ? msg("Compacting context")
-        : IDLE_COMPACTING_LABELS[reason],
+    failed,
+    label: failed
+      ? msg("Context compaction failed")
+      : !active
+        ? msg("Context compaction")
+        : reason === undefined
+          ? msg("Compacting context")
+          : IDLE_COMPACTING_LABELS[reason],
   };
 }
 

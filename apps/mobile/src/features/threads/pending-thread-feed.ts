@@ -285,5 +285,9 @@ export function resolveFeedCompaction(
     !pending.creation &&
     (pending.dispatchMode === undefined || pending.dispatchMode === "auto") &&
     pending.attachments.length === 0;
-  return resolveCompactionCommand(entry.message, activeRunId, sending);
+  return resolveCompactionCommand(entry.message, {
+    activeRunId,
+    status: entry.message.projectedItem?.item.status,
+    sending,
+  });
 }

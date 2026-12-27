@@ -2884,11 +2884,11 @@ export function deriveMessagesTimelineRows(
     }
 
     const compactionRunId = timelineEntry.message.runId;
-    const command = resolveCompactionCommand(
-      timelineEntry.message,
-      runningCompactionRunId,
-      timelineEntry.optimistic,
-    );
+    const command = resolveCompactionCommand(timelineEntry.message, {
+      activeRunId: runningCompactionRunId,
+      status: timelineEntry.projectedItem?.item.status,
+      sending: timelineEntry.optimistic,
+    });
     if (command) {
       if (
         compactionRunId === null ||
@@ -2900,6 +2900,7 @@ export function deriveMessagesTimelineRows(
           historyEndOrdinal: timelineEntryHistoryOrdinal(timelineEntry),
           createdAt: timelineEntry.createdAt,
           label: resolve(command.label),
+          ...(command.failed ? { failed: true } : {}),
           tokenCounts: null,
           active: command.active,
         });

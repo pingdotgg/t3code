@@ -2780,9 +2780,10 @@ function renderFeedEntry(
       return (
         <ThreadContextDivider
           label={m(command.label)}
-          icon="arrow.down.right.and.arrow.up.left"
+          icon={command.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"}
           iconColor={iconSubtleColor}
           active={command.active}
+          failed={command.failed}
         />
       );
     }

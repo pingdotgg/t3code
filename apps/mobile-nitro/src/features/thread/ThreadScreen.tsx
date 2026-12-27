@@ -1822,7 +1822,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         terminalAnswers.has(message.id) &&
         !feedReplyIsInProgress(message, { unsettledRunId, runlessWorkActive }) &&
         !(message.runId !== null && failedRunIds.has(message.runId));
-      const command = message && resolveCompactionCommand(message, unsettledRunId);
+      const command =
+        message &&
+        resolveCompactionCommand(message, {
+          activeRunId: unsettledRunId,
+          status: message.projectedItem?.item.status,
+        });
       const compactionActive =
         entry.type === "activity-group" &&
         isContextCompactionActivityGroup(entry) &&
