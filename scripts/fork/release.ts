@@ -26,6 +26,7 @@ import { prepareApple } from "./apple.ts";
 import { buildCli } from "./cli.ts";
 import { buildDesktop } from "./desktop.ts";
 import { buildNitro } from "./nitro.ts";
+import { ActiveBuildLane, createBuildProgressReporter } from "./progress.ts";
 import { ReleaseError, run } from "./run.ts";
 
 const machines = {
@@ -50,6 +51,19 @@ const targets = [
   "web",
 ] as const;
 type Target = (typeof targets)[number];
+const targetLabels: Record<Target, string> = {
+  android: "Android Preview APK",
+  "nitro-android": "Android Nitro APK",
+  "mac-arm64": "macOS arm64 Desktop",
+  "linux-x64": "Linux x64 AppImage",
+  "win-x64": "Windows x64 Desktop",
+  "mac-x64": "macOS x64 Desktop",
+  "cli-mac-arm64": "CLI macOS arm64",
+  "cli-linux-x64": "CLI Linux x64",
+  "cli-win-x64": "CLI Windows x64",
+  "cli-mac-x64": "CLI macOS x64",
+  web: "Web Bundle",
+};
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const nativeMonitor = Effect.fn("release.nativeMonitor")(function* (
@@ -149,16 +163,70 @@ export const release = Effect.fn("release.personal")(function* (config: {
   });
   const scratch = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: "work-" });
   yield* Console.log(`Logs: ${logs}\nStaging: ${staging}`);
+  const needsShared = selected.some((t) => t !== "android" && t !== "nitro-android");
+  const progress = createBuildProgressReporter({
+    id: `akcode-release:${version}`,
+    label: `AK Code ${version}`,
+    groupId: "akcode-release",
+    env,
+  });
+  progress.registerLanes([
+    ...(needsShared ? [{ id: "shared", label: "Shared Web & Server", detail: "Queued" }] : []),
+    ...selected.map((target) => ({
+      id: target,
+      label: targetLabels[target],
+      detail: "Queued",
+    })),
+    { id: "finalize", label: "Checksums & Manifest", detail: "Waiting for targets" },
+  ]);
+  let buildSucceeded = false;
+  let buildSummary = `Release ${version} interrupted`;
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() => progress.finish(buildSucceeded ? "completed" : "error", buildSummary)),
+  );
+  const sharedLane = progress.lane("shared", "Shared Web & Server");
   const shared = yield* Effect.cached(
     Effect.gen(function* () {
+      sharedLane.update({
+        state: "normal",
+        percent: 5,
+        pid: process.pid,
+        detail: "Building renderer, server and Electron main",
+        immediate: true,
+      });
       yield* Console.log("Building the shared renderer, server and Electron main process");
       yield* buildDesktopBundlesUnlocked(root, version, false, {
         T3CODE_WEB_SOURCEMAP: "0",
         RAYON_NUM_THREADS: "2",
         GOMAXPROCS: "2",
       });
+      sharedLane.update({
+        state: "normal",
+        percent: 75,
+        pid: process.pid,
+        detail: "Preparing desktop inputs",
+        immediate: true,
+      });
       yield* prepareDesktopInputs(root, version);
-    }),
+      sharedLane.update({
+        state: "completed",
+        percent: 100,
+        etaSeconds: 0,
+        detail: "Shared bundles ready",
+        immediate: true,
+      });
+    }).pipe(
+      Effect.provideService(ActiveBuildLane, sharedLane),
+      Effect.tapError(() =>
+        Effect.sync(() =>
+          sharedLane.update({
+            state: "error",
+            detail: "Shared bundle build failed",
+            immediate: true,
+          }),
+        ),
+      ),
+    ),
   );
   const sdk = yield* Effect.cached(
     Effect.gen(function* () {
@@ -229,17 +297,44 @@ export const release = Effect.fn("release.personal")(function* (config: {
       selected,
       (target) =>
         Effect.gen(function* () {
-          const result = yield* Effect.exit(build(target).pipe(Effect.annotateLogs({ target })));
+          const lane = progress.lane(target, targetLabels[target]);
+          lane.update({
+            state: "normal",
+            percent: 2,
+            pid: process.pid,
+            detail: "Starting",
+            immediate: true,
+          });
+          const result = yield* Effect.exit(
+            build(target).pipe(
+              Effect.provideService(ActiveBuildLane, lane),
+              Effect.annotateLogs({ target }),
+            ),
+          );
           if (Exit.isFailure(result)) {
             const error = Cause.pretty(result.cause);
+            const firstLine = error.split("\n")[0] ?? "Target failed";
+            lane.update({
+              state: "error",
+              detail: firstLine.slice(0, 120),
+              immediate: true,
+            });
             yield* fs.writeFileString(path.join(logs, `${target}.error.log`), error, {
               mode: 0o600,
             });
             yield* Console.error(
-              `[${target}] Failed: ${error.split("\n")[0]} (see ${logs}/${target}.error.log)`,
+              `[${target}] Failed: ${firstLine} (see ${logs}/${target}.error.log)`,
             );
           } else {
-            yield* Console.log(`[${target}] Ready: ${filenames(result.value).join(", ")}`);
+            const builtNames = filenames(result.value).join(", ");
+            lane.update({
+              state: "completed",
+              percent: 100,
+              etaSeconds: 0,
+              detail: builtNames.slice(0, 120),
+              immediate: true,
+            });
+            yield* Console.log(`[${target}] Ready: ${builtNames}`);
           }
           return result;
         }),
@@ -251,10 +346,19 @@ export const release = Effect.fn("release.personal")(function* (config: {
     .sort();
   const complete = results.filter(Exit.isSuccess).length;
   if (complete !== selected.length || new Set(files).size !== files.length) {
+    buildSummary = `Incomplete build (${complete}/${selected.length} targets)`;
     return yield* new ReleaseError({
       message: `Incomplete build. Kept artifacts for ${complete} of ${selected.length} targets under ${staging}. Logs: ${logs}`,
     });
   }
+  const finalizeLane = progress.lane("finalize", "Checksums & Manifest");
+  finalizeLane.update({
+    state: "normal",
+    percent: 20,
+    pid: process.pid,
+    detail: "Verifying artifacts & SHA256SUMS",
+    immediate: true,
+  });
   yield* verifySource();
   const checksums: string[] = [];
   for (const file of files) {
@@ -291,9 +395,18 @@ export const release = Effect.fn("release.personal")(function* (config: {
   yield* run("sha256sum", ["--check", "--strict", "SHA256SUMS"], {
     cwd: staging,
     log: path.join(logs, "checksums.log"),
-  });
+  }).pipe(Effect.provideService(ActiveBuildLane, finalizeLane));
   yield* fs.rename(staging, output);
-  yield* Console.log(`Verified ${files.length} release artifacts in ${output}`);
+  finalizeLane.update({
+    state: "completed",
+    percent: 100,
+    etaSeconds: 0,
+    detail: `Verified ${files.length} artifacts`,
+    immediate: true,
+  });
+  buildSucceeded = true;
+  buildSummary = `Verified ${files.length} release artifacts in ${output}`;
+  yield* Console.log(buildSummary);
 }, Effect.scoped);
 
 const command = Command.make("release:personal", {

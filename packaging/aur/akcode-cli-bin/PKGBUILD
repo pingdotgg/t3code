@@ -27,7 +27,7 @@ sha256sums=(
 
 package() {
   install -dm755 "${pkgdir}/opt/akcode-cli"
-  cp -a "${srcdir}/t3-linux-x64/." "${pkgdir}/opt/akcode-cli/"
+  cp -a --no-preserve=ownership "${srcdir}/t3-linux-x64/." "${pkgdir}/opt/akcode-cli/"
 
   install -dm755 "${pkgdir}/usr/bin"
   cat > "${pkgdir}/usr/bin/akcode" << 'EOF'

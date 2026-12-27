@@ -139,6 +139,7 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 - Workers can post a shared build `id` and `label` with distinct `laneId` and `laneLabel` values to update individual lanes. Sending `lanes` replaces the lane list. Include `resources` or a local `pid` for process tree sampling. Available metrics vary by platform.
 - **Automatic PTY & build detection:** AK Code injects `AKCODE_PROGRESS=1`, `AKCODE_PROGRESS_VERSION=2`, `T3CODE_PROGRESS_URL`, and `T3CODE_PROGRESS_TOKEN` into spawned terminals and parses OSC `9;4` sequences plus Ninja/Android ROM builds, `oneios-tool`, `git`, `curl`, `wget`, and `rsync` output into determinate progress bars with EWMA ETA across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
 - **Optional shell-profile hook:** One-click shell hook installer (`~/.bashrc`, `~/.zshrc`, `fish`) in **Settings → System** for standalone terminals outside AK Code.
+- **Built-in fork build integration:** `scripts/fork/release` and `scripts/fork/pacman-repo.ts` natively emit `akcode-progress` v2 multi-lane HTTP + OSC `9;4` updates (per-target lanes, live Ninja/Gradle/Cargo/`makepkg` sub-steps, ETAs, and child subprocess PIDs for live CPU/RAM sampling) whenever run inside AK Code.
 - **Companion Rust crate:** External CLI tools can integrate directly via **[akshaynexus/akcode-progress](https://github.com/akshaynexus/akcode-progress)** with built-in OSC `9;4` + HTTP reporting and `indicatif` support.
 
 ---
@@ -245,12 +246,13 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 
 ---
 
-## 17. Parallel 11-Target Release Pipeline
+## 17. Parallel 11-Target Release Pipeline & Self-Hosted Arch Pacman Repo
 
-Build every desktop, mobile, CLI, and web artifact in parallel from a single Linux x86_64 host:
+Build every desktop, mobile, CLI, and web artifact in parallel from a single Linux x86_64 host — with live multi-lane `akcode-progress` v2 reporting (per-target lanes, ETAs, and child PID CPU/RAM metrics):
 
 ```bash
 scripts/fork/release --build-version 0.1.18-fork.3
+node scripts/fork/pacman-repo.ts --version 0.1.18-fork.3 --publish
 ```
 
 Targets produced under `release/personal-<version>/`:
