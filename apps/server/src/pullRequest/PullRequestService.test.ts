@@ -204,6 +204,12 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
       allowStale: false,
     };
     assert.strictEqual((yield* service.detail(ref)).body, "Old description");
+    body = "Uncached description";
+    assert.strictEqual((yield* service.detail(ref)).body, "Old description");
+    assert.strictEqual(
+      (yield* service.detail(ref, { bypassCache: true })).body,
+      "Uncached description",
+    );
     body = "New description";
     yield* TestClock.adjust("61 seconds");
     assert.strictEqual((yield* service.detail(ref)).body, "New description");

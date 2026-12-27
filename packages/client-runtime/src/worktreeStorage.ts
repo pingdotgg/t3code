@@ -149,6 +149,7 @@ export function createWorktreeScan(
   ) => {
     const seen = new Set<string>();
     const measured: StorageWorktree[] = [];
+    const privateCheckouts = new Set<string>();
     for (const item of items) {
       if (signal.aborted) return;
       const { path, entry } = item;
@@ -166,12 +167,16 @@ export function createWorktreeScan(
           { signal, reportFailure: false },
         );
         if (signal.aborted) return;
-        if (size._tag === "Success" && !size.value.partial) bytes = size.value.totalBytes;
+        if (size._tag === "Success" && !size.value.partial) {
+          bytes = size.value.totalBytes;
+          // Below a mount, only checkouts measured separately inside private storage have no parent.
+          if (size.value.parent === null) privateCheckouts.add(path);
+        }
       }
       if (bytes === null) incomplete = true;
       measured.push({ ...item, mount, bytes });
     }
-    const worktrees = exclusiveSizes(measured);
+    const worktrees = exclusiveSizes(measured, privateCheckouts);
     const measuredAt = performance.now();
     const sizes = new Map(
       [...registry.get(sizesAtom)].filter(
@@ -419,7 +424,10 @@ export function storageFootprint(
 }
 
 // A nested checkout is already in its nearest measured parent's directory total.
-export function exclusiveSizes(items: readonly StorageWorktree[]) {
+export function exclusiveSizes(
+  items: readonly StorageWorktree[],
+  privateCheckouts: ReadonlySet<string> = new Set(),
+) {
   const deductions = new Map<string, number>();
   const measured = items
     .filter((item) => item.bytes !== null)
@@ -428,7 +436,8 @@ export function exclusiveSizes(items: readonly StorageWorktree[]) {
     const parent = measured.find(
       (other) => other.mount === item.mount && contains(other.path, item.path),
     );
-    if (parent) deductions.set(parent.path, (deductions.get(parent.path) ?? 0) + item.bytes!);
+    if (parent && (!privateCheckouts.has(item.path) || privateCheckouts.has(parent.path)))
+      deductions.set(parent.path, (deductions.get(parent.path) ?? 0) + item.bytes!);
   }
   return items.map((item) => ({
     ...item,

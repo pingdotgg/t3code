@@ -1,6 +1,6 @@
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { IssueTrackerKind, type IssueDetail } from "@t3tools/contracts/issue";
+import { IssueOperationError, IssueTrackerKind, type IssueDetail } from "@t3tools/contracts/issue";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { PullRequestDetail, PullRequestActionInput } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_PROVIDER_FALLBACK_POLICY } from "@t3tools/contracts/settings";
@@ -76,7 +76,7 @@ export const issue = (key: string, title = "[BUG] Crash on login"): IssueDetail 
   },
   viewerPermissions: { setState: true, comment: true, edit: true, labels: true, assignees: true },
 });
-export function fixture({ failFirstLink = false } = {}) {
+export function fixture({ failFirstLink = false, failClose = false, realWorkspace = false } = {}) {
   const entries = [issue("7")];
   const launches: Launch.ThreadLaunchInput[] = [];
   const linked: ThreadIssues.LinkThreadIssueInput[] = [];
@@ -85,7 +85,10 @@ export function fixture({ failFirstLink = false } = {}) {
   const actions: PullRequestActionInput[] = [];
   const watching: boolean[] = [];
   const removedWorktrees: Array<{ cwd: string; path: string; force?: boolean }> = [];
+  const fresh: Partial<PullRequestDetail> = {};
   const pr = {
+    provider: "github",
+    headRepositoryNameWithOwner: "acme/app",
     projectId,
     repository: "acme/app",
     number: 8,
@@ -119,9 +122,11 @@ export function fixture({ failFirstLink = false } = {}) {
           comments.push(body);
         }),
       setState: ({ state }) =>
-        Effect.sync(() => {
-          changes.push(state);
-        }),
+        failClose
+          ? Effect.fail(new IssueOperationError({ operation: "setState", detail: "Unavailable" }))
+          : Effect.sync(() => {
+              changes.push(state);
+            }),
     } as Pick<
       Issues.IssueService["Service"],
       "list" | "projectScope" | "detail" | "comment" | "setState"
@@ -186,33 +191,48 @@ export function fixture({ failFirstLink = false } = {}) {
       ),
     ).pipe(Layer.provide(base)),
 
-    Layer.effect(
-      Orchestrator.OrchestratorV2,
-      Effect.map(Orchestrator.OrchestratorV2, (real) =>
-        Orchestrator.OrchestratorV2.of({
-          ...real,
-          getThreadShell: (id) =>
-            Effect.succeed({
-              ...liveThreadShell(id, { activeRunId: null }),
-              projectId,
-              branch: pr.headBranch,
-              worktreePath: "/tmp/worktrees/issue-7",
-              status: "completed" as const,
-              branchPullRequest: {
-                ...pr,
-                host: "github.com",
-                source: "created" as const,
-                linkedAt: "1970-01-01",
-                snapshot: null,
-              },
+    realWorkspace
+      ? Layer.empty
+      : Layer.effect(
+          Orchestrator.OrchestratorV2,
+          Effect.map(Orchestrator.OrchestratorV2, (real) =>
+            Orchestrator.OrchestratorV2.of({
+              ...real,
+              getThreadShell: (id) =>
+                Effect.succeed({
+                  ...liveThreadShell(id, { activeRunId: null }),
+                  projectId,
+                  branch: pr.headBranch,
+                  worktreePath: "/tmp/worktrees/issue-7",
+                  status: "completed" as const,
+                  branchPullRequest: {
+                    ...pr,
+                    host: "github.com",
+                    source: "created" as const,
+                    linkedAt: "1970-01-01",
+                    snapshot: null,
+                  },
+                }),
             }),
-        }),
-      ),
-    ).pipe(Layer.provide(base)),
+          ),
+        ).pipe(Layer.provide(base)),
     Layer.succeed(PullRequests.PullRequestService, {
       addressedProject: () => Effect.undefined,
-      detail: () => Effect.succeed(pr),
-      summary: () => Effect.succeed({ ...pr, checksState: "passing" as const }),
+      detail: (_, options) => Effect.succeed(options?.bypassCache ? { ...pr, ...fresh } : pr),
+      summary: () =>
+        Effect.succeed({
+          projectId,
+          provider: pr.provider,
+          repository: pr.repository,
+          number: pr.number,
+          title: "Fix login",
+          url: pr.url,
+          headBranch: pr.headBranch,
+          baseBranch: pr.baseBranch,
+          state: pr.state,
+          updatedAt: pr.createdAt,
+          checksState: null,
+        }),
       runAction: (input) =>
         Effect.sync(() => {
           actions.push(input);
@@ -236,34 +256,38 @@ export function fixture({ failFirstLink = false } = {}) {
           };
         }),
     }),
-    Layer.succeed(ProjectStore.ProjectStoreV2, {
-      getShell: (id) =>
-        Effect.succeed(
-          id === projectId
-            ? Option.some({
-                id: projectId,
-                title: "App",
-                workspaceRoot: "/tmp/repo",
-              } as unknown as import("@t3tools/contracts/orchestrationProject").OrchestrationProjectShell)
-            : Option.none(),
-        ),
-    } as Pick<
-      ProjectStore.ProjectStoreV2["Service"],
-      "getShell"
-    > as ProjectStore.ProjectStoreV2["Service"]),
-    Layer.succeed(TaskFolders.TaskFolders, {
-      removeWorktree: (input) =>
-        Effect.sync(() => {
-          removedWorktrees.push({
-            cwd: input.cwd,
-            path: input.path,
-            ...(input.force !== undefined ? { force: input.force } : {}),
-          });
-        }),
-    } as Pick<
-      TaskFolders.TaskFolders["Service"],
-      "removeWorktree"
-    > as TaskFolders.TaskFolders["Service"]),
+    realWorkspace
+      ? Layer.empty
+      : Layer.succeed(ProjectStore.ProjectStoreV2, {
+          getShell: (id) =>
+            Effect.succeed(
+              id === projectId
+                ? Option.some({
+                    id: projectId,
+                    title: "App",
+                    workspaceRoot: "/tmp/repo",
+                  } as unknown as import("@t3tools/contracts/orchestrationProject").OrchestrationProjectShell)
+                : Option.none(),
+            ),
+        } as Pick<
+          ProjectStore.ProjectStoreV2["Service"],
+          "getShell"
+        > as ProjectStore.ProjectStoreV2["Service"]),
+    realWorkspace
+      ? Layer.empty
+      : Layer.succeed(TaskFolders.TaskFolders, {
+          removeWorktree: (input) =>
+            Effect.sync(() => {
+              removedWorktrees.push({
+                cwd: input.cwd,
+                path: input.path,
+                ...(input.force !== undefined ? { force: input.force } : {}),
+              });
+            }),
+        } as Pick<
+          TaskFolders.TaskFolders["Service"],
+          "removeWorktree"
+        > as TaskFolders.TaskFolders["Service"]),
     Layer.effect(
       Providers.ProviderRegistry,
       Effect.map(Providers.ProviderRegistry, (real) =>
@@ -303,5 +327,6 @@ export function fixture({ failFirstLink = false } = {}) {
     watching,
     removedWorktrees,
     pr,
+    fresh,
   };
 }

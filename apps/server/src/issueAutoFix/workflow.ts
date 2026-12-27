@@ -1,4 +1,5 @@
-import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import {
   IssueAutoFixError,
@@ -27,6 +28,7 @@ import * as Watches from "../pullRequest/PullRequestWatchService.ts";
 import { resolveBranchTarget } from "../pullRequest/pullRequestTarget.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 
 function checksState(pr: PullRequestDetail) {
@@ -36,6 +38,41 @@ function checksState(pr: PullRequestDetail) {
     return "pending";
   if (pr.checks.length === 0 && pr.viewerPermissions.cleanMergeState === true) return "passing";
   return rollup;
+}
+
+function matchesSource(pr: PullRequestDetail, run: IssueAutoFixRun, rule: IssueAutoFixRule) {
+  return (
+    pr.projectId === run.projectId &&
+    pr.headBranch === run.branch &&
+    pr.baseBranch === rule.workflow.baseBranch &&
+    !!pr.headRepositoryNameWithOwner?.trim() &&
+    pr.headRepositoryNameWithOwner.toLowerCase() === pr.repository.toLowerCase() &&
+    Date.parse(pr.createdAt) >= Date.parse(run.createdAt) - 1000
+  );
+}
+
+function mergeReady(pr: PullRequestDetail, method: IssueAutoFixRule["workflow"]["mergeMethod"]) {
+  return (
+    pr.state === "open" &&
+    !pr.isDraft &&
+    pr.mergeability === "mergeable" &&
+    checksState(pr) === "passing" &&
+    !pr.mergeQueue &&
+    pr.reviewDecision !== "changes-requested" &&
+    pr.reviewDecision !== "review-required" &&
+    !pr.rebaseRequired &&
+    !pr.unresolvedThreadsBlockMerge &&
+    pr.viewerPermissions.actions.includes("merge") &&
+    pr.mergeCapabilities[method]
+  );
+}
+
+// Only these adapters send the reviewed SHA with the merge write. GitLab rebases replace it.
+function pinsMergeHead(pr: PullRequestDetail, method: IssueAutoFixRule["workflow"]["mergeMethod"]) {
+  return (
+    ["github", "forgejo", "gitcafe", "tanstack-source"].includes(pr.provider) ||
+    (pr.provider === "gitlab" && method !== "rebase")
+  );
 }
 
 export const makeWorkflow = Effect.gen(function* () {
@@ -49,6 +86,7 @@ export const makeWorkflow = Effect.gen(function* () {
   const watches = yield* Watches.PullRequestWatchService;
   const issues = yield* Issues.IssueService;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const taskFolders = yield* TaskFolders.TaskFolders;
 
   const chooseModel = Effect.fn("IssueAutoFixService.chooseModel")(function* ({
@@ -176,16 +214,20 @@ export const makeWorkflow = Effect.gen(function* () {
     return { ...run, status: "running" as const, error: null };
   });
 
-  const stop = Effect.fn("IssueAutoFixService.stop")(function* (run: IssueAutoFixRun) {
-    if (!run.threadId) return;
-    const thread = yield* orchestrator.getThreadShell(run.threadId);
-    if (!thread || thread.deletedAt) return;
-    if (run.status === "ci_watching" && run.pullRequest)
+  const stopRepair = Effect.fn("IssueAutoFixService.stopRepair")(function* (run: IssueAutoFixRun) {
+    if (run.status === "ci_watching" && run.threadId && run.pullRequest)
       yield* watches.setWatching({
         threadId: run.threadId,
         target: run.pullRequest,
         watching: false,
       });
+  });
+
+  const stop = Effect.fn("IssueAutoFixService.stop")(function* (run: IssueAutoFixRun) {
+    if (!run.threadId) return;
+    const thread = yield* orchestrator.getThreadShell(run.threadId);
+    if (!thread || thread.deletedAt || thread.projectId !== run.projectId) return;
+    yield* stopRepair(run);
     if (thread.activeRunId)
       yield* threads.dispatch({
         type: "run.interrupt",
@@ -195,15 +237,105 @@ export const makeWorkflow = Effect.gen(function* () {
       });
   });
 
+  const closeIssue = Effect.fn("IssueAutoFixService.closeIssue")(function* (run: IssueAutoFixRun) {
+    const issueRef = { projectId: run.projectId, ...run.issue };
+    const issue = yield* issues.detail({ ...issueRef, refresh: true });
+    if (issue.state.category === "closed") return;
+    const state =
+      issue.states.find((item) => item.category === "closed" && item.closeReason === "completed") ??
+      issue.states.find((item) => item.category === "closed");
+    if (!state)
+      return yield* new IssueAutoFixError({ message: "The tracker has no closed state." });
+    yield* issues.setState({ ...issueRef, state: state.name });
+  });
+
+  const removeCheckout = Effect.fn("IssueAutoFixService.removeCheckout")(function* (
+    run: IssueAutoFixRun,
+    threadId: ThreadId,
+    path: string,
+  ) {
+    const project = yield* projects.getShell(run.projectId);
+    if (Option.isNone(project) || isSameOrInsideProjectPath(path, project.value.workspaceRoot))
+      return yield* new IssueAutoFixError({ message: "The project folder is protected." });
+    const cwd = project.value.workspaceRoot;
+    const refuse = (cause?: unknown) =>
+      new GitCommandError({
+        operation: "IssueAutoFixService.removeCheckout",
+        command: "git worktree",
+        cwd,
+        detail: "Could not safely release the automation worktree.",
+        cause,
+      });
+    yield* taskFolders.removeWorktree({
+      cwd,
+      path,
+      force: false,
+      projectCommands: "request-not-permitted",
+      beforeRemoveCheckout: Effect.gen(function* () {
+        const [entry] = yield* git.inspectWorktrees(cwd, (candidate) => candidate === path);
+        if (
+          !entry?.valid ||
+          entry.main ||
+          entry.locked ||
+          entry.prunable ||
+          entry.branch !== run.branch
+        )
+          return yield* refuse();
+        const status = yield* git.execute({
+          cwd: path,
+          operation: "IssueAutoFixService.status",
+          args: [
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+          ],
+          maxOutputBytes: 4096,
+          stopAtOutputLimit: true,
+          timeoutMs: 15000,
+        });
+        if (status.stdoutTruncated || status.stdout !== "") return yield* refuse();
+        const ids = yield* taskFolders.worktreeThreadIds(path).pipe(Effect.mapError(refuse));
+        if (ids.length !== 1 || ids[0] !== threadId) return yield* refuse();
+        const current = yield* orchestrator.getThreadShell(threadId).pipe(Effect.mapError(refuse));
+        if (
+          !current ||
+          current.activeRunId !== null ||
+          current.status !== "completed" ||
+          current.branch !== run.branch ||
+          current.worktreePath !== path ||
+          current.projectId !== run.projectId
+        )
+          return yield* refuse();
+        yield* threads
+          .dispatch({
+            type: "thread.workspace.move",
+            commandId: CommandId.make("issue-autofix-release:" + run.id),
+            threadId,
+            projectId: run.projectId,
+            expectedProjectId: run.projectId,
+            expectedWorktreePath: path,
+            worktreePath: null,
+          })
+          .pipe(Effect.mapError(refuse));
+      }),
+    });
+  });
+
   const observe = Effect.fn("IssueAutoFixService.observe")(function* (
     run: IssueAutoFixRun,
     rule: IssueAutoFixRule,
+    live: IssueAutoFixRule,
   ) {
     if (!run.threadId) return yield* new IssueAutoFixError({ message: "Missing thread." });
     const threadId = run.threadId;
     const { workflow, projectId } = rule;
     const thread = yield* orchestrator.getThreadShell(threadId);
-    if (!thread || thread.archivedAt || thread.deletedAt)
+    if (!thread || thread.projectId !== run.projectId || thread.archivedAt || thread.deletedAt)
       return { ...run, status: "cancelled" as const };
     if (run.status === "linking") {
       const issue = yield* issues.detail({ ...run.issue, projectId, brief: true });
@@ -277,13 +409,7 @@ export const makeWorkflow = Effect.gen(function* () {
       }
     }
     const pr = yield* prs.detail(ref);
-    if (
-      pr.headBranch !== run.branch ||
-      pr.baseBranch !== workflow.baseBranch ||
-      (pr.headRepositoryNameWithOwner &&
-        pr.headRepositoryNameWithOwner.toLowerCase() !== pr.repository.toLowerCase()) ||
-      Date.parse(pr.createdAt) < Date.parse(run.createdAt) - 1000
-    )
+    if (!matchesSource(pr, run, rule))
       return {
         ...run,
         status: "failed" as const,
@@ -297,63 +423,40 @@ export const makeWorkflow = Effect.gen(function* () {
       status: run.status === "ci_watching" ? "ci_watching" : "pr_open",
     };
     if (pr.state === "closed") return { ...next, status: "closed" as const };
-    if (pr.state === "merged") {
-      if (workflow.closeIssueOnMerge) {
-        const issueRef = { projectId, ...run.issue };
-        const issue = yield* issues.detail({ ...issueRef, refresh: true });
-        if (issue.state.category !== "closed") {
-          const state =
-            issue.states.find(
-              (item) => item.category === "closed" && item.closeReason === "completed",
-            ) ?? issue.states.find((item) => item.category === "closed");
-          if (!state)
-            return yield* new IssueAutoFixError({ message: "The tracker has no closed state." });
-          yield* issues.setState({ ...issueRef, state: state.name });
-        }
-      }
+    const finishMerge = Effect.fnUntraced(function* (merged: PullRequestDetail) {
       const warnings: string[] = [];
-      if (workflow.deleteBranchOnMerge && pr.viewerPermissions.actions.includes("delete-branch")) {
-        const deleted = yield* prs
-          .runAction({ ...ref, action: "delete-branch" })
-          .pipe(Effect.result);
-        if (deleted._tag === "Failure") {
-          warnings.push("the source branch could not be deleted");
-        }
+      if (workflow.closeIssueOnMerge && (yield* Effect.result(closeIssue(run)))._tag === "Failure")
+        warnings.push("the issue could not be closed");
+      if (
+        workflow.deleteBranchOnMerge &&
+        merged.viewerPermissions.actions.includes("delete-branch")
+      ) {
+        const deleted = yield* Effect.result(prs.runAction({ ...ref, action: "delete-branch" }));
+        if (deleted._tag === "Failure") warnings.push("the source branch could not be deleted");
       }
       if (workflow.deleteWorktreeOnMerge && thread.worktreePath) {
-        const projectShell = yield* projects
-          .getShell(projectId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        const workspaceRoot = Option.isSome(projectShell) ? projectShell.value.workspaceRoot : null;
-        if (
-          workspaceRoot &&
-          thread.worktreePath !== workspaceRoot &&
-          !isSameOrInsideProjectPath(thread.worktreePath, workspaceRoot)
-        ) {
-          if (thread.activeRunId !== null) {
-            warnings.push("the worktree is still in use by an active turn");
-          } else {
-            const removed = yield* taskFolders
-              .removeWorktree({
-                cwd: workspaceRoot,
-                path: thread.worktreePath,
-                force: false,
-                projectCommands: "request-not-permitted",
-              })
-              .pipe(Effect.result);
-            if (removed._tag === "Failure") {
-              warnings.push("the worktree could not be removed");
-            }
-          }
-        }
+        if (thread.activeRunId !== null)
+          warnings.push("the worktree is still in use by an active turn");
+        else if (
+          (yield* Effect.result(removeCheckout(run, threadId, thread.worktreePath)))._tag ===
+          "Failure"
+        )
+          warnings.push("the worktree could not be removed");
       }
       return {
         ...next,
         status: "merged" as const,
         error: warnings.length > 0 ? `Merged, but ${warnings.join(" and ")}.` : null,
       };
+    });
+    if (pr.state === "merged") return yield* finishMerge(pr);
+    const authorized = live.enabled && live.workflow.autoMergeOnCiPass;
+    const repair = authorized && workflow.enablePrAutoFixCi && live.workflow.enablePrAutoFixCi;
+    if (!repair && run.status === "ci_watching") {
+      yield* stopRepair(run);
+      return { ...next, status: "pr_open" as const };
     }
-    if (workflow.enablePrAutoFixCi && run.status !== "ci_watching") {
+    if (repair && run.status !== "ci_watching") {
       yield* watches.setWatching({
         threadId,
         target: { url: pr.url },
@@ -362,45 +465,32 @@ export const makeWorkflow = Effect.gen(function* () {
       });
       return { ...next, status: "ci_watching" as const };
     }
-    if (
-      workflow.autoMergeOnCiPass &&
-      pr.state === "open" &&
-      !pr.isDraft &&
-      pr.mergeability === "mergeable" &&
-      pr.headSha &&
-      next.checksState === "passing" &&
-      !pr.mergeQueue &&
-      pr.reviewDecision !== "changes-requested" &&
-      pr.reviewDecision !== "review-required" &&
-      !pr.rebaseRequired &&
-      !pr.unresolvedThreadsBlockMerge &&
-      pr.viewerPermissions.actions.includes("merge") &&
-      pr.mergeCapabilities[workflow.mergeMethod]
-    ) {
-      const fresh = yield* prs.summary(
-        { ...ref, allowStale: false },
-        { bypassCache: true, recoverTransientFailure: false },
-      );
+    const method = workflow.mergeMethod;
+    if (authorized && workflow.autoMergeOnCiPass && pr.headSha && mergeReady(pr, method)) {
+      if (!pinsMergeHead(pr, method))
+        return {
+          ...next,
+          error:
+            "Automatic merge skipped. This provider cannot pin the reviewed commit for this merge method.",
+        };
+      const fresh = yield* prs.detail(ref, { bypassCache: true });
       if (
-        fresh.headSha === pr.headSha &&
-        fresh.state === "open" &&
-        fresh.isDraft !== true &&
-        fresh.baseBranch === pr.baseBranch &&
-        fresh.headBranch === run.branch &&
-        (fresh.mergeability === undefined || fresh.mergeability === "mergeable") &&
-        !fresh.mergeQueue &&
-        fresh.reviewDecision !== "changes-requested" &&
-        fresh.reviewDecision !== "review-required" &&
-        (fresh.checksState == null || fresh.checksState === "passing")
+        fresh.provider !== pr.provider ||
+        fresh.repository !== pr.repository ||
+        fresh.number !== pr.number ||
+        !matchesSource(fresh, run, rule)
       )
+        return { ...next, error: "Could not verify the pull request source before merging." };
+      if (fresh.state === "merged") return yield* finishMerge(fresh);
+      if (fresh.headSha === pr.headSha && mergeReady(fresh, method))
         yield* prs.runAction({
           ...ref,
           action: "merge",
-          mergeMethod: workflow.mergeMethod,
+          mergeMethod: method,
           expectedHeadSha: pr.headSha,
         });
     }
     return next;
   });
-  return { launch, chooseModel, stop, observe, availableBranch };
+  return { launch, chooseModel, stop, stopRepair, observe, availableBranch };
 });
