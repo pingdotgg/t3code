@@ -345,12 +345,16 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
     return "";
   }
 
+  // Git names a clone of `app/.git` after the checkout, `app`.
+  if (segments.at(-1) === ".git" && segments.length > (hasHost ? 2 : 1)) {
+    segments.pop();
+  }
   const lastSegment = segments.at(-1)?.trim() ?? "";
   if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
     return "";
   }
   const name = lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
-  return name === "." || name === ".." ? "" : name;
+  return name === "." || name === ".." || name === "~" ? "" : name;
 }
 
 /** The folder a clone gets below its base: `<repo>`, or `<host>/<owner>/<repo>` like ghq. */
