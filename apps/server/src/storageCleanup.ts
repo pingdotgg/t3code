@@ -698,12 +698,38 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  /** The folders T3 makes worktrees in, as they are on disk. */
+  const managedRoots = Effect.fnUntraced(function* (serverSettings: ServerSettings) {
+    const roots: Array<string> = [];
+    // A git worktree's dev home is seeded from real data, so its threads and any
+    // copied settings can point at the developer's real worktrees.
+    const isWorktreeDevHome =
+      (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
+    for (const directory of isWorktreeDevHome
+      ? [config.worktreesDir]
+      : managedWorktreesDirectories(
+          serverSettings,
+          config.worktreesDir,
+          path,
+          yield* HostProcess.HomeDirectory,
+        )) {
+      const root = yield* fs.exists(directory).pipe(
+        Effect.flatMap((exists) => (exists ? fs.realPath(directory) : Effect.succeed(null))),
+        Effect.orElseSucceed(() => null),
+      );
+      if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
+    }
+    return roots;
+  });
+
   // Worktrees from before T3 kept its lock on them are still open to a sandboxed
   // `git worktree prune`. The first sweep after a start locks them, so no request waits for it.
   let recordedWorktreesLocked = false;
   const lockRecordedWorktrees = Effect.fn("StorageCleanup.lockRecordedWorktrees")(function* (
-    threads: ReadonlyArray<{ readonly worktreePath: string | null }>,
+    serverSettings: ServerSettings,
   ) {
+    const { threads } = yield* readThreads();
+    const roots = yield* managedRoots(serverSettings);
     const layoutByProject = new Map<string, boolean>();
     for (const worktreePath of new Set(threads.map((thread) => thread.worktreePath))) {
       if (worktreePath === null || isWslSharePath(worktreePath)) continue;
@@ -711,6 +737,12 @@ const make = Effect.gen(function* () {
         .find(worktreePath)
         .pipe(Effect.orElseSucceed(() => undefined));
       if (taskFolder === undefined) continue;
+      // A worktree elsewhere is one the user made and attached a thread to: its lock is theirs to set.
+      const managed = yield* fs.realPath(taskFolder?.root ?? worktreePath).pipe(
+        Effect.map((real) => roots.some((root) => inside(root, real))),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!managed) continue;
       if (taskFolder !== null) {
         // A project's own remove command may run `git worktree remove` on what its create made.
         const projectId = taskFolder.projectId;
@@ -1764,25 +1796,7 @@ const make = Effect.gen(function* () {
       return { waiting: false, kept: [] };
     let waiting = false;
     const kept: string[] = [];
-    const roots: Array<string> = [];
-    // A git worktree's dev home is seeded from real data, so its threads and any
-    // copied settings can point at the developer's real worktrees.
-    const isWorktreeDevHome =
-      (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
-    for (const directory of isWorktreeDevHome
-      ? [config.worktreesDir]
-      : managedWorktreesDirectories(
-          serverSettings,
-          config.worktreesDir,
-          path,
-          yield* HostProcess.HomeDirectory,
-        )) {
-      const root = yield* fs.exists(directory).pipe(
-        Effect.flatMap((exists) => (exists ? fs.realPath(directory) : Effect.succeed(null))),
-        Effect.orElseSucceed(() => null),
-      );
-      if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
-    }
+    const roots = yield* managedRoots(serverSettings);
     const scratchRoot = yield* fs
       .realPath(scratchFolderRoot(config.baseDir, path))
       .pipe(Effect.orElseSucceed(() => null));
@@ -1980,14 +1994,6 @@ const make = Effect.gen(function* () {
               ),
     );
     const snapshot = yield* readThreads();
-    if (!recordedWorktreesLocked) {
-      recordedWorktreesLocked = true;
-      yield* lockRecordedWorktrees(snapshot.threads).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("could not lock recorded worktrees", { cause }),
-        ),
-      );
-    }
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
     const projectsById = new Map(snapshot.projects.map((entry) => [entry.id, entry]));
     // Failures are cached too, so one broken repository costs one fetch per sweep.
@@ -3383,6 +3389,15 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
+    // Before and apart from cleanup, which does nothing while every cleanup rule is off.
+    if (!recordedWorktreesLocked) {
+      recordedWorktreesLocked = true;
+      yield* lockRecordedWorktrees(serverSettings).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not lock recorded worktrees", { cause }),
+        ),
+      );
+    }
     const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries, trigger).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
