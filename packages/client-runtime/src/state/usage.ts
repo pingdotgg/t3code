@@ -76,6 +76,15 @@ const legacyClaudeResetWindows = new Map([
 
 type ResetAccount = Pick<LimitAccount, "driver" | "limits">;
 
+function creditsForUsageBars({ driver, limits }: ResetAccount) {
+  const credits = limits.resetCredits;
+  if (!credits?.availableCount || credits.options?.length === 0) return undefined;
+  // A total from an older Claude server could be entirely Fable credits. Only the
+  // account-level composer can offer it without implying that it resets a specific bar.
+  if (driver === "claudeAgent" && !credits.options) return undefined;
+  return credits;
+}
+
 function resetWindowId(account: ResetAccount, option: ServerProviderResetCreditOption) {
   return (
     option.displayWindowId ??
@@ -85,7 +94,7 @@ function resetWindowId(account: ResetAccount, option: ServerProviderResetCreditO
 
 /** A single account can show one total in its heading unless the choices differ by bar. */
 export function resetCountInHeading(account: ResetAccount): number {
-  const credits = account.limits.resetCredits;
+  const credits = creditsForUsageBars(account);
   return credits?.options?.some((option) => resetWindowId(account, option) !== undefined)
     ? 0
     : (credits?.availableCount ?? 0);
@@ -95,9 +104,8 @@ export function resetCreditsForWindow(
   account: ResetAccount,
   windowId: string,
 ): ServerProviderResetCredits | undefined {
-  const credits = account.limits.resetCredits;
-  if (!credits?.availableCount) return undefined;
-  if (!credits.options) return credits;
+  const credits = creditsForUsageBars(account);
+  if (!credits?.options) return credits;
   const options = credits.options.filter((option) => {
     const target = resetWindowId(account, option);
     return target === undefined || target === windowId;

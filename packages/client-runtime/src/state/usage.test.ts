@@ -52,6 +52,14 @@ it("keeps older Claude servers' Fable grants out of the weekly reset choices", (
     availableCount: 2,
     options: [fable],
   });
+
+  const total = { availableCount: 1, nextCreditId: "fb" };
+  const limits = { ...account.limits, resetCredits: total };
+  const untyped = { ...account, limits };
+  expect(resetCountInHeading(untyped)).toBe(0);
+  expect(resetCreditsForWindow(untyped, "seven_day")).toBeUndefined();
+  const codex = { driver: ProviderDriverKind.make("codex"), limits };
+  expect(resetCreditsForWindow(codex, "seven_day")).toEqual(total);
 });
 
 const input = {

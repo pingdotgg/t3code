@@ -121,7 +121,7 @@ export function ResetCredits(props: {
     );
   };
 
-  const choices = credits ? resetCreditChoices(credits, input, now, false, m) : [];
+  const choices = credits?.availableCount ? resetCreditChoices(credits, input, now, false, m) : [];
   const using = m(msg({ context: "reset credit is being used" })`Using…`);
   // A refresh can remove the last matching choice before the redemption result arrives.
   const feedback = busyKey && !choices.some((choice) => choice.key === busyKey) ? using : status;
