@@ -1140,6 +1140,17 @@ function isHttpTransferFailure(stderr: string): boolean {
     );
 }
 
+// Covers an SSH connection the other side dropped, not a refused connection, key or host key.
+function isSshConnectionDrop(stderr: string): boolean {
+  return stderr
+    .split(/\r?\n/)
+    .some((line) =>
+      /^(?:(?:kex|ssh)_exchange_identification: .*\bConnection (?:closed|reset) by\b|Connection (?:closed|reset) by \S+ port \d+|Connection to \S+ closed by remote host\b|client_loop: send disconnect: )/i.test(
+        line.trim(),
+      ),
+    );
+}
+
 interface Trace2Monitor {
   readonly env: NodeJS.ProcessEnv;
   readonly flush: Effect.Effect<void, never>;
@@ -11777,10 +11788,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return run(stallBoundedEnv).pipe(
         Effect.flatMap((result) => {
           if (result.exitCode === 0) return Effect.succeed(result);
-          // A fetch that lost a ref to another fetch (say, the status poll) or a
-          // stalled socket succeeds on a rerun. The low-speed limit also aborts a
-          // remote that is slow but alive, so the one rerun drops it.
-          if (isRefLockFailure(result.stderr) || isHttpTransferFailure(result.stderr)) {
+          // A fetch that lost a ref to another fetch (say, the status poll), a stalled
+          // socket or a dropped SSH connection succeeds on a rerun. The low-speed limit also
+          // aborts a remote that is slow but alive, so the one rerun drops it.
+          if (
+            isRefLockFailure(result.stderr) ||
+            isHttpTransferFailure(result.stderr) ||
+            isSshConnectionDrop(result.stderr)
+          ) {
             return run(options.env);
           }
           return Effect.succeed(result);
