@@ -9,10 +9,15 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { mSource, msg } from "gt-i18n";
+import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ResetCreditReminder } from "@t3tools/contracts/settings";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { errorDisplayMessage } from "../errors/translatable.ts";
+import { providerNames } from "../providerSignIn.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
@@ -178,4 +183,92 @@ export async function refreshUsage({
       });
     }),
   );
+}
+
+const REMINDER_LEAD_MS: Record<Exclude<ResetCreditReminder, "off">, number> = {
+  "1h": 60 * 60_000,
+  "6h": 6 * 60 * 60_000,
+  "24h": 24 * 60 * 60_000,
+};
+
+/** The soonest banked credit that is inside the reminder lead and not yet expired, if any. */
+export function expiringResetCredit(
+  credits: ReadonlyArray<ServerProviderResetCredits | undefined>,
+  reminder: ResetCreditReminder,
+  nowMs: number,
+): { readonly availableCount: number; readonly expiresAt: number } | null {
+  if (reminder === "off") return null;
+  let soonest: { readonly availableCount: number; readonly expiresAt: number } | null = null;
+  for (const entry of credits) {
+    const expiresAt = entry?.nextExpiresAt ? Date.parse(entry.nextExpiresAt) : Number.NaN;
+    if (!entry?.availableCount || !(expiresAt > nowMs)) continue;
+    if (expiresAt - REMINDER_LEAD_MS[reminder] > nowMs) continue;
+    if (soonest === null || expiresAt < soonest.expiresAt) {
+      soonest = { availableCount: entry.availableCount, expiresAt };
+    }
+  }
+  return soonest;
+}
+
+export interface ResetCreditReminderDue {
+  /** Stable per credit expiry and lead: dedupes a reminder across reloads and names its notification. */
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly providerName: string;
+  readonly availableCount: number;
+  readonly expiresAt: number;
+  readonly remindAt: number;
+}
+
+/** Reminders each environment's settings ask for, soonest first; expired credits are left out. */
+export function resetCreditReminders(
+  environments: ReadonlyMap<
+    EnvironmentId,
+    { readonly serverConfig: Pick<ServerConfig, "providers" | "settings"> | null }
+  >,
+  nowMs: number,
+): ReadonlyArray<ResetCreditReminderDue> {
+  const reminders: ResetCreditReminderDue[] = [];
+  for (const [environmentId, { serverConfig }] of environments) {
+    const lead = serverConfig?.settings.resetCreditReminder;
+    if (!serverConfig || lead === undefined || lead === "off") continue;
+    for (const provider of serverConfig.providers) {
+      const credits = provider.usageLimits?.resetCredits;
+      const expiresAt = credits?.nextExpiresAt ? Date.parse(credits.nextExpiresAt) : Number.NaN;
+      if (!provider.enabled || !credits?.availableCount || !(expiresAt > nowMs)) continue;
+      reminders.push({
+        key: `${environmentId}:${provider.instanceId}:${credits.nextExpiresAt}:${lead}`,
+        environmentId,
+        providerName: providerNames(provider).name,
+        availableCount: credits.availableCount,
+        expiresAt,
+        remindAt: expiresAt - REMINDER_LEAD_MS[lead],
+      });
+    }
+  }
+  return reminders.sort((a, b) => a.remindAt - b.remindAt);
+}
+
+export function resetCreditReminderText(
+  reminder: Pick<ResetCreditReminderDue, "providerName" | "availableCount" | "expiresAt">,
+  nowMs: number,
+  resolve: M = mSource,
+): { readonly title: string; readonly body: string } {
+  const values = {
+    name: reminder.providerName,
+    count: reminder.availableCount,
+    expires: formatDuration(reminder.expiresAt - nowMs, resolve),
+  };
+  return {
+    title: resolve(msg("Reset credit expiring soon")),
+    body: resolve(
+      msg`${plural(
+        { count: values.count },
+        {
+          one: part`Your ${{ name: values.name }} reset credit expires in ${{ expires: values.expires }}. Use it the next time you hit a limit.`,
+          other: part`You have ${{ count: values.count }} ${{ name: values.name }} reset credits. The next one expires in ${{ expires: values.expires }}.`,
+        },
+      )}`,
+    ),
+  };
 }

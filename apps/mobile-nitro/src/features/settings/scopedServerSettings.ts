@@ -55,6 +55,8 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleAfterDays",
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
+  "autoUseResetCredits",
+  "resetCreditReminder",
 ]);
 
 export function clampAutoSettleDays(value: number): number {

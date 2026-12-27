@@ -1,4 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
@@ -13,7 +16,13 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import {
+  expiringResetCredit,
+  refreshUsage,
+  refreshUsageLimits,
+  resetCreditReminders,
+  resetCreditReminderText,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -157,5 +166,66 @@ describe("limits refresh cooldown", () => {
     expect(await joined).toBe("new limits");
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
+  });
+});
+
+describe("resetCreditReminders", () => {
+  const now = Date.parse("2026-12-25T07:00:00.000Z");
+  const config = (
+    resetCreditReminder: ServerSettings["resetCreditReminder"],
+    nextExpiresAt: string,
+    enabled = true,
+  ) => ({
+    serverConfig: {
+      settings: { ...DEFAULT_SERVER_SETTINGS, resetCreditReminder },
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("claude"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          displayName: "Claude",
+          enabled,
+          usageLimits: {
+            checkedAt: "2026-12-25T06:00:00.000Z",
+            windows: [],
+            resetCredits: { availableCount: 1, nextExpiresAt },
+          },
+        } as unknown as ServerProvider,
+      ],
+    },
+  });
+
+  it("reminds the chosen lead before a live credit expires, soonest first", () => {
+    const reminders = resetCreditReminders(
+      new Map([
+        [EnvironmentId.make("a"), config("24h", "2026-12-26T08:59:00.000Z")],
+        [EnvironmentId.make("b"), config("1h", "2026-12-25T08:59:00.000Z")],
+        [EnvironmentId.make("off"), config("off", "2026-12-25T08:59:00.000Z")],
+        [EnvironmentId.make("expired"), config("24h", "2026-12-25T06:59:00.000Z")],
+        [EnvironmentId.make("disabled"), config("24h", "2026-12-25T08:59:00.000Z", false)],
+      ]),
+      now,
+    );
+    expect(reminders.map(({ environmentId, remindAt }) => [environmentId, remindAt])).toEqual([
+      ["b", Date.parse("2026-12-25T07:59:00.000Z")],
+      ["a", Date.parse("2026-12-25T08:59:00.000Z")],
+    ]);
+    expect(resetCreditReminderText(reminders[0]!, now).body).toBe(
+      "Your Claude reset credit expires in 1h 59m. Use it the next time you hit a limit.",
+    );
+  });
+
+  it("warns only about credits inside the lead, picking the soonest", () => {
+    const credits = [
+      { availableCount: 2, nextExpiresAt: "2026-12-25T20:00:00.000Z" },
+      { availableCount: 1, nextExpiresAt: "2026-12-25T09:00:00.000Z" },
+      { availableCount: 1, nextExpiresAt: "2026-12-25T06:00:00.000Z" },
+      undefined,
+    ];
+    expect(expiringResetCredit(credits, "24h", now)).toEqual({
+      availableCount: 1,
+      expiresAt: Date.parse("2026-12-25T09:00:00.000Z"),
+    });
+    expect(expiringResetCredit(credits, "1h", now)).toBeNull();
+    expect(expiringResetCredit(credits, "off", now)).toBeNull();
   });
 });

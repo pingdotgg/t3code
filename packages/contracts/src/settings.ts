@@ -1511,6 +1511,14 @@ const WorkflowSkippedRunsKept = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAX_WORKFLOW_SKIPPED_RUNS_KEPT }),
 );
 
+/** How long before a free reset expires to remind the user. */
+export const ResetCreditReminder = Schema.Literals(["off", "1h", "6h", "24h"]);
+export type ResetCreditReminder = typeof ResetCreditReminder.Type;
+
+/** When a limited thread may spend a free reset; `beforeExpiry` only spends one that would lapse before the limit refills. */
+export const ResetCreditAutoUse = Schema.Literals(["off", "whenLimited", "beforeExpiry"]);
+export type ResetCreditAutoUse = typeof ResetCreditAutoUse.Type;
+
 const UsageHistoryRetentionDays = Schema.Union([
   Schema.Int.check(Schema.isGreaterThan(0)),
   Schema.Literal("unlimited"),
@@ -1653,6 +1661,8 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  resetCreditReminder: ResetCreditReminder.pipe(Schema.withDecodingDefault(Effect.succeed("24h"))),
+  autoUseResetCredits: ResetCreditAutoUse.pipe(Schema.withDecodingDefault(Effect.succeed("off"))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2451,6 +2461,8 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  resetCreditReminder: Schema.optionalKey(ResetCreditReminder),
+  autoUseResetCredits: Schema.optionalKey(ResetCreditAutoUse),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),

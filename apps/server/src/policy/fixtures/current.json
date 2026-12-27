@@ -7,6 +7,7 @@
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
     "autoUpdateProviders": { "value": false, "locked": true },
+    "autoUseResetCredits": { "value": "off", "locked": true },
     "automaticGitFetchInterval": { "value": 30000, "locked": true },
     "backgroundActivity": {
       "value": { "schemaVersion": 1, "profile": "balanced", "overrides": {} },
@@ -75,6 +76,7 @@
     "pullRequestMergeMethod": { "value": "squash", "locked": true },
     "removeAgentCreditsOnMerge": { "value": false, "locked": true },
     "requireConnectDeviceApproval": { "value": true, "locked": true },
+    "resetCreditReminder": { "value": "24h", "locked": true },
     "responseStreamingMode": { "value": "paragraph", "locked": true },
     "reviewGuideInstructions": { "value": "", "locked": true },
     "reviewGuideModelSelection": { "value": null, "locked": true },

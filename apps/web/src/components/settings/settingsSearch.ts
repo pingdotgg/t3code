@@ -544,6 +544,20 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "auto-use-reset-credits",
+    title: msg("Use reset credits automatically"),
+    to: "/settings/threads",
+    searchTerms: [msg("free reset credit usage limit redeem spend auto continue")],
+  },
+  {
+    id: "reset-credit-reminder",
+    title: msg("Reset credit reminders"),
+    to: "/settings/threads",
+    searchTerms: [
+      msg("free reset credit expire expiring warn warning notify notification reminder"),
+    ],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",

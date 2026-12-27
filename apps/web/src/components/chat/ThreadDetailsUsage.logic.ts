@@ -125,3 +125,12 @@ export function poolSources(window: Pick<LimitPoolWindow, "members">) {
   const signedIn = window.members.some(({ account }) => account.environments.length > 0);
   return { hubs: [...new Set(hubs)], signedIn };
 }
+
+/** Banked reset credits of every account the thread's limits come from. */
+export function threadResetCredits(limits: ThreadDetailsLimits | null) {
+  if (limits === null) return [];
+  if (limits.kind === "instance") return [limits.limits.resetCredits];
+  return limits.windows.flatMap((window) =>
+    window.columns.map((column) => column.account.limits.resetCredits),
+  );
+}

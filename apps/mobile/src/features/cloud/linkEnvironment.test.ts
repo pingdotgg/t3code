@@ -94,6 +94,8 @@ function layerCloudClient() {
         clearAgentAwarenessRegistrationRecord: Effect.void,
         loadRecentThreadShortcuts: Effect.succeed([]),
         saveRecentThreadShortcuts: () => Effect.void,
+        loadResetCreditReminders: Effect.succeed({}),
+        saveResetCreditReminders: () => Effect.void,
       }),
     ),
     ManagedRelay.layer({
