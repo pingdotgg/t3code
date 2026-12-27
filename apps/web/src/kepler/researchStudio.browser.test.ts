@@ -3,6 +3,7 @@ import {
   analysis,
   outlineFrom,
   approvable,
+  isApproved,
   decide,
   reviewChecks,
   makeArchive,
@@ -46,7 +47,7 @@ it("requires distinct drivers, identical evidence and completed reports before c
     ])[0]?.prompt,
   ).toContain("Objection");
 });
-it("requires exact passage, preserves decisions, and invalidates sign-off on edits", async () => {
+it("accepts reasoned decisions, checks given quotes and signs off one exact text", async () => {
   const study: Study = {
     id: "id",
     at: "t",
@@ -71,11 +72,18 @@ it("requires exact passage, preserves decisions, and invalidates sign-off on edi
     reason: "Checked",
   };
   expect(decide(study, d)).toBeUndefined();
+  expect(decide(study, { ...d, quote: "", reason: " " })).toBeUndefined();
+  expect(decide(study, { ...d, quote: "", source: "" })?.decisions).toHaveLength(1);
   const resolved = decide(study, { ...d, quote: "The result was 7." })!;
-  expect(approvable(resolved)).toBe(false);
-  const checked = { ...resolved, checked: reviewChecks(resolved) };
-  expect(approvable(checked)).toBe(true);
-  const approved = { ...checked, approval: { by: "Test", at: "t" } };
+  expect(approvable(resolved, draft)).toBe(false);
+  const checked = { ...resolved, checked: reviewChecks(resolved, draft) };
+  expect(approvable(checked, draft)).toBe(true);
+  const later = { ...draft, body: "Edited. " + draft.body };
+  expect(approvable(checked, later)).toBe(false);
+  expect(approvable({ ...checked, checked: reviewChecks(checked, later) }, later)).toBe(true);
+  const approved = { ...checked, approval: { by: "Test", at: "t", draft } };
+  expect(isApproved(approved, draft)).toBe(true);
+  expect(isApproved(approved, later)).toBe(false);
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(
     await (await makeArchive({ ...draft, body: "edited" }, [approved])).arrayBuffer(),

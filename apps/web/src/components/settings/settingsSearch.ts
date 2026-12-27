@@ -193,9 +193,22 @@ const NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
 }));
 
 /** Sidebar groups. Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return hasSecretProvidersEnvironment ? ALL_SETTINGS_NAV_GROUPS : NAV_GROUPS_WITHOUT_SECRETS;
+export function settingsNavGroups(hasSecretProvidersEnvironment: boolean, developerTools = true) {
+  const groups = hasSecretProvidersEnvironment
+    ? ALL_SETTINGS_NAV_GROUPS
+    : NAV_GROUPS_WITHOUT_SECRETS;
+  if (developerTools) return groups;
+  // Search still finds these, so nothing becomes unreachable.
+  return groups.map((group) => ({
+    ...group,
+    paths: group.paths.filter((path) => !DEVELOPER_SETTINGS.includes(path)),
+  }));
 }
+const DEVELOPER_SETTINGS: ReadonlyArray<SettingsPath> = [
+  "/settings/diffs",
+  "/settings/source-control",
+  "/settings/worktrees",
+];
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;

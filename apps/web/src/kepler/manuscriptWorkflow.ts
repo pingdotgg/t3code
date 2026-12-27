@@ -1,6 +1,7 @@
 import {
   auditCitations,
   roomPrompt,
+  sourceId,
   type RoomExcerpt,
   type roomChoices,
 } from "@t3tools/client-runtime/research-room";
@@ -98,7 +99,8 @@ export type Draft = {
 };
 export type Stage = "review" | "synthesis" | "verification";
 export type Assignment = { key: string; label: string; role: string; prompt: string };
-export type Job = Assignment & {
+/** The exact message stays in the job's own chat, so it is not stored a second time. */
+export type Job = Omit<Assignment, "prompt"> & {
   id: string;
   answer?: string;
   actual?: string;
@@ -122,9 +124,9 @@ export type Study = {
   rounds: Round[];
   decisions: Decision[];
   checked: string[];
-  approval?: { by: string; at: string };
+  /** `draft` is the text that was approved. Older records approved the reviewed text itself. */
+  approval?: { by: string; at: string; draft?: Draft };
 };
-export type Notebook = { draft: Draft; history: Study[] };
 export const emptyDraft: Draft = {
   title: "",
   body: "",
@@ -135,34 +137,6 @@ export const emptyDraft: Draft = {
   artifact: "",
   filename: "",
 };
-export function loadBook(key: string): Notebook | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return { draft: emptyDraft, history: [] };
-    const b: Notebook = JSON.parse(raw);
-    const valid = (d: Draft) =>
-      typeof d?.body === "string" &&
-      typeof d.artifact === "string" &&
-      Object.hasOwn(checks, d.guide) &&
-      Array.isArray(d.sources) &&
-      d.sources.every((s) => typeof s.title === "string" && typeof s.text === "string");
-    return valid(b.draft) &&
-      Array.isArray(b.history) &&
-      b.history.every(
-        (h) =>
-          valid(h.draft) &&
-          Object.hasOwn(tasks, h.task) &&
-          Array.isArray(h.decisions) &&
-          Array.isArray(h.checked) &&
-          h.rounds?.length &&
-          h.rounds.every((r) => r.jobs.length && r.jobs.every((j) => typeof j.prompt === "string")),
-      )
-      ? b
-      : null;
-  } catch {
-    return null;
-  }
-}
 const roles = [
   "Methods and design",
   "Statistics and uncertainty",
@@ -282,42 +256,50 @@ export function plan(
     return { key: target.key, label: target.label, role, prompt };
   });
 }
-export function reviewChecks(study: Study) {
-  const draft = study.draft;
+const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
+export const editedSinceReview = (study: Study, draft: Draft) => !sameDraft(study.draft, draft);
+/** An approval covers one exact text. Later edits need a new sign-off, not a new review. */
+export function isApproved(study: Study, draft: Draft) {
+  return Boolean(study.approval && sameDraft(study.approval.draft ?? study.draft, draft));
+}
+export function reviewChecks(study: Study, draft: Draft) {
   return [
     ...checks.General,
     ...(draft.guide === "General" ? [] : checks[draft.guide]),
-    ...auditCitations(draft.body, draft.sources).map(
-      (r, i) => "Passage " + (i + 1) + " · " + r.id + " · " + r.claim,
-    ),
+    ...auditCitations(draft.body, draft.sources).map((r) => "Check " + r.id + " · " + r.claim),
     "Resolve every disagreement and check references outside the automatic scan",
-  ];
+    ...(editedSinceReview(study, draft)
+      ? ["Reread every change made since the review, because no reviewer has seen it"]
+      : []),
+  ].filter((check, i, all) => all.indexOf(check) === i);
 }
-export function approvable(study: Study) {
+const settled = (action: string | undefined) => action === "Resolved" || action === "Declined";
+export function approvable(study: Study, draft: Draft) {
   const stages = study.rounds.map((r) => r.stage);
   const jobs = study.rounds.flatMap((r) => r.jobs);
-  const rows = auditCitations(study.draft.body, study.draft.sources);
   return (
-    !study.approval &&
-    study.draft.sources.some((s) => s.text.trim()) &&
+    !isApproved(study, draft) &&
+    draft.sources.some((s) => s.text.trim()) &&
     jobs.length > 0 &&
     jobs.every(
-      (j) => j.answer && study.decisions.findLast((d) => d.review === j.id)?.action === "Resolved",
+      (j) => j.answer && settled(study.decisions.findLast((d) => d.review === j.id)?.action),
     ) &&
     (study.task !== "Review swarm" || stages.join(",") === "review,synthesis,verification") &&
-    !rows.some((r) => !study.draft.sources[Number(r.id.slice(1)) - 1]?.text.trim()) &&
-    reviewChecks(study).every((c) => study.checked.includes(c))
+    auditCitations(draft.body, draft.sources).every((r) =>
+      draft.sources.some((s, i) => sourceId(s, i) === r.id && s.text.trim()),
+    ) &&
+    reviewChecks(study, draft).every((c) => study.checked.includes(c))
   );
 }
+/** A quote is optional, since many criticisms are about wording. A given quote must be exact. */
 export function decide(study: Study, decision: Decision) {
   if (
-    study.approval ||
     !decision.reason.trim() ||
     !study.rounds.some((r) => r.jobs.some((j) => j.id === decision.review && j.answer))
   )
     return;
   if (
-    decision.action === "Resolved" &&
+    decision.quote.trim() &&
     (decision.quote.trim().length < 8 ||
       !study.draft.sources.find((s) => s.id === decision.source)?.text.includes(decision.quote))
   )
@@ -345,19 +327,21 @@ export async function makeArchive(draft: Draft, history: Study[]) {
     zip.file(name, data);
   }
   const json = (data: unknown) => JSON.stringify(data, null, 2) + "\n";
-  const latest = history[0];
-  const current =
-    latest && JSON.stringify(latest.draft) === JSON.stringify(draft) ? latest : undefined;
+  const current = history[0];
+  const approval = current && isApproved(current, draft) ? current.approval : undefined;
   await put("manuscript.md", draft.body);
   await put("revision.json", json(draft));
-  await put("sources.json", json(draft.sources.map((s, i) => ({ ...s, citation: "S" + (i + 1) }))));
+  await put(
+    "sources.json",
+    json(draft.sources.map((s, i) => ({ ...s, citation: sourceId(s, i) }))),
+  );
   await put(
     "references.txt",
     draft.sources
       .map(
         (s, i) =>
-          "[S" +
-          (i + 1) +
+          "[" +
+          sourceId(s, i) +
           "] " +
           s.title +
           " " +
@@ -396,9 +380,12 @@ export async function makeArchive(draft: Draft, history: Study[]) {
     "report.md",
     [
       "# " + draft.title,
-      current?.approval
-        ? "Human approval recorded by " + current.approval.by + " on " + current.approval.at
+      approval
+        ? "Human approval recorded by " + approval.by + " on " + approval.at
         : "DRAFT · No approval for the latest revision and review.",
+      ...(current && editedSinceReview(current, draft)
+        ? ["The manuscript was edited after this review. history.json holds the reviewed text."]
+        : []),
       "Private working archive. Contains sources, notes, data, model outputs and earlier drafts. Do not upload wholesale.",
       "Local citation scan covers the first 100 [S#] references. Flags are heuristics. Model judgments and human decisions are recorded separately. No automatic scientific validation.",
       "CSV summary uses unquoted comma-separated rows, first line headers, blank cells omitted per column. Other analyses need independent reproduction.",

@@ -9,6 +9,7 @@ import {
   type Paper,
   type Publication,
 } from "./researchPapers";
+import { FileButton } from "./StudyStatus";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 
@@ -145,7 +146,7 @@ export function ResearchLibrary({
   }
   return (
     <>
-      <details className="group border-b pb-2">
+      <details open className="group border-b pb-2">
         <summary className="cursor-pointer font-medium">
           <T>Find papers</T>
         </summary>
@@ -246,18 +247,15 @@ export function ResearchLibrary({
             per file.
           </T>
         </p>
-        <input
-          type="file"
-          accept=".pdf,application/pdf"
-          aria-label={gt`Index PDF`}
-          disabled={loading}
-          className="my-2 w-full text-xs file:mr-2 file:cursor-pointer file:rounded-md file:border file:p-2"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (file) void change(file);
-          }}
-        />
+        <div className="my-2">
+          <FileButton
+            accept=".pdf,application/pdf"
+            label={gt`Index PDF`}
+            choose={(file) => void change(file)}
+          >
+            <T>Add a PDF</T>
+          </FileButton>
+        </div>
         {loading && (
           <p role="status" className={hint}>
             <T>Opening index…</T>

@@ -2,7 +2,11 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { ResearchNavigation, type Area } from "./ResearchNavigation";
 import { TeamPicker } from "./TeamPicker";
 import { ResearchStudio } from "./ResearchStudio";
-import { SourceShelf, readShelf } from "./SourceShelf";
+import { SourceShelf } from "./SourceShelf";
+import { StudyStatus } from "./StudyStatus";
+import { discussionFile, shelfFile } from "./studyData";
+import { useStudyFile } from "./studyFiles";
+import ChatMarkdown from "../components/ChatMarkdown";
 import type { StudioSource } from "./manuscriptWorkflow";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import * as Schema from "effect/Schema";
@@ -13,9 +17,9 @@ import {
   auditCitations,
   evidenceAtSend,
   maxRoomCharacters,
+  modelName,
   roomChoices,
   roomPrompt,
-  type RoomExcerpt,
   type RoomPhase,
 } from "@t3tools/client-runtime/research-room";
 import type {
@@ -37,6 +41,8 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { Button } from "../components/ui/button";
 import { useDeveloperTools } from "./useResearchTools";
 
+import { useAtomCommand } from "../state/use-atom-command";
+import { threadEnvironment } from "../state/threads";
 import { Textarea } from "../components/ui/textarea";
 
 const field = "w-full min-w-0 rounded-lg border bg-background px-2 py-2 text-sm";
@@ -44,29 +50,22 @@ const card = "min-w-0 rounded-xl border bg-background p-3 space-y-2";
 const subtle = "text-xs leading-relaxed text-muted-foreground";
 
 type Source = StudioSource;
-type Discussion = { history: RoomExcerpt[]; question: string; ids: string[]; team: string[] };
-function readDiscussion(key: string): Discussion | null {
-  try {
-    const data = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (
-      typeof data?.question === "string" &&
-      Array.isArray(data.ids) &&
-      data.ids.length <= 4 &&
-      data.ids.every((id: unknown) => typeof id === "string") &&
-      Array.isArray(data.team) &&
-      data.team.every((id: unknown) => typeof id === "string") &&
-      Array.isArray(data.history) &&
-      data.history.every(
-        (r: RoomExcerpt) => typeof r?.title === "string" && typeof r.text === "string",
-      )
-    )
-      return data;
-  } catch {
-    return null;
-  }
-  return null;
-}
+const Composer = Schema.Struct({
+  area: Schema.Literals(["chat", "sources", "studio"]),
+  phase: Schema.Literals(["group", "ask", "verify", "critique", "synthesis"]),
+  question: Schema.String,
+  picks: Schema.NullOr(Schema.Array(Schema.String)),
+  included: Schema.Array(Schema.String),
+});
+const emptyComposer: typeof Composer.Type = {
+  area: "chat",
+  phase: "group",
+  question: "",
+  picks: null,
+  included: [],
+};
 function useParticipant(thread: EnvironmentThreadShell | undefined) {
+  const providers = useAtomValue(primaryServerProvidersAtom);
   const projection = useThreadProjection(
     thread ? scopeThreadRef(thread.environmentId, thread.id) : null,
   )?.projection;
@@ -75,7 +74,7 @@ function useParticipant(thread: EnvironmentThreadShell | undefined) {
   const answer = firstGroupAnswer(projection.runs, projection.messages);
   if (!answer?.text || answer.streaming || run?.status !== "completed") return null;
   return {
-    title: run.modelSelection.instanceId + " / " + run.modelSelection.model,
+    title: modelName(providers, run.modelSelection),
     text: answer.text,
   };
 }
@@ -146,7 +145,7 @@ function Reply({
     : messages.findLast((m) => m.role === "assistant" && m.runId === thread.latestRun?.runId);
   const model =
     projection?.runs.find((r) => r.id === answer?.runId)?.modelSelection ?? thread.modelSelection;
-  const name = model.instanceId + " / " + model.model;
+  const name = modelName(useAtomValue(primaryServerProvidersAtom), model);
   const ready = answer && !answer.streaming && thread.latestRun?.status === "completed";
   return (
     <article className={card}>
@@ -168,8 +167,13 @@ function Reply({
         </p>
       ) : null}
       {answer?.text ? (
-        <div className="max-h-56 overflow-auto text-sm whitespace-pre-wrap break-words">
-          {answer.text}
+        <div className="max-h-96 overflow-auto">
+          <ChatMarkdown
+            text={answer.text}
+            cwd={undefined}
+            isStreaming={answer.streaming}
+            className="text-sm"
+          />
         </div>
       ) : (
         <p className={subtle}>{thread.latestRun?.status}</p>
@@ -208,18 +212,29 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
         t.environmentId === project.environmentId && t.projectId === project.id && !t.delegatedFrom,
     )
     .sort((a, b) => (b.latestUserMessageAt ?? "").localeCompare(a.latestUserMessageAt ?? ""));
-  const [area, setArea] = useState<Area>("chat");
+  const settle = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
+  // Kept on this device, so an unsent question survives opening a chat or reloading the page.
+  const [composer, setComposer] = useLocalStorage(
+    "kepler:composer:" + project.environmentId + ":" + project.id,
+    emptyComposer,
+    Composer,
+  );
+  const { area, phase, question, included } = composer;
+  const patch = (next: Partial<typeof Composer.Type>) =>
+    setComposer((previous) => ({ ...previous, ...next }));
+  const setQuestion = (next: string) => patch({ question: next });
+  const setPhase = (next: RoomPhase) => patch({ phase: next });
+  const setPicks = (next: string[]) => patch({ picks: next });
+  const setIncluded = (next: string[]) => patch({ included: next });
   function go(next: Area) {
-    setArea(next);
+    patch({ area: next });
     setNotice("");
     if (next !== "chat") setPreview(false);
   }
   const [offset, setOffset] = useState(0);
-  const [question, setQuestion] = useState("");
-  const discussionKey = "kepler:group:v1:" + project.environmentId + ":" + project.id;
-  const [discussion, setDiscussion] = useState(() => readDiscussion(discussionKey));
-  const [phase, setPhase] = useState<RoomPhase>("group");
-  const [picks, setPicks] = useState<string[]>(() => discussion?.team ?? []);
+  const talk = useStudyFile(project, discussionFile);
+  const discussion = talk.value.current;
+  const picks = composer.picks ?? discussion?.team ?? [];
   const participants = discussion?.ids.map((id) => threads.find((t) => t.id === id)) ?? [];
   const answers = [
     useParticipant(participants[0]),
@@ -232,7 +247,11 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
     ? [
         ...(trimHistory ? [] : discussion.history),
         { title: gt`Researcher`, text: discussion.question },
-        ...answers,
+        ...answers.map((answer) =>
+          discussion.earlierNumbers
+            ? { ...answer, title: answer.title + " (earlier source numbers)" }
+            : answer,
+        ),
       ]
     : [];
   const [partial, setPartial] = useState(false);
@@ -240,8 +259,8 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
   const [reviewed, setReviewed] = useState("");
   const [replies, setReplies] = useState<Source[]>([]);
   const shelfKey = "kepler:sources:v1:" + project.environmentId + ":" + project.id;
-  const [sources, setSources] = useState(() => readShelf(shelfKey));
-  const [included, setIncluded] = useState<string[]>([]);
+  const shelf = useStudyFile(project, shelfFile);
+  const sources = shelf.value.items;
   const [preview, setPreview] = useState(false);
   const [sending, setSending] = useState(false);
   const lock = useRef(false);
@@ -255,6 +274,8 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
   );
   const team = choices.filter((c) => picks.includes(c.key));
   const valid =
+    talk.status === "ready" &&
+    talk.problem !== "changed" &&
     question.trim() &&
     prompt.length <= maxRoomCharacters &&
     team.length > 0 &&
@@ -265,20 +286,15 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
     (phase === "ask" || phase === "group" || replies.length > 0);
   async function send() {
     if (!valid || !preview || lock.current) return;
-    if (
-      phase === "group" &&
-      JSON.stringify(readDiscussion(discussionKey)) !== JSON.stringify(discussion)
-    ) {
-      setNotice(gt`The discussion changed in another tab. Reopen this room.`);
-      return;
-    }
     const ids = team.map(() => newThreadId());
     lock.current = true;
     setSending(true);
     setNotice("");
     const results = await Promise.allSettled(
-      team.map(async ({ modelSelection }, index) => {
-        return launch({ modelSelection }, ids[index]!, prompt, question);
+      team.map(async ({ modelSelection, label }, index) => {
+        // The model goes first, since the sidebar cuts long titles off at the end.
+        const model = label.split(" · ")[1] ?? label;
+        return launch({ modelSelection }, ids[index]!, prompt, model + ": " + question.trim());
       }),
     );
     lock.current = false;
@@ -299,22 +315,21 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
         history,
         question: question.trim(),
         ids: ids.filter((_, i) => !failed.includes(team[i]!)),
-        team: picks,
+        team: [...picks],
       };
-      setDiscussion(next);
+      const saved = await talk.file.save({ current: next }, true);
+      if (!saved)
+        setNotice(gt`Sent, but the discussion is not saved in the study folder yet. See above.`);
       setTrimHistory(false);
       setQuestion("");
       setPartial(false);
-      if (JSON.stringify(readDiscussion(discussionKey)) !== JSON.stringify(discussion)) {
-        setNotice(gt`Sent, but another tab changed the group. Reopen this room before continuing.`);
-      } else
-        try {
-          localStorage.setItem(discussionKey, JSON.stringify(next));
-        } catch {
-          setNotice(
-            gt`Sent, but group history could not be saved. Individual chats remain available.`,
-          );
-        }
+      // Only the current round stays in the sidebar's main list. Older ones move to Settled.
+      for (const thread of participants)
+        if (thread && thread.latestRun?.status === "completed")
+          void settle({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id },
+          });
     } else if (phase !== "group") setPicks([]);
     setReplies([]);
     setOffset(0);
@@ -328,12 +343,14 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
           {notice}
         </p>
       )}
+      <StudyStatus file={talk.file} problem={talk.problem} />
+      <StudyStatus file={shelf.file} problem={shelf.problem} />
       <SourceShelf
-        visible={area === "sources"}
+        visible={area === "sources" && shelf.status === "ready"}
         shelfKey={shelfKey}
-        sources={sources}
-        setSources={setSources}
-        included={included}
+        shelf={shelf.value}
+        change={(next) => void shelf.file.save(next, true)}
+        included={[...included]}
         setIncluded={setIncluded}
         setNotice={setNotice}
         go={go}
@@ -342,11 +359,11 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
         active={area === "studio"}
         openSources={() => go("sources")}
         scope={shelfKey}
+        project={project}
         sources={sources}
         choices={choices}
         threads={threads}
         launch={launch}
-        root={project.workspaceRoot}
       />
       {area === "chat" &&
         (preview ? (
@@ -364,8 +381,8 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
             <p className="break-all">{project.workspaceRoot}</p>
             {team.map((c) => (
               <div key={c.key} className="break-all font-medium">
-                {c.label} · {c.provider.auth.status}{" "}
-                {c.provider.auth.endpointUnknown ? gt`Endpoint unknown` : c.provider.auth.endpoint}
+                {c.label}
+                {c.provider.auth.endpoint ? " · " + c.provider.auth.endpoint : null}
               </div>
             ))}
             {!valid && (
@@ -402,19 +419,7 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
                         )
                       )
                         return;
-                      if (
-                        JSON.stringify(readDiscussion(discussionKey)) !== JSON.stringify(discussion)
-                      ) {
-                        setNotice(gt`The discussion changed in another tab. Reopen this room.`);
-                        return;
-                      }
-                      try {
-                        localStorage.removeItem(discussionKey);
-                      } catch {
-                        setNotice(gt`Could not clear the local history.`);
-                        return;
-                      }
-                      setDiscussion(null);
+                      void talk.file.save({ current: null }, true);
                       setTrimHistory(false);
                       setPartial(false);
                       setReplies([]);
@@ -434,12 +439,9 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
                     </summary>
                     <div className="max-h-72 overflow-auto">
                       {discussion.history.map((item, i) => (
-                        <div
-                          className="border-b py-2 whitespace-pre-wrap break-words"
-                          key={item.title + ":" + String(i)}
-                        >
+                        <div className="border-b py-2" key={item.title + ":" + String(i)}>
                           <strong>{item.title}</strong>
-                          <p>{item.text}</p>
+                          <ChatMarkdown text={item.text} cwd={undefined} className="text-sm" />
                         </div>
                       ))}
                     </div>
@@ -455,7 +457,6 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
                         key={thread.id}
                         thread={thread}
                         group
-
                         selected={false}
                         toggle={() => {}}
                       />
@@ -584,13 +585,13 @@ function ProjectRoom({ project }: { project: EnvironmentProject }) {
                       key={item.id}
                       onClick={() => setIncluded(included.filter((id) => id !== item.id))}
                     >
-                      × {item.title}
+                      × S{item.ref} {item.title}
                     </button>
                   ))}
                 </div>
               </div>
               <div className={choices.length ? card : card + " order-first md:order-last"}>
-                <TeamPicker choices={choices} picks={picks} change={setPicks} />
+                <TeamPicker choices={choices} picks={[...picks]} change={setPicks} />
                 <p className={subtle}>
                   <T>You will see the full message and recipients before sending.</T>
                 </p>

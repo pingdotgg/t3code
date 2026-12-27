@@ -21,6 +21,13 @@ it("checks the original round and distinguishes peer replies from references", (
   expect(evidenceAtSend(prompt.slice(0, -2))).toEqual([]);
   expect(evidenceAtSend("No data")).toEqual([]);
 });
+it("keeps a source's own number whichever sources are sent", () => {
+  const numbered = [{ title: "B", text: "Attendance rose by 13%.", ref: 7 }];
+  const sent = evidenceAtSend(roomPrompt("ask", "Check", numbered, []));
+  expect(sent[0]?.ref).toBe(7);
+  const rows = auditCitations("Attendance rose by 13% [S7]. Attendance rose by 13% [S1].", sent);
+  expect(rows.map((row) => row.issues)).toEqual([[], ["unknown"]]);
+});
 it("flags misleading quotes and negation and limits review size", () => {
   expect(
     auditCitations('Average attendance did not increase by "half" [S1]', sources)[0]?.issues,

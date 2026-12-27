@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { T, useGT } from "gt-react";
+import { FileButton } from "./StudyStatus";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import {
@@ -81,20 +82,15 @@ export function PlatformImport({ save }: { save: (source: Omit<StudioSource, "id
           <a className="underline" href={request.url} target="_blank" rel="noreferrer">
             <T>Open API response</T>
           </a>
-          <label className="block py-1">
-            <T>Or load saved JSON or Atom XML</T>
-            <input
-              className="block max-w-full"
-              type="file"
+          <div className="py-2">
+            <FileButton
               accept=".json,.xml,.atom"
-              disabled={busy}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void lookup(f);
-              }}
-            />
-          </label>
+              label={gt`Load saved record`}
+              choose={(f) => void lookup(f)}
+            >
+              <T>Or load saved JSON or Atom XML</T>
+            </FileButton>
+          </div>
         </div>
       )}
       {notice && <p role="status">{notice}</p>}

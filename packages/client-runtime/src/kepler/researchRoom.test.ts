@@ -49,6 +49,11 @@ describe("research room", () => {
       { ...reader, instanceId: ProviderInstanceId.make("second") },
     ]);
     expect(choices.map((c) => c.modelSelection.instanceId)).toEqual(["reader", "second"]);
+    expect(choices.map((c) => c.label)).toEqual([
+      "Acp Registry · Reader · reader",
+      "Acp Registry · Reader · second",
+    ]);
+    expect(roomChoices([reader])[0]?.label).toBe("Acp Registry · Reader");
     const changed = roomChoices([
       { ...reader, auth: { ...reader.auth, endpoint: "https://another.invalid" } },
     ]);

@@ -7,27 +7,14 @@ import { Textarea } from "../components/ui/textarea";
 import { PlatformImport } from "./PlatformImport";
 import { ResearchLibrary } from "./ResearchLibrary";
 import type { StudioSource as Source } from "./manuscriptWorkflow";
+import type { Shelf } from "./studyData";
 import type { Area } from "./ResearchNavigation";
 const subtle = "text-xs leading-relaxed text-muted-foreground";
-export function readShelf(key: string): Source[] {
-  try {
-    const data: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-    if (Array.isArray(data))
-      return data.filter(
-        (s): s is Source =>
-          typeof s?.id === "string" && typeof s.title === "string" && typeof s.text === "string",
-      );
-  } catch {
-    return [];
-  }
-  return [];
-}
-
 export function SourceShelf({
   visible,
   shelfKey,
-  sources,
-  setSources,
+  shelf,
+  change,
   included,
   setIncluded,
   setNotice,
@@ -35,8 +22,8 @@ export function SourceShelf({
 }: {
   visible: boolean;
   shelfKey: string;
-  sources: Source[];
-  setSources: (next: Source[]) => void;
+  shelf: Shelf;
+  change: (next: Shelf) => void;
   included: string[];
   setIncluded: (ids: string[]) => void;
   setNotice: (text: string) => void;
@@ -46,20 +33,12 @@ export function SourceShelf({
   const [title, setTitle] = useState("");
   const [excerpt, setExcerpt] = useState("");
   const [quote, setQuote] = useState("");
-  function save(next: Source[]) {
-    try {
-      if (JSON.stringify(readShelf(shelfKey)) !== JSON.stringify(sources)) {
-        setNotice(gt`The source list changed in another tab. Reopen this room.`);
-        return false;
-      }
-      localStorage.setItem(shelfKey, JSON.stringify(next));
-      setSources(next);
-      setNotice("");
-      return true;
-    } catch {
-      setNotice(gt`Browser storage unavailable or full. The change was not saved.`);
-      return false;
-    }
+  const sources = shelf.items;
+  function add(source: Omit<Source, "id" | "ref">) {
+    change({
+      next: shelf.next + 1,
+      items: [...sources, { ...source, id: newMessageId(), ref: shelf.next }],
+    });
   }
   return (
     <div hidden={!visible} className="space-y-3">
@@ -69,16 +48,10 @@ export function SourceShelf({
         </strong>
         <p className={subtle}>
           <T>
-            Check excerpts to include them in your next chat. Attach evidence to your manuscript
-            separately.
+            Tick a source to include it in your next chat. Each source keeps its number, so S3
+            always means the same one.
           </T>
         </p>
-        <PlatformImport
-          save={(s) => {
-            if (save([...sources, { ...s, id: newMessageId() }]))
-              setNotice(gt`Record saved. Add it to the manuscript in the studio.`);
-          }}
-        />
         <ResearchLibrary
           scope={shelfKey}
           save={(s) => {
@@ -86,12 +59,18 @@ export function SourceShelf({
               setNotice(gt`Already saved.`);
               return;
             }
-            if (save([...sources, { ...s, id: newMessageId() }]))
-              setNotice(
-                s.text
-                  ? gt`Saved. Check the excerpt to share it.`
-                  : gt`Reference saved without evidence.`,
-              );
+            add(s);
+            setNotice(
+              s.text
+                ? gt`Saved. Check the excerpt to share it.`
+                : gt`Reference saved without evidence.`,
+            );
+          }}
+        />
+        <PlatformImport
+          save={(s) => {
+            add(s);
+            setNotice(gt`Record saved. Add it to the manuscript in the studio.`);
           }}
         />
         <div className="max-h-96 space-y-2 overflow-auto">
@@ -112,7 +91,9 @@ export function SourceShelf({
                       )
                     }
                   />
-                  {s.title}
+                  <span>
+                    <span className="mr-1 text-muted-foreground">S{s.ref}</span> {s.title}
+                  </span>
                 </label>
                 {quote && (
                   <div className={subtle}>
@@ -139,11 +120,12 @@ export function SourceShelf({
                     onClick={() => {
                       if (
                         window.confirm(
-                          gt`Remove this excerpt from this browser? Sent chats keep their copies.`,
-                        ) &&
-                        save(sources.filter((x) => x.id !== s.id))
-                      )
+                          gt`Remove this source? Sent chats and your manuscript keep their copies.`,
+                        )
+                      ) {
+                        change({ ...shelf, items: sources.filter((x) => x.id !== s.id) });
                         setIncluded(included.filter((id) => id !== s.id));
+                      }
                     }}
                   >
                     <T>Remove</T>
@@ -184,12 +166,9 @@ export function SourceShelf({
               variant="outline"
               disabled={!title.trim() || !excerpt.trim()}
               onClick={() => {
-                if (
-                  save([...sources, { id: newMessageId(), title: title.trim(), text: excerpt }])
-                ) {
-                  setTitle("");
-                  setExcerpt("");
-                }
+                add({ title: title.trim(), text: excerpt });
+                setTitle("");
+                setExcerpt("");
               }}
             >
               <T>Save excerpt</T>

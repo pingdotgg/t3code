@@ -26,9 +26,14 @@ export function TeamPicker({
         <span className="text-sm font-medium">
           {review ? gt`Reviewers` : gt`Who should answer?`} · {picks.length}/{limit}
         </span>
-        <Link to="/settings/providers" className="text-xs underline underline-offset-4">
-          {choices.length ? gt`Manage accounts` : gt`Connect an AI account`}
-        </Link>
+        <span className="flex gap-3 text-xs underline-offset-4">
+          <Link to="/settings/providers" className="underline">
+            {choices.length ? gt`Manage accounts` : gt`Connect an AI account`}
+          </Link>
+          <Link to="/settings/tools" className="underline">
+            <T>Connectors</T>
+          </Link>
+        </span>
       </div>
       {!choices.length ? (
         <div className="space-y-3 rounded-lg bg-muted/60 p-4">
@@ -81,17 +86,7 @@ export function TeamPicker({
             key={key}
             className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1 text-xs"
           >
-            <span className="min-w-0 break-all">
-              {c?.label ?? gt`Unavailable selection`}
-              {c && (
-                <span className="block text-muted-foreground">
-                  {c.provider.auth.status}{" "}
-                  {c.provider.auth.endpointUnknown
-                    ? gt`Endpoint unknown`
-                    : c.provider.auth.endpoint}
-                </span>
-              )}
-            </span>
+            <span className="min-w-0 break-all">{c?.label ?? gt`Unavailable selection`}</span>
             <Button variant="ghost" onClick={() => change(picks.filter((k) => k !== key))}>
               <T>Remove</T>
             </Button>
