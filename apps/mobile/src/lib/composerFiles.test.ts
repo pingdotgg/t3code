@@ -104,6 +104,7 @@ import {
   pickComposerFiles,
   pickComposerImages,
   pickComposerMedia,
+  persistComposerAttachmentFile,
   removePersistedComposerAttachmentFile,
 } from "./composerImages";
 import { isForegroundHandoffActive } from "./foreground-handoff";
@@ -699,6 +700,38 @@ describe("composer file attachments", () => {
       ],
       error: null,
     });
+  });
+
+  it("stops importing an oversized Android file of unknown size at the limit", async () => {
+    const maxBytes = 1024;
+    const sourceBytes = 16 * maxBytes;
+    let written = 0;
+    mocks.size.mockImplementation((uri: string) => (uri.startsWith("content:") ? 0 : written));
+    mocks.copy.mockImplementation(() => {
+      written = sourceBytes;
+    });
+    mocks.open.mockImplementation((uri: string) => {
+      let offset = 0;
+      return {
+        readBytes: (length: number) => {
+          const bytes = new Uint8Array(Math.min(length, sourceBytes - offset));
+          offset += bytes.byteLength;
+          return bytes;
+        },
+        writeBytes: (bytes: Uint8Array) => {
+          expect(uri).toBe(`${STORED}-video.mp4`);
+          written += bytes.byteLength;
+        },
+        close: vi.fn(),
+      };
+    });
+
+    await expect(
+      persistComposerAttachmentFile("content://shared/video", "video.mp4", maxBytes),
+    ).rejects.toThrow("video.mp4");
+
+    expect(written).toBeLessThanOrEqual(maxBytes + 1);
+    expect(mocks.delete).toHaveBeenCalledWith(`${STORED}-video.mp4`);
   });
 
   it("deletes app-owned attachments without touching user-owned files", async () => {
