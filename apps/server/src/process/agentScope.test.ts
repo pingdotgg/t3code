@@ -20,7 +20,14 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice } from "./agentScope.ts";
+import {
+  isMacApp,
+  macTreesStartedSince,
+  make,
+  ownedAgentSlice,
+  selectMacJobs,
+} from "./agentScope.ts";
+import { parseMacProcessLaunch } from "./macProcessEnvironment.ts";
 
 const GiB = 1024 ** 3;
 
@@ -39,6 +46,8 @@ const withFakeSystemd = <A, E>(
     /** The calls that have exited. */
     readonly completed: ReadonlyArray<ReadonlyArray<string>>;
     readonly failingVerbs: Set<string>;
+    /** Verbs systemctl is still waiting on when its timeout ends. */
+    readonly timingOutVerbs: Set<string>;
     /** Units the journal records as killed by systemd-oomd. */
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
@@ -70,6 +79,8 @@ const withFakeSystemd = <A, E>(
     const completed: Array<ReadonlyArray<string>> = [];
     const firstCall = yield* Deferred.make<void>();
     const failingVerbs = new Set<string>();
+    const timingOutVerbs = new Set<string>();
+    let bodyDone = false;
     const oomdKills = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
@@ -83,9 +94,16 @@ const withFakeSystemd = <A, E>(
       stderrInvalidUtf8: false,
     });
     const runner = ProcessRunner.ProcessRunner.of({
-      run: ({ args }) =>
-        Effect.sync(() => {
+      run: ({ command, args }) =>
+        Effect.gen(function* () {
           calls.push(args);
+          if (timingOutVerbs.has(args[1]!)) {
+            return yield* new ProcessRunner.ProcessTimeoutError({
+              command,
+              argumentCount: args.length,
+              timeoutMs: 0,
+            });
+          }
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
           }
@@ -105,7 +123,7 @@ const withFakeSystemd = <A, E>(
           );
         }).pipe(
           Effect.tap(() => Deferred.succeed(firstCall, undefined)),
-          Effect.tap(() => (slow ? Effect.sleep("1 second") : Effect.void)),
+          Effect.tap(() => (slow && !bodyDone ? Effect.sleep("1 second") : Effect.void)),
           Effect.tap(() => Effect.sync(() => completed.push(args))),
         ),
     });
@@ -148,12 +166,15 @@ const withFakeSystemd = <A, E>(
           calls,
           completed,
           failingVerbs,
+          timingOutVerbs,
           oomdKills,
           stateDir,
           cgroupRoot,
           memory,
         }),
       ),
+      // The layer closes after the test clock has stopped advancing.
+      Effect.ensuring(Effect.sync(() => (bodyDone = true))),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
     if (!slow) return yield* running;
@@ -521,6 +542,57 @@ describe("AgentScope service", () => {
     ),
   );
 
+  it.effect("stops agents still running when the server shuts down cleanly", () =>
+    Effect.gen(function* () {
+      const { unit, calls } = yield* withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+        Effect.gen(function* () {
+          const unit = unitOf(
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+          );
+          exitedAgent(units, cgroupRoot, unit, {
+            populated: true,
+            oomPolicy: "continue",
+            oomKills: 0,
+            procs: [200],
+          });
+          return { unit, calls };
+        }),
+      );
+      expect(stopsOf(calls).flat(), "units stopped once the layer has closed").toContain(unit);
+    }),
+  );
+
+  it.effect("kills agents that ignore the shutdown stop, but not a terminal", () =>
+    Effect.gen(function* () {
+      const running = yield* Deferred.make<{
+        readonly unit: string;
+        readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+      }>();
+      const server = withFakeSystemd(({ scope, calls, timingOutVerbs }) =>
+        Effect.gen(function* () {
+          const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+          yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "terminal",
+            survivesRestart: true,
+          });
+          timingOutVerbs.add("stop");
+          yield* Deferred.succeed(running, { unit: unitOf(agent), calls });
+          return yield* Effect.never;
+        }),
+      );
+      const fiber = yield* Effect.forkChild(server);
+      const { unit, calls } = yield* Deferred.await(running);
+      // A quit signal interrupts the server.
+      yield* Fiber.interrupt(fiber);
+      expect(calls.slice(-2)).toEqual([
+        ["--user", "stop", unit],
+        ["--user", "kill", "--signal=SIGKILL", unit],
+      ]);
+    }),
+  );
+
   it.effect("startup waits only for the cleanup of leftover agents", () =>
     withFakeSystemd(
       ({ completed }) =>
@@ -590,4 +662,63 @@ describe("AgentScope service", () => {
       }),
     ),
   );
+});
+
+describe("macOS launch marker", () => {
+  it.each([
+    ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", true],
+    ["/Applications/Visual Studio Code.app/Contents/MacOS/Electron", true],
+    [
+      "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+      false,
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
+      false,
+    ],
+    ["/Applications/Xcode.app/Contents/Developer/usr/bin/python3", false],
+    ["/opt/homebrew/bin/node", false],
+  ])("tells an app from a job: %s", (executable, app) => {
+    expect(isMacApp(executable)).toBe(app);
+  });
+
+  it("stops a job and its children, but not an app a job launched or the app's helpers", () => {
+    const node = "/opt/homebrew/bin/node";
+    const editor = "/Applications/Visual Studio Code.app/Contents/MacOS/Electron";
+    const helper =
+      "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper";
+    const row = (ppid: number, startedAt = 100) => ({ ppid, startedAt });
+    const table = new Map([
+      [10, row(1)], // launcher the agent detached, waiting for the editor
+      [11, row(10)], // editor
+      [12, row(11)], // editor helper, launched without the marker
+      [20, row(1)], // detached job
+      [21, row(20)], // its `/bin/sleep`, whose environment SIP hides
+      [30, row(1, 50)], // the user's shell, older than the agent
+      [31, row(30)],
+    ]);
+    const executables = new Map([
+      [10, node],
+      [11, editor],
+      [12, helper],
+      [20, node],
+      [21, "/bin/sleep"],
+    ]);
+    expect(macTreesStartedSince(table, 100)).toEqual([10, 11, 12, 20, 21]);
+    expect(selectMacJobs(table, [10, 11, 20], executables)).toEqual([10, 20, 21]);
+  });
+
+  it("reads the marker from the environment, never from an argument", () => {
+    const launch = (args: ReadonlyArray<string>, env: ReadonlyArray<string>) => {
+      const body = Buffer.from(["/usr/bin/job", "", "", ...args, ...env, ""].join("\0"));
+      const output = Buffer.concat([Buffer.alloc(4), body]);
+      output.writeInt32LE(args.length, 0);
+      return parseMacProcessLaunch(output, output.byteLength, "UNIT");
+    };
+    expect(launch(["job", "UNIT=argument"], ["HOME=/", "UNIT=marked"])).toEqual({
+      executable: "/usr/bin/job",
+      value: "marked",
+    });
+    expect(launch(["job", "UNIT=argument"], ["HOME=/"]).value).toBeUndefined();
+  });
 });

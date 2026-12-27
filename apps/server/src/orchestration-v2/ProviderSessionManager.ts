@@ -649,6 +649,7 @@ export const layerWithOptions = (
             settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
           ).flatMap(([name, config]) => (config.transport ? [name] : [])),
         ),
+        toolOverrides: thread.toolOverrides,
       });
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
@@ -4551,10 +4552,11 @@ export const layerWithOptions = (
             let detachedProviderThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [];
             if (currentEntry?.supportsMultipleProviderThreads === true) {
               const projection = yield* Effect.option(
-                projectionStore.getThreadRecords(input.threadId, [
-                  "providerThreads",
-                  "providerTurns",
-                ]),
+                projectionStore.getThreadRecords(
+                  input.threadId,
+                  ["providerThreads", "providerTurns"],
+                  { runningProviderTurnsOnly: true },
+                ),
               );
               if (Option.isSome(projection)) {
                 const providerThreads = new Map(
