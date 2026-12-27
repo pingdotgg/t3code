@@ -385,9 +385,31 @@ summary {
   color: var(--accent);
   padding: 9px 0;
 }
+.provider {
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+.provider small {
+  display: block;
+  margin-top: 4px;
+}
+.provider .caution {
+  color: var(--warn);
+}
+.quota {
+  margin-top: 10px;
+}
+.quota progress {
+  width: 100%;
+  height: 8px;
+  display: block;
+  margin: 6px 0;
+  accent-color: var(--key);
+}
 .team {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .team label {

@@ -148,9 +148,64 @@ function usageReport(name: "tokens" | "cost", summary: UsageSummary) {
   };
 }
 
+// Limit the CLI output to routing and quota fields. Never serialize the whole config,
+// authentication object, account identifiers, reset credits or credential fingerprints.
+function providerReport(snapshot: ServerConfigSnapshot) {
+  return {
+    providers: snapshot.providers.map((provider) => {
+      const limits = provider.usageLimits;
+      const endpoint = provider.auth.endpoint ? URL.parse(provider.auth.endpoint) : null;
+      return {
+        instanceId: provider.instanceId,
+        driver: provider.driver,
+        enabled: provider.enabled,
+        installed: provider.installed,
+        status: provider.status,
+        auth: provider.auth.status,
+        endpoint: provider.auth.endpointUnknown
+          ? "unknown"
+          : provider.auth.endpoint
+            ? endpoint?.protocol === "https:" || endpoint?.protocol === "http:"
+              ? endpoint.origin
+              : "unknown"
+            : undefined,
+        checkedAt: provider.checkedAt,
+        available: provider.availability !== "unavailable",
+        supervised: provider.supportedRuntimeModes?.includes("approval-required") ?? true,
+        incomplete: provider.modelsIncomplete || provider.modelsRetained || false,
+        models: provider.models.map(({ slug, name, subProvider }) => ({
+          slug,
+          name,
+          blocked:
+            provider.subProviders?.some(
+              (sub) => sub.name === subProvider && sub.unavailableReason !== undefined,
+            ) ?? false,
+        })),
+        limits: limits && {
+          checkedAt: limits.checkedAt,
+          unavailable: limits.unavailable?.reason,
+          needsUsageAccess: limits.needsUsageAccess,
+          zeroSpendCap: limits.zeroSpendCap,
+          windows: limits.windows.map(
+            ({ kind, label, modelIds, providerIds, usedPercent, resetsAt, overageAllowed }) => ({
+              kind,
+              label,
+              modelIds,
+              providerIds,
+              usedPercent,
+              resetsAt,
+              overageAllowed,
+            }),
+          ),
+        },
+      };
+    }),
+  };
+}
+
 const runUsage = Effect.fn("cli.usage")(
   function* (
-    name: "limits" | "tokens" | "cost",
+    name: "providers" | "limits" | "tokens" | "cost",
     flags: CliAuthLocationFlags & {
       readonly since?: Option.Option<UsageDay>;
       readonly until?: Option.Option<UsageDay>;
@@ -184,7 +239,11 @@ const runUsage = Effect.fn("cli.usage")(
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
       return yield* Effect.acquireUseRelease(
         auth.issueSession({
-          scopes: [name === "limits" ? AuthOrchestrationReadScope : AuthDiagnosticsReadScope],
+          scopes: [
+            name === "limits" || name === "providers"
+              ? AuthOrchestrationReadScope
+              : AuthDiagnosticsReadScope,
+          ],
           subject: "cli",
           label: "t3 usage cli",
           ttl: Duration.minutes(1),
@@ -201,6 +260,18 @@ const runUsage = Effect.fn("cli.usage")(
             );
             return yield* Effect.gen(function* () {
               const client = yield* RpcClient.make(WsRpcGroup);
+              if (name === "providers") {
+                // Only the initial catalog is needed. Skip late editor and remote target discovery.
+                const event = yield* client[WS_METHODS.subscribeServerConfig]({
+                  workspaceSnapshotsOnDemand: true,
+                }).pipe(Stream.runHead);
+                if (Option.isNone(event) || event.value.type !== "snapshot") {
+                  return yield* new UsageCommandError({
+                    message: "The server did not return a provider catalog.",
+                  });
+                }
+                return providerReport(event.value.config);
+              }
               if (name === "limits") {
                 // Hub limits are only on the opted-in config stream, not getConfig.
                 const result = yield* client[WS_METHODS.subscribeServerConfig]({
@@ -284,6 +355,10 @@ export const usageCommand = Command.make("usage").pipe(
     "Read usage and subscription limits as JSON from the running local server.",
   ),
   Command.withSubcommands([
+    Command.make("providers", { baseDir: baseDirFlag }).pipe(
+      Command.withDescription("List provider instances, model IDs and cached usage windows."),
+      Command.withHandler((flags) => runUsage("providers", flags)),
+    ),
     Command.make("limits", { baseDir: baseDirFlag }).pipe(
       Command.withDescription(
         "Read cached subscription limits, including their checked/reset times. Never consumes resets.",

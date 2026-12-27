@@ -8,6 +8,8 @@ import * as NodeEvents from "node:events";
 import * as NodeReadline from "node:readline";
 import { create, edit, recount, plan, report } from "../study.mjs";
 
+import { assignments, catalog, checkRoutes, checkLimit, setLimit } from "../catalog.mjs";
+
 const dir = NodePath.join(import.meta.dirname, "..");
 const csv = NodeFS.readFileSync(NodePath.join(dir, "paired-24.csv"), "utf8");
 const sample = { title: "Study", question: "Check", kind: "paired", text: csv };
@@ -89,14 +91,22 @@ NodeTest.test("private local API, version conflicts, opt-in and restart persiste
     server = await open(home);
     for (const override of [{ Authorization: "" }, { Origin: "https://other.invalid" }])
       NodeAssert.equal((await server.post({ action: "list" }, override))[0], 403);
+    for (const action of ["pair", "providers"])
+      NodeAssert.equal((await server.post({ action }))[0], 400);
     const [, s] = await server.post({ action: "create", ...sample });
     const { id, version } = s;
     NodeAssert.equal((await server.post({ id, version, action: "run", confirm: true }))[0], 400);
     NodeAssert.equal((await server.post({ id, version, action: "draft", text: "Kept" }))[0], 200);
     NodeAssert.equal((await server.post({ id, version, action: "draft", text: "Stale" }))[0], 400);
+    const [, current] = await server.post({ id, action: "get" });
+    NodeAssert.equal(
+      (await server.post({ id, version: current.version, action: "limit", limit: 2 }))[0],
+      200,
+    );
     await server.close();
     server = await open(home);
     const [, fresh] = await server.post({ id, action: "get" });
+    NodeAssert.equal(fresh.assignmentLimit, 2);
     NodeAssert.equal(fresh.draft, "Kept");
     NodeAssert.equal(fresh.decisions.length, 1);
   } finally {
@@ -116,3 +126,77 @@ NodeTest.test("export flags unsupported quotes and contains no active markup fro
   NodeAssert.match(md, /Exact text located/);
   NodeAssert.doesNotMatch(md, /!\[tracking\]|<img>/);
 });
+
+const snapshot = (patch = {}) =>
+  catalog({
+    providers: [
+      {
+        instanceId: "local",
+        driver: "reader",
+        status: "ready",
+        auth: "unknown",
+        enabled: true,
+        installed: true,
+        available: true,
+        supervised: true,
+        models: [
+          { slug: "one", name: "One", blocked: false },
+          { slug: "two", name: "Two", blocked: true },
+        ],
+        ...patch,
+      },
+    ],
+  });
+NodeTest.test("provider checks reject unavailable, swapped and unlisted destinations", () => {
+  const [provider] = snapshot();
+  const request = [{ revision: provider.revision }];
+  const run = { routes: [{ instanceId: "local", model: "one" }] };
+  checkRoutes(run, request, [provider]);
+  for (const patch of [
+    { installed: false },
+    { auth: "unauthenticated" },
+    { enabled: false },
+    { available: false },
+    { supervised: false },
+    { status: "error" },
+    { status: "disabled" },
+  ]) {
+    const next = snapshot(patch);
+    NodeAssert.ok(next[0].blocked);
+    NodeAssert.throws(() => checkRoutes(run, [next[0]], next));
+  }
+  for (const patch of [
+    { driver: "another" },
+    { auth: "authenticated" },
+    { endpoint: "https://another.invalid" },
+    { models: [] },
+  ]) {
+    NodeAssert.throws(() => checkRoutes(run, request, snapshot(patch)), /changed/);
+  }
+  NodeAssert.throws(() => checkRoutes(run, request, []), /unavailable/);
+  for (const model of ["two", "other"]) {
+    run.routes[0].model = model;
+    NodeAssert.throws(() => checkRoutes(run, request, [provider]), /Model unavailable/);
+  }
+  const fallback = snapshot({ models: [] });
+  checkRoutes(run, fallback, fallback);
+});
+NodeTest.test(
+  "assignment limits count every launched reader but exclude the simulated example",
+  () => {
+    const study = create(sample, true);
+    NodeAssert.equal(assignments(study), 0);
+    const two = { routes: [{}, {}] };
+    for (const limit of [-1, 0.5, "3", false, 10001])
+      NodeAssert.throws(() => setLimit(study, limit));
+    setLimit(study, 1);
+    NodeAssert.throws(() => checkLimit(study, two));
+    setLimit(study, 2);
+    checkLimit(study, two);
+    study.runs.push({ ...two, status: "failed" });
+    NodeAssert.equal(assignments(study), 2);
+    NodeAssert.throws(() => checkLimit(study, { routes: [{}] }));
+    setLimit(study, null);
+    checkLimit(study, two);
+  },
+);

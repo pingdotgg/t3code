@@ -2,6 +2,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { catalog } from "./catalog.mjs";
 import { digest, check } from "./study.mjs";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -36,6 +37,9 @@ export function bridge(home) {
   }
   return {
     pair: () => cli("pair"),
+    async providers() {
+      return catalog(JSON.parse(await cli("usage", "providers")));
+    },
     async start() {
       check(
         NodeFS.existsSync(NodePath.join(root, "apps/web/dist/index.html")) &&

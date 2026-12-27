@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { checkRoutes, checkLimit, setLimit } from "./catalog.mjs";
 import { bridge } from "./agents.mjs";
 import { Invalid, check, create, edit, plan, report } from "./study.mjs";
 
@@ -75,6 +76,13 @@ async function handle(input) {
   check(input && typeof input === "object", "Missing request.");
   const { action, id, version } = input;
   if (action === "list") return { studies: list.all(), agents };
+  if (action === "providers" || action === "pair") {
+    check(agents, "Start Kepler with --agents to connect.");
+    if (action === "providers") return host.providers();
+    // Never return the more privileged host link to a research workspace client.
+    console.log(await host.pair());
+    return { printed: true };
+  }
   if (action === "create") return add(create(input));
   if (action === "sample") return add(sample());
   check(typeof id === "string", "Select a study.");
@@ -83,6 +91,10 @@ async function handle(input) {
   check(study.version === version, "This study changed. Reopen it before making another edit.");
   if (action === "export") return { study, markdown: report(study) };
   check(!busy.has(id), "A request for this study is in progress.");
+  if (action === "limit") {
+    setLimit(study, input.limit);
+    return save(study);
+  }
   if (action === "remove") {
     check(!study.runs.some((r) => r.remote && open(r)), "Stop the active run first.");
     remove.run(id, version);
@@ -99,6 +111,8 @@ async function handle(input) {
       check(input.confirm === true, "Confirm the agent destinations first.");
       check(!study.runs.some((r) => open(r)), "This study has an unfinished run.");
       const run = plan(study, input);
+      checkLimit(study, run);
+      checkRoutes(run, input.routes, await host.providers());
       study.runs.push(run);
       save(study);
       try {

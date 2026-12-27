@@ -35,6 +35,13 @@ NodeTest.test(
     try {
       child = await host.start();
       NodeAssert.ok((await host.pair()).includes("http://127.0.0.1:4467/pair#token="));
+      const providers = await host.providers();
+      for (const id of ["fakeA", "fakeB"]) {
+        const reader = providers.find((p) => p.instanceId === id);
+        NodeAssert.equal(reader.blocked, "");
+        NodeAssert.ok(reader.models.some((m) => ["default", "mock"].includes(m.slug)));
+        NodeAssert.equal(reader.auth, "unknown");
+      }
       const run = {
         id: crypto.randomUUID(),
         revision: 1,

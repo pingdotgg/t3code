@@ -135,7 +135,11 @@ const config: ServerConfig = {
       installed: true,
       version: null,
       status: "ready",
-      auth: { status: "authenticated", email: "test@example.test" },
+      auth: {
+        status: "authenticated",
+        email: "test@example.test",
+        endpoint: "https://private:secret@host.test/private-path?q=hidden",
+      },
       checkedAt: summary.readAt,
       models: [],
       slashCommands: [],
@@ -408,6 +412,31 @@ describe("t3 usage", () => {
           ["subscribeServerConfig"],
         );
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+  it.effect("reads provider routing and usage without exporting private account fields", () =>
+    Effect.gen(function* () {
+      const { baseDir, sessions } = yield* setupServer(true);
+      yield* runCli(["usage", "providers", "--base-dir", baseDir]);
+      const text = (yield* TestConsole.logLines).join("\n");
+      assert.deepEqual(
+        sessions.map((session) => session.scopes),
+        [[AuthOrchestrationReadScope]],
+      );
+      assert.include(text, '"instanceId":"codex"');
+      assert.include(text, '"usedPercent":80');
+      assert.include(text, "https://host.test");
+      for (const secret of [
+        "test@example.test",
+        "test-credit",
+        "settings",
+        "managementKey",
+        "private",
+        "secret",
+        "hidden",
+      ]) {
+        assert.notInclude(text, secret);
+      }
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
   it.effect("reads token totals over RPC without double-counting reasoning", () =>
     Effect.gen(function* () {

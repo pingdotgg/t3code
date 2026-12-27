@@ -32,7 +32,7 @@ pnpm exec vp run --filter @t3tools/web build
 node kepler/start.mjs --agents
 ```
 
-Open the new private link. To open the agent host, run the following in a second terminal at the same checkout.
+Open the new private link. Select **Agents → Print setup link**. Kepler prints the one-time pairing URL in the terminal running the workspace. You can also generate a link from another terminal in the same checkout.
 
 ```sh
 node kepler/start.mjs --pair
@@ -48,7 +48,11 @@ In Kepler, select **Agents** and choose an approach.
 | Compare  | Two fresh threads assess the same question and source.      |
 | Split    | An analyst and a critic work in parallel on the same input. |
 
-Enter the exact provider instance and model IDs used by the host. The suggested IDs are examples, not evidence that a provider is signed in. Inspect **Preview assignment** before approving. The question and full selected text revision go to each chosen provider with role instructions. Plan limits, retries and API charges may apply. Kepler does not guarantee subscription coverage.
+Click **Reload list** after setup. Choose an available provider and model for each role. A provider with an incomplete catalog may allow a manual model ID. The default option lets the provider choose the underlying model. Check the account in the host before sending, especially when login status is unknown.
+
+**Preview assignment** shows the destinations, source revision and full input. Kepler rechecks the host catalog before launch. If an instance becomes unavailable or its reported routing changes, reload and review the selection again. Kepler cannot detect every account change behind an instance. Usage windows are cached where available. Always verify billing with your provider. Subscription coverage is not guaranteed.
+
+**Set limit** sets a total assignment limit for this study across source revisions. Ask uses one slot and Compare or Split use two. Failed, interrupted and cancelled dispatches count. Zero blocks new launches and a blank limit removes the cap. The sample readings are excluded. The limit does not control tokens, retries or charges.
 
 Use **Refresh** to retrieve the latest results and **Stop run** to cancel active work. Use the host's **Workflows** view to inspect a thread, respond to a tool request or resume a paused step. A recorded failure remains visible. Inspect an uncertain launch in the host before starting any replacement. Use only a trusted machine and non-sensitive inputs. Separate working directories and prompts do not establish blinding or sandbox isolation.
 
@@ -57,7 +61,7 @@ Use **Refresh** to retrieve the latest results and **Stop run** to cancel active
 - The research view runs on loopback port 4466. Agent mode also uses 4467. Set `KEPLER_HOME` to use a different local profile, including when pairing. The default is `~/.kepler`. Keep this folder outside shared or synced study repositories.
 - Kepler stores study data in a local SQLite database. Stored source digests describe the trimmed text, not the original file bytes. Records are not separately encrypted. Explicitly save edits before leaving a view. Exports include saved work only.
 - Study deletion removes the local study record. Host history, task inputs, session folders, database remnants, provider records and exported files can persist. Do not enter identifiable patient data, secrets or other confidential information.
-- This preview supports one evolving source per study and manual model selection. PDF extraction, literature search, OpenDiscovery exchange, formal blinded evaluation, manuscript publishing and packaged desktop or mobile clients are outside this first version.
+- This preview supports one evolving source per study and explicit model selection. PDF extraction, literature search, OpenDiscovery exchange, formal blinded evaluation, manuscript publishing and packaged desktop or mobile clients are outside this first version.
 - Never install a workflow from an untrusted source. Agent mode copies the bundled workflow into the dedicated host profile. If it changes, finish active runs and test the new version in a fresh profile.
 
 ## Development

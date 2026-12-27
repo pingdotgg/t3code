@@ -128,21 +128,127 @@ function evidence() {
      .join("")}
    <div class="divider"></div>${button("Delete study", "delete")}</section></div>`;
 }
+let providers;
+const chosen = (i) => providers?.find((p) => p.instanceId === $("#instance" + i).value);
+const time = (iso) =>
+  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const connection = (p) =>
+  p.blocked ||
+  (p.warning ? "Check host" : p.auth === "authenticated" ? "Signed in" : "Login unknown");
+function usage(p, model) {
+  const limits = p.limits;
+  if (!limits) return "<small>Usage limits unavailable</small>";
+  const windows = limits.windows.filter(
+    (w) => !model || !w.modelIds?.length || w.modelIds.includes(model),
+  );
+  const warnings = [
+    limits.needsUsageAccess && "Usage access required in host settings.",
+    limits.zeroSpendCap && "Zero spending cap reported.",
+    limits.unavailable && "Usage unavailable. Any displayed values are historical.",
+    !windows.length && "No usage window reported for this selection.",
+  ].filter(Boolean);
+  return `<div class="quota">${windows
+    .map((w) => {
+      const scope = [...(w.providerIds || []), ...(w.modelIds || [])].join(" · ");
+      const past = w.resetsAt && Date.parse(w.resetsAt) <= Date.now();
+      return `<div class="spread"><small>${esc(w.label)}</small>${tag(w.usedPercent + "% used", w.usedPercent >= 90)}</div>
+      <progress aria-label="${esc(w.label)} used" max="100" value="${Number(w.usedPercent)}"></progress>
+      ${scope ? `<small>${esc(scope)}</small>` : ""}
+      ${w.resetsAt ? `<small>${past ? "Reset time passed · " : "Resets "}${time(w.resetsAt)}</small>` : ""}
+      ${w.overageAllowed ? '<small class="caution">Overage may cost extra.</small>' : ""}`;
+    })
+    .join("")}
+    ${warnings.map((t) => `<small class="caution">${t}</small>`).join("")}
+    <small>Cached · ${time(limits.checkedAt)}</small></div>`;
+}
+function providerPanel() {
+  const entries = (providers || [])
+    .slice()
+    .sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked));
+  const setup = entries.filter((p) => p.blocked);
+  const item = (
+    p,
+  ) => `<div class="provider"><div class="spread"><strong>${esc(p.instanceId)}</strong>${tag(connection(p), !!p.blocked || p.warning || p.auth !== "authenticated")}</div>
+    <small>${esc(p.driver)} · ${p.models.length} listed · ${time(p.checkedAt)}</small>
+    ${p.endpoint ? `<small class="caution">Endpoint · ${esc(p.endpoint)}</small>` : ""}
+    ${p.blocked ? "" : usage(p)}</div>`;
+  return `<section class="panel soft"><div class="spread"><h3>Providers</h3>${button("Reload list", "reloadProviders")}</div>
+    ${
+      !providers
+        ? "<p>Reading the local host…</p>"
+        : entries.some((p) => !p.blocked)
+          ? entries
+              .filter((p) => !p.blocked)
+              .map(item)
+              .join("")
+          : "<p>No available providers. Check settings in the host, then reload the list.</p>"
+    }
+    ${setup.length ? `<details><summary>Needs setup (${setup.length})</summary>${setup.map(item).join("")}</details>` : ""}
+    <div class="divider"></div>
+    ${button("Print setup link", "pair")}
+    <p class="hint">Open the one-time link in the Kepler terminal. Go to Settings → Providers to connect an account.</p>
+    <small>Usage is cached by the host. Check the provider for current billing and shared quotas.</small></section>`;
+}
+function setModels(i) {
+  const p = chosen(i);
+  const picker = $("#model" + i);
+  picker.disabled = !p;
+  picker.innerHTML =
+    '<option value="">Select a model</option>' +
+    (p?.models
+      .map(
+        (m) =>
+          `<option value="${esc(m.slug)}" ${m.blocked ? "disabled" : ""}>${esc(m.name)}${m.name === m.slug ? "" : " · " + esc(m.slug)}${m.blocked ? " (unavailable)" : ""}</option>`,
+      )
+      .join("") || "") +
+    (p?.custom ? '<option value=":manual">Enter model ID…</option>' : "");
+  $("#manual" + i).value = "";
+  $("#custom" + i).hidden = true;
+}
 function team() {
-  const task = (
-    i,
-  ) => `<div class="team" id="route${i}"><label>Agent ${i + 1} · Instance ID<input list="instances" id="instance${i}" value="${i === 0 ? "codex" : "claudeAgent"}"></label>
-    <label>Model ID<input placeholder="From agent settings" id="model${i}"></label></div>`;
+  const task = (i) => `<div id="route${i}" class="team">
+   ${
+     state.agents
+       ? `<label>Agent ${i + 1} · Provider<select id="instance${i}"><option value="">Select a provider</option>${(
+           providers || []
+         )
+           .filter((p) => !p.blocked)
+           .map(
+             (p) =>
+               `<option value="${esc(p.instanceId)}">${esc(p.instanceId)} · ${connection(p)}</option>`,
+           )
+           .join("")}</select></label>
+   <label>Model<select id="model${i}" disabled><option value="">Select a model</option></select></label>
+   <label id="custom${i}" hidden>Unlisted model ID<input id="manual${i}" maxlength="128"></label>`
+       : `<label>Agent ${i + 1} · Instance ID<input id="instance${i}" value="${i === 0 ? "codex" : "claudeAgent"}"></label>
+    <label>Model ID<input placeholder="From agent settings" id="model${i}"></label>`
+   }
+   </div>`;
   return `<div class="grid"><section>
   <h2>Assign the question</h2>
   ${state.agents ? "" : '<p class="warning">Local mode. To connect agents, restart with <code>node kepler/start.mjs --agents</code> after building the host.</p>'}
   <label>Approach<select id="strategy"><option>Ask</option><option>Compare</option><option>Split</option></select></label>
   <small id="explain">One reader answers using the source.</small>
-  <datalist id="instances"><option value="codex"><option value="claudeAgent"><option value="cursor"></datalist>
   ${task(0)}${task(1)}
   <div class="row">${button("Preview assignment", "preview", "primary")}</div>
-  <p class="hint">Use the exact instance and model IDs from the local host. The same account can fill both roles. Separate threads do not guarantee blinding.</p>
-  </section><section><h2>Runs</h2>${notes() || '<p class="hint">No assignments yet.</p>'}</section></div>`;
+  <p class="hint">The same account can fill both roles. Separate threads do not guarantee blinding.</p>
+  <div class="panel"><div class="spread"><h3>Study assignments</h3><span class="tag" id="used">${used()} / ${study.assignmentLimit ?? "no limit"}</span></div>
+  <p class="hint">Ask uses one assignment. Compare and Split use two. Failed or cancelled launches count. This limit cannot cap charges or retries.</p>
+  ${button("Set limit", "setLimit")}</div>
+  <h2>Runs</h2>${notes() || '<p class="hint">No assignments yet.</p>'}</section>
+  <section>${state.agents ? providerPanel() : '<section class="panel soft"><h3>Plan a run</h3><p>Try different assignments locally. No provider will receive your study.</p></section>'}</section></div>`;
+}
+const used = () => study.runs.reduce((n, r) => n + (r.routes?.length || 0), 0);
+async function loadProviders() {
+  providers = undefined;
+  render();
+  try {
+    providers = await api("providers");
+  } catch {
+    providers = [];
+    notice("Could not read the agent host. Check its settings and reload the list.");
+  }
+  render();
 }
 function draft() {
   const old = study.draftSource && study.draftSource !== revision();
@@ -203,17 +309,44 @@ function download(name, data) {
 let pending;
 function preview() {
   const mode = $("#strategy").value;
-  const routes = Array.from({ length: mode === "Ask" ? 1 : 2 }, (_, i) => ({
-    instanceId: $("#instance" + i).value.trim(),
-    model: $("#model" + i).value.trim(),
-  }));
+  const roles =
+    mode === "Ask"
+      ? ["Reader"]
+      : mode === "Compare"
+        ? ["Reader A", "Reader B"]
+        : ["Analyst", "Critic"];
+  const routes = roles.map((_, i) => {
+    const instanceId = $("#instance" + i).value.trim();
+    const id = $("#model" + i).value.trim();
+    const model = state.agents && id === ":manual" ? $("#manual" + i).value.trim() : id;
+    if (!instanceId || !model) throw new Error("Choose a provider and model for each reader.");
+    return { instanceId, model, revision: chosen(i)?.revision };
+  });
+  const total = used() + roles.length;
+  if (state.agents && study.assignmentLimit != null && total > study.assignmentLimit)
+    throw new Error("This run exceeds the study assignment limit. Check the limit in Agents.");
   pending = { mode, routes, confirm: true };
+  const details = routes
+    .map((r, i) => {
+      const p = chosen(i);
+      const unlisted = p && !p.models.some((m) => m.slug === r.model);
+      return `<div class="provider"><strong>${roles[i]}</strong> · ${esc(r.instanceId)} / ${esc(r.model)}
+      ${
+        p
+          ? `<small>${connection(p)} · ${esc(p.driver)}</small>${p.endpoint ? `<small class="caution">Endpoint · ${esc(p.endpoint)}</small>` : ""}
+      ${unlisted ? '<small class="caution">Model ID entered manually. Confirm support in the host.</small>' : ""}
+      ${r.model === "default" ? '<small class="caution">The provider will choose the underlying model.</small>' : ""}
+      ${usage(p, r.model)}`
+          : ""
+      }</div>`;
+    })
+    .join("");
   box(
     "Review before sending",
-    `<p>${esc(mode)} · ${esc(routes.map((x) => x.instanceId + " / " + (x.model || "Missing model")).join(" and "))}</p>
-   <p>${esc(study.question)}</p><pre>${esc(latest().text)}</pre>
-   <p class="warning">Each selected provider will receive this question and the full source with the role instructions. Usage, retries and API charges may apply. Only use public or synthetic inputs. Supervised threads may have other tools and file access.</p>
-   ${state.agents ? '<label><input id="consent" type="checkbox">I approve these destinations and usage.</label>' : "<p>Local preview only. Agent access is off.</p>"}`,
+    `<small>${mode} · Source v${revision()} · ${roles.length} assignment${roles.length === 1 ? "" : "s"}${state.agents ? " · Study total after launch " + total + " / " + (study.assignmentLimit ?? "no limit") : ""}</small>${details}
+    <p>${esc(study.question)}</p><pre>${esc(latest().text)}</pre>
+    <p class="warning">Each selected provider will receive this question and the full source with the role instructions. Usage, retries and API charges may apply. Only use public or synthetic inputs. Supervised threads may have other tools and file access.</p>
+    ${state.agents ? '<label><input id="consent" type="checkbox">I approve these destinations and usage.</label>' : "<p>Local preview only. Agent access is off.</p>"}`,
     state.agents ? button("Start run", "run", "primary") : "",
   );
 }
@@ -275,6 +408,33 @@ async function act(a) {
     $("#draft").value = latest().counts.sentence;
     return;
   }
+  if (a === "setLimit")
+    return box(
+      "Set study limit",
+      '<label>Maximum total assignments<input id="cap" type="number" min="0" max="10000" step="1" value="' +
+        (study.assignmentLimit ?? "") +
+        '"></label><p class="hint">Leave blank for no limit. Set zero to pause all new assignments. Existing runs will continue.</p>',
+      button("Save limit", "saveLimit", "primary"),
+    );
+  if (a === "saveLimit") {
+    const field = $("#cap");
+    if (!field.checkValidity()) throw new Error("Enter a whole number between 0 and 10,000.");
+    study = await api("limit", { limit: field.value === "" ? null : field.valueAsNumber });
+    $("#modal").close();
+    $("#used").textContent = used() + " / " + (study.assignmentLimit ?? "no limit");
+    return;
+  }
+  if (a === "pair") {
+    notice("Preparing setup link…");
+    await api("pair");
+    return notice(
+      "Open the one-time pairing URL printed in your Kepler terminal. Keep it private.",
+    );
+  }
+  if (a === "reloadProviders" || (state.agents && a === "Agents")) {
+    view = "Agents";
+    return loadProviders();
+  }
   if (a === "preview") return preview();
   if (Object.hasOwn(tabs, a)) view = a;
   else if (a.startsWith("group-")) group = a.slice(6);
@@ -328,6 +488,9 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("change", async (e) => {
+  if (state.agents && /^instance[01]$/.test(e.target.id)) setModels(e.target.id.at(-1));
+  if (state.agents && /^model[01]$/.test(e.target.id))
+    $("#custom" + e.target.id.at(-1)).hidden = e.target.value !== ":manual";
   if (e.target.id === "strategy") {
     const mode = e.target.value;
     $("#route1").hidden = mode === "Ask";

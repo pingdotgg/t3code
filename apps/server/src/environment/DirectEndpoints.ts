@@ -226,7 +226,8 @@ export const make = Effect.gen(function* () {
   const resolveBound = Effect.fn("DirectEndpoints.resolveBound")(function* (
     host: string | undefined,
   ) {
-    const isCloudVm = isLoopbackHost(host) ? false : yield* onCloudVm;
+    if (isLoopbackHost(host)) return [];
+    const isCloudVm = yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = networkInterfaces();
     const isolatedBridges =

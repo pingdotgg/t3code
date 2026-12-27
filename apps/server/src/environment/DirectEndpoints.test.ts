@@ -268,6 +268,28 @@ const layerServeConfig = (host: string, servePort = 443) =>
   );
 
 describe("DirectEndpoints Tailscale Serve", () => {
+  effectIt.effect("does not enumerate network interfaces on an explicit loopback binding", () =>
+    Effect.gen(function* () {
+      const probe = vi.fn(() => INTERFACES);
+      const service = yield* DirectEndpoints.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerServeConfig("127.0.0.1"),
+            layerConnect(),
+            NodeFileSystem.layer,
+            layerTailscaleUp,
+            Layer.succeed(HostProcess.NetworkInterfaces, probe),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("unused")),
+            ),
+          ),
+        ),
+      );
+      expect(yield* service.resolveAvailable()).toEqual([]);
+      expect(probe).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped),
+  );
   effectIt.effect(
     "returns bound endpoints during validation and reuses only a completed Serve result",
     () =>
@@ -281,6 +303,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("192.168.1.10"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
               layerConnect(),
               NodeFileSystem.layer,
               layerTailscaleUp,
