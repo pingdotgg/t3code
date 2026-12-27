@@ -130,6 +130,18 @@ it.effect.each([
 it.effect.each([
   {
     name: "names an SSH checkout as its project's web address does",
+    remote: "git@code.example.test:team/app.git",
+    path: "team/app",
+    provider: "gitlab",
+    serverPath: "gitlab",
+    refined: {
+      displayName: "gitlab/team/app",
+      serverPath: "gitlab",
+      webUrl: "https://code.example.test/gitlab/team/app",
+    },
+  },
+  {
+    name: "tells a group called like the path from the path",
     remote: "git@code.example.test:gitlab/team/app.git",
     path: "gitlab/team/app",
     serverPath: "gitlab",
@@ -150,8 +162,8 @@ it.effect.each([
   },
   {
     name: "does not take a host for a GitLab by a path glab has for no particular one",
-    remote: "git@code.example.test:team/app.git",
-    path: "team/app",
+    remote: "git@code.example.test:gitlab/team/app.git",
+    path: "gitlab/team/app",
     serverPath: "gitlab",
     isSavedWithoutHost: true,
     refined: {},
@@ -163,18 +175,31 @@ it.effect.each([
     serverPath: "",
     refined: {},
   },
+  // Most checkouts on a host that may be no GitLab, which must not wait for glab.
+  ...["git@code.example.test:team/app.git", "https://code.example.test/team/app.git"].map(
+    (remote) => ({
+      name: `does not ask glab about ${remote}`,
+      remote,
+      path: "team/app",
+      provider: "unknown",
+      serverPath: null,
+      refined: {},
+    }),
+  ),
 ])("$name, while its login can't be checked", ({ remote, path, refined, ...row }) =>
   Effect.gen(function* () {
     const provider = yield* makeProvider({
       serverPath: (host) =>
-        Effect.succeed(host === "" && !row.isSavedWithoutHost ? "" : row.serverPath),
+        row.serverPath === null
+          ? Effect.die("glab was asked")
+          : Effect.succeed(host === "" && !row.isSavedWithoutHost ? "" : row.serverPath),
     });
     const identity: RepositoryIdentity = {
       canonicalKey: `code.example.test/${path}`,
       locator: { source: "git-remote", remoteName: "origin", remoteUrl: remote },
       rootPath: "/repo",
       displayName: path,
-      provider: SourceControlProviderKind.make("unknown"),
+      provider: SourceControlProviderKind.make(row.provider ?? "unknown"),
     };
     assert.deepStrictEqual(
       yield* provider.refineRepositoryIdentity!({
