@@ -1402,8 +1402,7 @@ const make = Effect.gen(function* () {
     const entry = environments.entries.pipe(
       Stream.map((list) => list.find((item) => item.environmentId === environmentId) ?? null),
     );
-    // client-runtime's server update state is written only by the client that runs the update.
-    // This app has no server update flow yet, so no update is ever in progress here.
+    // LiveComposerNotices adds the server update from the app's UpdateFleet.
     const serverUpdate = Stream.succeed<ComposerEnvironmentNotices["serverUpdate"]>(null);
     const connection = entry.pipe(
       Stream.changesWith((a, b) => a?.environmentId === b?.environmentId && a?.label === b?.label),

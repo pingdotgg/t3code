@@ -49,6 +49,7 @@ import { RUNTIME_MODE_CONFIG } from "../../domain/composer/composerLogic.ts";
 import { ComposerMessage, type ComposerProps, type ComposerView } from "./composerState.ts";
 import { type UsageLimitsBanner, usageLimitsBannerItem } from "./ComposerUsageLimits.ts";
 import { AutoBalanceUpdateBanner } from "./AutoBalanceUpdateBanner.ts";
+import { ServerUpdateAction, ServerUpdateErrorText } from "../settings/connections/ServerUpdate.ts";
 import type { BannerMachine } from "../../domain/updates/versionSkew.ts";
 
 type H = Html.H<ComposerMessage>;
@@ -67,13 +68,13 @@ export interface BannerCardItem<Msg, R = never> {
   readonly description?: string | View.Content<Msg> | null;
   /** Makes the description a button, as apps/web's reply banner links to the quoted response. */
   readonly descriptionPress?: Msg;
-  readonly actions?: View.Children<Msg, never>;
+  readonly actions?: View.Children<Msg, R>;
   readonly dismiss?: { readonly label: string; readonly message: Msg };
   /** apps/web's banner children: content under the row, such as the usage limits' windows. */
   readonly body?: View.Content<Msg>;
 }
 
-export interface ComposerBannerItem<R = never> extends BannerCardItem<ComposerMessage> {
+export interface ComposerBannerItem<R = never> extends BannerCardItem<ComposerMessage, R> {
   /** A card a component draws itself, with its own state, in place of this item's fields. */
   readonly card?: View.Content<ComposerMessage, R>;
 }
@@ -1017,8 +1018,10 @@ export const composerBannerItems = (
       });
     }
   }
+  // apps/web: while load balancing picks the machine, the auto-balance notice reports updates.
   if (
     input.onThread &&
+    (props.autoBalanceUpdateEnvironments ?? []).length === 0 &&
     serverUpdate !== null &&
     !(
       serverUpdate.status === "failed" &&
@@ -1043,8 +1046,31 @@ export const composerBannerItems = (
           : failed
             ? m(msg("Could not update server"))
             : m(msg("Updating server")),
-      description: failed ? serverUpdate.message : m(UPDATE_STAGE_LABELS[serverUpdate.stage]),
-      ...(failed ? {} : { actions: [disconnectAction] }),
+      description: failed
+        ? ServerUpdateErrorText(h, m(serverUpdate.message ?? ""), m)
+        : m(UPDATE_STAGE_LABELS[serverUpdate.stage]),
+      ...(!failed
+        ? { actions: [disconnectAction] }
+        : serverUpdate.retry
+          ? {
+              actions: [
+                ServerUpdateAction(h, {
+                  key: "server-update-retry",
+                  props: {
+                    environmentId: props.environmentId,
+                    label: environment ?? "",
+                    serverLabel:
+                      environment !== null
+                        ? m(msg`${{ environment }} server`)
+                        : m(msg({ context: "noun, the T3 Code server" })`server`),
+                    appearance: "button",
+                    retryLabel: m(msg({ context: "verb, retries the server update" })`Retry`),
+                    variant: "ghost",
+                  },
+                }),
+              ],
+            }
+          : {}),
       ...(failed
         ? {
             dismiss: {

@@ -1,6 +1,7 @@
 import {
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerNpmRelease,
+  ServerSelfUpdateError,
 } from "@t3tools/contracts/server";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
@@ -23,14 +24,32 @@ export const install = (ctx: ServerContext, options: ServerUpdatesOptions = {}) 
   const { host } = ctx;
   let releases = options.npmReleases ?? {};
   let sequence = 0;
+  let failing: { readonly reason: string; readonly refuse: boolean } | null = null;
   const lifecycle = subscription(host, WS_METHODS.subscribeServerLifecycle);
   const releaseReads = answer(
     host,
     WS_METHODS.serverGetNpmRelease,
     ({ spec }) => releases[spec] ?? null,
   );
-  const updates = answer(host, WS_METHODS.serverUpdateServer, (input) =>
-    Effect.map(DateTime.now, (now) => {
+  const updates = answer(host, WS_METHODS.serverUpdateServer, (input) => {
+    const failure = failing;
+    if (failure !== null) {
+      failing = null;
+      if (failure.refuse) {
+        const refusedUpdates = [
+          ...(host.serverConfig.refusedUpdates ?? []),
+          { targetVersion: input.targetVersion, reason: failure.reason },
+        ];
+        host.serverConfig = { ...host.serverConfig, refusedUpdates };
+        host.pushServerConfig({
+          version: 1,
+          type: "discoveryUpdated",
+          payload: { refusedUpdates },
+        });
+      }
+      return Effect.fail(new ServerSelfUpdateError({ reason: failure.reason }));
+    }
+    return Effect.map(DateTime.now, (now) => {
       const environment = {
         ...host.serverConfig.environment,
         serverVersion: input.targetVersion,
@@ -48,8 +67,8 @@ export const install = (ctx: ServerContext, options: ServerUpdatesOptions = {}) 
         },
       ]);
       return { targetVersion: input.targetVersion, method: "respawn" as const };
-    }),
-  );
+    });
+  });
   return {
     releaseReads,
     updates,
@@ -58,6 +77,13 @@ export const install = (ctx: ServerContext, options: ServerUpdatesOptions = {}) 
       lifecycle.push([
         { version: 1, sequence: ++sequence, type: "legacyThreadMigration", payload },
       ]),
+    /**
+     * The next update fails with `reason`. With `refuse`, the server also refuses that release until
+     * it restarts, as one whose launcher is too old does.
+     */
+    failNextUpdate: (reason: string, options: { readonly refuse?: boolean } = {}) => {
+      failing = { reason, refuse: options.refuse === true };
+    },
     /** The registry publishes `release` under `spec`, as a new build lands. */
     publish: (spec: string, release: ServerNpmRelease) => {
       releases = { ...releases, [spec]: release };
