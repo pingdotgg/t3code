@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
+import * as ArchPacman from "../cloud/archPacman.ts";
 import { readAlwaysOn } from "../cloud/alwaysOn.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
@@ -207,9 +208,11 @@ export const make = Effect.gen(function* () {
   ).pipe(Effect.forkScoped);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const launcher = yield* resolveServiceLauncherMode();
+  const pacmanManaged =
+    serverConfig.mode !== "desktop" && !launcher.managed && (yield* ArchPacman.isPackagedService());
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
-    launcherManaged: launcher.managed,
+    launcherManaged: launcher.managed || pacmanManaged,
   });
   const serverInstallation = serverSelfUpdate === null ? yield* resolveServerInstallation : null;
   // The desktop reports whether it can install updates; requests travel over its control fd.
@@ -321,7 +324,9 @@ export const make = Effect.gen(function* () {
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
         ? { serverSelfUpdateProgress: true }
         : {}),
-      ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
+      ...(serverSelfUpdate === "boot-service" && !pacmanManaged
+        ? { serverUpdateStaging: true }
+        : {}),
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       peerLinks: true,

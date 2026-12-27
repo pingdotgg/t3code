@@ -256,7 +256,7 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
 Grab prebuilt binaries from **[GitHub Releases](https://github.com/akshaynexus/akcode/releases/latest)** or install & auto-update on **Arch Linux / CachyOS** in one command:
 
 ```bash
-# Arch Linux / CachyOS — Desktop app (registers [akcode] repo + installs akcode-bin)
+# Arch Linux / CachyOS — CLI on every host, plus Desktop on graphical systems
 curl -fsSL https://akshaynexus.github.io/akcode/install-arch.sh | bash
 
 # Headless Linux CLI + systemd user service (akcode-cli-bin)
@@ -265,6 +265,8 @@ curl -fsSL https://akshaynexus.github.io/akcode/install-arch.sh | bash -s -- --c
 # Both Desktop + CLI
 curl -fsSL https://akshaynexus.github.io/akcode/install-arch.sh | bash -s -- --all
 ```
+
+Use `akcode update --migrate-arch` to register the repository from an existing CLI installation. Subsequent `akcode update` runs and in-app updates on Pacman installations perform a full system upgrade (`pacman -Syu --needed --noconfirm`). On desktops, Pacman replaces `t3code-bin` with `akcode-bin`. Use `akcode update --pinned` to download a verified release archive instead.
 
 Or add the self-hosted `[akcode]` Pacman repo to `/etc/pacman.conf` manually:
 
@@ -287,7 +289,7 @@ Every `personal-*` release tag also attaches the versioned `akcode-bin-*.pkg.tar
 | **macOS (Apple Silicon / Intel)**  | `AK-Code-*-arm64.dmg` / `AK-Code-*-x64.dmg`          | Ad-hoc signed; reuses `~/.t3` & `t3code-v2` in place            |
 | **Linux (x86_64)**                 | `AK-Code-*-x86_64.AppImage`                          | Portable AppImage; reuses `~/.t3` & `t3code-v2` in place        |
 | **Arch Linux / CachyOS**           | `akcode-bin-*.pkg.tar.zst` / `akcode-cli-bin-*.zst`  | Self-hosted `[akcode]` Pacman repo (`sudo pacman -Syu`)         |
-| **Windows (x64)**                  | `AK-Code-*-win32-x64.zip`                            | Portable ZIP; reuses `%USERPROFILE%\.t3` in place               |
+| **Windows (x64)**                  | `AK-Code-*-x64.exe` / `AK-Code-*-win32-x64.zip`      | NSIS installer and portable ZIP                                 |
 | **Android (React Native)**         | `AK-Code-Preview-*-android.apk`                      | `com.akcode.preview`, installs side-by-side with T3 Code        |
 | **Android (Nitro UI)**             | `AK-Code-Nitro-*-android.apk`                        | `com.akcode.nitro`, ARM64 + x86_64, Clerk OAuth fixed           |
 | **Standalone CLI (`akcode`/`t3`)** | `t3-*-{darwin-arm64,darwin-x64,linux-x64,win32-x64}` | Bundled Node runtime, server, web UI, `akcode fallback`/`swarm` |
@@ -296,7 +298,7 @@ Every `personal-*` release tag also attaches the versioned `akcode-bin-*.pkg.tar
 ### Switching from T3 Code (and rolling back)
 
 1. Quit T3 Code completely (including its tray or menu bar process).
-2. Launch AK Code — it opens your existing `~/.t3/userdata` and `t3code-v2` Electron profile in place with desktop auto-updates disabled.
+2. Launch AK Code — it opens your existing `~/.t3/userdata` and `t3code-v2` Electron profile in place and checks for updates from `akshaynexus/akcode`.
 3. On Android, install `AK-Code-Preview` or `AK-Code-Nitro` alongside T3 Code, open **Settings → System → Migration Wizard** on desktop, and scan the single QR code to re-pair your direct/Tailscale hosts.
 4. To switch back at any time, quit AK Code and launch T3 Code normally. See [docs/operations/06_fork.md](./docs/operations/06_fork.md) for full switching, rollback, and isolated-install details.
 

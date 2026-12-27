@@ -2878,6 +2878,13 @@ export function resolveDesktopRuntimeDependencies(
   );
 }
 
+export const personalDesktopFeed = {
+  provider: "github",
+  owner: "akshaynexus",
+  repo: "akcode",
+  releaseType: "release",
+} as const;
+
 export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig")(function* (
   updateChannel: "latest" | "nightly",
 ) {
@@ -3036,7 +3043,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
-    const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
+    const publishConfig =
+      /-fork\.\d+$/.test(version) && !mockUpdates
+        ? personalDesktopFeed
+        : yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
     } else if (mockUpdates) {
@@ -4521,7 +4531,7 @@ export const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnloc
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
     options.outputDir,
-    options.target === "dir",
+    options.target === "dir" || (prepared !== undefined && options.platform === "win"),
   );
 
   if (copiedArtifacts.length === 0) {

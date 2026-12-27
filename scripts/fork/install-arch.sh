@@ -5,7 +5,7 @@ REPO_NAME="akcode"
 REPO_URL="https://github.com/akshaynexus/akcode/releases/download/pacman-repo"
 PACMAN_CONF="/etc/pacman.conf"
 
-MODE="desktop"
+MODE="auto"
 NOCONFIRM=""
 
 usage() {
@@ -17,7 +17,8 @@ Usage:
   curl -fsSL https://akshaynexus.github.io/akcode/install-arch.sh | bash -s -- [options]
 
 Options:
-  --desktop     Install AK Code Desktop (akcode-bin) [default]
+  --auto        Install CLI plus Desktop on graphical systems [default]
+  --desktop     Install AK Code Desktop (akcode-bin)
   --cli         Install headless akcode CLI + systemd user service (akcode-cli-bin)
   --all         Install both akcode-bin and akcode-cli-bin
   --repo-only   Only register the [akcode] repo in /etc/pacman.conf and sync DB
@@ -28,6 +29,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --auto) MODE="auto" ;;
     --desktop) MODE="desktop" ;;
     --cli) MODE="cli" ;;
     --all) MODE="all" ;;
@@ -58,35 +60,61 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
   fi
 fi
 
-if grep -qE "^\[${REPO_NAME}\][[:space:]]*$" "${PACMAN_CONF}"; then
-  echo "[akcode] Repository [${REPO_NAME}] already configured in ${PACMAN_CONF}."
-else
-  echo "[akcode] Adding [${REPO_NAME}] repository to ${PACMAN_CONF}..."
-  printf '\n[%s]\nSigLevel = Optional TrustAll\nServer = %s\n' "${REPO_NAME}" "${REPO_URL}" \
-    | ${SUDO} tee -a "${PACMAN_CONF}" >/dev/null
+has_desktop() {
+  [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${XDG_CURRENT_DESKTOP:-}" ||
+     "${XDG_SESSION_TYPE:-}" == wayland || "${XDG_SESSION_TYPE:-}" == x11 ||
+     -e /opt/akcode/AK-Code.AppImage ]] ||
+    compgen -G '/usr/share/wayland-sessions/*' >/dev/null ||
+    compgen -G '/usr/share/xsessions/*' >/dev/null ||
+    pacman -Q akcode-bin &>/dev/null ||
+    pacman -Q t3code-bin &>/dev/null
+}
+
+if [[ "$MODE" == auto ]]; then
+  if has_desktop; then MODE=all; else MODE=cli; fi
 fi
 
-case "${MODE}" in
+repos=$(pacman-conf --repo-list)
+if grep -Fxq "$REPO_NAME" <<<"$repos"; then
+  if [[ "$(pacman-conf --repo "$REPO_NAME" Server)" != "$REPO_URL" ]]; then
+    echo "Error: [akcode] already uses a different server. Check ${PACMAN_CONF}." >&2
+    exit 1
+  fi
+else
+  echo "[akcode] Adding [akcode] to ${PACMAN_CONF}..."
+  printf '\n[%s]\nSigLevel = Optional TrustAll\nServer = %s\n' "$REPO_NAME" "$REPO_URL" \
+    | ${SUDO} tee -a "$PACMAN_CONF" >/dev/null
+fi
+
+case "$MODE" in
   repo-only)
-    echo "[akcode] Syncing pacman package databases..."
     ${SUDO} pacman -Sy ${NOCONFIRM}
-    echo "[akcode] Ready! Install anytime with: sudo pacman -S akcode-bin akcode-cli-bin"
+    exit 0
     ;;
-  desktop)
-    echo "[akcode] Installing akcode-bin (Desktop AppImage + GNOME/Hyprland launcher)..."
-    ${SUDO} pacman -Syu --needed ${NOCONFIRM} akcode-bin
-    echo "[akcode] Installed! Launch AK Code from your app menu or run: akcode-desktop"
-    ;;
-  cli)
-    echo "[akcode] Installing akcode-cli-bin (headless akcode CLI + systemd user service)..."
-    ${SUDO} pacman -Syu --needed ${NOCONFIRM} akcode-cli-bin
-    echo "[akcode] Installed! Run 'akcode --help' or enable the background service:"
-    echo "  systemctl --user enable --now akcode"
-    ;;
-  all)
-    echo "[akcode] Installing akcode-bin and akcode-cli-bin..."
-    ${SUDO} pacman -Syu --needed ${NOCONFIRM} akcode-bin akcode-cli-bin
-    echo "[akcode] Installed both Desktop (akcode-desktop) and CLI (akcode)!"
-    echo "  Optional background service: systemctl --user enable --now akcode"
-    ;;
+  desktop) packages=(akcode-bin) ;;
+  cli) packages=(akcode-cli-bin) ;;
+  all) packages=(akcode-cli-bin akcode-bin) ;;
 esac
+
+# akcode-bin replaces t3code-bin in this transaction. A failed sync leaves the old app installed.
+if pacman -Q t3code-bin &>/dev/null; then
+  if [[ "$MODE" == cli ]]; then
+    # A system upgrade also processes replacements outside the explicit target list.
+    packages=(--ignore akcode-bin "${packages[@]}")
+  else
+    echo "[akcode] Pacman will replace t3code-bin with akcode-bin."
+  fi
+fi
+echo "[akcode] Running a full system upgrade and installing ${packages[*]}..."
+if [[ -z "$NOCONFIRM" && ! -t 0 && -t 2 ]]; then
+  ${SUDO} pacman -Syu --needed "${packages[@]}" </dev/tty
+else
+  ${SUDO} pacman -Syu --needed ${NOCONFIRM} "${packages[@]}"
+fi
+if [[ "$MODE" != cli ]]; then
+  echo "[akcode] Launch AK Code from your app menu or run akcode-desktop."
+fi
+if [[ "$MODE" != desktop ]]; then
+  echo "[akcode] Run akcode --help or enable the background service with"
+  echo "  systemctl --user enable --now akcode"
+fi

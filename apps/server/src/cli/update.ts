@@ -1,3 +1,4 @@
+import * as ArchPacman from "@t3tools/shared/archPacman";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
@@ -28,6 +29,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { isPackagedCli } from "../cloud/archPacman.ts";
 import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
@@ -97,7 +99,7 @@ const buildAuthenticatedUpdateCommand = (input: {
   readonly allowDowngrade?: boolean;
   readonly assumeYes?: boolean;
 }): string => {
-  const parts = ["t3", "update"];
+  const parts = ["akcode", "update"];
   if (input.requestedVersion !== undefined) {
     parts.push(input.requestedVersion);
   } else if (input.channel !== undefined) {
@@ -169,7 +171,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       reason:
         githubToken === undefined
           ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
-          : "No preview release was found. Make sure your GitHub token has access to pingdotgg/t3code.",
+          : "No preview release was found. Make sure your GitHub token has access to akshaynexus/akcode.",
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
@@ -350,6 +352,15 @@ export const findWindowsShim = (executablePath: string, versionsDir?: string) =>
 
 const updateFlags = {
   ...projectLocationFlags,
+  pacman: Flag.Boolean("pacman").pipe(
+    Flag.withDescription("Register [akcode] and run a full Arch Linux system upgrade."),
+  ),
+  migrateArch: Flag.Boolean("migrate-arch").pipe(
+    Flag.withDescription("Migrate this Arch Linux installation to the [akcode] Pacman repository."),
+  ),
+  pinned: Flag.Boolean("pinned").pipe(
+    Flag.withDescription("Use the pinned release archive instead of Pacman."),
+  ),
   channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
     Flag.withDescription(
       "Release channel to follow. Defaults to the channel this t3 was published on.",
@@ -387,7 +398,7 @@ export const updateCommand = Command.make("update", {
   version: versionArgument,
 }).pipe(
   Command.withDescription(
-    "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
+    "Update AK Code. Pacman installations perform a full system upgrade and install both packages on desktops.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -402,6 +413,8 @@ export const updateCommand = Command.make("update", {
         requestedVersion: Option.getOrUndefined(flags.version),
         allowDowngrade: flags.allowDowngrade,
         assumeYes: flags.yes,
+        pacman: flags.pacman || flags.migrateArch,
+        pinned: flags.pinned,
         githubToken: Option.getOrUndefined(flags.githubToken),
       }).pipe(
         Effect.provide(
@@ -464,6 +477,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly requestedVersion: string | undefined;
   readonly allowDowngrade: boolean;
   readonly assumeYes: boolean;
+  readonly pacman?: boolean;
+  readonly pinned?: boolean;
   readonly githubToken?: string | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -492,6 +507,30 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       reason: `'${input.requestedVersion}' is not an exact t3 version.`,
     });
   }
+  if (input.pinned && input.pacman) {
+    return yield* new CliUpdateError({
+      reason: "Choose either --pinned or --pacman/--migrate-arch.",
+    });
+  }
+  if (input.pacman || (!input.pinned && (yield* isPackagedCli()))) {
+    if (!(yield* ArchPacman.isArch())) {
+      return yield* new CliUpdateError({ reason: "Pacman updates require Arch Linux." });
+    }
+    if (mirror !== undefined || input.requestedVersion !== undefined || channel !== "stable") {
+      return yield* new CliUpdateError({
+        reason:
+          "Pacman installs the latest stable AK Code release. Use akcode update --pinned for a mirror, another track or an exact version.",
+      });
+    }
+    yield* Console.log("Registering [akcode] and running a full Pacman system upgrade...");
+    yield* ArchPacman.upgrade("cli").pipe(
+      Effect.mapError((cause) => new CliUpdateError({ reason: cause.message, cause })),
+    );
+    yield* Console.log(
+      "AK Code packages updated. Restart any running desktop app or service (systemctl --user restart akcode.service).",
+    );
+    return;
+  }
   const retryCommand = buildAuthenticatedUpdateCommand({
     requestedVersion: input.requestedVersion,
     channel: input.channel,
@@ -516,7 +555,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         `t3@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
-        `  will have to switch back to ${currentChannel} yourself with \`t3 update --channel ${currentChannel} --allow-downgrade\`.`,
+        `  will have to switch back to ${currentChannel} yourself with \`akcode update --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -681,7 +720,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to pingdotgg/t3code.`,
+          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to akshaynexus/akcode.`,
         }),
       );
     }),

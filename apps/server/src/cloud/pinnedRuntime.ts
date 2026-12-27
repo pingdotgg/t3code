@@ -22,6 +22,7 @@ import {
   cliArchivePlatformKey,
   cliArchiveTarCommand,
   cliReleaseAssetUrl,
+  cliReleaseTags,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
   type CliArchivePlatformKey,
@@ -199,7 +200,7 @@ const decodeGithubReleaseIndex = Schema.decodeUnknownEffect(
 
 const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_github_release_assets")(
   function* (httpClient: HttpClient.HttpClient, version: string, githubToken: string) {
-    const tag = `v${version}`;
+    const [primary, fallback] = cliReleaseTags(version);
     for (let page = 1; page <= GITHUB_RELEASE_INDEX_MAX_PAGES; page += 1) {
       const url = cliReleaseIndexPageUrl(page);
       const request = HttpClientRequest.get(url).pipe(
@@ -238,7 +239,9 @@ const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_githu
             }),
         ),
       );
-      const release = releases.find((candidate) => candidate.tag_name === tag);
+      const release =
+        releases.find((candidate) => candidate.tag_name === primary) ??
+        releases.find((candidate) => candidate.tag_name === fallback);
       if (release !== undefined) {
         return new Map((release.assets ?? []).map((asset) => [asset.name, asset.url] as const));
       }
@@ -409,6 +412,7 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
     step: string,
     resume: boolean,
     releaseAssets: ReadonlyMap<string, string> | undefined,
+    tag: string,
     onProgress?: (progress: PinnedRuntimeProgress) => void,
   ) {
     if (releaseAssets !== undefined) {
@@ -433,7 +437,7 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
     }
     return yield* fetchReleaseAsset(
       input.httpClient,
-      cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
+      cliReleaseAssetUrl(tag, fileName, input.releaseBaseUrl),
       step,
       resume,
       onProgress,
@@ -451,13 +455,14 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
     });
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
-  const { fileName, expected, releaseAssets } = yield* publishedArchive(input, platformKey);
+  const { fileName, expected, releaseAssets, tag } = yield* publishedArchive(input, platformKey);
   const archive = yield* fetchNamedReleaseAsset(
     input,
     fileName,
     "downloading the t3 release archive",
     true,
     releaseAssets,
+    tag,
     input.onProgress,
   );
   input.onProgress?.({ stage: "verify" });
@@ -533,19 +538,32 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
       "downloading the t3 release checksums",
       false,
       releaseAssets,
+      input.version,
     );
   });
-  // Preview releases stay GitHub drafts, so their public download URLs always 404.
+  const [primary, fallback] = cliReleaseTags(input.version, input.releaseBaseUrl);
+  let tag = primary;
+  const fetchChecksums = (releaseTag: string) =>
+    fetchNamedReleaseAsset(
+      input,
+      CLI_RELEASE_CHECKSUMS_FILE,
+      "downloading the t3 release checksums",
+      false,
+      undefined,
+      releaseTag,
+    );
+  // Keep the archive on the same tag as its checksum. Only a missing tag permits fallback.
   const checksumsBytes =
     canUseGithubApi && cliReleaseChannelOf(input.version) === "preview"
       ? yield* fetchChecksumsFromApi
-      : yield* fetchNamedReleaseAsset(
-          input,
-          CLI_RELEASE_CHECKSUMS_FILE,
-          "downloading the t3 release checksums",
-          false,
-          undefined,
-        ).pipe(
+      : yield* fetchChecksums(primary).pipe(
+          Effect.catchIf(
+            (error) => error.httpStatus === 404,
+            () => {
+              tag = fallback;
+              return fetchChecksums(fallback);
+            },
+          ),
           Effect.catchIf(
             (error) => canUseGithubApi && isUnpublishedRelease(error),
             () => fetchChecksumsFromApi,
@@ -558,7 +576,7 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
       step: `finding ${fileName} in the t3 release checksums`,
     });
   }
-  return { fileName, expected, releaseAssets };
+  return { fileName, expected, releaseAssets, tag };
 });
 
 const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);

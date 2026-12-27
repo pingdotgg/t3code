@@ -288,13 +288,13 @@ node scripts/fork/pacman-repo.ts --version 0.1.18-fork.3 --publish
 
 Targets produced under `release/personal-<version>/`:
 
-- `mac-arm64`, `mac-x64` — ad-hoc signed `.dmg` + `.app` bundles (with optional `xtool` Apple SDK helper builds)
+- `mac-arm64`, `mac-x64` — disk images, standalone `.app` bundles and update ZIPs (with optional `xtool` Apple SDK helper builds)
 - `linux-x64` — portable `.AppImage`
-- `win-x64` — portable Windows `.zip`
+- `win-x64` — Windows NSIS installer and portable `.zip`
 - `android` — signed `AK Code Preview` APK (`com.akcode.preview`) with all 14 native Tree-sitter Markdown syntax highlighting grammars
 - `nitro-android` — signed `AK Code Nitro` APK (`com.akcode.nitro`, `arm64-v8a` + `x86_64`) with Clerk OAuth callback & AK Code deep links aligned
 - `cli-mac-arm64`, `cli-mac-x64`, `cli-linux-x64`, `cli-win-x64` — self-contained `akcode` / `t3` CLI bundles
 - `web` — static web client tarball
-- `SHA256SUMS`, `BUILD.json`, and `SWITCHING.md`
+- `SHA256SUMS`, `BUILD.json`, `SWITCHING.md`, and the selected desktop platforms’ `latest*.yml` update feeds
 
 See **[docs/operations/06_fork.md](./operations/06_fork.md)** for full build prerequisites, signing setup, switching/rollback instructions, and upstream merge steps.

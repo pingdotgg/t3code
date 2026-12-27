@@ -216,6 +216,29 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
+  it.effect("never elevates while staging an update for the packaged Arch service", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { selfUpdate, order, urls } = yield* makeHarness({ managed: false }).pipe(
+        Effect.provideService(HostProcess.ExecutablePath, "/opt/akcode-cli/t3"),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFileString: (name, encoding) =>
+            name === "/proc/self/cgroup"
+              ? Effect.succeed("0::/user.slice/app.slice/akcode.service\n")
+              : fs.readFileString(name, encoding),
+        }),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.die("Unexpected process spawn")),
+        ),
+      );
+      const result = yield* selfUpdate.update({ targetVersion: "1.1.0-fork.1", stageOnly: true });
+      expect(result.method).toBe("boot-service");
+      expect(order).toEqual([]);
+      expect(urls).toEqual([]);
+    }),
+  );
   it.effect.each([{ asset: "checksums", status: 504 }])(
     "reports an HTTP $status downloading $asset and allows retry",
     ({ asset, status }) =>

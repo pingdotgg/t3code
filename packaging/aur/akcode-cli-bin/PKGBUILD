@@ -33,7 +33,7 @@ package() {
   cat > "${pkgdir}/usr/bin/akcode" << 'EOF'
 #!/usr/bin/env sh
 export T3CODE_BRAND=akcode
-export T3CODE_DISABLE_AUTO_UPDATE=true
+export T3CODE_ARCH_PACMAN=true
 exec /opt/akcode-cli/t3 "$@"
 EOF
   chmod 755 "${pkgdir}/usr/bin/akcode"

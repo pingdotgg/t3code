@@ -14,6 +14,7 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopNetworkCost from "../app/DesktopNetworkCost.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -42,6 +43,8 @@ export interface UpdatesHarnessOptions {
   readonly backendInstances?: ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>;
   readonly env?: Record<string, string | undefined>;
   readonly platform?: NodeJS.Platform;
+  readonly akFeed?: boolean;
+  readonly pacmanExitCode?: number;
   readonly packageType?: string | undefined;
   /** Whether `dpkg --search` finds the running executable. */
   readonly dpkgSearchFinds?: boolean;
@@ -277,6 +280,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const installRecords = new Map<string, string>();
   const deletedFiles = new Set<string>();
   const packageFiles: Record<string, string | undefined> = {
+    "/missing/resources/app-update.yml": options.akFeed
+      ? "provider: github\nowner: akshaynexus\nrepo: akcode\nreleaseType: release\n"
+      : undefined,
     "/missing/resources/package-type": options.packageType,
     "/var/lib/dpkg/info/t3code.list": options.dpkgFileList,
   };
@@ -344,9 +350,28 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   const layer = DesktopUpdates.layer.pipe(
     Layer.provide(
+      Layer.mock(ElectronApp.ElectronApp, {
+        relaunch: (options) =>
+          Effect.sync(() => {
+            installSteps.push(`relaunch ${options.execPath}`);
+          }),
+        quit: Effect.sync(() => {
+          installSteps.push("quit");
+        }),
+      }),
+    ),
+    Layer.provide(Layer.succeed(HostProcess.Environment, options.env ?? {})),
+    Layer.provide(
       Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {
-        exitCode: () =>
-          Effect.succeed(ChildProcessSpawner.ExitCode(options.dpkgSearchFinds ? 0 : 1)),
+        string: () => Effect.succeed("akcode-bin 0.1.18.fork.4-1\n"),
+        exitCode: (command) =>
+          Effect.sync(() => {
+            if (command._tag === "StandardCommand" && command.command === "pkexec") {
+              installSteps.push("pkexec");
+              return ChildProcessSpawner.ExitCode(options.pacmanExitCode ?? 0);
+            }
+            return ChildProcessSpawner.ExitCode(options.dpkgSearchFinds ? 0 : 1);
+          }),
       }),
     ),
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),

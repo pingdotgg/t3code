@@ -50,6 +50,54 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect.each([0, 126])(
+    "hands a personal AppImage to Pacman only on install (exit %i)",
+    (pacmanExitCode) => {
+      const harness = makeHarness({
+        platform: "linux",
+        appVersion: "0.1.18-fork.3",
+        akFeed: true,
+        pacmanExitCode,
+        env: {
+          T3CODE_DESKTOP_MOCK_UPDATES: "false",
+          T3CODE_ARCH_PACMAN: "true",
+          APPIMAGE: "/opt/akcode/AK-Code.AppImage",
+        },
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          assert.isTrue((yield* updates.check("menu")).checked);
+          const offer = yield* nextPublishedState(() =>
+            harness.emit("update-available", { version: "0.1.18-fork.4" }),
+          );
+          assert.equal(offer.status, "available");
+          assert.isTrue((yield* updates.download).completed);
+          assert.equal(harness.downloadCount(), 0);
+          assert.deepEqual(harness.installSteps, []);
+          const result = yield* updates.installPrepared("0.1.18-fork.4");
+          assert.equal(harness.quitAndInstalls(), 0);
+          if (pacmanExitCode === 0) {
+            assert.deepEqual(harness.installSteps, [
+              "pkexec",
+              "closeSshTunnels",
+              "relaunch /usr/bin/akcode-desktop",
+              "quit",
+            ]);
+          } else {
+            assert.isTrue(result.failed);
+            assert.include(
+              result.state.message ?? "",
+              "pacman -Syu --needed --noconfirm akcode-cli-bin akcode-bin",
+            );
+            assert.deepEqual(harness.installSteps, ["pkexec"]);
+          }
+        }),
+      ).pipe(Effect.provide(harness.layer));
+    },
+  );
+
   it.effect("updates dpkg-owned Linux installs but leaves repackaged copies off", () =>
     Effect.gen(function* () {
       const linuxState = (options: UpdatesHarnessOptions) =>

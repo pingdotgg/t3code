@@ -1,3 +1,5 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -9,6 +11,7 @@ import desktop from "../../apps/desktop/package.json" with { type: "json" };
 import {
   buildDesktopArtifactUnlocked,
   LINUX_ICON_SIZES,
+  personalDesktopFeed,
   resolveDesktopBuildIconAssets,
   resolveDesktopProductName,
 } from "../build-desktop-artifact.ts";
@@ -137,7 +140,7 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
       platform,
       arch,
       version,
-      target: linux ? "AppImage" : "dir",
+      target: linux ? "AppImage" : mac ? "dir" : "nsis",
       outputDir: packaged,
       signed: false,
       skipBuild: true,
@@ -177,13 +180,45 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
     ]) {
       yield* fs.stat(path.join(contents, member));
     }
-    yield* run("rcodesign", ["sign", app], { cwd, log });
+    // electron-builder skips update metadata for the unpacked macOS target.
+    yield* fs.writeFileString(
+      path.join(contents, "Resources/app-update.yml"),
+      yield* Schema.encodeEffect(fromYaml(Schema.Unknown))({
+        ...personalDesktopFeed,
+        updaterCacheDirName: "akcode-updater",
+      }),
+    );
+    const env = yield* HostProcess.Environment;
+    const certificate = env.T3_FORK_MACOS_P12;
+    const passwordFile = env.T3_FORK_MACOS_P12_PASSWORD_FILE;
+    if (Boolean(certificate) !== Boolean(passwordFile)) {
+      return yield* new ReleaseError({
+        message:
+          "Set both T3_FORK_MACOS_P12 and T3_FORK_MACOS_P12_PASSWORD_FILE to sign macOS updates.",
+      });
+    }
+    const signing =
+      certificate && passwordFile
+        ? [
+            "--p12-file",
+            path.resolve(certificate),
+            "--p12-password-file",
+            path.resolve(passwordFile),
+          ]
+        : [];
+    yield* run("rcodesign", ["sign", ...signing, app], { cwd, log });
     yield* fs.stat(path.join(contents, "_CodeSignature/CodeResources"));
-    return yield* packageMac({ ...input, app: path.join(cwd, app), resources });
+    const update = path.join(output, `AK-Code-${version}-mac-${arch}.zip`);
+    yield* run("zip", ["-q", "-y", "-r", update, app], { cwd, log });
+    yield* run("unzip", ["-tq", update], { cwd, log });
+    return [...(yield* packageMac({ ...input, app: path.join(cwd, app), resources })), update];
   }
   const file = path.join(output, `AK-Code-${version}-${platformName}-${arch}.zip`);
   yield* fs.stat(path.join(cwd, `${product}.exe`));
   yield* run("zip", ["-q", "-r", file, "."], { cwd, log });
   yield* run("unzip", ["-tq", file], { cwd, log });
-  return file;
+  const installer = `AK-Code-${version}-${arch}.exe`;
+  const target = path.join(output, installer);
+  yield* fs.copyFile(path.join(packaged, installer), target);
+  return [file, target];
 });

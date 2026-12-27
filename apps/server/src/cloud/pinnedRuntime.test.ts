@@ -73,6 +73,44 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
   });
 
 it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
+  it.effect(
+    "falls back once on a missing personal tag and verifies the archive from the same mirror tag",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const fork = "0.1.18-fork.4";
+        const requests: string[] = [];
+        const checksums = (yield* validChecksums).replace(version, fork);
+        const httpClient = HttpClient.make((request) => {
+          requests.push(request.url);
+          const url = new URL(request.url);
+          const response = url.pathname.includes("/personal-")
+            ? new Response("", { status: 404 })
+            : new Response(url.pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes);
+          return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+        });
+        yield* ensurePinnedRuntimeInstalled({
+          baseDir,
+          version: fork,
+          fs,
+          path,
+          platform: "linux",
+          arch: "x64",
+          httpClient,
+          releaseBaseUrl: "https://mirror.example/download?key=abc",
+          runner: extractingRunner(fs, path),
+          validate: () => Effect.void,
+        });
+        assert.deepEqual(requests, [
+          `https://mirror.example/download/personal-${fork}/SHA256SUMS?key=abc`,
+          `https://mirror.example/download/v${fork}/SHA256SUMS?key=abc`,
+          `https://mirror.example/download/v${fork}/t3-${fork}-linux-x64.tar.gz?key=abc`,
+        ]);
+      }),
+  );
+
   it.effect("installs the verified release archive as the runtime executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

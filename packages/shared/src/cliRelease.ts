@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+const CLI_RELEASE_REPOSITORY = "akshaynexus/akcode";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
@@ -44,11 +44,28 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
 
 const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
 
+export function cliReleaseTags(version: string, baseUrl?: string) {
+  const bare = version.replace(/^(?:personal-|v)(?=\d)/, "");
+  const personal = `personal-${bare}`;
+  const legacy = `v${bare}`;
+  const mirror = baseUrl?.trim().replace(/\/+$/, "");
+  return version === legacy ||
+    (version !== personal &&
+      mirror &&
+      mirror !== CLI_RELEASE_DEFAULT_BASE_URL &&
+      !/-fork\.\d+$/.test(bare))
+    ? ([legacy, personal] as const)
+    : ([personal, legacy] as const);
+}
+
 export function cliReleaseDownloadBaseUrl(
   version: string,
   baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
 ): string {
-  return `${(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
+  return releaseAssetUrl(
+    baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL,
+    cliReleaseTags(version, baseUrl)[0],
+  );
 }
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
@@ -64,7 +81,7 @@ export function cliReleaseAssetUrl(
   fileName: string,
   baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
 ): string {
-  return releaseAssetUrl(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL, `v${version}`, fileName);
+  return releaseAssetUrl(cliReleaseDownloadBaseUrl(version, baseUrl), fileName);
 }
 
 export function parseChecksums(text: string): ReadonlyMap<string, string> {
@@ -86,7 +103,9 @@ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
 ];
 
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
-  const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
+  const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(
+    version.replace(/^(?:personal-|v)(?=\d)/, ""),
+  )?.[1];
   return channel === "nightly" || channel === "preview" ? channel : "stable";
 }
 
@@ -103,10 +122,8 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
 }
 
-export function desktopDownloadPage(channel: "latest" | "nightly"): string {
-  return channel === "nightly"
-    ? "https://t3.codes/download?channel=nightly"
-    : "https://t3.codes/download";
+export function desktopDownloadPage(_channel: "latest" | "nightly"): string {
+  return "https://akshaynexus.github.io/akcode/";
 }
 
 /**
@@ -151,13 +168,20 @@ export function newestCliReleaseVersion(
   channel: CliReleaseChannel,
   options?: { readonly includeDrafts?: boolean },
 ): string | undefined {
+  let newest: string | undefined;
   for (const release of releases) {
     if (release.draft && options?.includeDrafts !== true) continue;
-    const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
+    const version = /^(?:personal-|v)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(
+      release.tag_name,
+    )?.[1];
     if (version === undefined) continue;
-    if (cliReleaseChannelOf(version) === channel) return version;
+    if (
+      cliReleaseChannelOf(version) === channel &&
+      (newest === undefined || compareSemverVersions(version, newest) > 0)
+    )
+      newest = version;
   }
-  return undefined;
+  return newest;
 }
 
 const NpmReleaseMigrationManifest = Schema.Struct({

@@ -16,6 +16,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 
+import packageJson from "../../package.json" with { type: "json" };
+import { resolveNewestVersion } from "../cli/update.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 const Version = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/));
@@ -78,6 +80,14 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const npmPermits = yield* Semaphore.make(2);
   const cache = yield* Cache.makeWith(
     Effect.fn("NpmRelease.lookup")(function* (spec: string) {
+      // The fleet update dialog must not advance a personal desktop's offer to upstream npm's latest.
+      if (spec === "latest" && /-fork\.\d+$/.test(packageJson.version)) {
+        return yield* resolveNewestVersion("stable").pipe(
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.map((version) => ({ version })),
+          Effect.mapError((error) => new ServerNpmReleaseError({ reason: error.message })),
+        );
+      }
       // Without npm there is no configured registry to honor, so use the public one.
       const npmPath = yield* resolveCommandPath("npm");
       if (npmPath === null) return yield* lookupPublic(spec);

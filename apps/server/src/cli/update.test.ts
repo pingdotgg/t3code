@@ -103,7 +103,7 @@ it.effect("authenticates each release page until the requested channel is found"
     const httpClient = HttpClient.make((request) => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/pingdotgg/t3code/releases");
+      assert.equal(url.pathname, "/repos/akshaynexus/akcode/releases");
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
@@ -204,6 +204,65 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
         ),
       ),
     );
+
+  it.effect("routes packaged Arch updates through Pacman unless --pinned is selected", () =>
+    Effect.gen(function* () {
+      const commands: string[] = [];
+      const run = (pinned: boolean) =>
+        runUpdate({
+          baseDir: "/unused",
+          logsDir: "/unused",
+          databasePath: "/unused",
+          serverRuntimeStatePath: "/unused",
+          channel: undefined,
+          requestedVersion: undefined,
+          allowDowngrade: false,
+          assumeYes: true,
+          pinned,
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              emptyBootServiceLayer({ baseDir: "/unused", logsDir: "/unused" }),
+              unusedProcessRunnerLayer,
+              ManagedPolicy.layerTest(),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) => {
+                  commands.push("lookup");
+                  return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([])));
+                }),
+              ),
+            ),
+          ),
+        );
+      const exercise = Effect.gen(function* () {
+        yield* run(false);
+        assert.deepStrictEqual(commands, ["sudo"]);
+        yield* run(true).pipe(Effect.flip);
+        assert.deepStrictEqual(commands, ["sudo", "lookup"]);
+      });
+      const fs = yield* FileSystem.FileSystem;
+      yield* exercise.pipe(
+        Effect.provideService(HostProcess.Environment, { DISPLAY: ":0" }),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.UserId, 1000),
+        Effect.provideService(HostProcess.ExecutablePath, "/opt/akcode-cli/t3"),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: (name) => Effect.succeed(name === "/etc/arch-release"),
+        }),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
+          ...ChildProcessSpawner.make(() => Effect.die("Unexpected process spawn")),
+          exitCode: (command) =>
+            Effect.sync(() => {
+              if (command._tag !== "StandardCommand") throw new Error("Unexpected pipeline");
+              commands.push(command.command);
+              return ChildProcessSpawner.ExitCode(0);
+            }),
+        }),
+      );
+    }),
+  );
 
   it.effect("refuses to update when updates are off", () =>
     Effect.gen(function* () {

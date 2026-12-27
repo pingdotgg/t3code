@@ -34,7 +34,7 @@ set "T3CODE_DISABLE_AUTO_UPDATE=true"
 "C:\Builds\win-unpacked\T3 Code (Beta).exe"
 ```
 
-In-place mode disables desktop auto-updates, keeps the fork's bundled CLI under `bin/fork` in the T3 home, and skips first-launch PATH setup, Linux desktop entry replacement and legacy profile imports. **Older binaries** can open the same profile but ignore the new in-place flag. They may still replace the CLI launcher or save **Local environment** as off. Rebuild first if you need those safeguards.
+Explicit in-place mode disables desktop auto-updates. Personal builds with the AK Code feed check for updates by default. Both modes keep the fork's bundled CLI under `bin/fork` in the T3 home and skip first-launch PATH setup, Linux desktop entry replacement and legacy profile imports. **Older binaries** can open the same profile but ignore the new in-place flag. They may still replace the CLI launcher or save **Local environment** as off. Rebuild first if you need those safeguards.
 
 ### Running services and rollback
 
@@ -82,15 +82,19 @@ scripts/fork/release --build-version 0.1.18-fork.3 --jobs 2 --target mac-arm64 -
 
 | Target                                                         | Artifact                                                                     |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `mac-arm64`, `mac-x64`                                         | Mac disk image and standalone app for Apple silicon or Intel                 |
+| `mac-arm64`, `mac-x64`                                         | Mac disk image, standalone app and update ZIP for Apple silicon or Intel     |
 | `linux-x64`                                                    | AppImage                                                                     |
-| `win-x64`                                                      | Portable unsigned Windows app in a ZIP                                       |
+| `win-x64`                                                      | Windows NSIS installer and portable unsigned ZIP                             |
 | `cli-mac-arm64`, `cli-mac-x64`, `cli-linux-x64`, `cli-win-x64` | Standalone CLI with its web client, native dependencies and resource monitor |
 | `android`                                                      | Signed T3 Code Preview APK for ARM phones                                    |
 | `nitro-android`                                                | Separate Nitro trial APK for ARM64 and x86-64 Android                        |
 | `web`                                                          | Web client tarball                                                           |
 
 The output appears under `release/personal-<version>/` after every selected job succeeds. It includes the commit and target list in `BUILD.json`, this guide and `SHA256SUMS`. Run `sha256sum --check SHA256SUMS` in that directory to verify a copy. On failure, the command prints the staging directory with any completed files and the path to private build logs. A later build leaves previous releases intact.
+
+Publish the desktop installers, macOS update ZIPs, `latest*.yml`, CLI archives and `SHA256SUMS` together on the `personal-<version>` release. Mark it as the latest regular GitHub release. Keep the rolling `pacman-repo` release off Latest.
+
+For macOS in-app installs, sign each build with the same Developer ID. Set `T3_FORK_MACOS_P12` and `T3_FORK_MACOS_P12_PASSWORD_FILE` to the certificate bundle and password file paths before building. Without these settings, local builds use ad hoc signing and may require manual replacement.
 
 ### Build tools and signing
 

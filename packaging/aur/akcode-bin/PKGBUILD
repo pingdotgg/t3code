@@ -8,6 +8,9 @@ pkgdesc="AK Code — unofficial, backwards-compatible personal fork of T3 Code (
 arch=('x86_64')
 url="https://github.com/akshaynexus/akcode"
 license=('MIT')
+provides=('t3code-bin')
+conflicts=('t3code-bin')
+replaces=('t3code-bin')
 depends=('fuse2' 'gtk3' 'libsecret' 'nss' 'alsa-lib' 'hicolor-icon-theme')
 optdepends=(
   'akcode-cli-bin: standalone headless akcode CLI and systemd user service'
@@ -36,8 +39,7 @@ package() {
   cat > "${pkgdir}/usr/bin/akcode-desktop" << 'EOF'
 #!/usr/bin/env sh
 export T3CODE_BRAND=akcode
-export T3CODE_DISABLE_AUTO_UPDATE=true
-export T3CODE_DESKTOP_IN_PLACE=true
+export T3CODE_ARCH_PACMAN=true
 exec /opt/akcode/AK-Code.AppImage "$@"
 EOF
   chmod 755 "${pkgdir}/usr/bin/akcode-desktop"

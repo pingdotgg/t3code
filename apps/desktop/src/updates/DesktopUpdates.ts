@@ -11,6 +11,7 @@ import {
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
 } from "@t3tools/contracts/ipc";
+import * as ArchPacman from "@t3tools/shared/archPacman";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -42,6 +43,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopNetworkCost from "../app/DesktopNetworkCost.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -472,6 +474,7 @@ export const make = Effect.gen(function* () {
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+  const electronApp = yield* ElectronApp.ElectronApp;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const alwaysOn = yield* DesktopAlwaysOn.DesktopAlwaysOn;
   const networkCost = yield* DesktopNetworkCost.DesktopNetworkCost;
@@ -553,14 +556,27 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
+  const akFeed = Option.exists(
+    appUpdateYmlConfig,
+    (feed) => feed.provider === "github" && feed.owner === "akshaynexus" && feed.repo === "akcode",
+  );
+  const officialFeed =
+    akFeed ||
+    Option.exists(
+      appUpdateYmlConfig,
+      (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
+    );
+  const pacmanManaged =
+    environment.platform === "linux" &&
+    environment.isPackaged &&
+    !hasDebMarker &&
+    (yield* ArchPacman.ownsExecutable(Option.getOrUndefined(config.appImagePath)));
+  const pacmanServices =
+    yield* Effect.context<Effect.Services<ReturnType<typeof ArchPacman.upgrade>>>();
   const canInstallLinuxPackage = hasDebMarker
     ? yield* dpkgOwnsExecutable()
-    : Option.isSome(config.appImagePath);
+    : pacmanManaged || Option.isSome(config.appImagePath);
 
-  const officialFeed = Option.exists(
-    appUpdateYmlConfig,
-    (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
-  );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
   const manualInstall =
@@ -568,6 +584,7 @@ export const make = Effect.gen(function* () {
     environment.platform === "linux" &&
     environment.isPackaged &&
     !hasDebMarker &&
+    !pacmanManaged &&
     Option.isNone(config.appImagePath) &&
     policy.message === null &&
     policy.feedUrl === undefined &&
@@ -579,6 +596,9 @@ export const make = Effect.gen(function* () {
     ));
 
   const resolveDisabledReason = Effect.sync(() => {
+    if (pacmanManaged && (!akFeed || policy.feedUrl !== undefined || mockUpdates)) {
+      return Option.some("This Pacman installation requires the AK Code release feed.");
+    }
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
         policy,
@@ -587,7 +607,9 @@ export const make = Effect.gen(function* () {
         platform: environment.platform,
         canInstallLinuxPackage,
         manualInstall,
-        inPlaceDesktop: environment.inPlaceDesktop,
+        // Personal builds still isolate their CLI shim. Only their own feed can update them.
+        inPlaceDesktop:
+          environment.inPlaceDesktop && (!akFeed || Option.contains(config.inPlaceDesktop, true)),
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
           Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
@@ -607,6 +629,7 @@ export const make = Effect.gen(function* () {
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
+        if (pacmanManaged && state.channel !== "latest") return false;
         if (desktopUpdateChannelOf(version) !== state.channel) return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
         // Manual checks follow the saved track without a reinstall or a downgrade.
@@ -705,7 +728,7 @@ export const make = Effect.gen(function* () {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater
-      .checkForUpdates(manualInstall)
+      .checkForUpdates(manualInstall || pacmanManaged)
       .pipe(
         Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
       );
@@ -901,6 +924,11 @@ export const make = Effect.gen(function* () {
       }
       if (state.status !== "available" || state.availableVersion === null) {
         return { accepted: true, completed: false };
+      }
+      if (pacmanManaged) {
+        // Pacman fetches and installs in a single transaction, only after Install is confirmed.
+        yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, state.availableVersion));
+        return { accepted: true, completed: true };
       }
       const attemptPath = environment.path.join(
         updateRestartMarkerDir,
@@ -1190,9 +1218,14 @@ export const make = Effect.gen(function* () {
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
+          const state = yield* Ref.get(updateStateRef);
+          if (pacmanManaged) {
+            yield* ArchPacman.upgrade("desktop", state.downloadedVersion ?? undefined).pipe(
+              Effect.provide(pacmanServices),
+            );
+          }
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
-          const state = yield* Ref.get(updateStateRef);
           if (state.downloadedVersion !== null) {
             if (state.message !== null || state.errorContext !== null) {
               yield* setState(
@@ -1213,7 +1246,7 @@ export const make = Effect.gen(function* () {
           preparingInstall = preparation;
           const [prepared] = yield* Effect.all(
             [
-              Effect.exit(electronUpdater.prepareInstall),
+              Effect.exit(pacmanManaged ? Effect.void : electronUpdater.prepareInstall),
               Effect.forEach(
                 instances,
                 (instance) =>
@@ -1236,6 +1269,11 @@ export const make = Effect.gen(function* () {
             return { accepted: true, completed: false, failed: true };
           }
           if (environment.platform === "darwin") yield* keepMacAppName;
+          if (pacmanManaged) {
+            yield* electronApp.relaunch({ execPath: "/usr/bin/akcode-desktop", args: [] });
+            yield* electronApp.quit;
+            return { accepted: true, completed: false, failed: false };
+          }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -1243,6 +1281,14 @@ export const make = Effect.gen(function* () {
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
+            ArchPackageVersionError: (error) =>
+              recoverFailedInstall(error.message).pipe(
+                Effect.as({ accepted: true, completed: false, failed: true }),
+              ),
+            ArchUpgradeError: (error) =>
+              recoverFailedInstall(error.message).pipe(
+                Effect.as({ accepted: true, completed: false, failed: true }),
+              ),
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
                 yield* recoverFailedInstall(error.message);

@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -21,6 +22,7 @@ import {
   prepareDesktopInputs,
   withDesktopBuildLock,
 } from "../build-desktop-artifact.ts";
+import { serializeUpdateManifest } from "../lib/update-manifest.ts";
 import { buildAndroid } from "./android.ts";
 import { prepareApple } from "./apple.ts";
 import { buildCli } from "./cli.ts";
@@ -108,6 +110,52 @@ const nativeMonitor = Effect.fn("release.nativeMonitor")(function* (
     },
   );
   return path.join(dir, triple, "release", win ? "t3-resource-monitor.exe" : "t3-resource-monitor");
+});
+
+export const writeUpdateFeeds = Effect.fn("release.writeUpdateFeeds")(function* (
+  staging: string,
+  version: string,
+  artifacts: readonly string[],
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const releaseDate = DateTime.formatIso(yield* DateTime.now);
+  const feeds: string[] = [];
+  for (const [name, pattern] of [
+    ["latest-linux.yml", /\.AppImage$/],
+    ["latest-mac.yml", /-mac-(arm64|x64)\.zip$/],
+    ["latest.yml", /\.exe$/],
+  ] as const) {
+    const files = yield* Effect.forEach(
+      artifacts.filter((file) => pattern.test(file)),
+      (url) =>
+        Effect.gen(function* () {
+          // Stream the large binaries through coreutils instead of buffering an AppImage in Node.
+          const sum = yield* spawner.string(
+            ChildProcess.make("sha512sum", ["--", url], { cwd: staging }),
+          );
+          const hex = /^([a-f0-9]{128})\s/.exec(sum)?.[1];
+          if (!hex) return yield* new ReleaseError({ message: `Missing SHA-512 for ${url}.` });
+          const size = Number((yield* fs.stat(path.join(staging, url))).size);
+          return { url, sha512: Buffer.from(hex, "hex").toString("base64"), size };
+        }),
+    );
+    const primary = files[0];
+    if (!primary) continue;
+    const contents = serializeUpdateManifest(
+      {
+        version,
+        releaseDate,
+        files,
+        extras: { path: primary.url, sha512: primary.sha512 },
+      },
+      { platformLabel: name },
+    );
+    yield* fs.writeFileString(path.join(staging, name), contents);
+    feeds.push(name);
+  }
+  return feeds;
 });
 
 export const release = Effect.fn("release.personal")(function* (config: {
@@ -360,6 +408,7 @@ export const release = Effect.fn("release.personal")(function* (config: {
     immediate: true,
   });
   yield* verifySource();
+  files.push(...(yield* writeUpdateFeeds(staging, version, files)));
   const checksums: string[] = [];
   for (const file of files) {
     const stat = yield* fs.stat(path.join(staging, file));

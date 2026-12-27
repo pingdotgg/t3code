@@ -29,7 +29,7 @@ function normalizeSemverVersion(version: string): string {
 }
 
 export function parseSemver(value: string): ParsedSemver | null {
-  const normalized = normalizeSemverVersion(value).replace(/^v/, "");
+  const normalized = normalizeSemverVersion(value.trim().replace(/^(?:personal-|v)(?=\d)/, ""));
   const [main = "", ...prereleaseParts] = normalized.split("-");
   const prerelease = prereleaseParts.join("-");
   const segments = main.split(".");

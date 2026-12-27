@@ -48,6 +48,7 @@ import {
   PinnedRuntimePreflightBlockedError,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
+import * as ArchPacman from "./archPacman.ts";
 import { readAlwaysOn } from "./alwaysOn.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
@@ -191,8 +192,14 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     Effect.forkScoped,
   );
 
-  const capability: ServerSelfUpdateCapability | null =
-    serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;
+  const pacmanManaged =
+    serverConfig.mode !== "desktop" && !launcher.managed && (yield* ArchPacman.isPackagedService());
+  const capability = resolveServerSelfUpdateCapability({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed || pacmanManaged,
+  });
+  const pacmanServices =
+    yield* Effect.context<Effect.Services<ReturnType<typeof ArchPacman.upgradeService>>>();
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -231,7 +238,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }
     // The target must accept the launcher that will run it, which can be older than this server.
     const launcherProtocol = launcher.protocol;
-    if (capability === null || launcherProtocol === undefined) {
+    if (capability === null) {
       return yield* failWith(
         "Remote updates require the T3 Code background service. Run `t3 service install` on the server machine.",
       );
@@ -251,6 +258,25 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }
 
     return yield* Effect.gen(function* () {
+      if (pacmanManaged) {
+        if (
+          mirror ||
+          cliReleaseChannelOf(targetVersion) !== "stable" ||
+          compareExactServiceVersions(targetVersion, packageJson.version) <= 0
+        ) {
+          return yield* failWith(
+            "Pacman can only update AK Code to a newer stable release from [akcode].",
+          );
+        }
+        if (!stageOnly) {
+          yield* reportProgress("installing");
+          yield* ArchPacman.upgradeService(targetVersion).pipe(Effect.provide(pacmanServices));
+          yield* onHandoffAccepted();
+        }
+        return { targetVersion, method: "boot-service" as const };
+      }
+      if (launcherProtocol === undefined)
+        return yield* failWith("The service launcher is unavailable.");
       yield* reportProgress("downloading");
       const paths = yield* ensurePinnedRuntimeInstalled({
         baseDir: serverConfig.baseDir,
