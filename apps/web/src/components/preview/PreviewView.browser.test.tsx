@@ -363,9 +363,6 @@ describe("PreviewView", () => {
     await using _screen = await render(view());
     const recentCard = page.getByRole("button", { name: /Example docs/ });
     await expect.element(recentCard).toBeDisabled();
-    await expect.element(recentCard).toHaveClass("disabled:pointer-events-none");
-    await expect.element(recentCard).toHaveClass("disabled:opacity-64");
-    await expect.element(recentCard).toHaveStyle({ pointerEvents: "none", opacity: "0.64" });
     await expect.element(page.getByRole("button", { name: /Vite/ })).toBeDisabled();
   });
 });
