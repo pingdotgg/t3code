@@ -222,7 +222,7 @@ const connectDeviceListCommand = Command.make("list", {
 );
 
 const verificationCodeArgument = Argument.String("code").pipe(
-  Argument.withDescription("The code the device shows, such as `K7QM-2XFD`."),
+  Argument.withDescription("The code the device shows, such as `K7QM-2XFD-9RTB`."),
 );
 
 const connectDeviceApproveCommand = Command.make("approve", {

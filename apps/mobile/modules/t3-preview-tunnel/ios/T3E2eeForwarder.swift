@@ -172,6 +172,9 @@ private final class T3E2eeHostCheck {
   }
 }
 
+/// Any app on the device can connect, so what one can hold open is bounded, as on Android.
+private let maxConnections = 64
+
 /// Listens on 127.0.0.1 and carries each accepted connection over its own WebSocket to the
 /// host's /api/e2e/tunnel, as TLS that only a server holding the pinned key can read. Bytes pass
 /// through unchanged, so keep-alive and WebSocket upgrades inside the tunnel just work.
@@ -182,6 +185,7 @@ final class T3E2eeForwarder {
   private let queue = DispatchQueue(label: "com.t3tools.e2ee-forwarder")
   private let pumps = T3PumpThread(name: "com.t3tools.e2ee-forwarder.tls")
   private var listener: NWListener?
+  /// Touched only on `queue`.
   private var connections: [ObjectIdentifier: T3E2eeConnection] = [:]
   private var waiting: [(UInt16?) -> Void] = []
   private var stopped = false
@@ -256,11 +260,13 @@ final class T3E2eeForwarder {
       }
     }
     listener.newConnectionHandler = { [weak self] connection in
-      guard let self, !stopped else { return connection.cancel() }
+      guard let self, !stopped, connections.count < maxConnections else {
+        return connection.cancel()
+      }
       let forwarded = T3E2eeConnection(
         connection: connection, tunnelUrl: tunnelUrl, pin: pin, queue: queue, pumps: pumps,
         onClose: { [weak self] forwarded in
-          self?.pumps.async { self?.connections.removeValue(forKey: ObjectIdentifier(forwarded)) }
+          self?.queue.async { self?.connections.removeValue(forKey: ObjectIdentifier(forwarded)) }
         }
       )
       connections[ObjectIdentifier(forwarded)] = forwarded

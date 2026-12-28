@@ -225,6 +225,10 @@ it("leaves a name to the proxy when the request goes through one", async () => {
     // A name the proxy settings exclude is still looked up here, through the gate.
     await expect(peers.fetch("http://direct.example:3773/")).rejects.toThrow();
     expect(lookedUp).toEqual(["direct.example"]);
+    // Loopback is this machine's end of a tunnel: proxied, it would show the plaintext.
+    const { port } = proxy.address() as NodeNet.AddressInfo;
+    const local = await peers.fetch(`http://127.0.0.1:${port}/mcp`);
+    expect(await local.text()).toBe("proxied /mcp");
   } finally {
     await peers.close();
     await new Promise((resolve) => proxy.close(resolve));

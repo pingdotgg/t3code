@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import { makeForwarder, verifyTunnel } from "@t3tools/shared/e2eeTunnelNode";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no EC key generation.
 import * as NodeCrypto from "node:crypto";
+import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -60,7 +61,7 @@ const serveHost = Effect.fn(function* (
       { disableListenLog: true },
     ).pipe(
       Layer.provideMerge(NodeHttpServer.layerTest),
-      Layer.provide(
+      Layer.provideMerge(
         ServerSettings.layerTest({
           requireEncryptedConnections: options.encryptedOnly === true,
           guestSharingEnabled: options.guests === true,
@@ -70,7 +71,25 @@ const serveHost = Effect.fn(function* (
     ),
   );
   const address = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);
-  return { httpBaseUrl: address, received };
+  return {
+    httpBaseUrl: address,
+    received,
+    settings: Context.get(services, ServerSettings.ServerSettingsService),
+  };
+});
+
+/** A raw connection to the host after it answered `head`, for what no HTTP client would send. */
+const connectRaw = Effect.fn(function* (httpBaseUrl: string, head: ReadonlyArray<string>) {
+  const { hostname, port } = new URL(httpBaseUrl);
+  const socket = yield* Effect.acquireRelease(
+    Effect.sync(() => NodeNet.connect(Number(port), hostname).on("error", () => {})),
+    (open) => Effect.sync(() => open.destroy()),
+  );
+  const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  const answered = new Promise<void>((resolve) => socket.once("data", () => resolve()));
+  socket.write([...head, `Host: ${hostname}`, "", ""].join("\r\n"));
+  yield* Effect.promise(() => answered);
+  return { socket, closed: Effect.promise(() => closed) };
 });
 
 it.effect("carries requests through TLS that the host terminates", () =>
@@ -118,6 +137,18 @@ it.effect("with encryption required, refuses what crossed a relay and admits the
       headers: { "cf-ray": "8f1a2b3c4d5e6f70-AMS" },
     });
     expect(relayed.status).toBe(403);
+    // Another local proxy looks like this machine too, even when its client can't be read.
+    for (const header of [
+      { "x-forwarded-for": "203.0.113.9:51234" },
+      { "x-forwarded-for": "unknown" },
+      { forwarded: "for=203.0.113.9" },
+      { "x-real-ip": "203.0.113.9" },
+    ]) {
+      const proxied = yield* HttpClient.get(new URL("/origin", host.httpBaseUrl), {
+        headers: header,
+      });
+      expect(proxied.status).toBe(403);
+    }
     const forwarder = yield* makeForwarder({
       httpBaseUrl: host.httpBaseUrl,
       pin: TlsIdentity.pinForKey(hostKey),
@@ -129,6 +160,39 @@ it.effect("with encryption required, refuses what crossed a relay and admits the
     expect(tunnelled.status).toBe(200);
     expect(host.received).toEqual(["tunnelled"]);
   }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect("turning on required encryption ends connections already in the clear", () =>
+  Effect.gen(function* () {
+    const host = yield* serveHost();
+    const relayed = yield* connectRaw(host.httpBaseUrl, [
+      "GET /origin HTTP/1.1",
+      "cf-ray: 8f1a2b3c4d5e6f70-AMS",
+    ]);
+    yield* host.settings.updateSettings({ requireEncryptedConnections: true });
+    yield* relayed.closed;
+  }),
+);
+
+// Anyone who reaches the port can open the tunnel, and `ws` holds an unfinished message in memory.
+it.effect("drops a tunnel that never finishes an oversized message", () =>
+  Effect.gen(function* () {
+    const host = yield* serveHost();
+    const tunnel = yield* connectRaw(host.httpBaseUrl, [
+      "GET /api/e2e/tunnel HTTP/1.1",
+      "Connection: Upgrade",
+      "Upgrade: websocket",
+      "Sec-WebSocket-Version: 13",
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+    ]);
+    const header = Buffer.alloc(14);
+    header[0] = 0x82;
+    header[1] = 0xff;
+    header.writeBigUInt64BE(90_000_000n, 2);
+    tunnel.socket.write(header);
+    tunnel.socket.write(Buffer.alloc(2 * 1024 * 1024));
+    yield* tunnel.closed;
+  }),
 );
 
 it.effect("with guest links on, lets only the guest page cross a relay unencrypted", () =>

@@ -194,11 +194,19 @@ const preparePairingRegistration = Effect.fn(
     descriptor,
     linkPin: target.e2eeTunnelPin,
   });
+  // A relay can edit the descriptor it passed on, so what decides the kind of session is read
+  // again inside the tunnel.
+  const { capabilities } =
+    endpoint.pin === undefined
+      ? descriptor
+      : yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl: endpoint.httpBaseUrl }).pipe(
+          Effect.mapError(mapRemoteEnvironmentError),
+        );
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
   const dpopProof =
-    descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
+    capabilities.accessTokenRenewal === true && Option.isSome(signer)
       ? yield* signer.value
           .createProof({
             method: "POST",

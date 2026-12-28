@@ -8,7 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import { type ConnectionCredential, E2eeHostPin, e2eeHostPinKey } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import { makeSecureEndpoint } from "./e2eeTunnel.ts";
+import { currentHttpBaseUrl, makeSecureEndpoint } from "./e2eeTunnel.ts";
 
 const provideMemoryCredentials = Effect.provideServiceEffect(
   ConnectionCredentialStore.ConnectionCredentialStore,
@@ -57,6 +57,31 @@ it.effect("blocks a host whose key changed until the user trusts the new one", (
     provideMemoryCredentials,
     Effect.provideService(ClientCapabilities.E2eeTunnel, {
       forward: Option.some(() => Effect.succeed("http://127.0.0.1:4100/")),
+    }),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("descriptor is given")),
+    ),
+  ),
+);
+
+it.effect("does not keep a first-contact key the host could not prove", () =>
+  Effect.gen(function* () {
+    const secureEndpoint = yield* makeSecureEndpoint;
+    const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+    const blocked = yield* secureEndpoint(endpoint, environmentId, {
+      descriptor: descriptorOffering("made-up"),
+    }).pipe(Effect.flip);
+    assert.strictEqual(blocked.reason, "host-key-unverified");
+    assert.isTrue(Option.isNone(yield* credentials.get(e2eeHostPinKey(environmentId))));
+  }).pipe(
+    provideMemoryCredentials,
+    Effect.provideService(ClientCapabilities.E2eeTunnel, {
+      forward: Option.some(() =>
+        Effect.fail(
+          new ClientCapabilities.E2eeTunnelForwardError({ reason: "key-mismatch", detail: "" }),
+        ),
+      ),
     }),
     Effect.provideService(
       HttpClient.HttpClient,
@@ -148,7 +173,7 @@ it.effect("tunnels with a pairing link's key without trusting it yet", () =>
 
 // iOS can lose a forwarder's port in the background; another app could bind the old one.
 it.effect("forwards again instead of reusing a forwarder that lost its port", () => {
-  const ports = [4100, 4200];
+  const ports = [4100, 4200, 4300];
   let live = 4100;
   return Effect.gen(function* () {
     const secureEndpoint = yield* makeSecureEndpoint;
@@ -156,11 +181,17 @@ it.effect("forwards again instead of reusing a forwarder that lost its port", ()
     yield* secureEndpoint(endpoint, environmentId, known);
     const reused = yield* secureEndpoint(endpoint, environmentId, { ...known, reuseProven: true });
     assert.strictEqual(reused.httpBaseUrl, "http://127.0.0.1:4100/");
-    assert.deepStrictEqual(ports, [4200]);
+    assert.deepStrictEqual(ports, [4200, 4300]);
+
+    const prepared = { ...reused, e2eeTunnelPin: "pin-1" };
+    assert.strictEqual(yield* currentHttpBaseUrl(prepared), "http://127.0.0.1:4100/");
 
     live = 0;
+    // A request on the open connection must not send its token to whatever took the port.
+    assert.strictEqual(yield* currentHttpBaseUrl(prepared), "http://127.0.0.1:4200/");
+    live = 0;
     const moved = yield* secureEndpoint(endpoint, environmentId, { ...known, reuseProven: true });
-    assert.strictEqual(moved.httpBaseUrl, "http://127.0.0.1:4200/");
+    assert.strictEqual(moved.httpBaseUrl, "http://127.0.0.1:4300/");
     assert.deepStrictEqual(ports, []);
   }).pipe(
     provideMemoryCredentials,

@@ -50,13 +50,16 @@ listener as an accepted connection.
   [`tunnelOrigin`](../../apps/server/src/e2ee/tunnelConnections.ts), or a relayed client looks local.
 - **How a device learns the pin.** A pairing link carries it (`#token=…&kp=…`), and that wins: it
   came from the environment itself. It is kept only once that pairing succeeds. Without one, the device trusts the pin the descriptor
-  advertises on first contact and keeps it per environment. For T3 Connect, the approval code also
-  covers the pin (see [T3 Connect](./06_t3-connect.md)). The pin is cleared when the environment is
-  removed, so adding it back starts over.
+  advertises on first contact, and keeps it per environment once a handshake proves it. For T3 Connect, the approval code also
+  covers the pin (see [T3 Connect](./06_t3-connect.md)). The pin outlives
+  removing the environment, so a hop can't get a new key trusted by making the user add it again.
 - **No pin means no connection, except over Tailscale.** A descriptor without a pin looks the same
   whether the environment predates tunnels or a relay stripped it, so a native client refuses it
   on any route but loopback and the tailnet instead of falling back to plaintext. Environments
   update more often than clients, so the cost lands where updating is easiest.
+- **The device's end is plaintext on loopback.** Anything that can divert or take over that address
+  reads it, so no proxy may carry loopback requests (Android and Node's `NODE_USE_ENV_PROXY` would),
+  and a client checks that its forwarder still holds the port before a request that carries a token.
 - **A changed key blocks the connection.** A device whose stored pin differs from the one
   advertised stops with `host-identity-changed`. A reinstalled environment and a hop in the middle
   look identical from the device, so it never decides alone: it shows the offered key's
@@ -74,7 +77,9 @@ listener as an accepted connection.
   any other way than the tunnel, this machine or the tailnet, except the tunnel, the descriptor
   and the relay's own routes. cloudflared connects from loopback, so relayed requests are told
   apart by Cloudflare's headers. The descriptor advertises the switch, so a client that cannot
-  tunnel stops before it sends a code or a token. Unreadable settings count as on.
+  tunnel stops before it sends a code or a token. Unreadable settings count as on. Another local
+  proxy looks like this machine as well, so any forwarding header rules that exemption out unless it
+  names a loopback client. Turning the switch on closes the connections it would refuse.
 
 ## Non-standard principals
 

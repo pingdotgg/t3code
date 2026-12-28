@@ -19,6 +19,7 @@ import {
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "../connection/model.ts";
+import { currentHttpBaseUrl } from "../connection/e2eeTunnel.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -103,6 +104,20 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
   },
 );
 
+/** `currentHttpBaseUrl` for requests whose failures read as failed environment requests. */
+export const forwardedHttpBaseUrl = (
+  prepared: Pick<PreparedConnection, "httpBaseUrl" | "addressHttpBaseUrl" | "e2eeTunnelPin">,
+) =>
+  currentHttpBaseUrl(prepared).pipe(
+    Effect.mapError(
+      (cause) =>
+        new RemoteEnvironmentAuthFetchError({
+          ...translatableMessage(msg("Could not authorize the environment request.")),
+          cause,
+        }),
+    ),
+  );
+
 /**
  * A DPoP request is T3 Connect work, so its span starts an exported trace that
  * the environment continues; its local caller's span would leave that trace
@@ -171,7 +186,12 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 >(input: {
   readonly prepared: Pick<
     PreparedConnection,
-    "environmentId" | "httpBaseUrl" | "addressHttpBaseUrl" | "httpAuthorization" | "target"
+    | "environmentId"
+    | "httpBaseUrl"
+    | "addressHttpBaseUrl"
+    | "e2eeTunnelPin"
+    | "httpAuthorization"
+    | "target"
   >;
   readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
   readonly remoteAuthorization?: Option.Option<
@@ -243,6 +263,10 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     let rejectedAccessToken: string | undefined;
     for (;;) {
       let authorization = input.prepared.httpAuthorization;
+      // A relay-minted token resolves its own address below.
+      if (authorization?._tag !== "Dpop" || authorization.directConnection !== undefined) {
+        httpBaseUrl = yield* forwardedHttpBaseUrl(input.prepared);
+      }
       if (authorization?._tag === "Dpop") {
         const remote = input.remoteAuthorization;
         if (remote === undefined || Option.isNone(remote)) {
@@ -261,7 +285,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         const direct = authorization.directConnection;
         if (direct !== undefined) {
           authorization = yield* remote.value
-            .authorizeDirectDpopHttp(direct, rejectedAccessToken)
+            .authorizeDirectDpopHttp({ ...direct, httpBaseUrl }, rejectedAccessToken)
             .pipe(Effect.mapError(authFetchError));
         } else {
           const current = yield* remote.value

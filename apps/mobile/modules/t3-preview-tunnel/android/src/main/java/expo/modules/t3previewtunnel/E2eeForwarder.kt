@@ -399,6 +399,7 @@ internal object E2eeForwarders {
       "Invalid tunnel URL"
     }
     require(pin.isNotBlank()) { "Missing certificate pin" }
+    LoopbackProxyBypass.install()
     val check = Thread({
       done(runCatching {
         checkE2eeKey(tunnelUrl, pin)
@@ -422,8 +423,11 @@ internal object E2eeForwarders {
 
   /** The port the pair's forwarder is listening on, or null. */
   @Synchronized
-  fun port(tunnelUrl: String, pin: String): Int? =
-    running[tunnelUrl to pin]?.takeIf { !it.isClosed }?.port
+  fun port(tunnelUrl: String, pin: String): Int? {
+    // Asked before each request, so a proxy change since the last one can't expose it.
+    LoopbackProxyBypass.install()
+    return running[tunnelUrl to pin]?.takeIf { !it.isClosed }?.port
+  }
 
   @Synchronized
   fun close(port: Int) {

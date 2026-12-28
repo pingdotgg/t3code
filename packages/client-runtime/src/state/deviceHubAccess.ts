@@ -14,7 +14,10 @@ import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
+import {
+  executeAuthenticatedEnvironmentHttpRequest,
+  forwardedHttpBaseUrl,
+} from "./environmentHttpAuth.ts";
 import type { DeviceHubAccess } from "../device/hubAccess.ts";
 
 export { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
@@ -53,12 +56,16 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
     readonly prepared: PreparedConnection;
     readonly hubBasePath: string;
   }): Effect.fn.Return<DeviceHubAccess, RemoteEnvironmentRequestError, HttpClient.HttpClient> {
-    const httpBase = environmentEndpointUrl(input.prepared.httpBaseUrl, input.hubBasePath);
+    const ticket =
+      input.prepared.httpAuthorization === null ? null : yield* mintMediaTicket(input.prepared);
+    const httpBase = environmentEndpointUrl(
+      yield* forwardedHttpBaseUrl(input.prepared),
+      input.hubBasePath,
+    );
     const wsBase = httpBase.replace(/^http/, "ws");
-    if (input.prepared.httpAuthorization === null) {
+    if (ticket === null) {
       return { httpBase, wsBase, query: {}, credentials: true };
     }
-    const ticket = yield* mintMediaTicket(input.prepared);
     return {
       httpBase,
       wsBase,

@@ -35,18 +35,25 @@ export class E2eeTunnelError extends Schema.TaggedError<E2eeTunnelError>()("E2ee
 interface DrainTarget {
   readonly writableNeedDrain: boolean;
   readonly once: (event: "drain", listener: () => void) => unknown;
+  readonly on: (event: "data", listener: (chunk: Uint8Array) => void) => unknown;
+  readonly destroy: () => unknown;
 }
 
 /**
- * A Node duplex over an Effect socket, for `tls.TLSSocket` to wrap. It ends with the scope.
- * Reads stop while TLS has not consumed what it was given; with `transport`, the network
- * socket under the WebSocket, writes also wait until it drains. Effect's socket writes
- * return before the bytes leave, so without that a slow peer grows this process unbounded.
+ * A Node duplex over an Effect socket for `tls.TLSSocket`. Effect's writes return before the bytes
+ * leave and `ws` buffers unfinished messages, so with `transport` (the network socket below) writes
+ * wait until it drains, and `maxMessageBytes` without a complete message closes it.
  */
 export const socketDuplex = Effect.fnUntraced(function* (
   socket: Socket.Socket,
   transport?: DrainTarget,
+  maxMessageBytes = Number.POSITIVE_INFINITY,
 ) {
+  let undelivered = 0;
+  transport?.on("data", (chunk) => {
+    undelivered += chunk.byteLength;
+    if (undelivered > maxMessageBytes) transport.destroy();
+  });
   const reader = yield* socket.reader;
   const writer = yield* socket.writer;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -69,6 +76,7 @@ export const socketDuplex = Effect.fnUntraced(function* (
   });
   yield* reader.pull.pipe(
     Effect.flatMap((chunks) => {
+      undelivered = 0;
       readRequested = false;
       let wantsMore = true;
       for (const chunk of chunks) wantsMore = duplex.push(chunk);

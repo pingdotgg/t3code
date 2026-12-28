@@ -17,6 +17,7 @@ import {
   ConnectionBlockedError,
   ConnectionTransientError,
   type ConnectionAttemptError,
+  type PreparedConnection,
 } from "./model.ts";
 import { isLoopbackAddress, isPrivateTransportAddress } from "./routes.ts";
 
@@ -58,7 +59,7 @@ export const makeSecureEndpoint = Effect.gen(function* () {
   ) {
     const key = e2eeHostPinKey(environmentId);
     // Kept only once pairing succeeds (see `rememberLinkPin`), so a failed link changes nothing.
-    if (known.linkPin !== undefined) return known.linkPin;
+    if (known.linkPin !== undefined) return { pin: known.linkPin };
     const stored = yield* credentials.get(key);
     if (Option.isSome(stored) && stored.value._tag === "E2eeHostPin") {
       const offered = known.descriptor?.e2eeTunnelPin;
@@ -66,7 +67,7 @@ export const makeSecureEndpoint = Effect.gen(function* () {
       if (offered !== undefined && offered !== stored.value.pin) {
         return yield* hostIdentityChangedError(known.descriptor?.label, offered);
       }
-      return stored.value.pin;
+      return { pin: stored.value.pin };
     }
     const descriptor =
       known.descriptor ??
@@ -75,8 +76,7 @@ export const makeSecureEndpoint = Effect.gen(function* () {
         Effect.provideService(HttpClient.HttpClient, httpClient),
       ));
     if (descriptor.e2eeTunnelPin === undefined) return undefined;
-    yield* credentials.put(key, new E2eeHostPin({ pin: descriptor.e2eeTunnelPin }));
-    return descriptor.e2eeTunnelPin;
+    return { pin: descriptor.e2eeTunnelPin, firstContact: true };
   });
 
   return Effect.fn("clientRuntime.connection.e2eeTunnel.secureEndpoint")(function* (
@@ -99,8 +99,8 @@ export const makeSecureEndpoint = Effect.gen(function* () {
     const plainKey = `${environmentId}\u0000${endpoint.httpBaseUrl}`;
     if (known.reuseProven === true && allowedPlain.has(plainKey)) return plain;
     allowedPlain.delete(plainKey);
-    const pin = yield* hostPin(environmentId, endpoint.httpBaseUrl, known);
-    if (pin === undefined) {
+    const trusted = yield* hostPin(environmentId, endpoint.httpBaseUrl, known);
+    if (trusted === undefined) {
       // Over a relay or a network that isn't Tailscale, a missing key may be one the relay
       // stripped from the descriptor, so a host without one is refused rather than trusted.
       if (isPrivateTransportAddress(endpoint.httpBaseUrl)) {
@@ -109,6 +109,7 @@ export const makeSecureEndpoint = Effect.gen(function* () {
       }
       return yield* hostWithoutEncryptionError(known.descriptor?.label);
     }
+    const { pin } = trusted;
     const provenKey = `${endpoint.httpBaseUrl}\u0000${pin}`;
     const cached = known.reuseProven === true ? proven.get(provenKey) : undefined;
     // A forwarder that lost its port leaves the old address free for any app to bind.
@@ -136,6 +137,10 @@ export const makeSecureEndpoint = Effect.gen(function* () {
               }),
         ),
       ));
+    // Not before the handshake: a made-up key would lock this device out of the real host.
+    if (trusted.firstContact === true) {
+      yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin }));
+    }
     proven.set(provenKey, httpBaseUrl);
     const wsBaseUrl = new URL(endpoint.wsBaseUrl);
     wsBaseUrl.protocol = "ws:";
@@ -147,6 +152,34 @@ export const makeSecureEndpoint = Effect.gen(function* () {
       addressHttpBaseUrl: endpoint.httpBaseUrl,
     };
   });
+});
+
+/**
+ * The base URL for a request on a prepared connection. The connection keeps its forwarder's
+ * address, but a forwarder that stopped leaves that port free for any app on the device to bind
+ * and read what is sent there, so a stopped one is reopened before anything is.
+ */
+export const currentHttpBaseUrl = Effect.fn(
+  "clientRuntime.connection.e2eeTunnel.currentHttpBaseUrl",
+)(function* (
+  prepared: Pick<PreparedConnection, "httpBaseUrl" | "addressHttpBaseUrl" | "e2eeTunnelPin">,
+) {
+  const { httpBaseUrl, addressHttpBaseUrl, e2eeTunnelPin: pin } = prepared;
+  const tunnel = yield* ClientCapabilities.E2eeTunnel;
+  if (
+    pin === undefined ||
+    addressHttpBaseUrl === undefined ||
+    tunnel.isForwarding === undefined ||
+    Option.isNone(tunnel.forward) ||
+    (yield* tunnel.isForwarding({
+      httpBaseUrl: addressHttpBaseUrl,
+      pin,
+      localHttpBaseUrl: httpBaseUrl,
+    }))
+  ) {
+    return httpBaseUrl;
+  }
+  return yield* tunnel.forward.value({ httpBaseUrl: addressHttpBaseUrl, pin });
 });
 
 /**

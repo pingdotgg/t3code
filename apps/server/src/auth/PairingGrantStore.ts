@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as TlsIdentity from "../e2ee/TlsIdentity.ts";
+import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
 
@@ -393,13 +394,11 @@ const make = Effect.gen(function* () {
   const connectDevices = yield* AuthConnectDevices.AuthConnectDeviceRepository;
   // A device that committed and revealed shows a code over this host's tunnel key and both
   // nonces; a device that never committed (an older app) shows the device-only code.
-  const hostKeyPin = Option.getOrUndefined(
-    Option.map(yield* Effect.serviceOption(TlsIdentity.TlsIdentity), (identity) => identity.pin),
+  const hostKeyPin = TlsIdentity.pinForKey(
+    yield* TlsIdentity.loadPrivateKey(yield* ServerSecretStore.ServerSecretStore),
   );
   const codeFor = (row: AuthPairingLinks.AuthPairingLinkRecord & { proofKeyThumbprint: string }) =>
-    hostKeyPin !== undefined &&
-    row.connectApprovalHostNonce !== null &&
-    row.connectApprovalDeviceNonce !== null
+    row.connectApprovalHostNonce !== null && row.connectApprovalDeviceNonce !== null
       ? connectApprovalCode(
           row.proofKeyThumbprint,
           hostKeyPin,

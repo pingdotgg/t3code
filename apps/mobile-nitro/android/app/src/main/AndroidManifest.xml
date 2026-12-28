@@ -56,6 +56,13 @@
       </intent-filter>
     </activity>
 
+    <!-- Runs before Application.onCreate, so no HTTP client starts without the bypass. -->
+    <provider
+      android:name="expo.modules.t3previewtunnel.LoopbackProxyProvider"
+      android:authorities="${applicationId}.loopback-proxy-bypass"
+      android:exported="false"
+      android:initOrder="1000" />
+
     <provider
       android:name="androidx.core.content.FileProvider"
       android:authorities="${applicationId}.fileprovider"

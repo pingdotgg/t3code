@@ -18,9 +18,12 @@ A pairing link or QR code carries it, so a device you pair that way knows the ri
 start. With T3 Connect device approval on, the code you compare when approving a device also checks
 the key.
 
+Without a pairing link or an approval code, your device trusts the key it is offered the first time.
+To be sure of it, compare the fingerprints below, pair with a link, or turn on device approval first.
+
 To see a machine's key in the desktop or web app, open **Settings → Sharing & access** and pick the
 machine at the top. **Encryption key** shows a fingerprint such as `C5WZ 4HF8 DE7R 9TF6 6V68`. In
-the mobile app, open **Settings → Environments** and choose the machine.
+the mobile app, open **Settings → Sharing & access** and tap **Encryption keys**.
 
 ### "Encryption key changed"
 
@@ -47,7 +50,7 @@ there is no option to trust it. Try another network, or check the proxy or relay
   regular web traffic. Use the desktop or mobile app when that matters to you.
 - **[Guest links](./guest-links.md)**, for the same reason: a guest opens them in a browser.
 - **What a machine says about itself before you connect**: its name, ID, version, and whether it
-  requires encryption. The time and size of your traffic are visible too, as with any connection.
+  requires encryption. Something in between can read this and could change it. The time and size of your traffic are visible too, as with any connection.
 - **Machines running an older T3 Code, over Tailscale.** The apps refuse to reach an older
   machine any other way, because they can't tell it apart from a relay hiding the machine's key.
   Update T3 Code on the machine.

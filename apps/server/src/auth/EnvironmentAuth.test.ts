@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no EC key generation.
-import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -32,8 +30,6 @@ import * as SessionStore from "./SessionStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const TEST_SERVER_PORT = 13_773;
-const hostKey = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
-
 const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
   Layer.effect(
     ServerConfig.ServerConfig,
@@ -51,7 +47,7 @@ const layerEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Ser
   EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(SqlitePersistence.layerMemory),
-    Layer.provide(ServerSecretStore.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerServerConfig(overrides)),
   );
@@ -1167,7 +1163,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     it.effect("shows a committed device's approval code only once it reveals its nonce", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const identity = yield* TlsIdentity.TlsIdentity;
+        const hostKeyPin = TlsIdentity.pinForKey(
+          yield* TlsIdentity.loadPrivateKey(yield* ServerSecretStore.ServerSecretStore),
+        );
         const ask = (
           deviceKey: string,
           client: AuthClientMetadata,
@@ -1229,7 +1227,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         });
         expect(revealed.hostNonce).toBe(committed.hostNonce);
         expect(yield* shownTo("iOS")).toBe(
-          connectApprovalCode(current, identity.pin, deviceNonce, committed.hostNonce!),
+          connectApprovalCode(current, hostKeyPin, deviceNonce, committed.hostNonce!),
         );
         // Once revealed, the nonces are final.
         const otherCommit = connectApprovalCommitment(connectApprovalNonce())!;
@@ -1241,15 +1239,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const older = "Zp1aQ2wS3eD4rF5tG6yH7uJ8iK9oL0pZxCvBnMqWeRt";
         yield* ask(older, { ...requestMetadata, os: "Linux" });
         expect(yield* shownTo("Linux")).toBe(connectDeviceVerificationCode(older));
-      }).pipe(
-        Effect.provide(
-          layerEnvironmentAuth().pipe(
-            Layer.provideMerge(
-              Layer.effect(TlsIdentity.TlsIdentity, TlsIdentity.fromPrivateKey(hostKey)),
-            ),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("rejects a replayed proof on a bound RPC socket ticket", () =>

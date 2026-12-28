@@ -8,8 +8,10 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import { GUEST_PAGE_PATH, GUEST_ROUTE_PREFIX } from "@t3tools/contracts/guestShare";
 import { E2EE_TUNNEL_PATH } from "@t3tools/shared/e2eeTunnel";
 import { socketDuplex } from "@t3tools/shared/e2eeTunnelNode";
+import type * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -23,11 +25,31 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { TlsIdentity } from "./TlsIdentity.ts";
 import { markTunnelConnection, tunnelOrigin } from "./tunnelConnections.ts";
 
-// The upgrade needs no credential, so unfinished handshakes are capped and given a deadline:
-// otherwise anyone could hold sockets open by never finishing TLS.
-const MAX_PENDING_HANDSHAKES = 64;
+// The upgrade needs no credential, so unfinished handshakes are given a deadline and capped, per
+// client address too: otherwise one client could hold every slot and lock the others out.
+const MAX_PENDING_HANDSHAKES = 256;
+const MAX_PENDING_HANDSHAKES_PER_CLIENT = 32;
 const HANDSHAKE_DEADLINE = "10 seconds";
-let pendingHandshakes = 0;
+const pendingHandshakes = new Map<string, number>();
+// Forwarders send at most a few TLS records per message; `ws` alone would buffer 100 MB.
+const MAX_MESSAGE_BYTES = 1024 * 1024;
+
+const reserveHandshake = (client: string) => {
+  const mine = pendingHandshakes.get(client) ?? 0;
+  let total = 0;
+  for (const count of pendingHandshakes.values()) total += count;
+  if (mine >= MAX_PENDING_HANDSHAKES_PER_CLIENT || total >= MAX_PENDING_HANDSHAKES)
+    return undefined;
+  pendingHandshakes.set(client, mine + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = (pendingHandshakes.get(client) ?? 1) - 1;
+    if (left === 0) pendingHandshakes.delete(client);
+    else pendingHandshakes.set(client, left);
+  };
+};
 
 const handler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -45,15 +67,16 @@ const handler = Effect.gen(function* () {
   ) {
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
-  if (pendingHandshakes >= MAX_PENDING_HANDSHAKES) {
+  const identity = yield* TlsIdentity;
+  const releaseHandshake = reserveHandshake(resolveClientIpAddress(request) ?? "");
+  if (releaseHandshake === undefined) {
     return HttpServerResponse.text("Service Unavailable", { status: 503 });
   }
-  const identity = yield* TlsIdentity;
   // TLS records don't compress, so permessage-deflate here would only burn CPU. The inner
   // connection still negotiates its own compression for /ws.
   delete NodeHttpServerRequest.toIncomingMessage(request).headers["sec-websocket-extensions"];
   return yield* Effect.gen(function* () {
-    const duplex = yield* socketDuplex(yield* request.upgrade, outer);
+    const duplex = yield* socketDuplex(yield* request.upgrade, outer, MAX_MESSAGE_BYTES);
     const connection = new NodeTls.TLSSocket(duplex, {
       isServer: true,
       key: identity.keyPem,
@@ -68,14 +91,13 @@ const handler = Effect.gen(function* () {
       direct: isDirectRouteRequest(request),
       tailscalePeer: isTailscalePeerRequest(request),
     });
-    pendingHandshakes += 1;
     let handshaking = true;
-    const settle = () => {
-      if (!handshaking) return;
-      handshaking = false;
-      pendingHandshakes -= 1;
-    };
-    connection.once("secure", settle).once("close", settle);
+    connection
+      .once("secure", () => {
+        handshaking = false;
+        releaseHandshake();
+      })
+      .once("close", releaseHandshake);
     yield* Effect.sleep(HANDSHAKE_DEADLINE).pipe(
       Effect.andThen(Effect.sync(() => handshaking && connection.destroy())),
       Effect.forkScoped,
@@ -86,7 +108,7 @@ const handler = Effect.gen(function* () {
       return Effect.sync(() => connection.destroy());
     });
     return HttpServerResponse.empty();
-  }).pipe(Effect.scoped);
+  }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(releaseHandshake)));
 });
 
 export const routeLayer = HttpRouter.add("GET", E2EE_TUNNEL_PATH, handler);
@@ -128,65 +150,92 @@ const isGuestPageRequest = (method: string, path: string) => {
   );
 };
 
+// Headers a local reverse proxy may add. `resolveClientIpAddress` falls back to the proxy's own
+// loopback address when it can't read one, so their presence alone rules out "this machine".
+const FORWARDING_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip"];
+
 /**
- * With `requireEncryptedConnections`, refuses requests that reached this server any other way
- * than the tunnel, this machine or the tailnet. Cloudflare marks what it forwards through
- * cloudflared, which otherwise looks like this machine. It keeps browsers from being used over
- * a relay; against a hostile relay, only the tunnel itself protects a client.
+ * With `requireEncryptedConnections`, admits only the tunnel, this machine and the tailnet, and
+ * closes other connections when it turns on. cloudflared looks like this machine but for its
+ * headers. This is policy for honest clients; against a hostile relay only the tunnel protects.
  */
 export const layerEncryptedConnectionsOnly = HttpRouter.middleware(
-  (httpEffect) =>
-    Effect.gen(function* () {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const socket = NodeHttpServerRequest.toIncomingMessage(request).socket;
-      const path = gatePath(request.url);
-      if (
-        tunnelOrigin(socket) !== undefined ||
-        (path !== undefined &&
-          (OPEN_EXACT_PATHS.includes(path) ||
-            OPEN_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))))
-      ) {
-        return yield* httpEffect;
-      }
-      const peer = socket.remoteAddress ?? "";
-      // Behind a local proxy, the client it reports: Tailscale Serve passes on tailnet
-      // clients, while ngrok or nginx would pass on anyone.
-      const client = resolveClientIpAddress(request) ?? peer;
-      const crossedCloudflare =
-        request.headers["cf-ray"] !== undefined ||
-        request.headers["cf-connecting-ip"] !== undefined;
-      const onThisMachine = isLoopbackAddress(peer) && isLoopbackAddress(client);
-      // 100.64.0.0/10 is also carrier-grade NAT, so a direct peer must reach a Tailscale address.
-      const onTheTailnet =
-        isTailnetAddress(client) &&
-        (isLoopbackAddress(peer) || isTailnetAddress(socket.localAddress ?? ""));
-      // A connector on another tailnet machine forwards from a tailnet address, so relay
-      // headers rule out both exemptions.
-      if (!crossedCloudflare && (onThisMachine || onTheTailnet)) {
-        return yield* httpEffect;
-      }
-      const settings = yield* (yield* ServerSettingsService).getSettings.pipe(
-        Effect.map((current) => ({
-          required: current.requireEncryptedConnections,
-          guests: current.guestSharingEnabled,
-        })),
-        // Unreadable settings fail closed: the switch exists to keep plaintext out.
-        Effect.orElseSucceed(() => ({ required: true, guests: false })),
-      );
-      if (!settings.required) return yield* httpEffect;
-      // Guests open their link in a plain browser, which can't run the tunnel. Settings warn
-      // that guest links cross the relay unencrypted when both are on.
-      if (settings.guests && path !== undefined && isGuestPageRequest(request.method, path)) {
-        return yield* httpEffect;
-      }
-      return HttpServerResponse.jsonUnsafe(
-        {
-          code: "encryption_required",
-          message:
-            "This environment only accepts encrypted connections. Use the T3 Code desktop or mobile app.",
-        },
-        { status: 403 },
-      );
-    }),
+  Effect.gen(function* () {
+    const serverSettings = yield* ServerSettingsService;
+    const inTheClear = new Set<NodeNet.Socket>();
+    yield* (yield* serverSettings.subscribeChanges).pipe(
+      Stream.filter((settings) => settings.requireEncryptedConnections),
+      Stream.runForEach(() =>
+        Effect.sync(() => {
+          for (const socket of inTheClear) socket.destroy();
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    return (httpEffect) =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const socket = NodeHttpServerRequest.toIncomingMessage(request).socket;
+        const path = gatePath(request.url);
+        if (
+          tunnelOrigin(socket) !== undefined ||
+          (path !== undefined &&
+            (OPEN_EXACT_PATHS.includes(path) ||
+              OPEN_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))))
+        ) {
+          return yield* httpEffect;
+        }
+        const peer = socket.remoteAddress ?? "";
+        // Behind a local proxy, the client it reports: Tailscale Serve passes on tailnet
+        // clients, while ngrok or nginx would pass on anyone.
+        const client = resolveClientIpAddress(request) ?? peer;
+        const crossedCloudflare =
+          request.headers["cf-ray"] !== undefined ||
+          request.headers["cf-connecting-ip"] !== undefined;
+        const forwarded = FORWARDING_HEADERS.some((name) => request.headers[name] !== undefined);
+        const reportedClient = request.headers["x-forwarded-for"]?.split(",").at(-1)?.trim();
+        const onThisMachine =
+          isLoopbackAddress(peer) &&
+          isLoopbackAddress(client) &&
+          (!forwarded || isLoopbackAddress(reportedClient ?? ""));
+        // 100.64.0.0/10 is also carrier-grade NAT, so a direct peer must reach a Tailscale address.
+        const onTheTailnet =
+          isTailnetAddress(client) &&
+          (isLoopbackAddress(peer) || isTailnetAddress(socket.localAddress ?? ""));
+        // A connector on another tailnet machine forwards from a tailnet address, so relay
+        // headers rule out both exemptions.
+        if (!crossedCloudflare && (onThisMachine || onTheTailnet)) {
+          return yield* httpEffect;
+        }
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.map((current) => ({
+            required: current.requireEncryptedConnections,
+            guests: current.guestSharingEnabled,
+          })),
+          // Unreadable settings fail closed: the switch exists to keep plaintext out.
+          Effect.orElseSucceed(() => ({ required: true, guests: false })),
+        );
+        if (!settings.required) {
+          if (!inTheClear.has(socket)) {
+            inTheClear.add(socket);
+            socket.once("close", () => inTheClear.delete(socket));
+          }
+          return yield* httpEffect;
+        }
+        // Guests open their link in a plain browser, which can't run the tunnel. Settings warn
+        // that guest links cross the relay unencrypted when both are on.
+        if (settings.guests && path !== undefined && isGuestPageRequest(request.method, path)) {
+          return yield* httpEffect;
+        }
+        return HttpServerResponse.jsonUnsafe(
+          {
+            code: "encryption_required",
+            message:
+              "This environment only accepts encrypted connections. Use the T3 Code desktop or mobile app.",
+          },
+          { status: 403 },
+        );
+      });
+  }),
   { global: true },
 );
