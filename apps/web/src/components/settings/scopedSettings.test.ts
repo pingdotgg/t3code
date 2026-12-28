@@ -949,15 +949,30 @@ describe("model selections across environments", () => {
     environment("Laptop", { settings: localSettings }),
     environment("Server", { settings: remoteSettings }),
   ];
-  const options = (providers: readonly ServerProvider[] | undefined, source = local) => ({
+  const options = (providers: readonly ServerProvider[] | undefined) => ({
     modelSource: {
       projectId: null,
-      settings: accountSettings(source),
+      settings: localSettings,
       offersModel: offersScopedModel(DEFAULT_CLIENT_SETTINGS),
-      providers: [source],
-      providersFor: (id: EnvironmentId) => (id === laptop.environmentId ? [source] : providers),
+      providers: [local],
+      providersFor: (id: EnvironmentId) => (id === laptop.environmentId ? [local] : providers),
     },
   });
+
+  const modelTarget = (providers: ServerProvider[], choice: typeof selection | null) => ({
+    projectId: null,
+    providers,
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: Object.fromEntries(
+        providers.map((p) => [p.instanceId, { driver: p.driver }]),
+      ),
+      defaultModelSelection: choice,
+    },
+  });
+  const laptopChoice = modelTarget([local], selection);
+  const mixed = (...targets: ReturnType<typeof modelTarget>[]) =>
+    defaultModelSelectionsAreMixed(DEFAULT_CLIENT_SETTINGS, targets);
 
   it("saves the matching account even when the same ID belongs to another workspace", () => {
     const patch = { defaultModelSelection: selection, textGenerationModelSelection: selection };
@@ -966,6 +981,19 @@ describe("model selections across environments", () => {
       patch,
       { defaultModelSelection: onServer, textGenerationModelSelection: onServer },
     ]);
+  });
+
+  it("treats the same slot as shared when each machine signs in to it differently", () => {
+    const apiKey = { ...local, auth: { status: "authenticated" as const, type: "apiKey" } };
+    const targets = [configured[0]!, environment("Server", { settings: localSettings })];
+    const patch = { defaultModelSelection: selection };
+    for (const slot of [otherWorkspace, apiKey]) {
+      const plan = planScopedSettingsPatch(all, targets, patch, options([slot]));
+      expect(plan.serverWrites.map((write) => write.patch)).toEqual([patch, patch]);
+      for (const choice of [selection, null]) {
+        expect(mixed(modelTarget([local], choice), modelTarget([slot], choice))).toBe(false);
+      }
+    }
   });
 
   it("keeps an older server's matching ID without using its email to infer a different ID", () => {
@@ -1003,21 +1031,6 @@ describe("model selections across environments", () => {
     expect(plan.serverWrites).toEqual([]);
   });
 
-  const modelTarget = (providers: ServerProvider[], choice: typeof selection) => ({
-    projectId: null,
-    providers,
-    settings: {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: Object.fromEntries(
-        providers.map((p) => [p.instanceId, { driver: p.driver }]),
-      ),
-      defaultModelSelection: choice,
-    },
-  });
-  const laptopChoice = modelTarget([local], selection);
-  const mixed = (...targets: ReturnType<typeof modelTarget>[]) =>
-    defaultModelSelectionsAreMixed(DEFAULT_CLIENT_SETTINGS, targets);
-
   it("compares workspaces and model options consistently from either environment", () => {
     const server = (choice: typeof selection) => modelTarget([otherWorkspace, remote], choice);
     expect(mixed(laptopChoice, server(onServer))).toBe(false);
@@ -1034,11 +1047,7 @@ describe("model selections across environments", () => {
     const write = createScopedSettingsWriter((id) =>
       id === laptop.environmentId ? localSettings : remoteSettings,
     );
-    // The local ID is occupied by a different credential on the destination.
-    const providers: ServerProvider[] = [
-      { ...local, auth: { status: "authenticated", type: "apiKey" } },
-      remote,
-    ];
+    const providers: ServerProvider[] = [remote];
     const patch = { defaultModelSelection: selection };
     const sent: EnvironmentId[] = [];
     const pending = write(
@@ -1063,16 +1072,12 @@ describe("model selections across environments", () => {
     ]);
   });
 
-  it("does not save when the account is unknown, different or ambiguous", () => {
-    const { email: _email, ...withoutEmail } = local.auth;
-    const apiKey = { ...local, auth: { status: "authenticated" as const, type: "apiKey" } };
-    const cases: [ServerProvider[] | undefined, ServerProvider?][] = [
-      [undefined],
-      [[otherWorkspace]],
-      [[remote, { ...remote, instanceId: ProviderInstanceId.make("other") }]],
-      [[{ ...remote, auth: { ...remote.auth, endpoint: "https://example.test" } }]],
-      [[{ ...remote, auth: { ...remote.auth, workspaceId: undefined } }]],
-      [[apiKey], { ...local, auth: withoutEmail }],
+  it("does not save when no slot matches and the account is unknown or ambiguous", () => {
+    const cases: (ServerProvider[] | undefined)[] = [
+      undefined,
+      [remote, { ...remote, instanceId: ProviderInstanceId.make("other") }],
+      [{ ...remote, auth: { ...remote.auth, endpoint: "https://example.test" } }],
+      [{ ...remote, auth: { ...remote.auth, workspaceId: undefined } }],
     ];
     const settings = {
       ...DEFAULT_SERVER_SETTINGS,
@@ -1083,12 +1088,12 @@ describe("model selections across environments", () => {
       },
     };
     const targets = [configured[0]!, environment("Server", { settings })];
-    for (const [providers, source] of cases) {
+    for (const providers of cases) {
       const plan = planScopedSettingsPatch(
         all,
         targets,
         { defaultModelSelection: selection },
-        options(providers, source),
+        options(providers),
       );
       expect(plan.serverWrites).toEqual([]);
       expect(plan.unavailableReason).toContain("Server");

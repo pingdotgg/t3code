@@ -33,25 +33,23 @@ export interface ScopedModelTarget {
   readonly settings: ServerSettings;
 }
 
-function accountEmail({ auth }: ServerProvider) {
-  if (auth.status !== "authenticated" || auth.endpoint || auth.endpointUnknown) return undefined;
-  return auth.email?.trim().toLowerCase() || undefined;
+function verifiedAccount({ auth }: ServerProvider) {
+  const email = auth.email?.trim().toLowerCase();
+  return auth.status === "authenticated" &&
+    auth.subscriptionAccount &&
+    !auth.endpoint &&
+    !auth.endpointUnknown &&
+    email &&
+    auth.workspaceId
+    ? { email, workspaceId: auth.workspaceId }
+    : undefined;
 }
 
-// A plan label can change without changing the account. Never fall back from a verified
-// subscription to a different credential just because it has the same local ID.
 function sameAccount(a: ServerProvider, b: ServerProvider) {
-  if (a.driver !== b.driver) return false;
-  const sameId = a.instanceId === b.instanceId;
-  if (!a.auth.subscriptionAccount && !b.auth.subscriptionAccount) return sameId;
-  // Older servers omit the marker. They may confirm the same slot, never a different ID.
-  const bothVerified = a.auth.subscriptionAccount && b.auth.subscriptionAccount;
-  if (!bothVerified && !(sameId && a.auth.type === b.auth.type)) return false;
-  const email = accountEmail(a);
-  if (email !== accountEmail(b)) return false;
-  // A missing workspace can preserve an existing ID but cannot establish a new mapping.
-  if (!email || !a.auth.workspaceId || !b.auth.workspaceId) return sameId;
-  return a.auth.workspaceId === b.auth.workspaceId;
+  const account = verifiedAccount(a);
+  return (
+    a.driver === b.driver && account !== undefined && Equal.equals(account, verifiedAccount(b))
+  );
 }
 
 // Settings and provider snapshots can arrive separately when an ID changes drivers.
@@ -60,6 +58,23 @@ function currentDriver(provider: ServerProvider, target: ScopedModelTarget) {
   return !instance || instance.driver === provider.driver;
 }
 
+function canReceive(provider: ServerProvider, target: ScopedModelTarget) {
+  return (
+    provider.availability !== "unavailable" &&
+    currentDriver(provider, target) &&
+    resolveReportedProviderEnabled(target.settings, target.projectId, provider)
+  );
+}
+
+function uniqueAccountMatch(source: ServerProvider, target: ScopedModelTarget) {
+  const matches = target.providers.filter(
+    (provider) => sameAccount(source, provider) && canReceive(provider, target),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+// The same account wins under any ID. Without one, the same ID and driver is the same slot, even
+// when each machine signs in to it with a different login.
 function matchingProviderInstance(
   instanceId: ProviderInstanceId,
   from: ScopedModelTarget,
@@ -67,16 +82,15 @@ function matchingProviderInstance(
 ): ServerProvider | undefined {
   const source = from.providers.find((provider) => provider.instanceId === instanceId);
   if (!source || !currentDriver(source, from)) return undefined;
-  const eligible = to.providers.filter(
-    (provider) =>
-      provider.availability !== "unavailable" &&
-      currentDriver(provider, to) &&
-      sameAccount(source, provider) &&
-      resolveReportedProviderEnabled(to.settings, to.projectId, provider),
+  return (
+    uniqueAccountMatch(source, to) ??
+    to.providers.find(
+      (provider) =>
+        provider.instanceId === instanceId &&
+        provider.driver === source.driver &&
+        canReceive(provider, to),
+    )
   );
-  return eligible.length === 1
-    ? eligible[0]
-    : eligible.find((provider) => provider.instanceId === instanceId);
 }
 
 /** Compare the model and all options in the destination's instance namespace. */
@@ -102,7 +116,11 @@ function sameScopedModelSelection(
   return (
     currentDriver(a, from) &&
     currentDriver(b, to) &&
-    sameAccount(a, b) &&
+    (sameAccount(a, b) ||
+      (a.instanceId === b.instanceId &&
+        a.driver === b.driver &&
+        !uniqueAccountMatch(a, to) &&
+        !uniqueAccountMatch(b, from))) &&
     Equal.equals({ ...selection, instanceId: other.instanceId }, other)
   );
 }
