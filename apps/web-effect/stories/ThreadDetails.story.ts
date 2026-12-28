@@ -12,7 +12,9 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { FitDetailsDensity } from "../src/components/thread/details/detailsDensity.ts";
 import { TrackChatCanvas } from "../src/components/thread/mounts.ts";
 import { AppRoute } from "../src/routes.ts";
+import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { thread } from "../testkit/FakeServer.ts";
+import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { PlayServers } from "../testkit/PlayApp.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
@@ -253,6 +255,61 @@ it.effect(
               ],
             },
             threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+          },
+        }),
+      ),
+    ),
+);
+
+// Replay's conversation, a quarter into its context window.
+const replayConversation = Timeline.providerThread(THREAD, "provider-thread-1", {
+  contextUsage: { usedTokens: 50_000, maxTokens: 200_000 },
+});
+
+it.effect(
+  "the context meter drops Replay's window once Codex is picked, before any message is sent, as apps/web (#67340)",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* core.updateClientSettings({ threadDetailsItems: { context: true } });
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Toggle thread details panel" }));
+      yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
+      const replayContext = HtmlLocator.label("Context window");
+      yield* play.expect(replayContext).toExist();
+
+      yield* play.click(Locator.attr("data-chat-provider-model-picker", "true"));
+      yield* play.type(HtmlLocator.label("Search models"), "GPT-5");
+      yield* play.keydown(HtmlLocator.label("Search models"), "Enter");
+      yield* play.expect(Locator.text("Context handoff pending", { exact: false })).toExist();
+      yield* play.expect(replayContext).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [
+                thread({
+                  id: THREAD,
+                  projectId: "proj-1",
+                  title: "Timeline thread",
+                  modelSelection: { instanceId: "devReplay", model: "showcase" },
+                }),
+              ],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...clampTurn,
+                    providerThreads: [replayConversation],
+                  },
+                  record: { activeProviderThreadId: replayConversation.id },
+                },
+              },
+            },
           },
         }),
       ),
