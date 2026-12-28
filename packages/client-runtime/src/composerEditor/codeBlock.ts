@@ -1,4 +1,4 @@
-import type { ContentMatch, NodeType } from "@tiptap/pm/model";
+import type { ContentMatch, NodeType, Schema } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -41,6 +41,18 @@ function codeBlockRange(
   if (!$from.sameParent($to)) return null;
   const from = $from.start();
   return { from, to: from + parent.content.size, text: parent.textContent };
+}
+
+/** The node for a text that is one closed code block and nothing else but a final line break. */
+export function closedCodeBlockNode(schema: Schema, text: string) {
+  const lines = text.replace(/\n$/, "").split("\n");
+  const opening = parseOpeningFence(lines[0]!);
+  if (!opening) return null;
+  const end = lines.findIndex((line, index) => index > 0 && isClosingFence(line, opening.fence));
+  if (end !== lines.length - 1) return null;
+  const code = lines.slice(1, end).join("\n");
+  const attrs = { ...opening, close: `\n${lines[end]}` };
+  return schema.nodes.codeBlock!.create(attrs, code ? schema.text(code) : null);
 }
 
 export function indentedNewlineInCodeBlock(
