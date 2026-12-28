@@ -51,6 +51,7 @@ interface Scenario {
 
 const select = (scenario: Scenario) => {
   const commands: string[] = [];
+  const tasklistArgs: Array<ReadonlyArray<string>> = [];
   const net: NetService.NetServiceShape = {
     canListenOnHost: () => Effect.succeed(true),
     probeListenOnHost: () => Effect.succeed(true),
@@ -63,6 +64,7 @@ const select = (scenario: Scenario) => {
     commands.push(input.command);
     if (input.command === "wslpath") return Effect.succeed(output(`${NETSTAT_PATH}\n`));
     if (input.command === TASKLIST_PATH) {
+      tasklistArgs.push(input.args);
       return Effect.succeed(output(wslRelayTasklist(scenario.wslRelayPids ?? [])));
     }
     if (input.args.includes("tcpv6")) return Effect.succeed(output(""));
@@ -88,7 +90,7 @@ const select = (scenario: Scenario) => {
   return Effect.gen(function* () {
     const selectAutomaticPort = yield* AutomaticPort.make;
     const port = yield* selectAutomaticPort(3773, scenario.host);
-    return { port, commands };
+    return { port, commands, tasklistArgs };
   }).pipe(Effect.provide(layer));
 };
 
@@ -113,6 +115,9 @@ describe("automatic port selection", () => {
       });
       expect(staleRelay.port).toBe(3773);
       expect(staleRelay.commands).toEqual(["wslpath", NETSTAT_PATH, NETSTAT_PATH, TASKLIST_PATH]);
+      expect(staleRelay.tasklistArgs).toEqual([
+        ["/fi", "IMAGENAME eq wslrelay.exe", "/fo", "csv", "/nh"],
+      ]);
 
       const relayAndWindows = yield* select({
         kernelRelease: WSL_KERNEL,
