@@ -1,5 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { imageLoadRetryDelayMs } from "@t3tools/client-runtime/state/image-load-retry";
 import type {
   AssetImageDimensions,
   AssetResource,
@@ -18,6 +20,8 @@ import {
   createContext,
   memo,
   use,
+  useEffect,
+  useEffectEvent,
   useState,
   type ComponentProps,
   type CSSProperties,
@@ -30,6 +34,7 @@ import {
   useAssetUrlState,
   useShownImageAssetUrlState,
 } from "../../assets/assetUrls";
+import { environmentCatalog } from "../../connection/catalog";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
@@ -251,15 +256,52 @@ export function ChatMarkdownImage(props: {
     | undefined;
   readonly actionsSource: MediaActionSource;
   readonly originalUrl?: string | undefined;
+  /** Runs before a failed image loads again, such as to sign its URL anew. */
+  readonly onRetry?: (() => Promise<unknown>) | undefined;
+  /** The connection the image loads over: a failure on an earlier one does not count. */
+  readonly sessionGeneration?: number | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const { sessionGeneration } = props;
+  const [failure, setFailure] = useState<{
+    readonly sessionGeneration: number | undefined;
+    readonly src: string | null;
+    readonly failedLoads: number;
+  }>({ sessionGeneration, src: null, failedLoads: 0 });
+  if (failure.sessionGeneration !== sessionGeneration) {
+    setFailure({ sessionGeneration, src: null, failedLoads: 0 });
+  }
   const src = props.src ?? loadedSrc;
-  const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
-  const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
+  const loadFailed = src !== null && failure.src === src;
+  // An inline image without a source to sign again cannot load differently.
+  const retryDelayMs =
+    loadFailed && (props.onRetry !== undefined || !/^(?:data|blob):/i.test(src))
+      ? imageLoadRetryDelayMs(failure.failedLoads)
+      : null;
+  const retrying = retryDelayMs !== null;
+  const failed = props.sourceFailed === true || (loadFailed && !retrying);
+  const settled = src !== null && !failed && !retrying && (!props.standalone || loadedSrc !== null);
+  const beforeRetry = useEffectEvent(async () => {
+    await props.onRetry?.().catch(() => undefined);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer requests the image again, and stops when the image unmounts
+  useEffect(() => {
+    if (retryDelayMs === null) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void beforeRetry().then(() => {
+        // The URL can come back unchanged, so the failure is cleared rather than outdated by it.
+        if (!cancelled) setFailure((current) => ({ ...current, src: null }));
+      });
+    }, retryDelayMs);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [retryDelayMs]);
   // Cached images are complete before `onLoad` can fire.
   const markLoadedIfComplete = (image: HTMLImageElement | null) => {
     if (!image) return;
@@ -275,10 +317,16 @@ export function ChatMarkdownImage(props: {
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {
       setLoadedSrc(loadingSrc);
-      setFailedSrc(null);
+      setFailure((current) =>
+        current.failedLoads === 0 ? current : { ...current, src: null, failedLoads: 0 },
+      );
     },
     onError: () => {
-      setFailedSrc(loadingSrc);
+      setFailure((current) => ({
+        ...current,
+        src: loadingSrc,
+        failedLoads: current.failedLoads + 1,
+      }));
       setLoadedSrc(null);
     },
   });
@@ -343,7 +391,7 @@ export function ChatMarkdownImage(props: {
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
             <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
           </span>
-        ) : src !== null ? (
+        ) : src !== null && !retrying ? (
           <img
             ref={markLoadedIfComplete}
             src={src}
@@ -532,6 +580,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   // Playback fetches from the URL, so a video follows the live state.
   const assetUrl = props.kind === "video" ? liveAssetUrl : shownAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
+  const sessionGeneration = useAtomValue(
+    environmentCatalog.sessionGenerationAtom(props.environmentId),
+  );
   const fallbackSrc = assetUrl._tag === "Failure" ? props.fallbackSrc : undefined;
   const missingFileAccess =
     assetUrl._tag === "Failure" &&
@@ -607,6 +658,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       imageProps={props.imageProps}
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}
+      onRetry={assetUrl._tag === "Success" ? refreshAssetUrl : undefined}
+      sessionGeneration={sessionGeneration}
       onImageExpand={props.onImageExpand}
     />
   );

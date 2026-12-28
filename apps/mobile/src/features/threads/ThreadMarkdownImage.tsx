@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
+import {
+  imageLoadRetryDelayMs,
+  retryImageLoad,
+} from "@t3tools/client-runtime/state/image-load-retry";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -8,7 +12,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
-import { createContext, useContext, useId, useState, type ReactElement } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST, type Middleware } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
@@ -21,7 +25,7 @@ import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import { useImageAssetUrlState } from "../../state/assets";
+import { useImageAssetUrlState, useSessionGeneration } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
@@ -86,14 +90,17 @@ const parsedSvgDocumentAtom = Atom.family((_uri: string) =>
   ),
 );
 
-const svgDocumentAtom = Atom.family((uri: string) =>
+// Keyed by session too, so a load that failed on an earlier connection runs again.
+const svgDocumentAtom = Atom.family(({ uri }: { uri: string; sessionGeneration: number }) =>
   Atom.make((get) => {
     const parsed = parsedSvgDocumentAtom(uri);
     const cached = get(parsed);
     if (cached !== null) return Effect.succeed(cached);
     return Effect.tryPromise({
       try: async (signal): Promise<SvgDocument> => {
-        const xml = await readSvgXml(uri, signal);
+        const xml = INLINE_SVG_DATA_URL.test(uri)
+          ? await readSvgXml(uri, signal)
+          : await retryImageLoad(() => readSvgXml(uri, signal), signal);
         // parse() ignores <style> without this middleware, which is loaded on demand because
         // its CSS parser is too large to evaluate at launch.
         const applyStylesheet = xml.includes("<style")
@@ -122,6 +129,8 @@ export function ThreadMarkdownImageView(props: {
   readonly alt: string | null;
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly format?: "svg";
+  /** The connection the image loads over: a failure on an earlier one does not count. */
+  readonly sessionGeneration?: number;
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
@@ -135,17 +144,40 @@ export function ThreadMarkdownImageView(props: {
     measuredWidth > 0 && contextWidth > 0
       ? Math.min(contextWidth, measuredWidth)
       : contextWidth || measuredWidth;
+  const sessionGeneration = props.sessionGeneration ?? 0;
   const svg = useAtomValue(
-    props.format === "svg" && props.uri !== null ? svgDocumentAtom(props.uri) : noSvgDocumentAtom,
+    props.format === "svg" && props.uri !== null
+      ? svgDocumentAtom({ uri: props.uri, sessionGeneration })
+      : noSvgDocumentAtom,
   );
   const svgDocument = AsyncResult.isSuccess(svg) ? svg.value : null;
   // Keyed by source so a new source drops the previous image's decoded dimensions.
   const [decoded, setDecoded] = useState<{ sourceKey: string; size: ImageSize } | null>(null);
   const decodedSize =
     svgDocument?.size ?? (decoded?.sourceKey === props.sourceKey ? decoded.size : null);
-  // A failure belongs to one URI; any URI change, including through null, retries.
-  const [failure, setFailure] = useState({ uri: props.uri, failed: false });
-  if (failure.uri !== props.uri) setFailure({ uri: props.uri, failed: false });
+  // A failure belongs to one URI and session; any change, including through null, starts over.
+  const [failure, setFailure] = useState({
+    uri: props.uri,
+    sessionGeneration,
+    failed: false,
+    failedLoads: 0,
+  });
+  if (failure.uri !== props.uri || failure.sessionGeneration !== sessionGeneration) {
+    setFailure({ uri: props.uri, sessionGeneration, failed: false, failedLoads: 0 });
+  }
+  const retryDelayMs =
+    failure.failed && props.uri !== null && !/^data:/i.test(props.uri)
+      ? imageLoadRetryDelayMs(failure.failedLoads)
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer requests the image again, and stops when the image unmounts
+  useEffect(() => {
+    if (retryDelayMs === null) return;
+    const timer = setTimeout(
+      () => setFailure((current) => ({ ...current, failed: false })),
+      retryDelayMs,
+    );
+    return () => clearTimeout(timer);
+  }, [retryDelayMs]);
 
   const sourceSize = decodedSize ?? props.knownSize ?? null;
   const displaySize: MarkdownImageDisplaySize | null =
@@ -158,7 +190,7 @@ export function ThreadMarkdownImageView(props: {
         });
   const failed =
     props.unavailable ||
-    (props.uri !== null && failure.uri === props.uri && failure.failed) ||
+    (props.uri !== null && failure.failed && retryDelayMs === null) ||
     AsyncResult.isFailure(svg);
   const placeholderWidth: ViewStyle["width"] =
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
@@ -218,11 +250,16 @@ export function ThreadMarkdownImageView(props: {
               >
                 {props.format === "svg" ? (
                   <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
+                ) : retryDelayMs !== null ? (
+                  <ThreadMarkdownImageLoading />
                 ) : (
                   <ThreadMarkdownImageRequest
                     uri={props.uri}
                     cacheKey={props.cacheKey}
-                    onLoad={(size) =>
+                    onLoad={(size) => {
+                      setFailure((current) =>
+                        current.failedLoads === 0 ? current : { ...current, failedLoads: 0 },
+                      );
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
                       // them resizes the frame, which reloads the image, and so on.
@@ -230,9 +267,15 @@ export function ThreadMarkdownImageView(props: {
                         current?.sourceKey === props.sourceKey
                           ? current
                           : { sourceKey: props.sourceKey, size },
-                      )
+                      );
+                    }}
+                    onError={() =>
+                      setFailure((current) => ({
+                        ...current,
+                        failed: true,
+                        failedLoads: current.failedLoads + 1,
+                      }))
                     }
-                    onError={() => setFailure({ uri: props.uri, failed: true })}
                   />
                 )}
               </ZoomableImagePressable>
@@ -333,6 +376,7 @@ export function ThreadMarkdownImage(props: {
     props.resource,
     props.resource._tag === "media-file" ? workspaceMutationId : undefined,
   );
+  const sessionGeneration = useSessionGeneration(props.environmentId);
   const resourceKey =
     props.resource._tag === "attachment"
       ? `attachment:${props.resource.attachmentId}`
@@ -355,6 +399,7 @@ export function ThreadMarkdownImage(props: {
           : undefined
       }
       sourceKey={sourceKey}
+      sessionGeneration={sessionGeneration}
       galleryIdentifier={filePreviewSourceIdentifier({
         kind: "image",
         environmentId: props.environmentId,

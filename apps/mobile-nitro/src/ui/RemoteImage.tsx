@@ -1,3 +1,4 @@
+import { retryImageLoad } from "@t3tools/client-runtime/state/image-load-retry";
 import { memo } from "react";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -40,11 +41,21 @@ function imageStyle(radius: number) {
   return style;
 }
 
-export async function downloadImage(url: string): Promise<ArrayBuffer> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-  return response.arrayBuffer();
+/** Nothing asks a loader again after it fails, so a dropped connection is retried here. */
+async function download<A>(url: string, read: (response: Response) => Promise<A>): Promise<A> {
+  const result = await retryImageLoad(async () => {
+    const response = await fetch(url);
+    // The host answered, so asking again would not help.
+    return response.ok
+      ? { ok: true as const, body: await read(response) }
+      : { ok: false as const, status: response.status };
+  });
+  if (!result.ok) throw new Error(`Image request failed with ${result.status}`);
+  return result.body;
 }
+
+export const downloadImage = (url: string): Promise<ArrayBuffer> =>
+  download(url, (response) => response.arrayBuffer());
 
 export function imageLoaderFor(url: string): ImageLoader {
   const cached = loaders.get(url);
@@ -83,9 +94,7 @@ export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): Imag
         }
         return rasterizeSvg(svg, pixelSize);
       }
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-      return rasterizeSvg(await response.text(), pixelSize);
+      return rasterizeSvg(await download(url, (response) => response.text()), pixelSize);
     },
     { allowCaching: true },
   );

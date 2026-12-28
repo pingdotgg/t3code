@@ -261,6 +261,10 @@ export function useUnloadedAssetUrl(url: string | null) {
   };
 }
 
+/** Counts the environment's connections, so state from an earlier one can be told apart. */
+export const useSessionGeneration = (environmentId: EnvironmentId) =>
+  useAtomValue(environmentCatalog.sessionGenerationAtom(environmentId));
+
 /** Runs `onSession` each time the environment has connected again. */
 export function useNewSession(environmentId: EnvironmentId | null, onSession: () => void) {
   const sessionGeneration =

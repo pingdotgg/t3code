@@ -98,7 +98,10 @@ vi.mock("../../components/ui/NativePresentation", () => ({
   },
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
-vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
+vi.mock("../../state/assets", () => ({
+  useImageAssetUrlState: vi.fn(),
+  useSessionGeneration: () => 0,
+}));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { parse, type JsxAST, type XmlAST } from "react-native-svg";
 
@@ -147,7 +150,8 @@ it("keeps the frame size when the same image reports a different decoded width",
   }
 });
 
-it("retries a failed image once its URI comes back through null", async () => {
+it("loads a failed image again, a few times and then once its URI comes back through null", async () => {
+  vi.useFakeTimers();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -162,6 +166,12 @@ it("retries a failed image once its URI comes back through null", async () => {
   );
   try {
     await act(async () => root.render(view("https://example.test/a.png")));
+    for (const delayMs of [1_000, 2_000, 4_000]) {
+      await act(async () => harness.failImage());
+      expect(container.querySelector("img")).toBeNull();
+      await act(async () => vi.advanceTimersByTime(delayMs));
+      expect(container.querySelector("img")).not.toBeNull();
+    }
     await act(async () => harness.failImage());
     expect(container.textContent).toContain("Image unavailable");
 
@@ -170,6 +180,7 @@ it("retries a failed image once its URI comes back through null", async () => {
     expect(container.textContent).not.toContain("Image unavailable");
     expect(container.querySelector("img")).not.toBeNull();
   } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
   }
 });
