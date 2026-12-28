@@ -49,3 +49,14 @@ it("streams to the same output as rewriting each snapshot whole", () => {
     }
   }
 });
+
+it.each([
+  ["(http://127.0.0.1:8789/)을 열어", "(<http://127.0.0.1:8789/>)을 열어"],
+  ["**(http://a.dev)**에서", "**(<http://a.dev>)**에서"],
+  ["http://a.dev/)を", "<http://a.dev/>)を"],
+  ["(http://a.dev/x_(y))를", "(<http://a.dev/x_(y)>)를"],
+  ["http://a.dev/wiki/A_(b)의", "<http://a.dev/wiki/A_(b)의>"],
+  ["http://a.dev/한글)을", "<http://a.dev/한글)을>"],
+])("ends a bare URL at an unmatched paren before non-ASCII text: %s", (markdown, expected) => {
+  expect(markdownWithNativeAutolinks(markdown)).toBe(expected);
+});

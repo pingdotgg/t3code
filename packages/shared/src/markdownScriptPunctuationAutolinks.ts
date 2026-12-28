@@ -2,16 +2,56 @@ import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } fro
 import type { Processor, Transformer } from "unified";
 import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
+// A `)`, maybe closing emphasis too, with non-ASCII right after it, as in Korean `(http://a.dev/)을`.
+const PAREN_THEN_UNICODE = /\)[*_~]*(?=[^\x00-\x7f])/;
+
+/** Whether a bare URL in this text may need to end before GFM ends it. */
+export const mayEndAutolinksEarly = (text: string): boolean =>
+  SCRIPT_PUNCTUATION.test(text) || PAREN_THEN_UNICODE.test(text);
+
+/** Where a `)` that closes nothing in an ASCII URL runs into Unicode text, or -1. */
+function textAfterUnmatchedParen(url: string): number {
+  const index = url.search(/[^!-~]/u);
+  if (index < 1) return -1;
+  const head = url.slice(0, index).replace(/[*_~]+$/, "");
+  if (!head.endsWith(")")) return -1;
+  return head.split(")").length > head.split("(").length ? index : -1;
+}
+
+// GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
+// `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
+function urlLengthBefore(label: string, at: number): number {
+  const text = label.slice(0, at);
+  let length = text.search(/[!"'),*.:;?_~]*$/);
+  const opens = text.split("(").length - 1;
+  let closes = text.slice(0, length).split(")").length - 1;
+  while (text[length] === ")" && closes < opens) {
+    length++;
+    closes++;
+  }
+  return length;
+}
+
+/**
+ * How much of a bare URL's text to keep where its unmatched `)` runs into Unicode text, or -1. For
+ * renderers that end URLs at script punctuation themselves, as the web's does.
+ */
+export function urlLengthBeforeParenSuffix(label: string): number {
+  const at = textAfterUnmatchedParen(label);
+  return at < 0 ? -1 : urlLengthBefore(label, at);
+}
+
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
  * along with the rest of the sentence and any `**` that should have closed around it. A URL that is
- * ASCII up to such a mark ends there. Unicode earlier in the URL means the mark may belong to it, so it stays.
+ * ASCII up to such a mark ends there, as does one whose unmatched `)` runs into a Korean particle. Unicode earlier in the URL means the mark may belong to it, so it stays.
  */
 function scriptPunctuationIndex(link: Link): number {
   const label = link.children.length === 1 ? link.children[0] : undefined;
   if (label?.type !== "text" || !/^https?:\/\//i.test(link.url)) return -1;
   if (link.url !== label.value && link.url !== `http://${label.value}`) return -1;
-  return scriptPunctuationAfterAscii(label.value);
+  const mark = scriptPunctuationAfterAscii(label.value);
+  return mark > 0 ? mark : textAfterUnmatchedParen(label.value);
 }
 
 /** GFM's text pass links bare URLs without positions; its tokenizer's links span their URL. */
@@ -152,16 +192,7 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
     const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
     const label = child.children[0];
     if (at < 0 || label?.type !== "text") continue;
-    // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
-    // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
-    const text = label.value.slice(0, at);
-    let length = text.search(/[!"'),*.:;?_~]*$/);
-    const opens = text.split("(").length - 1;
-    let closes = text.slice(0, length).split(")").length - 1;
-    while (text[length] === ")" && closes < opens) {
-      length++;
-      closes++;
-    }
+    const length = urlLengthBefore(label.value, at);
     const tail: Text = { type: "text", value: label.value.slice(length) };
     const start = child.position?.start;
     if (child.position && start?.offset !== undefined) {
@@ -185,7 +216,7 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
   return (tree, file) => {
     // Positions skip a leading BOM, so the source they index must too.
     const source = String(file).replace(/^\uFEFF/, "");
-    if (!SCRIPT_PUNCTUATION.test(source)) return;
+    if (!mayEndAutolinksEarly(source)) return;
     const visit = (node: RootContent) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);

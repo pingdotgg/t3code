@@ -744,3 +744,19 @@ describe("wordsHast", () => {
     expect(blocksHtml(copied)).toEqual([toHtml(wordsHast(copied, options)).trim()]);
   });
 });
+
+describe("a bare URL whose unmatched paren runs into Unicode text", () => {
+  it.each([
+    ["(http://a.dev/)을", 'href="http://a.dev/">http://a.dev/</a>', ")을"],
+    ["**(http://a.dev)**에서", 'href="http://a.dev">http://a.dev</a>', ")**에서"],
+    ["(http://a.dev/x_(y))를", 'href="http://a.dev/x_(y)">http://a.dev/x_(y)</a>', ")를"],
+  ])("ends before the paren: %s", (markdown, link, tail) => {
+    const html = wordsHtml(markdown);
+    expect(html).toContain(link);
+    expect(html.replace(/<[^>]*>/g, "")).toContain(tail);
+  });
+
+  it("keeps a written link's destination", () => {
+    expect(wordsHtml("[http://a.dev/)을](http://b.dev/)")).toContain('href="http://b.dev/"');
+  });
+});

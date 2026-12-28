@@ -14,6 +14,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
+import { urlLengthBeforeParenSuffix } from "@t3tools/shared/markdownScriptPunctuationAutolinks";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
@@ -1119,6 +1120,22 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       const href = page ? resolveChangeRequestMediaUrl(props.href, page) : props.href;
       props.href = path ? driveFileUrl(path) : normalizeUri(href);
       if (child.position) props.href = restoreIpv6Host(props.href);
+      // Words runs a bare URL past a `)` that closes nothing in it, into `(http://a.dev)를`.
+      const label = child.children.length === 1 ? child.children[0] : undefined;
+      if (label?.type === "text" && /^https?:\/\//i.test(label.value)) {
+        const length = urlLengthBeforeParenSuffix(label.value);
+        const tail = label.value.slice(length);
+        const suffix = encodeURI(tail);
+        // Only a bare URL's text is its own destination.
+        if (length > 0 && String(props.href).endsWith(suffix)) {
+          props.href = String(props.href).slice(0, -suffix.length);
+          label.value = label.value.slice(0, length);
+          (expanded ??= expandChildren(children)).replace(index, [
+            child,
+            { type: "text", value: tail },
+          ]);
+        }
+      }
     } else if (tagName === "img" && typeof props.src === "string") {
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
       const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;
