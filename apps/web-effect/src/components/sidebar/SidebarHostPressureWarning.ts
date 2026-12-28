@@ -514,11 +514,11 @@ function agentRow(
     (thread === null ? m(msg`${{ agent: agent.agent }} (shared)`) : agent.agent);
   return h.li
     .key(agent.threadId ?? `${agent.agent}:${index}`)
-    .class("flex min-w-0 items-center gap-2 text-xs")
+    .class("flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-xs")
     .children(
       h.span
         .attr("dir", thread === null ? "auto" : undefined)
-        .class("min-w-0 flex-1 truncate")
+        .class("min-w-18 flex-1 truncate")
         .children(
           thread === null
             ? name
