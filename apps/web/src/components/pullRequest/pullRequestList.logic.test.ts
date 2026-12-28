@@ -200,6 +200,17 @@ describe("ranking what a search found", () => {
     ]);
   });
 
+  it("keeps an exact title with repeated spaces above a newer partial match", () => {
+    const exact = row({ number: 1, title: "Fix  columns", updatedAt: "2026-07-01T00:00:00Z" });
+    const partial = row({
+      number: 2,
+      title: "Fix columns in the sidebar",
+      updatedAt: "2026-08-01T00:00:00Z",
+    });
+
+    expect(rankPullRequestMatches([partial, exact], "Fix  columns")).toEqual([exact, partial]);
+  });
+
   it("keeps the pull request number as an exact match", () => {
     expect(scorePullRequestMatch(row({ number: 42 }), "#42")).toBe(100);
     expect(

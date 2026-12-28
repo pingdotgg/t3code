@@ -701,11 +701,9 @@ export function resolveSelectedEnvironmentId<Id extends string>(
 
 /** Host search also matches bodies and commits absent from visible row fields. */
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const terms = foldPullRequestCompletionSearch(query.trim())
-    .split(/\s+/u)
-    .filter((term) => term.length > 0);
-  const needle = terms.join(" ");
+  const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return 0;
+  const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
   const number = needle.replace(/^#/u, "");
   if (terms.some((term) => /^#\d+$/u.test(term) && term.slice(1) !== String(entry.number))) {
     return 10;
