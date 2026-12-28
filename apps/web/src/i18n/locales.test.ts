@@ -15,9 +15,9 @@ describe("resolveWebLocaleSelection", () => {
 
   it("system follows the desktop OS languages and region over the pinned browser list", () => {
     const pinned = ["en-US", "fr-FR", "fr"];
-    expect(resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"], "de-CH")).toEqual({
+    expect(resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"], "de-CH-u-hc-h12")).toEqual({
       catalogLocale: "fr",
-      formattingLocale: "de-CH",
+      formattingLocale: "fr-CH-u-hc-h12",
     });
     expect(resolveWebLocaleSelection("system", pinned, [])).toEqual({
       catalogLocale: "en",
