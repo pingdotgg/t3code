@@ -63,6 +63,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
+import { useScreenSize } from "../thread/embedWidth.ts";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
@@ -76,9 +77,20 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
-// What the hero needs below the top inset to stay clear of the bar: its padding, a project heading
-// with its environment row, and the slack HERO_RISE takes on a tall keyboard.
-const HERO_ROOM = 200;
+// A project heading with its environment row, and the padding around the hero.
+const HERO_HEIGHT = 124;
+const HERO_PADDING_TOP = 18;
+const HERO_PADDING_BOTTOM = 24;
+
+/**
+ * The room above the composer at which the raised hero meets the top inset. The spacers put it a
+ * third of the way down the full height and HERO_RISE lifts it by a little more than a third of
+ * what is covered, so the taller the screen, the sooner it gets there.
+ */
+function heroRoomNeeded(topInset: number, screenHeight: number): number {
+  const resting = (topInset + HERO_PADDING_TOP + HERO_HEIGHT + HERO_PADDING_BOTTOM) / 3;
+  return (resting - HERO_PADDING_TOP + (HERO_RISE - 1 / 3) * screenHeight) / HERO_RISE;
+}
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -155,6 +167,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // leave too little room.
   const [focused, setFocused] = useState(false);
   const [roomShort, setRoomShort] = useState(false);
+  const screen = useScreenSize();
   const posture = useIOSChromePosture();
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
@@ -546,7 +559,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   return (
     <KeyboardInset
       contentRise={HERO_RISE}
-      contentRoomNeeded={insets.top + HERO_ROOM}
+      contentRoomNeeded={heroRoomNeeded(insets.top, screen.height)}
       onContentRoomShort={setRoomShort}
       layout={{ flex: 1 }}
       style={{ background: theme.screen }}
@@ -571,9 +584,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           alignItems: "center",
           paddingLeft: insets.left + 24,
           paddingRight: insets.right + 24,
-          paddingTop: insets.top + 18,
+          paddingTop: insets.top + HERO_PADDING_TOP,
           // The native inset raises this as the composer and keyboard cover the screen.
-          paddingBottom: 24,
+          paddingBottom: HERO_PADDING_BOTTOM,
         }}
       >
         <View layout={{ flexGrow: 1 }} />
