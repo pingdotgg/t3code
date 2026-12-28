@@ -991,8 +991,8 @@ export function deriveThreadPendingBackgroundTasks(
 
 const noBackgroundWorkItems = (): ThreadStructure["turnItems"] => [];
 
-// The activity line and details choose their last match differently. Keep candidates for
-// both in projection order, including collisions between native and local ids.
+// Each client's activity line and details choose their last match differently, so this keeps
+// every row any of them can match, in projection order.
 export function makeBackgroundWorkTurnItemsSelector(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
 ) {
@@ -1002,7 +1002,7 @@ export function makeBackgroundWorkTurnItemsSelector(
   for (const task of tasks) {
     itemKeys.add(task.nativeItemId ?? task.taskId);
     if (task.itemId !== undefined) itemKeys.add(task.itemId);
-    else if (task.kind === "subagent") subagentIds.add(task.taskId);
+    else subagentIds.add(task.taskId);
   }
 
   let previous: ThreadStructure["turnItems"] | undefined;
