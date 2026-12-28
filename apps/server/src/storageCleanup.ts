@@ -200,6 +200,8 @@ interface CheckoutSource {
   /** Read from the checkout's own Git link when left out. */
   readonly repositoryRoot?: string;
   readonly rules: WorktreeCleanupRules;
+  /** Filled by the walk with the clones it accepted, which are checked again before removal. */
+  readonly clones: string[];
 }
 
 type LimitRecoverySettings = Pick<
@@ -583,7 +585,9 @@ const make = Effect.gen(function* () {
         excluded ??= yield* excludedRepositoryRoots(root, source);
         const key = pathKey(target);
         if (!excluded.some((folder) => key === folder || insideKey(folder, key))) return false;
-        return yield* holdsOnlyFetchedCommits(target, source.rules);
+        if (!(yield* holdsOnlyFetchedCommits(target, source.rules))) return false;
+        source.clones.push(target);
+        return true;
       });
       const pending = [...(folders ?? [root])];
       let entries = 1;
@@ -1213,7 +1217,7 @@ const make = Effect.gen(function* () {
     nestedCheckouts: ReadonlySet<string> = new Set(),
     /** Reuse the streamed index listing when submodule inspection follows. */
     gitlinks?: Gitlink[],
-    /** Mix leaves an empty `.fetch` in a dependency it fetched and has not compiled yet. */
+    /** Mix before 1.17 leaves an empty `.fetch` in the folder of a dependency it fetched. */
     allowFetchMarker = false,
   ) {
     const status = yield* git.execute({
@@ -1233,18 +1237,24 @@ const make = Effect.gen(function* () {
     });
     if (status.stdoutTruncated) return "local changes exceed the inspection limit";
     const records = status.stdout.split("\0").filter(Boolean);
-    const fetchMarker =
-      allowFetchMarker &&
-      records.includes("?? .fetch") &&
-      (yield* fs.lstat(path.join(cwd, ".fetch")).pipe(
-        Effect.map((info) => info.type === "File" && Number(info.size) === 0),
-        Effect.orElseSucceed(() => false),
-      ));
+    // A `sparse:` or `subdir:` dependency has its marker in that folder, not at the clone's root.
+    const fetchMarkers = new Set(
+      allowFetchMarker
+        ? yield* Effect.filter(
+            records.filter((record) => /^\?\? (?:.*\/)?\.fetch$/.test(record)),
+            (record) =>
+              fs.lstat(path.join(cwd, record.slice(3))).pipe(
+                Effect.map((info) => info.type === "File" && Number(info.size) === 0),
+                Effect.orElseSucceed(() => false),
+              ),
+          )
+        : [],
+    );
     let count = 0;
     for (let i = 0; i < records.length; i++) {
       const record = records[i]!;
       if (record[0] === " " && nestedCheckouts.has(record.slice(3))) continue;
-      if (fetchMarker && record === "?? .fetch") continue;
+      if (fetchMarkers.has(record)) continue;
       count++;
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
@@ -1348,6 +1358,12 @@ const make = Effect.gen(function* () {
         .readDirectory(path.join(gitDir, "worktrees"))
         .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
       if (linked.length > 0) return false;
+      // A paused operation can hold edits in its autostash while status reads clean.
+      for (const state of [...PAUSED_OPERATION_STATES, "index.lock"]) {
+        if (yield* fs.exists(path.join(gitDir, state))) return false;
+      }
+      if ((yield* fs.exists(path.join(gitDir, "reftable"))) && (yield* pausedOperationRef(clone)))
+        return false;
       if ((yield* localChangesReason(clone, rules, undefined, undefined, true)) !== null)
         return false;
       const shallow = new Set(
@@ -1372,6 +1388,11 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => false),
   );
+  // The walk accepted these clones before the lease; work may have landed in one since.
+  const clonesChanged = (source: CheckoutSource) =>
+    Effect.forEach(source.clones, (clone) => holdsOnlyFetchedCommits(clone, source.rules), {
+      concurrency: 4,
+    }).pipe(Effect.map((fetched) => fetched.includes(false)));
 
   // Ignored `node_modules`, and ignored folders their own tool tagged as a cache. Any other may be
   // handmade. Git lists only folders that track nothing, never a symlink or a repository. HEAD
@@ -1967,6 +1988,8 @@ const make = Effect.gen(function* () {
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
+        if (source !== undefined && (yield* clonesChanged(source)))
+          return { keep: "nested repository changed since check", force: false, bytes };
         // Before anything is deleted: a submodule may be the reason this checkout stays whole.
         const submodules = yield* submoduleRemoval(
           checkoutPath,
@@ -2589,6 +2612,7 @@ const make = Effect.gen(function* () {
                           projectRoot: project.workspaceRoot,
                           repositoryRoot: checkout.repositoryPath,
                           rules: settings,
+                          clones: [],
                         },
                       ),
                     ),
@@ -2939,10 +2963,12 @@ const make = Effect.gen(function* () {
         const blocked = yield* blockedSinceCheck(false);
         if (blocked !== null) return keep(blocked);
         // Inspect before the lease; provider startup must not wait for directory traversal.
-        const inspection = yield* measureWorktree(worktreePath, true, undefined, undefined, {
+        const source: CheckoutSource = {
           projectRoot: project.workspaceRoot,
           rules: settings,
-        });
+          clones: [],
+        };
+        const inspection = yield* measureWorktree(worktreePath, true, undefined, undefined, source);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
         yield* withWorkspaceLease(
@@ -2967,6 +2993,7 @@ const make = Effect.gen(function* () {
               gitlinks,
             );
             if (finalChanges !== null) return keep(finalChanges);
+            if (yield* clonesChanged(source)) return keep("nested repository changed since check");
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
             const submodules = yield* submoduleRemoval(worktreePath, settings, gitlinks);
             if (submodules.reason !== null) return keep(submodules.reason);
