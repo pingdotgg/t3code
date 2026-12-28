@@ -1011,7 +1011,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "skills-in-slash-menu",
     title: msg("Show skills in slash menu"),
     to: "/settings/chat",
-    searchTerms: [msg("command menu dollar $ slash /")],
+    searchTerms: [msg("Composer"), msg("command menu dollar $ slash /")],
   },
   {
     id: "composer-rich-text",
@@ -1468,24 +1468,25 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Default browser profile"),
     to: "/settings/browser",
     targetId: "browser-profiles",
+    searchTerms: [msg("Browsing")],
   },
   {
     id: "browser-default-viewport",
     title: msg("Default browser viewport"),
     to: "/settings/browser",
-    searchTerms: [msg("preview size width height device desktop mobile rotate")],
+    searchTerms: [msg("Browsing"), msg("preview size width height device desktop mobile rotate")],
   },
   {
     id: "browser-default-zoom",
     title: msg("Default browser zoom"),
     to: "/settings/browser",
-    searchTerms: [msg("preview page scale tabs percent")],
+    searchTerms: [msg("Browsing"), msg("preview page scale tabs percent")],
   },
   {
     id: "browser-default-appearance",
     title: msg("Default browser appearance"),
     to: "/settings/browser",
-    searchTerms: [msg("preview color scheme light dark system os")],
+    searchTerms: [msg("Browsing"), msg("preview color scheme light dark system os")],
   },
   {
     id: "browser-recording-frame-rate",
@@ -1509,13 +1510,14 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "browser-link-target",
     title: msg("Open links in"),
     to: "/settings/browser",
-    searchTerms: [msg("links default browser in-app browser external open")],
+    searchTerms: [msg("Browsing"), msg("links default browser in-app browser external open")],
   },
   {
     id: "browser-search-engine",
     title: msg("Search engine"),
     to: "/settings/browser",
     searchTerms: [
+      msg("Browsing"),
       msg("Custom search URL"),
       msg("address bar duckduckgo google bing brave kagi ecosia custom url"),
     ],
@@ -1532,7 +1534,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "browser-auto-show-floating-preview",
     title: msg("Auto-show floating preview"),
     to: "/settings/browser",
-    searchTerms: [msg("agent opens browser device simulator pop into view hide")],
+    searchTerms: [msg("Browsing"), msg("agent opens browser device simulator pop into view hide")],
   },
   {
     id: "automatic-pull",
