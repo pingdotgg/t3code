@@ -2931,8 +2931,7 @@ export const layerWithOptions = (
               ) {
                 return "retry" as const;
               }
-              // Detaching would strand approvals only this session can answer: the
-              // requests stay pending, but responding fails once the thread is gone.
+              // Detaching leaves these requests pending but unanswerable, so a failed read waits too.
               const hasPendingRuntimeRequest = yield* projectionStore
                 .getThreadRecords(input.threadId, ["runtimeRequests"], {
                   runtimeRequestStatuses: ["pending"],
@@ -2941,12 +2940,11 @@ export const layerWithOptions = (
                   Effect.map((projection) =>
                     projection.runtimeRequests.some(
                       (request) =>
-                        request.status === "pending" &&
                         request.responseCapability.type === "live" &&
                         request.responseCapability.providerSessionId === input.providerSessionId,
                     ),
                   ),
-                  Effect.catchCause(() => Effect.succeed(false)),
+                  Effect.orElseSucceed(() => true),
                 );
               if (hasPendingRuntimeRequest) {
                 return "retry" as const;

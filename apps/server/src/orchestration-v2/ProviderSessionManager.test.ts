@@ -3890,46 +3890,36 @@ it.effect(
           { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
           Effect.void,
         );
-        const request = {
-          id: RuntimeRequestId.make("request-pending-approval"),
-          nodeId: NodeId.make("node-pending-approval"),
-          providerTurnId: null,
-          nativeRequestRef: null,
-          kind: "command",
-          status: "pending",
-          responseCapability: { type: "live", providerSessionId },
-          createdAt: now,
-          resolvedAt: null,
-        } as const;
-        yield* eventSink.write({
-          events: [
-            {
-              id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
-              type: "runtime-request.updated",
-              threadId,
-              nodeId: request.nodeId,
-              driver: runtime.driver,
-              occurredAt: now,
-              payload: request,
-            },
-          ],
+        const writeRequest = Effect.fnUntraced(function* (status: "pending" | "resolved") {
+          const nodeId = NodeId.make("node-pending-approval");
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                type: "runtime-request.updated",
+                threadId,
+                nodeId,
+                driver: runtime.driver,
+                occurredAt: now,
+                payload: {
+                  id: RuntimeRequestId.make("request-pending-approval"),
+                  nodeId,
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind: "command",
+                  status,
+                  responseCapability: { type: "live", providerSessionId },
+                  createdAt: now,
+                  resolvedAt: status === "resolved" ? now : null,
+                },
+              },
+            ],
+          });
         });
-        // The approval is still answerable through this session, so idle unload must wait.
+        yield* writeRequest("pending");
         yield* TestClock.adjust("1 second");
         assert.deepEqual(yield* Queue.clear(unloads), []);
-        yield* eventSink.write({
-          events: [
-            {
-              id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
-              type: "runtime-request.updated",
-              threadId,
-              nodeId: request.nodeId,
-              driver: runtime.driver,
-              occurredAt: now,
-              payload: { ...request, status: "resolved", resolvedAt: now },
-            },
-          ],
-        });
+        yield* writeRequest("resolved");
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "unload:native-pending-request");
       }).pipe(
