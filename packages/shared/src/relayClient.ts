@@ -311,7 +311,16 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     timeout: Duration.Input,
   ) {
     return yield* spawner
-      .string(ChildProcess.make(executablePath, ["version"], { stdin: "ignore", stderr: "ignore" }))
+      .string(
+        ChildProcess.make(executablePath, ["version"], {
+          stdin: "ignore",
+          stderr: "ignore",
+          // cloudflared exits at startup when GODEBUG names a setting its Go version has removed.
+          // Empty rather than absent: on Windows it also replaces any other spelling of the name.
+          env: { GODEBUG: "" },
+          extendEnv: true,
+        }),
+      )
       .pipe(
         Effect.map(parseCloudflaredVersionOutput),
         Effect.timeoutOption(timeout),
