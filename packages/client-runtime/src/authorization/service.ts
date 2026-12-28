@@ -7,6 +7,7 @@ import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
+  directWebSocketUrl,
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
   resolveDirectBearerWebSocketConnection,
@@ -38,6 +39,7 @@ import * as TokenStore from "./tokenStore.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -696,14 +698,26 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const dpopSocketHeaders =
     options.directWebSocketHeaders === true || options.directWebSocketHeaders === "dpop";
 
-  const dpopHeaderSocket = (wsBaseUrl: string, accessToken: string) =>
-    resolveDirectDpopWebSocketConnection({
+  // The token may only leave while the check of its address is fresh. A ticket request leaves at
+  // once, so a socket with headers does too, or not at all: while the device id for its URL still
+  // loads from storage, the connect goes on as without headers.
+  const dpopHeaderSocket = Effect.fnUntraced(function* (wsBaseUrl: string, accessToken: string) {
+    if (!dpopSocketHeaders) return Option.none();
+    const building = yield* directWebSocketUrl({
       wsBaseUrl,
-      accessToken,
-      createProof: createSocketProof,
       clientMetadata: presentation.metadata,
-      connectionMethod: "direct",
-    });
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    const url = building.pollUnsafe();
+    return url === undefined || Exit.isFailure(url)
+      ? Option.none()
+      : Option.some(
+          resolveDirectDpopWebSocketConnection({
+            url: url.value,
+            accessToken,
+            createProof: createSocketProof,
+          }),
+        );
+  });
 
   const directHttpAuthorization = (
     connection: DirectDpopConnection,
@@ -769,11 +783,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         }
         return authorized(credential, { socketUrl: socket.success });
       });
-      if (!dpopSocketHeaders) return yield* withTicket;
+      const headerSocket = yield* dpopHeaderSocket(input.wsBaseUrl, minted.accessToken);
+      if (Option.isNone(headerSocket)) return yield* withTicket;
       return {
-        withHeaders: dpopHeaderSocket(input.wsBaseUrl, minted.accessToken).pipe(
-          Effect.map((socket) => authorized(minted, socket)),
-        ),
+        withHeaders: Effect.map(headerSocket.value, (socket) => authorized(minted, socket)),
         withTicket,
       };
     },
@@ -890,11 +903,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     });
     // Only on a direct address. On a tunnel, the ticket request is what finds a retired
     // tunnel or a refused token before a socket opens, without waiting on the descriptor.
-    if (endpoint === undefined || directDescriptor === undefined || !dpopSocketHeaders) {
-      return yield* withTicket;
-    }
+    if (endpoint === undefined || directDescriptor === undefined) return yield* withTicket;
+    const headerSocket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, minted.token.accessToken);
+    if (Option.isNone(headerSocket)) return yield* withTicket;
     const withHeaders = Effect.gen(function* () {
-      const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, minted.token.accessToken);
+      const socket = yield* headerSocket.value;
       yield* assertSession(minted.identity);
       return {
         ...httpAuthorization(minted.token, endpoint.httpBaseUrl),

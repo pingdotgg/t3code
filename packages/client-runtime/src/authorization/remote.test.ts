@@ -9,6 +9,7 @@ import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp"
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
+  directWebSocketUrl,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
@@ -227,13 +228,12 @@ describe("remote environment authorization", () => {
     Effect.gen(function* () {
       const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
       const result = yield* resolveDirectDpopWebSocketConnection({
-        wsBaseUrl: "ws://192.168.1.50:3773/",
+        url: yield* directWebSocketUrl({ wsBaseUrl: "ws://192.168.1.50:3773/" }),
         accessToken: "dpop-access-token",
         createProof: (input) => {
           proofs.push(input);
           return Effect.succeed("upgrade-proof");
         },
-        connectionMethod: "direct",
       });
 
       expect(proofs).toEqual([

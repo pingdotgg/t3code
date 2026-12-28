@@ -214,7 +214,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       hosts: [box],
     })(
       Story.Client.pair(box),
-      Connection.stepUntil(box, { step: "100 millis", maxSteps: 10, connected: true }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
       Connection.setEndpoint(box, { httpSilent: true }),
       Story.Host.dropSockets(box, { code: 1012 }),
       Story.advance("65 minutes"),
@@ -227,16 +227,37 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Network.setStatus("online"),
       Story.Client.awaitPhase(box, "connecting"),
 
-      // The descriptor, a new token, a ticket and the device id take 14.9 of the 15 s for setup.
-      // The ticket is requested without waiting for what the headers need, so it is in time, and
-      // then its socket may open later than that.
+      // The descriptor, a new token and a ticket take 14.9 of the 15 s for setup. The ticket is in
+      // time, so its socket may open later than that.
       Story.advance("5 seconds"),
       Connection.setEndpoint(box, { httpDelay: "5400 millis" }),
       Story.advance("4 seconds"),
-      Connection.setEndpoint(box, { httpDelay: "300 millis" }),
+      Connection.setEndpoint(box, { httpDelay: "500 millis" }),
       Story.advance("5400 millis"),
       Connection.stepUntil(box, { step: "100 millis", maxSteps: 14, connected: true }),
       Connection.expectState(box, { phase: "connected" }),
+    );
+  });
+
+  // Waiting for storage after the address check would send the token late, when the address may be
+  // another machine's.
+  it.effect("a socket carries no token while the device id still loads from storage", () => {
+    const box = Story.Host.define("env-slow-storage", {
+      label: "Slow Storage",
+      httpBaseUrl: "http://192.168.1.63:3773",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "header-upgrade-slow-storage",
+      connection: { directWebSocketHeaders: "dpop" },
+      hosts: [box],
+    })(
+      Story.Client.pair(box),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+      Story.do("the only socket used a ticket", (state) => {
+        expect(state.host(box).sockets.map((socket) => socket.headers)).toEqual([undefined]);
+      }),
     ).pipe(
       Effect.provideService(ClientCapabilities.AnalyticsDevice, {
         id: Effect.delay(Effect.succeedNone, "200 millis"),

@@ -84,7 +84,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
   from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
   that cannot verify it: they follow it and can then verify nothing.
-- **Connect sessions never renew on the host.** They last an hour and every new one is minted
+- **Connect sessions never renew on the host.** They last at most an hour and every new one is minted
   through the relay, so unlinking or account changes cut a device off without the host learning
   about them. A device that wants a route independent of the relay pairs directly instead: over its
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
