@@ -1830,6 +1830,76 @@ it.effect.each([{ snapshot: "before the switch" }, { snapshot: "after the switch
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("clean head captures preserve branch starts without staging", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-checkpoint-clean-head-switch-",
+    });
+    const git = (args: ReadonlyArray<string>, at = 1_700_000_000) =>
+      driver.execute({
+        operation: "checkpoint-test",
+        cwd,
+        args,
+        env: { ...process.env, GIT_COMMITTER_DATE: `@${at} +0000` },
+      });
+    yield* git(["init"]);
+    yield* git(["config", "user.name", "Test"]);
+    yield* git(["config", "user.email", "test@test.com"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "base.txt"), "base\n");
+    yield* git(["add", "."]);
+    yield* git(["commit", "-m", "base"]);
+    yield* git(["branch", "feature"]);
+    yield* git(["switch", "-c", "start"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "start.txt"), "start\n");
+    yield* git(["add", "."]);
+    yield* git(["commit", "-m", "start"]);
+    const startHead = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+    const first = CheckpointRef.make("refs/t3/checkpoints/clean-head-switch/1");
+    const second = CheckpointRef.make("refs/t3/checkpoints/clean-head-switch/2");
+    const third = CheckpointRef.make("refs/t3/checkpoints/clean-head-switch/3");
+
+    yield* driver.checkpoints.captureHeadCheckpoint({ cwd, checkpointRef: first, head: startHead });
+    yield* git(["switch", "feature"], 1_700_002_000);
+    yield* fileSystem.writeFileString(path.join(cwd, "turn.txt"), "turn\n");
+    yield* git(["add", "."]);
+    yield* git(["commit", "-m", "turn"], 1_700_002_001);
+    const endHead = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+    yield* driver.checkpoints.captureHeadCheckpoint({
+      cwd,
+      checkpointRef: second,
+      head: endHead,
+      previousCheckpointRef: first,
+    });
+
+    const refs = { cwd, fromCheckpointRef: first, toCheckpointRef: second };
+    const switched = yield* driver.checkpoints.diffCheckpoints({
+      ...refs,
+      ignoreWhitespace: false,
+    });
+    assert.notInclude(switched, "start.txt");
+    assert.include(switched, "turn.txt");
+
+    yield* driver.checkpoints.captureHeadCheckpoint({
+      cwd,
+      checkpointRef: third,
+      head: endHead,
+      previousCheckpointRef: second,
+    });
+    assert.strictEqual(
+      yield* driver.checkpoints.diffCheckpoints({
+        cwd,
+        fromCheckpointRef: second,
+        toCheckpointRef: third,
+        ignoreWhitespace: false,
+      }),
+      "",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect.each(
   [false, true].flatMap((nested) =>
     (["normal", "flags", "split"] as const).map((indexMode) => ({ nested, indexMode })),

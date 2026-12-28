@@ -847,6 +847,7 @@ export const layer: Layer.Layer<
           type Captured = {
             readonly status: "ready" | "missing" | "error";
             readonly range?: CheckpointStore.CheckpointRange | null;
+            readonly usedCleanHead?: true;
           };
           const skipRepeatedCapture =
             input.cleanHead === undefined &&
@@ -865,9 +866,10 @@ export const layer: Layer.Layer<
                     cwd: input.scope.cwd,
                     checkpointRef,
                     head: input.cleanHead,
+                    ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
                   })
                   .pipe(
-                    Effect.as({ status: "ready" as const }),
+                    Effect.as({ status: "ready" as const, usedCleanHead: true as const }),
                     Effect.catchTags({
                       VcsUnsupportedOperationError: () =>
                         Effect.succeed({ status: "missing" as const }),
@@ -1037,6 +1039,7 @@ export const layer: Layer.Layer<
               capturedAt: input.capturedAt,
             }),
             summaryFailed: files === null,
+            usedCleanHead: captured.usedCleanHead === true,
           };
         }),
       ).pipe(
@@ -1422,7 +1425,7 @@ export const layer: Layer.Layer<
             nodeId: input.nodeId,
             capturedAt: input.baselineCapturedAt,
           });
-      const { checkpoint, summaryFailed } = yield* captureSummarized({
+      const { checkpoint, summaryFailed, usedCleanHead } = yield* captureSummarized({
         scope: input.scope,
         runId: input.runId,
         nodeId: input.nodeId,
@@ -1437,7 +1440,12 @@ export const layer: Layer.Layer<
         repositoryStates.delete(id);
         return Option.some({ baseline, checkpoint });
       }
-      yield* noteRepositoryState(id, settled);
+      yield* noteRepositoryState(id, {
+        ordinal: input.ordinalWithinScope,
+        // A staged capture may have observed a clean head before it read the workspace. Do not
+        // reuse that observation as the next turn's baseline without checking it again.
+        cleanHead: usedCleanHead ? start.cleanHead : null,
+      });
       // A pull or a commit of what was already there moves the snapshot and lists no file.
       return !start.unknownStart &&
         !summaryFailed &&

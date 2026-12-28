@@ -50,6 +50,8 @@ export interface VcsCaptureHeadCheckpointInput {
   readonly checkpointRef: CheckpointRef;
   /** A commit `resolveCleanHead` returned for this folder. */
   readonly head: string;
+  /** The preceding checkpoint, when this clean capture is the end of a turn. */
+  readonly previousCheckpointRef?: CheckpointRef;
   /**
    * When the folder was seen clean, in epoch seconds, if that was earlier than now. Commits made
    * after a checkpoint count as the turn's own work, so a late snapshot must not postdate them.
