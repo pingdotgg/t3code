@@ -1364,8 +1364,9 @@ const make = Effect.gen(function* () {
       }
       if ((yield* fs.exists(path.join(gitDir, "reftable"))) && (yield* pausedOperationRef(clone)))
         return false;
-      // An agent can write this clone's config, and Git status runs the fsmonitor and filter
-      // commands it names as the server's user. Global ones (Git LFS) are the user's own.
+      // An agent can write this clone's config, and Git runs the fsmonitor and filter commands
+      // it names as the server's user, and a promisor remote's transport when an object is
+      // missing. Global ones (Git LFS) are the user's own.
       const commands = yield* git.execute({
         operation: "StorageCleanup.fetchedClone",
         cwd: clone,
@@ -1374,7 +1375,7 @@ const make = Effect.gen(function* () {
           "--show-scope",
           "--name-only",
           "--get-regexp",
-          "^(core\\.fsmonitor|filter\\..*\\.(clean|smudge|process))$",
+          "^(core\\.fsmonitor|filter\\..*\\.(clean|smudge|process)|remote\\..*\\.promisor|extensions\\.partialclone)$",
         ],
         allowNonZeroExit: true,
         maxOutputBytes: 64 * 1024,

@@ -1345,6 +1345,7 @@ it.live.each([
   "autostashed by a paused merge",
   "edited after its inspection",
   "behind a command its config names",
+  "behind a remote it fetches missing objects from",
 ] as const)("keeps a Mix worktree whose git dependency holds local work that is %s", (kind) =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -1360,6 +1361,9 @@ it.live.each([
       // Git status would run this as the server's user.
       else if (kind === "behind a command its config names")
         yield* command(dependency, ["config", "core.fsmonitor", "echo ran > ran.txt #"]);
+      // A missing object would make Git run that remote's transport command.
+      else if (kind === "behind a remote it fetches missing objects from")
+        yield* command(dependency, ["config", "remote.origin.promisor", "true"]);
       else if (kind === "autostashed by a paused merge") {
         // Status reads clean while the merge is paused; aborting it would restore the edit.
         yield* command(dependency, ["fetch", "--quiet", `file://${upstream}`, "next"]);
