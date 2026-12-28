@@ -106,21 +106,24 @@ export function rereadAuthAccess<E>(
 export function createAuthEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
 ) {
+  const deviceKeyResultAtom = runtime.atom(
+    Effect.serviceOption(ManagedRelayDpopSigner).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(null),
+          onSome: (signer): Effect.Effect<string | null, unknown> => signer.thumbprint,
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
   return {
+    /** Tells a key that is still loading from one this client does not have. */
+    deviceKeyResultAtom,
     /** This client's device key, which an environment knows it by; null while unknown. */
-    deviceKeyAtom: runtime
-      .atom(
-        Effect.serviceOption(ManagedRelayDpopSigner).pipe(
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.succeed(null),
-              onSome: (signer): Effect.Effect<string | null, unknown> => signer.thumbprint,
-            }),
-          ),
-          Effect.orElseSucceed(() => null),
-        ),
-      )
-      .pipe(Atom.map((result) => AsyncResult.getOrElse(result, () => null))),
+    deviceKeyAtom: deviceKeyResultAtom.pipe(
+      Atom.map((result) => AsyncResult.getOrElse(result, () => null)),
+    ),
     createPairingCredential: createEnvironmentCommand(runtime, {
       label: "environment-data:server:auth-create-pairing-credential",
       execute: (input: AuthCreatePairingCredentialInput) =>

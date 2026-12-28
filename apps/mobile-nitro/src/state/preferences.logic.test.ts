@@ -150,7 +150,7 @@ describe("decodePreferences", () => {
         askedAt: null,
       },
       connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },
-      connectDevicesAcknowledged: ["env-1:key-1"],
+      connectDevicesKnown: { "env-1": { "key-1": true } },
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       dictationEnabled: false,
       rawAudioEnabled: true,

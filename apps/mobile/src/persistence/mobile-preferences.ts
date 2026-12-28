@@ -165,8 +165,8 @@ export interface Preferences {
   readonly collapsedProjectGroups?: readonly string[];
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
-  /** `host:key` pairs of T3 Connect devices acknowledged on this phone, so other hosts do not repeat them. */
-  readonly connectDevicesAcknowledged?: readonly string[];
+  /** Per host, the T3 Connect device keys it has listed; true once acknowledged there. */
+  readonly connectDevicesKnown?: Readonly<Record<string, Readonly<Record<string, boolean>>>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
   /** The store release whose update notice was swiped away. */
   readonly dismissedStoreUpdate?: string;
@@ -298,7 +298,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
-    connectDevicesAcknowledged?: readonly string[];
+    connectDevicesKnown?: Readonly<Record<string, Readonly<Record<string, boolean>>>>;
     hostPressureDismissals?: HostPressureDismissals;
     dismissedStoreUpdate?: string;
     openedWrapped2026?: boolean;
@@ -457,9 +457,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       ),
     );
   }
-  if (Array.isArray(parsed.connectDevicesAcknowledged)) {
-    preferences.connectDevicesAcknowledged = parsed.connectDevicesAcknowledged.filter(
-      (key): key is string => typeof key === "string",
+  if (typeof parsed.connectDevicesKnown === "object" && parsed.connectDevicesKnown !== null) {
+    preferences.connectDevicesKnown = Object.fromEntries(
+      Object.entries(parsed.connectDevicesKnown).map(([environmentId, known]) => [
+        environmentId,
+        Object.fromEntries(
+          Object.entries(known ?? {}).filter(
+            (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
+          ),
+        ),
+      ]),
     );
   }
   if (Array.isArray(parsed.hostPressureDismissals)) {
