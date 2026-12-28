@@ -28,7 +28,7 @@ export const claimDeviceTokens = Effect.fn("relay.activity_account.claim_device_
   function* <R>(input: {
     readonly userId: string;
     readonly devices: ReadonlyArray<DeviceCopy>;
-    readonly claim: (digest: string, claim: TokenClaim) => Effect.Effect<string | null, never, R>;
+    readonly claim: (digest: string, claim: TokenClaim) => Effect.Effect<boolean, never, R>;
   }) {
     let refused = 0;
     for (const device of input.devices) {
@@ -40,8 +40,8 @@ export const claimDeviceTokens = Effect.fn("relay.activity_account.claim_device_
       for (const [kind, token, registeredAt] of tokens) {
         if (token === null) continue;
         const digest = yield* tokenDigest(device.platform, kind, token);
-        const claimId = yield* input.claim(digest, { holder, registeredAt: epochMs(registeredAt) });
-        if (claimId === null) refused += 1;
+        const claimed = yield* input.claim(digest, { holder, registeredAt: epochMs(registeredAt) });
+        if (!claimed) refused += 1;
       }
     }
     // Postgres gives a token to one device, so a refusal means the two disagree.

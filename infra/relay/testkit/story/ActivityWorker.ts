@@ -49,7 +49,6 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
     [];
   const refusedTokens: Array<{ readonly userId: string; readonly refused: number }> = [];
   const unreachable = new Set<string>();
-  let claims = 0;
 
   const reach = <A>(
     operation: ActivityObjects.ActivityObjectError["operation"],
@@ -72,11 +71,7 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
           const refused = yield* claimDeviceTokens({
             userId,
             devices: copy.devices,
-            claim: (digest, claim) =>
-              tokenOwners.run(
-                digest,
-                PushTokenOwnerStore.claim({ ...claim, newClaimId: `claim-${++claims}` }),
-              ),
+            claim: (digest, claim) => tokenOwners.run(digest, PushTokenOwnerStore.claim(claim)),
           });
           if (refused > 0) refusedTokens.push({ userId, refused });
           return generation;
