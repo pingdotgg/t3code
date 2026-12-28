@@ -433,7 +433,9 @@ function ScopeMenu<Msg>(
                         itemSize: shown.some((item) => item.secondary) ? 44 : 32,
                         initialCount: 12,
                         overscan: 6,
-                        ...(highlightedIndex >= 0 ? { sticky: [highlightedIndex] } : {}),
+                        ...(highlightedIndex >= 0
+                          ? { keepRange: [highlightedIndex, highlightedIndex + 1] }
+                          : {}),
                         scrollTo:
                           scrollKey !== null
                             ? {

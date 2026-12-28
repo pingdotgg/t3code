@@ -2423,7 +2423,7 @@ const WorkflowsViewBase = Html.component({
                 overscan: 8,
                 scrollContainer: "nearest",
                 // Kept mounted while scrolled past, so `aria-activedescendant` names a row.
-                ...(currentIndex >= 0 ? { sticky: [currentIndex] } : {}),
+                ...(currentIndex >= 0 ? { keepRange: [currentIndex, currentIndex + 1] } : {}),
                 // Only as the pick changes: an update that reorders the list must not pull it back
                 // while it is browsed.
                 ...(inbox.current === null

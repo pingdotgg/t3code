@@ -4095,7 +4095,9 @@ export const NewThreadViewNoDeps = Html.component({
                   itemSize: 32,
                   initialCount: 12,
                   overscan: 6,
-                  ...(highlightedIndex >= 0 ? { sticky: [highlightedIndex] } : {}),
+                  ...(highlightedIndex >= 0
+                    ? { keepRange: [highlightedIndex, highlightedIndex + 1] }
+                    : {}),
                   scrollTo:
                     model.projectScrollKey !== null && pickerKeys.includes(model.projectScrollKey)
                       ? {

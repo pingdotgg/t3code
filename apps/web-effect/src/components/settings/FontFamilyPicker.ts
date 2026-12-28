@@ -170,7 +170,9 @@ export const FontFamilyPicker = Html.component({
                     itemSize: ROW_HEIGHT,
                     initialCount: 10,
                     overscan: 6,
-                    ...(model.highlighted >= 0 ? { sticky: [model.highlighted] } : {}),
+                    ...(model.highlighted >= 0
+                      ? { keepRange: [model.highlighted, model.highlighted + 1] }
+                      : {}),
                     scrollTo:
                       model.highlighted >= 0
                         ? {

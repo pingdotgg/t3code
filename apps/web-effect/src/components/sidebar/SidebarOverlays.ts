@@ -601,7 +601,7 @@ export function ProjectScopePopover(
           itemSize: 32,
           initialCount: 16,
           overscan: 6,
-          ...(activeIndex >= 0 ? { sticky: [activeIndex] } : {}),
+          ...(activeIndex >= 0 ? { keepRange: [activeIndex, activeIndex + 1] } : {}),
           scrollTo:
             active !== null
               ? {
