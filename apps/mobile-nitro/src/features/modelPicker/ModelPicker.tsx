@@ -63,7 +63,11 @@ import {
   rememberModelPick,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { selectComposerModel, useQueuedRunEditModel } from "../../state/threadRun.ts";
+import {
+  selectComposerModel,
+  useQueuedRunEdit,
+  useQueuedRunEditModel,
+} from "../../state/threadRun.ts";
 import {
   type ComposerSettings,
   composerSettingsAtom,
@@ -130,6 +134,7 @@ const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
+  const queuedEdit = useQueuedRunEdit(ref);
   const editedModel = useQueuedRunEditModel(ref);
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
@@ -145,7 +150,9 @@ export function useThreadPicks(ref: ThreadRef | null) {
   );
   const selection: ModelSelection | null =
     editedModel ??
-    settings.modelSelection ??
+    (queuedEdit?.followsThreadSelection === true
+      ? (shell?.modelSelection ?? queuedEdit.modelSelection)
+      : settings.modelSelection) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
           defaultNewThreadModel(config, project, null),

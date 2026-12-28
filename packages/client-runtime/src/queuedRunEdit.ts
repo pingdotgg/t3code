@@ -8,6 +8,8 @@ import type { M } from "gt-i18n";
  */
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -63,6 +65,39 @@ export function resolveQueuedEditExit(input: {
 }): "kept" | "discarded" | "clean" {
   if (!input.editChanged) return "clean";
   return input.threadDraftEmpty ? "kept" : "discarded";
+}
+
+/** A queued edit's model starts as an inherited pick and becomes explicit on any picker action. */
+export function applyQueuedRunEditModelPick<
+  E extends {
+    readonly modelSelection: ModelSelection;
+    readonly followsThreadSelection: boolean;
+  },
+>(edit: E, modelSelection: ModelSelection): E {
+  return {
+    ...edit,
+    modelSelection: { ...modelSelection },
+    followsThreadSelection: false,
+  };
+}
+
+/** Whether a queued edit changed its model from the value it had when editing began. */
+export function queuedRunEditModelChanged(edit: {
+  readonly modelSelection: ModelSelection;
+  readonly originalModelSelection?: ModelSelection;
+}): boolean {
+  return (
+    edit.originalModelSelection !== undefined &&
+    !modelSelectionsEqual(edit.modelSelection, edit.originalModelSelection)
+  );
+}
+
+/** The model to pin on save, or undefined when the message still follows the thread. */
+export function queuedRunEditModelForSave(edit: {
+  readonly modelSelection: ModelSelection;
+  readonly followsThreadSelection: boolean;
+}): ModelSelection | undefined {
+  return edit.followsThreadSelection ? undefined : edit.modelSelection;
 }
 
 /**

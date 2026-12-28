@@ -45,6 +45,7 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   importAttachmentFiles,
+  queuedRunDetailRef,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -52,6 +53,7 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
+  queuedRunDetailRef: { current: undefined as unknown },
 }));
 
 vi.mock("app-t3uikit", () => ({
@@ -437,6 +439,8 @@ it("attaches a document pasted on iOS under its original name, within the server
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
 vi.mock("./threads.ts", () => ({
+  setComposerModelSelection: vi.fn(),
+  selectThreadModel: vi.fn(),
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
     editQueuedRun: {
@@ -448,11 +452,13 @@ vi.mock("./threads.ts", () => ({
   },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
-    quietThreadAtom: () => Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } }),
+    quietThreadAtom: () => queuedRunDetailRef.current,
   },
 }));
 
 const runId = RunId.make("queued");
+const queuedRunDetail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } });
+queuedRunDetailRef.current = queuedRunDetail;
 let saved: EditQueuedRunInput | undefined;
 
 it("saves without the queued file and mention whose chips were deleted", async () => {
@@ -498,4 +504,85 @@ it("saves without the queued file and mention whose chips were deleted", async (
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
+});
+
+it.each([true, false])(
+  "keeps queued-edit model picks scoped and pins only explicit picks on save: follows=%s",
+  async (followsThreadSelection) => {
+    const { beginQueuedRunEdit, saveQueuedRunEdit, selectComposerModel } =
+      await import("./threadRun.ts");
+    const { environmentId } = environment(`model-save-${followsThreadSelection}`, "connected", {
+      environment: { capabilities: {} },
+    });
+    const ref = { environmentId, threadId: ThreadId.make("thread") };
+    const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    beginQueuedRunEdit(ref, {
+      runId,
+      messageId: MessageId.make(`message-${followsThreadSelection}`),
+      originalText: "original",
+      existingAttachments: [],
+      modelSelection: original,
+      originalModelSelection: original,
+      followsThreadSelection,
+    });
+    if (followsThreadSelection) selectComposerModel(ref, picked);
+    saved = undefined;
+    expect(await saveQueuedRunEdit(ref, "changed", [], [])).toBeNull();
+    expect(saved).toEqual(
+      expect.objectContaining({ modelSelection: followsThreadSelection ? picked : original }),
+    );
+  },
+);
+
+it("does not apply a queued-edit model pick when the edit is cancelled", async () => {
+  const { beginQueuedRunEdit, composerDraftKey, endQueuedRunEdit, selectComposerModel } =
+    await import("./threadRun.ts");
+  const { setComposerModelSelection } = await import("./threads.ts");
+  vi.mocked(setComposerModelSelection).mockClear();
+  const { environmentId } = environment("model-cancel", "connected", {
+    environment: { capabilities: {} },
+  });
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  beginQueuedRunEdit(ref, {
+    runId,
+    messageId: MessageId.make("message-cancel"),
+    originalText: "original",
+    existingAttachments: [],
+    modelSelection: original,
+    originalModelSelection: original,
+    followsThreadSelection: true,
+  });
+  selectComposerModel(ref, picked);
+  endQueuedRunEdit(ref);
+  expect(composerDraftKey(ref)).toBe(`${ref.environmentId}:${ref.threadId}`);
+  expect(setComposerModelSelection).not.toHaveBeenCalled();
+});
+
+it("moves an explicit queued-edit model pick into composer settings on run-left recovery", async () => {
+  const { beginQueuedRunEdit, composerDraftKey, selectComposerModel } =
+    await import("./threadRun.ts");
+  const { environmentId } = environment("model-recovery", "connected", {
+    environment: { capabilities: {} },
+  });
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  beginQueuedRunEdit(ref, {
+    runId,
+    messageId: MessageId.make("message-recovery"),
+    originalText: "original",
+    existingAttachments: [],
+    modelSelection: original,
+    originalModelSelection: original,
+    followsThreadSelection: true,
+  });
+  selectComposerModel(ref, picked);
+  setComposerDraftText(composerDraftKey(ref), "changed");
+  atoms.set(queuedRunDetail, { projection: { runs: [{ id: runId, status: "running" }] } });
+  const { setComposerModelSelection } = await import("./threads.ts");
+  expect(setComposerModelSelection).toHaveBeenCalledWith(ref, picked);
+  atoms.set(queuedRunDetail, { projection: { runs: [{ id: runId, status: "queued" }] } });
 });

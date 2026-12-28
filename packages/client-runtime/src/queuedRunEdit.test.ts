@@ -1,16 +1,22 @@
 import { RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyQueuedRunEditModelPick,
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  queuedRunEditModelChanged,
+  queuedRunEditModelForSave,
   resolveQueuedEditExit,
   type QueuedRunStatus,
 } from "./queuedRunEdit.ts";
 
 const RUN = RunId.make("run-1");
+const ORIGINAL_MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" } as const;
+const NEXT_MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" } as const;
 const queued = (status = "queued"): ReadonlyArray<QueuedRunStatus> => [{ id: RUN, status }];
 
 function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
@@ -34,6 +40,39 @@ describe("resolveQueuedEditExit", () => {
   it("keeps a changed edit only when the thread draft is empty", () => {
     expect(resolveQueuedEditExit({ editChanged: true, threadDraftEmpty: true })).toBe("kept");
     expect(resolveQueuedEditExit({ editChanged: true, threadDraftEmpty: false })).toBe("discarded");
+  });
+});
+
+describe("queued run edit model picks", () => {
+  it.each([true, false])(
+    "makes a %s edit pick explicit and edit-local",
+    (followsThreadSelection) => {
+      const edit = {
+        runId: RUN,
+        modelSelection: ORIGINAL_MODEL,
+        originalModelSelection: ORIGINAL_MODEL,
+        followsThreadSelection,
+      };
+
+      const picked = applyQueuedRunEditModelPick(edit, NEXT_MODEL);
+
+      expect(picked.modelSelection).toEqual(NEXT_MODEL);
+      expect(picked.followsThreadSelection).toBe(false);
+      expect(queuedRunEditModelChanged(picked)).toBe(true);
+      expect(queuedRunEditModelForSave(picked)).toEqual(NEXT_MODEL);
+    },
+  );
+
+  it("does not pin an inherited model when an edit is saved or cancelled unchanged", () => {
+    const edit = {
+      runId: RUN,
+      modelSelection: ORIGINAL_MODEL,
+      originalModelSelection: ORIGINAL_MODEL,
+      followsThreadSelection: true,
+    };
+
+    expect(queuedRunEditModelChanged(edit)).toBe(false);
+    expect(queuedRunEditModelForSave(edit)).toBeUndefined();
   });
 });
 
