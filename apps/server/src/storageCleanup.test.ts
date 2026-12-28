@@ -1278,8 +1278,13 @@ it.live("removes a subfolder project's worktree once its ignored repositories ho
       const dependency = `${worktree}/app/deps/heroicons`;
       yield* fs.makeDirectory(dependency, { recursive: true });
       yield* command(dependency, ["init"]);
-      yield* command(dependency, ["fetch", "--depth=1", `file://${repo}`, "main"]);
-      yield* command(dependency, ["checkout", "--detach", "FETCH_HEAD"]);
+      yield* command(dependency, ["remote", "add", "origin", `file://${repo}/.git`]);
+      const fetchDependency = Effect.gen(function* () {
+        const { stdout } = yield* command(repo, ["rev-parse", "main"]);
+        yield* command(dependency, ["fetch", "--depth=1", "origin", stdout.trim()]);
+        yield* command(dependency, ["checkout", "--detach", "FETCH_HEAD"]);
+      });
+      yield* fetchDependency;
       yield* fs.writeFileString(`${dependency}/.fetch`, "");
       const vendored = `${worktree}/app/dist/vendored`;
       yield* command(repo, ["clone", "--no-hardlinks", repo, vendored]);
@@ -1320,7 +1325,31 @@ it.live("removes a subfolder project's worktree once its ignored repositories ho
       const store = `${vendored}/.git/modules/library`;
       yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, store]);
       yield* expectKept();
-      yield* fs.remove(store, { recursive: true });
+      yield* fs.remove(`${vendored}/.git/modules`, { recursive: true });
+
+      // A pull from the clone itself records a local commit in FETCH_HEAD too.
+      yield* command(vendored, ["checkout", "-b", "patch"]);
+      yield* command(vendored, ["commit", "--allow-empty", "-m", "unpushed"]);
+      yield* command(vendored, ["checkout", "main"]);
+      yield* command(vendored, ["pull", "--ff-only", ".", "patch"]);
+      yield* expectKept();
+      yield* command(vendored, ["reset", "--hard", "origin/main"]);
+      yield* command(vendored, ["branch", "-D", "patch"]);
+      yield* command(vendored, ["reflog", "expire", "--expire=now", "--all"]);
+
+      yield* command(dependency, ["config", "user.name", "Cleanup test"]);
+      yield* command(dependency, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(dependency, ["commit", "--allow-empty", "-m", "unpushed"]);
+      yield* command(dependency, ["fetch", ".", "HEAD"]);
+      yield* expectKept();
+      yield* fetchDependency;
+      yield* command(dependency, ["reflog", "expire", "--expire=now", "--all"]);
+
+      // Another checkout keeps its index and Git directory inside the clone.
+      const linked = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-linked-" })}/other`;
+      yield* command(vendored, ["worktree", "add", "--detach", linked, "origin/main"]);
+      yield* expectKept();
+      yield* command(vendored, ["worktree", "remove", linked]);
 
       // The session is looked up before the measurement and again after it.
       setOpenSessionCwd(worktree);

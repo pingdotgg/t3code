@@ -622,7 +622,6 @@ const make = Effect.gen(function* () {
         if (!(yield* holdsNoLocalWork(target))) return false;
         source.disposable?.push(target);
         repositories.add(pathKey(path.join(target, ".git")));
-        moduleStores.push(pathKey(path.join(target, ".git", "modules")));
         return true;
       });
       const pending = [...(folders ?? [root])];
@@ -1642,42 +1641,66 @@ const make = Effect.gen(function* () {
   // Leaving a repository out of the project does not make work done in it disposable.
   const holdsNoLocalWork = Effect.fn("StorageCleanup.holdsNoLocalWork")(
     function* (repository: string) {
+      const gitDir = path.join(repository, ".git");
+      // Another checkout's index, or a submodule's commits, may exist only in these folders. A
+      // `.git` file means the repository itself lives elsewhere.
+      if (
+        (yield* fs.lstat(gitDir)).type !== "Directory" ||
+        (yield* fs.exists(path.join(gitDir, "worktrees"))) ||
+        (yield* fs.exists(path.join(gitDir, "modules")))
+      )
+        return false;
       const read = (args: ReadonlyArray<string>, stdin?: string) =>
         git.execute({
           operation: "StorageCleanup.ignoredRepository",
           cwd: repository,
           // Explicit, so a broken repository fails here instead of resolving to the worktree's.
-          args: [
-            `--git-dir=${path.join(repository, ".git")}`,
-            `--work-tree=${repository}`,
-            ...args,
-          ],
+          args: [`--git-dir=${gitDir}`, `--work-tree=${repository}`, ...args],
           ...(stdin === undefined ? {} : { stdin }),
           maxOutputBytes: 64 * 1024,
         });
-      const status = yield* read([
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--ignore-submodules=none",
-        "--untracked-files=all",
-      ]);
+      const gitlinks: Gitlink[] = [];
+      // At once: a starting turn can be waiting. Without optional locks, or `branchChanged` could
+      // meet the index lock that `status` takes.
+      const [status, hidden, moved] = yield* Effect.all(
+        [
+          read([
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--ignore-submodules=none",
+            "--untracked-files=all",
+          ]),
+          hiddenTrackedChange(repository, gitlinks),
+          branchChanged(repository, undefined),
+        ],
+        { concurrency: "unbounded" },
+      );
       for (const record of status.stdout.split("\0").filter(Boolean)) {
         // Older Mix versions leave this empty marker in every dependency they fetch.
         if (!record.startsWith("?? ") || path.basename(record.slice(3)) !== ".fetch") return false;
         const marker = yield* fs.lstat(path.join(repository, record.slice(3)));
         if (marker.type !== "File" || marker.size !== 0n) return false;
       }
-      const gitlinks: Gitlink[] = [];
-      if ((yield* hiddenTrackedChange(repository, gitlinks)) !== null) return false;
-      const moved = yield* branchChanged(repository, undefined);
       // Dependencies are checked out detached; the commits are checked below.
-      if (moved !== false && moved !== "detached") return false;
-      // A shallow fetch of one commit, as Mix does for `depth`, records it only here. A tag proves
-      // nothing: it may be local.
-      const fetched = yield* fs
-        .readFileString(path.join(repository, ".git", "FETCH_HEAD"))
-        .pipe(Effect.orElseSucceed(() => ""));
+      if (hidden !== null || (moved !== false && moved !== "detached")) return false;
+      // Mix fetches a dependency with `depth` as one detached commit, which only FETCH_HEAD ties to
+      // the remote. Git writes local pulls there too, so an entry has to name the remote's URL.
+      const fetched: string[] = [];
+      if (moved === "detached" && (yield* fs.exists(path.join(gitDir, "shallow")))) {
+        // Git records the URL without its credentials, trailing slashes and `.git`.
+        const origin = (yield* read(["remote", "get-url", "origin"])).stdout
+          .trim()
+          .replace(/^([a-z+]+:\/\/)?[^/@]*@/u, "$1")
+          .replace(/\/+$/u, "")
+          .replace(/\.git$/u, "");
+        const entries = (yield* fs.readFileString(path.join(gitDir, "FETCH_HEAD"))).split("\n");
+        for (const entry of entries) {
+          const [id, , from] = entry.split("\t");
+          if (from === origin || from?.endsWith(` of ${origin}`)) fetched.push(`^${id}\n`);
+        }
+      }
       const unfetched = yield* read(
         [
           "rev-list",
@@ -1690,9 +1713,10 @@ const make = Effect.gen(function* () {
           "--remotes",
           "--stdin",
         ],
-        Array.from(fetched.matchAll(/^[0-9a-f]{40,64}(?=\t)/gmu), ([id]) => `^${id}\n`).join(""),
+        fetched.join(""),
       );
       if (unfetched.stdout !== "") return false;
+      if (gitlinks.length === 0) return true;
       const submodules = yield* submoduleRemoval(
         repository,
         { worktreeKeepWhen: "uncommitted-changes" },
