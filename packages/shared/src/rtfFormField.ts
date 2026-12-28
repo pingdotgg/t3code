@@ -3,8 +3,8 @@ const RTF_FIELD_TOKEN = /[{}]|\\(?:([a-z]+)(-?\d+)? ?|[^])|[^{}\\\r\n ]+/gi;
 // Word stores this \ffres until someone picks an entry; the field then shows \ffdefres.
 const RTF_UNSET_CHOICE = 25;
 // Both readers print a starred character style's run, {\*\cs7 text}, a shape's text box under
-// {\*\shpinst, and these named characters.
-const RTF_KEPT_STARRED = /[\r\n]*\\(?:cs-?\d|shpinst(?![a-z]))/iy;
+// {\*\shpinst or {\*\do, and these named characters.
+const RTF_KEPT_STARRED = /[\r\n]*\\(?:cs-?\d|(?:shpinst|do)(?![a-z]))/iy;
 const RTF_NAMED_CHARACTER = /^(?:e[mn]dash|bullet|[lr](?:dbl)?quote|e[mn]space|qmspace)$/;
 
 // A drop-down form field keeps its choice in the instruction: \ffres indexes the {\*\ffl entry}
