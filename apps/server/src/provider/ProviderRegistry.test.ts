@@ -1305,7 +1305,7 @@ it.layer(
       );
     });
 
-    it.each(["kiro", "claudeAgent"] as const)(
+    it.each(["kiro", "claudeAgent", "codex"] as const)(
       "keeps %s models a ready probe can omit",
       (driver) => {
         const previousProvider = {
@@ -1328,7 +1328,7 @@ it.layer(
           ...previousProvider,
           checkedAt: "2026-10-30T00:01:00.000Z",
           models: [previousProvider.models[0]],
-          ...(driver === "claudeAgent" ? { modelsIncomplete: true } : {}),
+          ...(driver === "kiro" ? {} : { modelsIncomplete: true }),
         } satisfies ServerProvider;
 
         assert.deepStrictEqual(

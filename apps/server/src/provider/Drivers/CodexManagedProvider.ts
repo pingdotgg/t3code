@@ -254,7 +254,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             draft.models,
             configuredEffort,
           ).pipe(Effect.provideService(HttpClient.HttpClient, http));
-          return { ...draft, models };
+          // This list comes from ChatGPT, so it is complete even when Codex listed nothing.
+          const { modelsIncomplete: _nativeListIncomplete, ...checked } = draft;
+          return { ...checked, models };
         }),
       ),
       Effect.map((draft) =>

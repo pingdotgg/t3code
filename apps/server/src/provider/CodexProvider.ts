@@ -1420,7 +1420,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
-  return buildServerProvider({
+  const provider = buildServerProvider({
     presentation: snapshot.supportedRuntimeModes
       ? { ...CODEX_PRESENTATION, supportedRuntimeModes: snapshot.supportedRuntimeModes }
       : CODEX_PRESENTATION,
@@ -1452,12 +1452,18 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       ...(managedAuth ? {} : { usageLimits }),
     },
   });
+  // Codex answers `model/list` with an empty list when it cannot download its catalog.
+  return provider.status === "ready" && snapshot.models?.length === 0
+    ? { ...provider, modelsIncomplete: true }
+    : provider;
 });
 
 // Each check starts a codex app-server whose startup work outlives the probe. Healthy and
 // signed-out instances update from turns, auth watches and explicit refreshes instead.
 export const shouldRefreshCodexProviderOnInterval = (snapshot: ServerProvider): boolean =>
   snapshot.auth.status !== "unauthenticated" &&
-  (snapshot.status !== "ready" || snapshot.usageLimits?.unavailable?.reason === "probeFailed");
+  (snapshot.status !== "ready" ||
+    snapshot.modelsIncomplete === true ||
+    snapshot.usageLimits?.unavailable?.reason === "probeFailed");
 
 export { makePendingCodexProvider };
