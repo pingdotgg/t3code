@@ -10,7 +10,6 @@ import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
-  isPullRequestWatchTask,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -170,17 +169,14 @@ export function projectThreadAwarenessV2(
   if (thread.delegatedFrom != null && (phase === "completed" || phase === "failed")) {
     return null;
   }
-  // Resolve the phase first so live or waiting work stays visible after settlement. A pull request
-  // watch reopens the thread when it has news, so until then the thread stays put away.
+  // Resolve the phase first so live or waiting work stays visible after settlement.
   const runStatus = thread.activityRunStatus ?? thread.status;
   if (
     thread.settledOverride === "settled" &&
     (phase === "completed" ||
       phase === "failed" ||
       (phase === "running" && runStatus === "completed")) &&
-    !backgroundWorkHoldsCompletion(
-      (thread.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
-    )
+    !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
   ) {
     return null;
   }

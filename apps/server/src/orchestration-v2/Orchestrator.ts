@@ -6101,10 +6101,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         monitorPullRequestStamps(message.notification?.source).some(
           (stamp) =>
             stamp.watchEnded !== true &&
-            !isStalePullRequestWatchStamp(
-              { thread, messages: [...queuedMessages.values()] },
-              stamp,
-            ),
+            // Without the messages, news of a watch that already ended counts as stale.
+            !isStalePullRequestWatchStamp({ thread, messages: [] }, stamp),
         ),
       );
       const runningRunExists = projection.runs.some((run) =>
