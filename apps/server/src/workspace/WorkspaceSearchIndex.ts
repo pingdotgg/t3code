@@ -513,7 +513,7 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 }
 
 // fff's plain search trims the query, joins its words with one space and reads `\n` as a line break.
-// A query of filter words alone has no text to keep.
+// Filter words alone stay plain: fff rejects them as a regex, and searchContents would retry forever.
 function changesInPlainSearch(query: string): boolean {
   const words = query.match(/\P{White_Space}+/gu) ?? [];
   return (
