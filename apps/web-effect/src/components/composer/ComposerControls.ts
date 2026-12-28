@@ -398,7 +398,7 @@ export const SuggestionDrawer = (
               itemSize: 28,
               initialCount: 12,
               overscan: 6,
-              sticky: [options.index],
+              keepRange: [options.index, options.index + 1],
               scrollTo: {
                 target: VirtualList.ScrollTarget.Index({ index: options.index }),
                 align: "nearest",
