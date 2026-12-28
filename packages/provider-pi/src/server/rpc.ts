@@ -215,6 +215,11 @@ function makePiStderrDiagnosticTracker() {
   };
 
   return {
+    reset() {
+      prefix = "";
+      hint = undefined;
+      trailingLines = 0;
+    },
     push(chunk: string) {
       let start = 0;
       while (start < chunk.length) {
@@ -394,9 +399,14 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     }
   });
 
+  const stderrDiagnostic = makePiStderrDiagnosticTracker();
   const routeRecord =
     /* Protocol records and writes include streaming deltas; avoid a span per record. */
     Effect.fnUntraced(function* (record: PiRpcRecord) {
+      // Extensions can print a recognizable error and still finish the turn.
+      if (record["type"] === "agent_settled" && record["aborted"] !== true) {
+        stderrDiagnostic.reset();
+      }
       if (record["type"] === "response" && typeof record["id"] === "string") {
         const pending = pendingRequests.get(record["id"]);
         if (pending !== undefined) {
@@ -433,7 +443,6 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     Effect.forkIn(scope),
   );
 
-  const stderrDiagnostic = makePiStderrDiagnosticTracker();
   const stderrFiber = yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
