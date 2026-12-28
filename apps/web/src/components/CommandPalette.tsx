@@ -1836,9 +1836,11 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         const { environmentId } = thread;
         const threadRef = scopeThreadRef(environmentId, thread.id);
+        const initialRuntime = readThreadShell(threadRef)?.runtime ?? null;
+        const initialRunId = initialRuntime?.activeRunId ?? null;
         const isWorking = () =>
           deriveCanInterruptRunningThread(true, readThreadShell(threadRef)?.runtime ?? null);
-        if (isWorking()) {
+        if (deriveCanInterruptRunningThread(true, initialRuntime)) {
           const confirmed = await readLocalApi()?.dialogs.confirm(
             [
               gt`Restart agent session?`,
@@ -1847,18 +1849,36 @@ function OpenCommandPaletteDialog(props: {
             { variant: "destructive" },
           );
           if (!confirmed) return;
-          if (readThreadShell(threadRef) === null) return;
+          const confirmedThread = readThreadShell(threadRef);
+          if (confirmedThread === null) return;
+          // A different turn started while the confirmation was open. Never interrupt it.
+          if (
+            confirmedThread.runtime?.activeRunId !== null &&
+            confirmedThread.runtime?.activeRunId !== initialRunId
+          )
+            return;
           // The turn can end by itself while the question is open.
           if (isWorking()) {
+            if (initialRunId === null) return;
             const interrupted = await interruptThreadTurn({
               environmentId,
-              input: { threadId: thread.id },
+              input: { threadId: thread.id, runId: initialRunId },
             });
             if (interrupted._tag === "Failure") throw squashAtomCommandFailure(interrupted);
+            const afterInterrupt = readThreadShell(threadRef);
+            if (afterInterrupt === null) return;
+            const activeRunId = afterInterrupt.runtime?.activeRunId ?? null;
+            if (activeRunId !== null && activeRunId !== initialRunId) return;
           }
         }
         const liveThread = readThreadShell(threadRef);
         if (liveThread === null) return;
+        if (
+          initialRunId !== null &&
+          liveThread.runtime?.activeRunId !== null &&
+          liveThread.runtime?.activeRunId !== initialRunId
+        )
+          return;
         if (liveThread.runtime !== null) {
           const stopped = await stopThreadSession({
             environmentId,

@@ -367,7 +367,7 @@ describe("CommandPalette open intents", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
   });
 
-  it("interrupts a turn that starts while restart confirmation is open before stopping the session", async () => {
+  it("interrupts the confirmed turn before stopping the session", async () => {
     const thread = makeThreadFixture({
       id: ThreadId.make("restart-thread"),
       environmentId: EnvironmentId.make("local"),
@@ -375,6 +375,13 @@ describe("CommandPalette open intents", () => {
     const initialRuntime = makeRuntime("running", RunId.make("initial-run"));
     setup({ threads: [thread], activeThread: { ...thread, runtime: null } });
     entities.liveThreadShell = { ...thread, runtime: initialRuntime };
+    let resolveInterrupt!: () => void;
+    entities.interruptTurn.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveInterrupt = () => resolve({ _tag: "Success", value: undefined });
+        }),
+    );
 
     let confirmRestart!: (confirmed: boolean) => void;
     entities.confirm.mockImplementation(
@@ -391,17 +398,16 @@ describe("CommandPalette open intents", () => {
     expect(entities.interruptTurn).not.toHaveBeenCalled();
     expect(entities.stopSession).not.toHaveBeenCalled();
 
-    entities.liveThreadShell = {
-      ...thread,
-      runtime: makeRuntime("running", RunId.make("new-run")),
-    };
     confirmRestart(true);
 
+    await vi.waitFor(() => expect(entities.interruptTurn).toHaveBeenCalledOnce());
+    expect(entities.stopSession).not.toHaveBeenCalled();
+    resolveInterrupt();
     await vi.waitFor(() => expect(entities.stopSession).toHaveBeenCalledOnce());
     expect(entities.interruptTurn).toHaveBeenCalledOnce();
     expect(entities.interruptTurn).toHaveBeenCalledWith({
       environmentId: thread.environmentId,
-      input: { threadId: thread.id },
+      input: { threadId: thread.id, runId: initialRuntime.activeRunId },
     });
     expect(entities.stopSession).toHaveBeenCalledWith({
       environmentId: thread.environmentId,
@@ -410,6 +416,55 @@ describe("CommandPalette open intents", () => {
     expect(entities.interruptTurn.mock.invocationCallOrder[0]!).toBeLessThan(
       entities.stopSession.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it("does not stop a new turn that starts while interrupting the confirmed turn", async () => {
+    const thread = makeThreadFixture({
+      id: ThreadId.make("restart-thread-races"),
+      environmentId: EnvironmentId.make("local"),
+    });
+    setup({ threads: [thread], activeThread: { ...thread, runtime: null } });
+    entities.liveThreadShell = {
+      ...thread,
+      runtime: makeRuntime("running", RunId.make("confirmed-run")),
+    };
+
+    let confirmRestart!: (confirmed: boolean) => void;
+    let resolveInterrupt!: () => void;
+    entities.confirm.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          confirmRestart = resolve;
+        }),
+    );
+    entities.interruptTurn.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveInterrupt = () => resolve({ _tag: "Success", value: undefined });
+        }),
+    );
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    using toast = vi.spyOn(toastManager, "add");
+
+    openCommandPalette({});
+    await page.getByRole("option", { name: "Restart agent session" }).click();
+    await vi.waitFor(() => expect(entities.confirm).toHaveBeenCalledOnce());
+
+    confirmRestart(true);
+    await vi.waitFor(() => expect(entities.interruptTurn).toHaveBeenCalledOnce());
+    expect(entities.stopSession).not.toHaveBeenCalled();
+
+    entities.liveThreadShell = {
+      ...thread,
+      runtime: makeRuntime("running", RunId.make("new-run")),
+    };
+    resolveInterrupt();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(entities.stopSession).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(entities.refreshProviders).not.toHaveBeenCalled();
   });
 
   it("does not stop a thread that disappears while restart confirmation is open", async () => {
