@@ -53,7 +53,7 @@ const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
 
 /** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
-function findMarkdownReferenceDefinitions(markdown: string): string[] {
+export function findMarkdownReferenceDefinitions(markdown: string): string[] {
   if (!markdown.includes("]:")) return [];
   const definitions: string[] = [];
   let fence: string | null = null;
