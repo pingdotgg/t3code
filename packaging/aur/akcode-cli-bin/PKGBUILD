@@ -1,8 +1,8 @@
 # Maintainer: Akshay CM <akshaycm@hotmail.com>
 pkgname=akcode-cli-bin
-_upstream_ver=1.0.2
+_upstream_ver=1.0.3
 _tag="personal-${_upstream_ver}"
-pkgver=1.0.2
+pkgver=1.0.3
 pkgrel=1
 pkgdesc="AK Code — standalone headless CLI (akcode) and background service (unofficial fork of T3 Code)"
 arch=('x86_64')
@@ -21,7 +21,7 @@ source=(
   "LICENSE::https://raw.githubusercontent.com/akshaynexus/akcode/main/LICENSE"
 )
 sha256sums=(
-  'ce8169565d5001d210d9474f9ac4b1cda19ba5243a42e9aaa9a5cf1d1116f801'
+  '40cd3d79cef06da987cf224d1a68c634abcdba433546324fb71ff996cabd76cb'
   'SKIP'
   'SKIP'
 )
@@ -29,6 +29,8 @@ sha256sums=(
 package() {
   install -dm755 "${pkgdir}/opt/akcode-cli"
   cp -a --no-preserve=ownership "${srcdir}/t3-linux-x64/." "${pkgdir}/opt/akcode-cli/"
+  # Release archives can inherit a private umask. The user service runs without root.
+  chmod -R a+rX,go-w "${pkgdir}/opt/akcode-cli"
 
   install -dm755 "${pkgdir}/usr/bin"
   cat > "${pkgdir}/usr/bin/akcode" << 'EOF'
