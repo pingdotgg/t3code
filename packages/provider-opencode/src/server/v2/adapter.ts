@@ -1306,16 +1306,45 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const hasBackground = (thread: ThreadState) => sessionsOf(thread).some(owesWork);
 
+    // Stored only between turns: a turn that outlives T3 Code can compact the session unseen.
+    const withDeliveredAppNotes = (state: ThreadState): OrchestrationV2ProviderThread => {
+      const { openCodeDeliveredAppContext: recorded, ...nativeMetadata } =
+        state.providerThread.nativeMetadata ?? {};
+      const stored = state.active === undefined && state.deliveredAppNotes.size > 0;
+      if (!stored && recorded === undefined) return state.providerThread;
+      return {
+        ...state.providerThread,
+        nativeMetadata: {
+          ...nativeMetadata,
+          ...(stored
+            ? {
+                openCodeDeliveredAppContext: {
+                  nativeThreadId: state.sessionId,
+                  notes: Object.fromEntries(state.deliveredAppNotes),
+                },
+              }
+            : {}),
+        },
+      };
+    };
+
     const emitProviderThread = Effect.fnUntraced(function* (state: ThreadState) {
       const pendingBackgroundWork = hasBackground(state);
       state.publishedBackgroundWork = pendingBackgroundWork;
       yield* emit({
         type: "provider_thread.updated",
         driver,
-        providerThread: state.providerThread,
+        providerThread: withDeliveredAppNotes(state),
         pendingBackgroundWork,
         ...(state.sessionScopedBackground === true ? { sessionScoped: true } : {}),
       });
+    });
+
+    // Between turns the stored record goes too, since the thread can be unloaded before the next one.
+    const forgetAppNotes = Effect.fnUntraced(function* (state: ThreadState) {
+      if (state.deliveredAppNotes.size === 0) return;
+      state.deliveredAppNotes.clear();
+      if (state.active === undefined) yield* emitProviderThread(state);
     });
 
     // Goal changes share the event stream, so do not create a span per notification.
@@ -4510,7 +4539,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       if (event.type === "session.compaction.ended") {
-        threads.get(event.data.sessionID)?.deliveredAppNotes.clear();
+        const compacted = threads.get(event.data.sessionID);
+        if (compacted !== undefined) yield* forgetAppNotes(compacted);
       }
       const sessionId = sessionOfEvent(event);
       const cleared = sessionId === undefined ? undefined : clearing.get(sessionId);
@@ -5215,7 +5245,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.mcp = undefined;
         state.directoryInvalidation = Symbol();
         // The gap may have hidden a compaction.
-        state.deliveredAppNotes.clear();
+        yield* forgetAppNotes(state);
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -5506,6 +5536,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return existing;
       }
       const state = newThreadState(native.id, providerThread, directory, undefined);
+      const recorded = providerThread.nativeMetadata?.openCodeDeliveredAppContext;
+      if (recorded?.nativeThreadId === native.id) {
+        for (const [key, digest] of Object.entries(recorded.notes)) {
+          state.deliveredAppNotes.set(key, digest);
+        }
+      }
       state.model = native.model;
       state.agent = native.agent ?? state.agent;
       state.title = native.title;
@@ -5751,9 +5787,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           )
         : yield* read;
+      const { openCodeDeliveredAppContext: _delivered, ...nativeMetadata } =
+        providerThread.nativeMetadata ?? {};
       return {
         providerThread: {
           ...providerThread,
+          ...(cut && providerThread.nativeMetadata != null ? { nativeMetadata } : {}),
           providerSessionId: input.providerSessionId,
           nativeConversationHeadRef: head === undefined ? null : ref(head, "weak"),
           status: "idle" as const,

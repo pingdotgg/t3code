@@ -2084,10 +2084,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #65644
-  it.effect("sends MCP app notes once with a turn or steer, and again after a compaction", () =>
+  it.effect("sends MCP app notes once, across an idle unload, and again after a compaction", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
-      const { thread } = yield* openResumed(
+      const { harness, thread } = yield* openResumed(
         [
           ...promptSeq(),
           execStart(),
@@ -2103,6 +2103,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             recent: "",
           }),
           execOk(),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...activeSeq(),
+          ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
           execOk(),
@@ -2123,6 +2130,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const next = yield* thread.startTurn(text, { appContext });
         assert.equal((yield* next.awaitTerminal()).status, "completed");
       }
+      const existingProviderThread = thread.currentProviderThread();
+      yield* harness.session.unloadThread!({ providerThread: existingProviderThread });
+      const reloaded = yield* harness.ensureThread({ existingProviderThread });
+      yield* reloaded.turn("reloaded", { appContext, runOrdinal: 4 });
       const sent = prompts.map((prompt) => JSON.stringify(prompt));
       assert.deepEqual(
         sent.map((prompt) => [prompt.includes("picked BLUE"), prompt.includes("picked RED")]),
@@ -2131,6 +2142,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [false, true],
           [false, false],
           [true, true],
+          [false, false],
         ],
       );
     }),
