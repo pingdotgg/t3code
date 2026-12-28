@@ -172,7 +172,6 @@ export function composerAttachmentInlineUri(
 }
 
 const OWNED_PASTED_IMAGE_DIRECTORY = "t3-composer-paste";
-const ATTACHMENT_COPY_CHUNK_BYTES = 64 * 1024;
 
 // Android's java.net.URI rejects characters expo-file-system leaves unencoded, such as `[` and `]`.
 function safeComposerAttachmentName(name: string): string {
@@ -196,61 +195,25 @@ export async function persistComposerAttachmentFile(
     prefix + safeComposerAttachmentName(name).slice(-nameBudget),
   );
   const source = new File(uri);
-  const sourceSize = source.size;
+  let sourceSize = source.size;
+  if (maxBytes !== undefined && !sourceSize && uri.startsWith("content:")) {
+    // The provider reported no size, but the file behind it usually has one.
+    try {
+      const handle = source.open(FileMode.ReadOnly);
+      try {
+        sourceSize = handle.size ?? 0;
+      } finally {
+        handle.close();
+      }
+    } catch {
+      // Some providers only offer a stream, which copy() reads.
+    }
+  }
 
   if (maxBytes !== undefined && sourceSize !== null && sourceSize > maxBytes) {
     throw new ComposerFileValidationError({
       message: fileAttachmentTooLargeMessage(name, maxBytes, m),
     });
-  }
-  if (
-    maxBytes !== undefined &&
-    (sourceSize === null || (sourceSize === 0 && uri.startsWith("content:")))
-  ) {
-    let reader: ReturnType<typeof source.open> | undefined;
-    try {
-      reader = source.open(FileMode.ReadOnly);
-    } catch {
-      // Some Android content providers only offer a stream; copy() falls back to openInputStream.
-    }
-    if (reader !== undefined) {
-      try {
-        destination.create();
-        const writer = destination.open(FileMode.WriteOnly);
-        try {
-          let copiedBytes = 0;
-          while (true) {
-            const chunk = await reader.readBytes(
-              Math.min(ATTACHMENT_COPY_CHUNK_BYTES, maxBytes - copiedBytes + 1),
-            );
-            if (chunk.byteLength === 0) {
-              break;
-            }
-            copiedBytes += chunk.byteLength;
-            if (copiedBytes > maxBytes) {
-              throw new ComposerFileValidationError({
-                message: fileAttachmentTooLargeMessage(name, maxBytes, m),
-              });
-            }
-            await writer.writeBytes(chunk);
-          }
-        } finally {
-          writer.close();
-        }
-      } catch (error) {
-        try {
-          if (destination.exists) {
-            destination.delete();
-          }
-        } catch (cleanupError) {
-          console.warn("[composer-attachments] could not remove a partial copy", cleanupError);
-        }
-        throw error;
-      } finally {
-        reader.close();
-      }
-      return destination.uri;
-    }
   }
   try {
     await source.copy(destination);

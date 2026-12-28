@@ -45,7 +45,10 @@ export interface IncomingSharePayload {
   readonly mimeType: string;
   /** Original filename when known, or empty string. */
   readonly originalName: string;
-  /** Byte size when known, or -1. */
+  /**
+   * Byte size when known, or -1. Android stops reading a file (not an image) one byte past the
+   * attachment limit and keeps no copy of it, so `value` then names a missing file.
+   */
   readonly sizeBytes: number;
 }
 

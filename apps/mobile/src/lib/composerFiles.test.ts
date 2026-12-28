@@ -702,55 +702,14 @@ describe("composer file attachments", () => {
     });
   });
 
-  it("stops copying an unknown-size Android video once it exceeds the attachment limit", async () => {
-    const limit = 50 * 1024 * 1024;
-    const sourceUri = "content://shared/video";
-    const destinationUri = `${STORED}-video.mp4`;
-    const writeBudget = 64 * 1024 * 1024;
-    let readBytes = 0;
-    let writtenBytes = 0;
-    const reader = {
-      readBytes: vi.fn(async (length: number) => {
-        const size = Math.min(length, 256 * 1024 * 1024 - readBytes);
-        readBytes += size;
-        return new Uint8Array(size);
-      }),
-      close: vi.fn(),
-    };
-    const writer = {
-      writeBytes: vi.fn(async (bytes: Uint8Array) => {
-        if (writtenBytes + bytes.byteLength > writeBudget) {
-          throw new Error("no space left on device");
-        }
-        writtenBytes += bytes.byteLength;
-      }),
-      close: vi.fn(),
-    };
-    mocks.size.mockImplementation((uri: string) => {
-      if (uri === sourceUri) return 0;
-      if (uri === destinationUri) return writtenBytes;
-      return 42;
-    });
-    mocks.open.mockImplementation((uri: string) => (uri === sourceUri ? reader : writer));
-    mocks.copy.mockImplementation((_source: string, destination: string) => {
-      if (destination === destinationUri) {
-        if (256 * 1024 * 1024 > writeBudget) {
-          throw new Error("no space left on device");
-        }
-        writtenBytes = 256 * 1024 * 1024;
-      }
-    });
+  it("rejects an oversized Android file whose provider reports no size before copying it", async () => {
+    mocks.size.mockReturnValue(0);
+    mocks.open.mockReturnValue({ size: 256 * 1024 * 1024, close: vi.fn() });
 
     await expect(
-      persistComposerAttachmentFile(sourceUri, "video.mp4", limit),
-    ).rejects.toMatchObject({
-      message: "'video.mp4' exceeds the 50 MB attachment limit.",
-    });
-
-    expect(readBytes).toBe(limit + 1);
-    expect(writtenBytes).toBeLessThanOrEqual(limit);
+      persistComposerAttachmentFile("content://shared/video", "video.mp4", 50 * 1024 * 1024),
+    ).rejects.toMatchObject({ message: "'video.mp4' exceeds the 50 MB attachment limit." });
     expect(mocks.copy).not.toHaveBeenCalled();
-    expect(mocks.delete).toHaveBeenCalledWith(destinationUri);
   });
 
   it("deletes app-owned attachments without touching user-owned files", async () => {

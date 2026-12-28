@@ -19,6 +19,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -123,6 +125,8 @@ internal object T3AndroidIncomingShareStore {
   private const val PREFS_NAME = "t3-incoming-share"
   private const val KEY_PAYLOADS = "payloads"
   private const val SHARE_REL_DIR = "incoming-share"
+  // Keep in sync with PROVIDER_SEND_TURN_MAX_FILE_BYTES in packages/contracts/src/chatAttachment.ts.
+  private const val MAX_FILE_BYTES = 50L * 1024 * 1024
 
   private val lock = Any()
   private var listener: Callback<() -> Unit>? = null
@@ -308,7 +312,11 @@ internal object T3AndroidIncomingShareStore {
     val dest = File(batchDir, "$index-$safeName")
     val copied = runCatching {
       resolver.openInputStream(uri)?.use { input ->
-        FileOutputStream(dest).use { output -> input.copyTo(output) }
+        FileOutputStream(dest).use { output ->
+          // An image is shrunk to fit after this, so its source has no limit.
+          if (shareType == "image") input.copyTo(output)
+          else copyAtMost(input, output, MAX_FILE_BYTES + 1)
+        }
         true
       } ?: false
     }.getOrDefault(false)
@@ -316,13 +324,27 @@ internal object T3AndroidIncomingShareStore {
       dest.delete()
       return null
     }
+    val sizeBytes = dest.length()
+    // JS reports the file as too large from its size and never opens it.
+    if (shareType != "image" && sizeBytes > MAX_FILE_BYTES) dest.delete()
     return IncomingSharePayload(
       shareType = shareType,
       value = Uri.fromFile(dest).toString(),
       mimeType = mime,
       originalName = safeName,
-      sizeBytes = dest.length().toDouble(),
+      sizeBytes = sizeBytes.toDouble(),
     )
+  }
+
+  private fun copyAtMost(input: InputStream, output: OutputStream, maxBytes: Long) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var remaining = maxBytes
+    while (remaining > 0) {
+      val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+      if (read < 0) return
+      output.write(buffer, 0, read)
+      remaining -= read
+    }
   }
 }
 
