@@ -18,6 +18,7 @@ export type TracePattern =
   | "merge"
   | "fresh"
   | "move"
+  | "compact"
   | "link";
 
 export function tracePattern(icon: WorkEntryIconName): TracePattern {

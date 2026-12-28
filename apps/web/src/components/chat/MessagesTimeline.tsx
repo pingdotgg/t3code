@@ -2393,6 +2393,7 @@ function ContextCompactionTimelineRow({
   return (
     <div role="separator" aria-label={row.failure ? `${label}: ${row.failure}` : label}>
       <TimelineContextRow
+        pattern="compact"
         showDivider={row.showDivider === true}
         state={row.failed ? "failed" : row.active ? "live" : "done"}
         label={

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { TraceSignal } from "./TraceSignal";
+import type { TracePattern } from "./TraceSignal.logic";
 import { WorkLogRow } from "./WorkLog";
 
 export function ContextArrow() {
@@ -17,11 +18,13 @@ export function ContextArrow() {
 }
 
 export function TimelineContextRow({
+  pattern = "wait",
   state,
   label,
   detail,
   showDivider = true,
 }: {
+  pattern?: TracePattern;
   state: "live" | "done" | "failed";
   label: ReactNode;
   detail?: ReactNode;
@@ -33,7 +36,7 @@ export function TimelineContextRow({
       <WorkLogRow
         icon={
           <TraceSignal
-            pattern="wait"
+            pattern={pattern}
             live={state === "live"}
             className={failed ? "text-destructive" : undefined}
           />
