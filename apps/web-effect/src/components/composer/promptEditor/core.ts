@@ -1006,7 +1006,7 @@ export function createPromptEditor(
   };
   let appliedCodeLanguage = initial.codeLanguage?.seq ?? 0;
 
-  // Values this editor reported that the view has not shown back yet; older ones are stale.
+  // The latest value the view showed back, then those it has not yet; older ones are stale.
   let reported: Array<PromptSnapshot> = [];
   let snapshot = {
     value: initial.value,
