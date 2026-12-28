@@ -3260,7 +3260,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== "checkout") {
+            // Git before 2.23 has no switch, so the driver falls back to checkout there.
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              (command.args[0] !== "switch" && command.args[0] !== "checkout")
+            ) {
               return handle;
             }
             yield* Deferred.succeed(checkoutStarted, undefined);

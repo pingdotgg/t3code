@@ -1027,8 +1027,8 @@ const CHECKOUT_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
     "Untracked files would be overwritten by switching branches. Commit, move, or delete them, then switch again.",
   ],
   [
-    /^error: you need to resolve your current index first/m,
-    "There are unresolved conflicts. Resolve them and finish any merge, rebase, or similar operation in progress, or abort it, then switch again.",
+    /^(?:error: you need to resolve your current index first|fatal: cannot switch branch while )/m,
+    "Resolve any unresolved conflicts and finish the current Git operation, or abort it, then switch again.",
   ],
   // The same prefix also reports permission errors, which waiting cannot fix.
   [
@@ -12687,22 +12687,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? localTrackedBranchCandidate
           : null;
 
+      // Unlike checkout, switch keeps a resolved but unfinished merge or cherry-pick intact.
+      // Unresolved names may be tags or commit IDs, which checkout can still detach at.
+      const command = (yield* gitAtLeast(input.cwd, 23)) ? "switch" : "checkout";
       const checkoutArgs = localInputExists
-        ? ["checkout", input.refName]
+        ? [command, input.refName]
         : newTrackingBranch
-          ? ["checkout", newTrackingBranch]
+          ? [command, newTrackingBranch]
           : remoteExists && !localTrackingBranch
             ? localTrackedBranchCandidate
               ? [
-                  "checkout",
+                  command,
                   "--track",
-                  "-b",
+                  command === "switch" ? "-c" : "-b",
                   localTrackedBranchCandidate,
                   `refs/remotes/${input.refName}`,
                 ]
-              : ["checkout", "--track", input.refName]
+              : [command, "--track", input.refName]
             : remoteExists && localTrackingBranch
-              ? ["checkout", localTrackingBranch]
+              ? [command, localTrackingBranch]
               : ["checkout", input.refName];
 
       yield* refuseOptionLikeRefName("GitVcsDriver.switchRef", input.cwd, checkoutArgs.at(-1));
