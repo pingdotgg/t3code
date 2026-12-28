@@ -1,5 +1,9 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
+import {
+  INLINE_CODE_POSITION_PATTERN,
+  inlineCodeFilePathCandidate,
+} from "@t3tools/shared/markdownLinks";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
 
@@ -12,8 +16,9 @@ export function extractFenceLanguage(className: string | undefined): string {
 }
 
 export function highlighterLanguageOf(language: string): string {
+  const normalized = language.toLowerCase();
   // Shiki doesn't bundle a gitignore grammar; ini is a close match.
-  return language === "gitignore" ? "ini" : language;
+  return normalized === "gitignore" ? "ini" : normalized;
 }
 
 const FENCE_TITLE_ATTR_REGEX =
@@ -55,6 +60,12 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   return (
     tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
+    // Last, so a plain name wins. Without a folder, `example.com:8080` may be a host and port.
+    tokens.find((token) => {
+      const name = fencePathToken(token.replace(INLINE_CODE_POSITION_PATTERN, ""));
+      const isFile = FENCE_FILENAME_TOKEN_REGEX.test(name) || FENCE_DOTFILE_TOKEN_REGEX.test(name);
+      return isFile && (name.includes("/") || inlineCodeFilePathCandidate(token) !== null);
+    }) ??
     null
   );
 }
@@ -111,7 +122,9 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
   const opening = /^(?:`{3,}|~{3,})/.exec(source)?.[0];
   // One class for the blockquote prefix: nested quantifiers here backtrack
   // exponentially on code lines that start with many `> ` markers.
-  const closingMatch = /(?:^|[\r\n])([ \t>]*)(`{3,}|~{3,})[ \t\r]*$/.exec(source);
+  // Only the last line is searched: this runs on every update of a streaming fence.
+  const lastLine = source.slice(source.lastIndexOf("\n") + 1);
+  const closingMatch = /(?:^|\r)([ \t>]*)(`{3,}|~{3,})[ \t\r]*$/.exec(lastLine);
   const closing = closingMatch?.[2];
   let lineStart = start;
   while (lineStart > 0 && text[lineStart - 1] !== "\n" && text[lineStart - 1] !== "\r") {

@@ -1,0 +1,70 @@
+diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
+index 904e272..767f105 100644
+--- a/dev/lib/syntax.js
++++ b/dev/lib/syntax.js
+@@ -953,6 +953,7 @@ function gfmAtext(code) {
+ function previousUnbalanced(events) {
+   let index = events.length
+   let result = false
++  let open
+ 
+   while (index--) {
+     const token = events[index][1]
+@@ -962,6 +963,16 @@ function previousUnbalanced(events) {
+       !token._balanced
+     ) {
+       result = true
++      open = { index, token }
++      break
++    }
++
++    // The bracket an earlier walk found, if it is still there and still open.
++    // Without this, every word after an unclosed `[` walks back to it.
++    const known = token._gfmAutolinkLiteralOpen
++    if (known && !known.token._balanced && events[known.index]?.[1] === known.token) {
++      result = true
++      open = known
+       break
+     }
+ 
+@@ -979,5 +990,6 @@ function previousUnbalanced(events) {
+     events[events.length - 1][1]._gfmAutolinkLiteralWalkedInto = true
+   }
+ 
++  if (open) events[events.length - 1][1]._gfmAutolinkLiteralOpen = open
+   return result
+ }
+diff --git a/lib/syntax.js b/lib/syntax.js
+index dffbaf1..a412566 100644
+--- a/lib/syntax.js
++++ b/lib/syntax.js
+@@ -831,10 +831,21 @@ function gfmAtext(code) {
+ function previousUnbalanced(events) {
+   let index = events.length;
+   let result = false;
++  let open;
+   while (index--) {
+     const token = events[index][1];
+     if ((token.type === 'labelLink' || token.type === 'labelImage') && !token._balanced) {
+       result = true;
++      open = { index, token };
++      break;
++    }
++
++    // The bracket an earlier walk found, if it is still there and still open.
++    // Without this, every word after an unclosed `[` walks back to it.
++    const known = token._gfmAutolinkLiteralOpen;
++    if (known && !known.token._balanced && events[known.index]?.[1] === known.token) {
++      result = true;
++      open = known;
+       break;
+     }
+ 
+@@ -850,5 +861,6 @@ function previousUnbalanced(events) {
+     // anything.
+     events[events.length - 1][1]._gfmAutolinkLiteralWalkedInto = true;
+   }
++  if (open) events[events.length - 1][1]._gfmAutolinkLiteralOpen = open;
+   return result;
+ }
+\ No newline at end of file
