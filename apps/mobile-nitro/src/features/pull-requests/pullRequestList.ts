@@ -4,17 +4,14 @@ import {
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
-  applyPullRequestFilterChange,
   boundPullRequestFilters,
   combinePullRequestFilters,
   parsePullRequestQuery,
-  pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
 import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestDiffStat,
   PullRequestListEntry,
-  PullRequestListFilters,
   PullRequestListInput,
   PullRequestListResult,
   PullRequestListStatsInput,
@@ -25,26 +22,6 @@ export { pullRequestListKey };
 
 /** Shared by PullRequestsScreen and PullRequestFilterSearchScreen while the list is open. */
 export const pullRequestListQueryAtom = Atom.make("");
-
-export function pullRequestSearchAuthor(
-  typedQuery: string,
-  filters: PullRequestListFilters,
-): string | undefined {
-  return pullRequestMenuFilters(parsePullRequestQuery(typedQuery).filters, filters).author;
-}
-
-export function selectPullRequestSearchAuthor(
-  typedQuery: string,
-  filters: PullRequestListFilters,
-  value: string,
-) {
-  const menuFilters = pullRequestMenuFilters(parsePullRequestQuery(typedQuery).filters, filters);
-  const selected = menuFilters.author?.toLowerCase() === value.toLowerCase();
-  return applyPullRequestFilterChange(typedQuery, filters, {
-    ...menuFilters,
-    author: selected ? undefined : value,
-  });
-}
 
 export const PR_LIST_PAGE_SIZE = 30;
 const PR_LIST_MAX_LIMIT = 500;
