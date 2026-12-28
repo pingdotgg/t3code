@@ -3571,6 +3571,60 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.isFalse(isUnused(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"));
   });
 
+  it("resolves preserved segments through parent links", () => {
+    const assistant = (
+      uuid: string,
+      parentUuid: string,
+      id: string,
+      content: ReadonlyArray<object>,
+    ) => ({
+      type: "assistant",
+      uuid,
+      parentUuid,
+      isSidechain: false,
+      message: { id, content, stop_reason: "end_turn" },
+    });
+    const entries = [
+      { type: "user", uuid: "head", parentUuid: null, message: { content: "head" } },
+      assistant("obsolete", "head", "obsolete", [{ type: "thinking", thinking: "old" }]),
+      assistant("tail", "head", "tail", [{ type: "text", text: "kept" }]),
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "boundary",
+        parentUuid: "head",
+        compactMetadata: {
+          preservedSegment: { headUuid: "head", tailUuid: "tail" },
+        },
+      },
+      {
+        type: "user",
+        uuid: "summary",
+        parentUuid: "boundary",
+        isCompactSummary: true,
+        message: { content: "summary" },
+      },
+      { type: "user", uuid: "cut-user", parentUuid: "summary", message: { content: "cut" } },
+      assistant("cut", "cut-user", "cut", [{ type: "text", text: "done" }]),
+    ];
+    assert.isFalse(claudeCompactionCutIsThinkingOnly(entries, "cut"));
+
+    const missing = entries.map((entry) =>
+      entry.uuid === "boundary"
+        ? {
+            ...entry,
+            compactMetadata: { preservedSegment: { headUuid: "head", tailUuid: "missing" } },
+          }
+        : entry,
+    );
+    assert.isTrue(claudeCompactionCutIsThinkingOnly(missing, "cut"));
+
+    const cycle = entries.map((entry) =>
+      entry.uuid === "tail" ? { ...entry, parentUuid: "tail" } : entry,
+    );
+    assert.isTrue(claudeCompactionCutIsThinkingOnly(cycle, "cut"));
+  });
+
   it.effect.each([
     {
       name: "unknown",
@@ -3623,6 +3677,16 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       tailCase: "missing-ids",
     },
     {
+      name: "older unresolved disk UUIDs",
+      version: "2.1.325",
+      resumesAtThinking: false,
+      segmentOnly: false,
+      prepareDeclines: false,
+      sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "missing-disk-ids",
+    },
+    {
       name: "current",
       version: "2.1.326",
       resumesAtThinking: true,
@@ -3651,6 +3715,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       sourceSegmentOnly: true,
       shapeRejects: false,
       tailCase: "thinking",
+      cutThinkingOnly: false,
     },
     {
       name: "thinking-only cut",
@@ -3671,6 +3736,16 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       sourceSegmentOnly: false,
       shapeRejects: false,
       tailCase: "missing-ids",
+    },
+    {
+      name: "current unresolved disk UUIDs",
+      version: "2.1.326",
+      resumesAtThinking: true,
+      segmentOnly: false,
+      prepareDeclines: false,
+      sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "missing-disk-ids",
     },
     {
       name: "current both preservation forms",
@@ -3702,6 +3777,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       sourceSegmentOnly,
       shapeRejects,
       tailCase,
+      cutThinkingOnly,
     }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -3775,7 +3851,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           entry(
             6,
             "assistant",
-            prepareDeclines
+            (cutThinkingOnly ?? prepareDeclines)
               ? [{ type: "thinking", thinking: "The cut is thinking-only." }]
               : [{ type: "text", text: "done" }],
             "end_turn",
@@ -3840,24 +3916,26 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                       parentUuid: null,
                       logicalParentUuid: uuid(100),
                       compactMetadata:
-                        tailCase === "missing-ids"
-                          ? { preservedMessages: { allUuids: ["missing-id"] } }
-                          : tailCase === "both-forms"
-                            ? {
-                                preserved_messages: { uuids: [] },
-                                preservedSegment: null,
-                              }
-                            : tailCase === "retained-only"
-                              ? { preservedMessages: { uuids: [retainedThinkingUuid] } }
-                              : segmentOnly
-                                ? {
-                                    preservedSegment: {
-                                      headUuid: uuid(1),
-                                      anchorUuid: uuid(2),
-                                      tailUuid: uuid(3),
-                                    },
-                                  }
-                                : {},
+                        tailCase === "missing-disk-ids"
+                          ? { preservedMessages: { uuids: ["missing-id"] } }
+                          : tailCase === "missing-ids"
+                            ? { preservedMessages: { allUuids: ["missing-id"] } }
+                            : tailCase === "both-forms"
+                              ? {
+                                  preserved_messages: { uuids: [] },
+                                  preservedSegment: null,
+                                }
+                              : tailCase === "retained-only"
+                                ? { preservedMessages: { uuids: [retainedThinkingUuid] } }
+                                : segmentOnly
+                                  ? {
+                                      preservedSegment: {
+                                        headUuid: uuid(1),
+                                        anchorUuid: uuid(2),
+                                        tailUuid: uuid(3),
+                                      },
+                                    }
+                                  : {},
                       sessionId: copyId,
                     },
                     {
@@ -3964,7 +4042,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           );
           assert.equal(h.claude.closeCount(), closesBeforeSegment);
           yield* h.runtime.discardPreparedCompaction!(prepared);
-        } else if (tailCase === "retained-only" || tailCase === "missing-ids") {
+        } else if (
+          tailCase === "retained-only" ||
+          tailCase === "missing-ids" ||
+          tailCase === "missing-disk-ids"
+        ) {
           yield* fileSystem.writeFileString(sourcePath, transcript.join("\n") + "\n");
           const closesBeforeRetained = h.claude.closeCount();
           assert.isNull(

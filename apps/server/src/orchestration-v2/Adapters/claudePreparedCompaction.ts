@@ -513,16 +513,21 @@ const preservedUuids = (
   const memoryIds = field(preserved, "allUuids");
   const ids = diskIds ?? memoryIds;
   const hasPreservedMessages = preserved !== undefined && preserved !== null;
+  const byUuid = new Map<string, Entry>();
+  for (const entry of entries) {
+    const uuid = uuidOf(entry);
+    if (uuid !== undefined) byUuid.set(uuid, entry);
+  }
   if (hasPreservedMessages && !Array.isArray(ids)) {
     return { uuids: new Set(), unknown: true, unresolved: false };
   }
   if (Array.isArray(ids)) {
     const strings = ids.filter((id): id is string => typeof id === "string");
-    const missing = strings.filter((id) => !entries.some((entry) => uuidOf(entry) === id));
+    const missing = new Set(strings.filter((id) => !byUuid.has(id)));
     return {
-      uuids: new Set(strings.filter((id) => !missing.includes(id))),
-      unknown: strings.length !== ids.length || (missing.length > 0 && diskIds !== undefined),
-      unresolved: missing.length > 0 && diskIds === undefined,
+      uuids: new Set(strings.filter((id) => !missing.has(id))),
+      unknown: strings.length !== ids.length,
+      unresolved: strings.length === ids.length && missing.size > 0,
     };
   }
   const segment = field(metadata, "preservedSegment") ?? field(metadata, "preserved_segment");
@@ -534,21 +539,20 @@ const preservedUuids = (
   if (typeof head !== "string" || typeof tail !== "string") {
     return { uuids: new Set(), unknown: true, unresolved: false };
   }
-  const start = entries.findIndex((entry) => uuidOf(entry) === head);
-  const end = entries.findIndex((entry) => uuidOf(entry) === tail);
-  if (start < 0 || end < start) {
-    return { uuids: new Set(), unknown: false, unresolved: true };
+  const uuids = new Set<string>();
+  let current = byUuid.get(tail);
+  while (current !== undefined) {
+    const uuid = uuidOf(current);
+    if (uuid === undefined || uuids.has(uuid)) {
+      return { uuids: new Set(), unknown: false, unresolved: true };
+    }
+    uuids.add(uuid);
+    if (uuid === head) return { uuids, unknown: false, unresolved: false };
+    const parent = field(current, "parentUuid");
+    if (typeof parent !== "string") break;
+    current = byUuid.get(parent);
   }
-  return {
-    uuids: new Set(
-      entries
-        .slice(start, end + 1)
-        .map(uuidOf)
-        .filter((uuid): uuid is string => uuid !== undefined),
-    ),
-    unknown: false,
-    unresolved: false,
-  };
+  return { uuids: new Set(), unknown: false, unresolved: true };
 };
 
 /** The messages Claude loads through the cut, including retained and split reply entries. */
