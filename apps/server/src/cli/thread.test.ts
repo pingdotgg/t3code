@@ -42,7 +42,7 @@ const provideToolSession = (call: McpToolSession["call"]) =>
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
 
-it.effect("list includes delegated threads across pages and still leaves out subagents", () =>
+const listKeepsDelegatedThreads = (knowsFilter: boolean, expectedCalls: number) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -84,6 +84,7 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
     };
     const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
+    let calls = 0;
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
@@ -101,7 +102,22 @@ it.effect("list includes delegated threads across pages and still leaves out sub
             },
           });
         if (tool === "t3_thread_list") {
-          const all = args.includeSubagents ? [root, subagent, delegated] : [root];
+          calls += 1;
+          if (!knowsFilter && "excludeLocalSubagents" in args)
+            return Effect.succeed({
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: `Invalid parameters for tool 't3_thread_list': Unknown argument "excludeLocalSubagents". Accepted arguments: projectId, includeSubagents, cursor, limit.`,
+                },
+              ],
+            });
+          const all = args.includeSubagents
+            ? args.excludeLocalSubagents === true
+              ? [root, delegated]
+              : [root, subagent, delegated]
+            : [root];
           const cursor = Number(args.cursor);
           return Effect.succeed({
             structuredContent: {
@@ -123,6 +139,7 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       listed.map((entry) => entry.threadId),
       ["root", "delegated"],
     );
+    assert.equal(calls, expectedCalls);
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -133,7 +150,14 @@ it.effect("list includes delegated threads across pages and still leaves out sub
         ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
       ),
     ),
-  ),
+  );
+
+it.effect("list skips pages of local subagents and keeps delegated threads", () =>
+  listKeepsDelegatedThreads(true, 1),
+);
+
+it.effect("list asks once more without the filter when an older server refuses it", () =>
+  listKeepsDelegatedThreads(false, 3),
 );
 
 it.effect("list --json lists every pull request linked to a thread, not the 5-entry preview", () =>
@@ -386,6 +410,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     for (const { question, message, answer } of [
       { question: { id: "color", options: [] }, message: " blue ", answer: " blue " },
       { question: fixed, message: "Blue", answer: "blue" },
+      { question: { ...fixed, allowCustomAnswer: true }, message: "Blue", answer: "blue" },
       // Provider values that differ only in whitespace stay distinct.
       { question: fixed, message: " blue ", answer: " blue " },
       { question: { ...fixed, multiSelect: true }, message: "blue", answer: ["blue"] },

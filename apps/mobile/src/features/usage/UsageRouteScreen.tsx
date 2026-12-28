@@ -337,7 +337,7 @@ function UsageScreen(props: {
             >
               <View className="flex-1 gap-0.5 pr-3">
                 <View className="flex-row items-center gap-1.5">
-                  <Text className="text-xs font-t3-semibold text-primary">
+                  <Text className="text-xs font-t3-semibold text-primary-text">
                     <T>Wrapped 2026</T>
                   </Text>
                   {isWrappedUnopened ? <View className="size-2 rounded-full bg-primary" /> : null}
