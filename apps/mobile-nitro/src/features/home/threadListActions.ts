@@ -167,11 +167,11 @@ async function confirmArchiveThreads(threads: ReadonlyArray<Thread>): Promise<bo
           }}.`,
         )
       : confirmation.kind === "terminal-state-unavailable"
-        ? ""
+        ? undefined
         : m(msg("This stops running terminal processes and clears their histories."));
   return confirm({
     title: question,
-    message,
+    message: message ?? "",
     confirmText: m(msg("Archive")),
     destructive: true,
   });
