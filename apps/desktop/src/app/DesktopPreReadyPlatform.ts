@@ -182,6 +182,7 @@ export const make = Effect.gen(function* () {
             }
           } catch {}
         }
+        let linkedTarget: string | undefined;
         let execTarget =
           Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
         if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
@@ -224,23 +225,43 @@ export const make = Effect.gen(function* () {
             linux.linuxDesktopEntryName,
             NodePath.posix.join,
           );
+          linkedTarget = linkPath;
           try {
             if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
           } catch {}
         }
-        NodeFS.writeFileSync(
-          desktopEntryPath,
-          renderUrlHandlerDesktopEntry({
-            displayName: resolveDesktopAppBranding({
-              isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
-            }).displayName,
-            execTarget,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
-            ...(iconPath === undefined ? {} : { iconPath }),
-          }),
-          "utf8",
-        );
+        const entry = {
+          displayName: resolveDesktopAppBranding({
+            isDevelopment: linux.isDevelopment,
+            appVersion: Electron.app.getVersion(),
+          }).displayName,
+          execTarget,
+          scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+          ...(iconPath === undefined ? {} : { iconPath }),
+        };
+        const content = renderUrlHandlerDesktopEntry(entry);
+        NodeFS.writeFileSync(desktopEntryPath, content, "utf8");
+        if (content.includes("\nStartupNotify=true\n")) {
+          // A browser in the next X11 session reads this before T3 starts. Only the primary may reset it.
+          process.once("exit", () => {
+            if (!Electron.app.hasSingleInstanceLock()) return;
+            try {
+              const current = NodeFS.readFileSync(desktopEntryPath, "utf8");
+              if (
+                current !== content &&
+                (!linkedTarget ||
+                  current !== renderUrlHandlerDesktopEntry({ ...entry, execTarget: linkedTarget }))
+              ) {
+                return;
+              }
+              NodeFS.writeFileSync(
+                desktopEntryPath,
+                current.replace("\nStartupNotify=true\n", "\nStartupNotify=false\n"),
+                "utf8",
+              );
+            } catch {}
+          });
+        }
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
