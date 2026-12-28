@@ -628,6 +628,24 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
         assert.isNull(yield* tryCache(worktreePath, sh(repo, ["rev-parse", "HEAD"]), prepared));
         assert.isFalse(NodeFS.existsSync(worktreePath));
         assert.equal(sh(repo, ["worktree", "list", "--porcelain"]), before);
+
+        // The next commit's snapshot trusts an object verified earlier only while it is unchanged.
+        const buildNextCommit = Effect.fnUntraced(function* (message: string) {
+          NodeFS.writeFileSync(NodePath.join(repo, "README.md"), `${message}\n`);
+          sh(repo, ["commit", "-qm", message, "--", "README.md"]);
+          yield* fixture.build(repo);
+          return yield* yield* fixture.prepare;
+        });
+        NodeFS.writeFileSync(object, bytes);
+        yield* fixture.build(repo);
+        const reused = yield* buildNextCommit("unchanged object");
+        assert.isNotNull(reused);
+        assert.deepStrictEqual(
+          NodeFS.readFileSync(NodePath.join(reused!.files, "asset.bin")),
+          bytes,
+        );
+        NodeFS.writeFileSync(object, Buffer.alloc(bytes.length, 13));
+        assert.isNull(yield* buildNextCommit("replaced object"));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

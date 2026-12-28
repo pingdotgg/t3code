@@ -8,6 +8,7 @@ import { parseIndex } from "./gitIndexStat.ts";
 
 const pointerPattern =
   /^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:([0-9a-f]{64})\nsize ([1-9][0-9]*)\n$/u;
+const OBJECT_STAMPS = "lfs-objects";
 const standardFilters = new Map([
   ["filter.lfs.process", "git-lfs filter-process"],
   ["filter.lfs.smudge", "git-lfs smudge -- %f"],
@@ -103,17 +104,19 @@ async function objectStamp(root: string, oid: string, volume: bigint) {
 /**
  * Git has written raw pointer blobs into a private, unpublished checkout. Replace only
  * canonical pointers that match the index. Never download or run a filter in a cache build.
+ * An object whose stamp is in `verified` was hashed for an earlier snapshot and has not changed.
  */
 export async function hydrateLfs(
   commonDir: string,
   staging: string,
   pointers: ReadonlyArray<{ path: string; blob: string }>,
+  verified: ReadonlySet<string>,
   signal: AbortSignal,
 ) {
   const root = await NodeFSP.realpath(staging);
   const objects = await objectRoot(commonDir);
   const { dev } = await NodeFSP.lstat(root, { bigint: true });
-  const pending: Array<{ file: string; oid: string; source: string }> = [];
+  const pending: Array<{ file: string; oid: string; source: string; stamp: string }> = [];
   const stamps = new Set<string>();
   for (const { path, blob } of pointers) {
     signal.throwIfAborted();
@@ -135,26 +138,37 @@ export async function hydrateLfs(
     const oid = match[1]!;
     const object = await objectStamp(objects, oid, dev);
     if (!object || object.size !== BigInt(match[2]!)) return false;
-    pending.push({ file, oid, source: object.source });
+    pending.push({ file, oid, source: object.source, stamp: object.stamp });
     stamps.add(object.stamp);
   }
   // One missing object should cost only metadata checks, even if it's the last asset.
   if (pending.length === 0) return false;
-  for (const { file, oid, source } of pending) {
+  for (const { file, oid, source, stamp } of pending) {
     signal.throwIfAborted();
     const copy = NodePath.join(root, "payload");
     await NodeFSP.copyFile(source, copy, NodeFSP.constants.COPYFILE_EXCL);
-    const hash = NodeCrypto.createHash("sha256");
-    for await (const chunk of NodeFS.createReadStream(copy, { highWaterMark: 1024 * 1024, signal }))
-      hash.update(chunk);
-    if (hash.digest("hex") !== oid) return false;
+    if (!verified.has(stamp)) {
+      const hash = NodeCrypto.createHash("sha256");
+      const chunks = NodeFS.createReadStream(copy, { highWaterMark: 1024 * 1024, signal });
+      for await (const chunk of chunks) hash.update(chunk);
+      if (hash.digest("hex") !== oid) return false;
+    }
     await NodeFSP.chmod(copy, 0o666);
     await NodeFSP.rename(copy, file);
   }
-  await NodeFSP.writeFile(NodePath.join(root, "lfs-objects"), Array.from(stamps).join("\n"), {
+  await NodeFSP.writeFile(NodePath.join(root, OBJECT_STAMPS), Array.from(stamps).join("\n"), {
     flag: "wx",
   });
   return true;
+}
+
+/** The objects a snapshot was built from, one stamp each. */
+export async function lfsObjectStamps(directory: string, signal: AbortSignal) {
+  const records = await NodeFSP.readFile(NodePath.join(directory, OBJECT_STAMPS), {
+    encoding: "utf8",
+    signal,
+  });
+  return records.split("\n");
 }
 
 /** Pruned or replaced objects must take the normal Git LFS checkout path again. */
@@ -165,11 +179,7 @@ export async function lfsObjectsUnchanged(
 ) {
   const objects = await objectRoot(commonDir);
   const { dev } = await NodeFSP.lstat(directory, { bigint: true });
-  const records = await NodeFSP.readFile(NodePath.join(directory, "lfs-objects"), {
-    encoding: "utf8",
-    signal,
-  });
-  const stamps = records.split("\n");
+  const stamps = await lfsObjectStamps(directory, signal);
   for (let start = 0; start < stamps.length; start += 32) {
     signal.throwIfAborted();
     const matches = await Promise.all(

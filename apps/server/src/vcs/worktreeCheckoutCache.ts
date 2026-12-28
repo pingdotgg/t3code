@@ -20,6 +20,7 @@ import * as CheckoutCloner from "./CheckoutCloner.ts";
 import {
   canCloneLfs,
   hydrateLfs,
+  lfsObjectStamps,
   lfsObjectsUnchanged,
   lfsPaths,
   planLfsCheckout,
@@ -277,7 +278,10 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   ) {
     const environment = yield* HostProcess.Environment;
     const config =
-      (yield* git("fingerprint", cwd, ["config", "--null", "--get-regexp", CHECKOUT_CONFIG])) ?? "";
+      (yield* git("fingerprint", cwd, ["config", "--null", "--get-regexp", CHECKOUT_CONFIG], {
+        // `git config` alone honors this and would hide the repository's own filters.
+        GIT_CONFIG: undefined,
+      })) ?? "";
     const pairs = config
       .split("\0")
       .filter(Boolean)
@@ -1060,11 +1064,21 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         const writePaths = (paths: ReadonlyArray<string>) =>
           withIndex(["checkout-index", "-z", "--stdin"], paths.join("\0") + "\0");
         if ((yield* writePaths(lfs.pointers.map(({ path }) => path))) === null) return false;
+        // A new commit rarely changes every asset, so hash only objects no snapshot has verified.
+        const verified = yield* Effect.forEach(
+          entries.filter((entry) => entry.lfs),
+          (entry) =>
+            Effect.promise((signal) => lfsObjectStamps(entry.directory, signal).catch(() => [])),
+        );
         // Drain an interrupted CopyFile before discarding its private staging directory.
         const hydrated = yield* Effect.callback<boolean>((resume, signal) => {
-          const work = hydrateLfs(target.commonDir, staging, lfs.pointers, signal).catch(
-            () => false,
-          );
+          const work = hydrateLfs(
+            target.commonDir,
+            staging,
+            lfs.pointers,
+            new Set(verified.flat()),
+            signal,
+          ).catch(() => false);
           void work.then((success) => resume(Effect.succeed(success)));
           return Effect.promise(() => work);
         });
