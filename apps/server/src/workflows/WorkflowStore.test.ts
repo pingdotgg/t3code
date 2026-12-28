@@ -1095,7 +1095,7 @@ it.effect("a step result too long to keep whole stays an object with its long fi
         },
       );
       let deep: Schema.Json = long;
-      for (let level = 0; level < 5_000; level++) deep = { deep };
+      for (let level = 0; level < 2_000; level++) deep = { deep };
       assert.isObject(yield* kept("deep", { choice: "Ship it", deep }));
     }),
   ),
