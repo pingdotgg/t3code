@@ -117,6 +117,20 @@ function attachVideo(video: HTMLVideoElement | null) {
     });
 }
 
+function revealTargetForPath(hostPath: string, environmentId: EnvironmentId) {
+  // The resolver needs a root to accept an absolute path, so split off the parent folder.
+  // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
+  const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
+  const separator = windows
+    ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
+    : hostPath.lastIndexOf("/");
+  return {
+    environmentId,
+    filePath: hostPath.slice(separator + 1),
+    workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
+  };
+}
+
 export function AttachmentFilePreview(props: {
   name: string;
   mimeType: string;
@@ -170,20 +184,15 @@ export function AttachmentFilePreview(props: {
   const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
   // Files read from the host can be shown in its file manager when that host is this machine.
   const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
-  const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
+  const revealTarget =
+    hostPath && props.asset && fileContextMenu.capabilities.revealLabel
+      ? revealTargetForPath(hostPath, props.asset.environmentId)
+      : null;
+  const revealLabel = revealTarget
+    ? fileContextMenu.buildItems(revealTarget).find((item) => item.id === "reveal-in-folder")?.label
+    : undefined;
   const reveal = () => {
-    if (!hostPath || !props.asset) return;
-    // The resolver needs a root to accept an absolute path, so split off the parent folder.
-    // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
-    const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
-    const separator = windows
-      ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
-      : hostPath.lastIndexOf("/");
-    void fileContextMenu.activate("reveal-in-folder", {
-      environmentId: props.asset.environmentId,
-      filePath: hostPath.slice(separator + 1),
-      workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
-    });
+    if (revealTarget) void fileContextMenu.activate("reveal-in-folder", revealTarget);
   };
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
