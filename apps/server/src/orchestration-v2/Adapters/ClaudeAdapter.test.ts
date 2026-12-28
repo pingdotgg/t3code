@@ -12891,6 +12891,13 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         assert.equal(terminal.status, "completed");
         assert.isTrue(yield* h.hasPendingBackgroundWork);
         assert.deepEqual(bashStatuses(), ["command_execution:running"]);
+        // A subagent that starts while the root is idle is buffered without asking for a continuation.
+        yield* h.claude.emitAndWait(
+          subagentStarted({ taskId: "task-idle-start", toolUseId: "toolu-idle-start" }),
+        );
+        yield* h.claude.emitAndWait(
+          F.assistantText("Auditing too.", { parentToolUseId: "toolu-idle-start" }),
+        );
 
         if (reason === "Stop") {
           yield* h.runtime.interruptTurn({

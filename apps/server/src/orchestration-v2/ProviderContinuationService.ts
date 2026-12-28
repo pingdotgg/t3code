@@ -64,6 +64,20 @@ function delegatedCompletionRetryKey(
   return `${request.threadId}:${completion.parentRunId}:${completion.generation}:${completion.messageId}`;
 }
 
+// The orchestrator starts a wake's run on the selected instance's active provider thread, which may
+// no longer be the one that offered it.
+function threadMovedOn(
+  { thread, providerThreads }: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads">,
+  request: ProviderContinuationRequests.ProviderContinuationRequest,
+): boolean {
+  const owner = providerThreads.find((candidate) => candidate.id === request.providerThreadId);
+  return (
+    owner !== undefined &&
+    (owner.providerInstanceId !== thread.modelSelection.instanceId ||
+      thread.activeProviderThreadId !== owner.id)
+  );
+}
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const ids = yield* IdAllocator.IdAllocatorV2;
@@ -156,12 +170,18 @@ export const layer = Layer.effectDiscard(
       const completion = request.delegatedCompletion;
       return yield* threads.getThreadRecords(
         request.threadId,
-        ["messages", "runs", "providerTurns"],
+        ["messages", "runs", "providerTurns", "providerThreads"],
         completion === undefined
-          ? { messageIds: [], runIds: [], providerTurnIds: [] }
+          ? {
+              messageIds: [],
+              runIds: [],
+              providerTurnIds: [],
+              providerThreadIds: [request.providerThreadId],
+            }
           : {
               messageIds: [completion.messageId],
               mailboxDelivery: completion,
+              providerThreadIds: [],
             },
       );
     });
@@ -264,6 +284,14 @@ export const layer = Layer.effectDiscard(
             );
           retryAttempts.delete(retryKey);
           return;
+        }
+        // Only the session that buffered a wake can drain it; any provider can read message_text.
+        if (request.delivery !== "message_text" && threadMovedOn(projection, request)) {
+          yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-moved-on", {
+            threadId: request.threadId,
+            providerThreadId: request.providerThreadId,
+          });
+          return yield* clearWake(request);
         }
         const messageId =
           request.messageId ??

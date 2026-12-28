@@ -19436,8 +19436,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return true;
               }
             }
+            // Without a process, only a requested continuation still drains what it buffered.
+            const live = yield* Ref.get(queryContext);
+            const processRuns = live !== null && !hasClaudeQueryEnded(live);
+            const requested = yield* Ref.get(requestedContinuations);
             const buffers = yield* Ref.get(wakeBuffers);
-            for (const entry of buffers.values()) {
+            for (const [nativeThreadId, entry] of buffers) {
+              if (!processRuns && requested.get(nativeThreadId)?.retired !== null) continue;
               if (
                 entry.messages.some(
                   (message) =>
