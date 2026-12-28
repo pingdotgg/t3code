@@ -85,15 +85,6 @@ const testDescriptor = {
   capabilities: { repositoryIdentity: true },
 };
 
-const ipv4Interface = (address: string): NodeOS.NetworkInterfaceInfo => ({
-  address,
-  netmask: "255.255.255.0",
-  family: "IPv4",
-  mac: "00:00:00:00:00:00",
-  internal: false,
-  cidr: `${address}/24`,
-});
-
 const withDescriptorServer = <A, E, R>(
   run: (origin: string) => Effect.Effect<A, E, R>,
   host = "127.0.0.1",
@@ -390,26 +381,8 @@ describe("t3 pair", () => {
           }),
         });
 
-        const lanUrl = `http://192.168.1.50:${port}/.well-known/t3/environment`;
-        const probed: Array<string> = [];
-        const output = yield* captureStdout(
-          runCli(["pair", "--base-dir", baseDir]).pipe(
-            Effect.provideService(HostProcess.NetworkInterfaces, () => ({
-              eth0: [ipv4Interface("192.168.1.50")],
-            })),
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(FetchHttpClient.Fetch, async (input) => {
-              const url = String(input);
-              if (url === `${origin}/.well-known/t3/environment`) {
-                return Response.json(testDescriptor);
-              }
-              probed.push(url);
-              return new Response(null, { status: 404 });
-            }),
-          ),
-        );
+        const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
 
-        assert.deepEqual(probed, [lanUrl]);
         assert.include(output, `Pairing with pair-test (${origin})`);
         assert.include(output, `Pairing URL: ${origin}/pair#token=`);
         assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
@@ -452,47 +425,54 @@ describe("t3 pair", () => {
     ),
   );
 
-  it.effect(
-    "pairs over a LAN address the server answers on when the recorded host is loopback",
-    () =>
-      withDescriptorServer((origin) =>
-        Effect.gen(function* () {
-          const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-lan-test-"));
-          const port = Number(new URL(origin).port);
-          yield* persistServerRuntimeState({
-            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-            state: yield* makePersistedServerRuntimeState({
-              config: { host: "127.0.0.1", devUrl: undefined },
-              port,
-            }),
-          });
-          const lanUrl = `http://192.168.1.50:${port}/.well-known/t3/environment`;
-          const probed: Array<string> = [];
-          const output = yield* captureStdout(
-            runCli(["pair", "--base-dir", baseDir]).pipe(
-              Effect.provideService(HostProcess.NetworkInterfaces, () => ({
-                eth0: [ipv4Interface("192.168.1.50")],
-              })),
-              Effect.provideService(HostProcess.Platform, "linux"),
-              Effect.provideService(FetchHttpClient.Fetch, async (input) => {
-                const url = String(input);
-                if (url === `${origin}/.well-known/t3/environment`) {
-                  return Response.json(testDescriptor);
-                }
-                if (url === lanUrl) {
-                  probed.push(url);
-                  return Response.json(testDescriptor);
-                }
-                return new Response(null, { status: 404 });
+  it.effect("pairs over the LAN address that answers as the loopback server's environment", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-lan-test-"));
+        const port = Number(new URL(origin).port);
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port,
+          }),
+        });
+        const ipv4Interface = (address: string): NodeOS.NetworkInterfaceInfo => ({
+          address,
+          netmask: "255.255.255.0",
+          family: "IPv4",
+          mac: "00:00:00:00:00:00",
+          internal: false,
+          cidr: `${address}/24`,
+        });
+        const environmentIdByHost: Record<string, string> = {
+          "127.0.0.1": testDescriptor.environmentId,
+          "100.64.0.5": testDescriptor.environmentId,
+          "192.168.1.50": "another-environment",
+          "192.168.1.51": testDescriptor.environmentId,
+        };
+
+        const output = yield* captureStdout(
+          runCli(["pair", "--base-dir", baseDir]).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.NetworkInterfaces, () => ({
+              tailscale0: [ipv4Interface("100.64.0.5")],
+              eth0: [ipv4Interface("192.168.1.50")],
+              eth1: [ipv4Interface("192.168.1.51")],
+            })),
+            Effect.provideService(FetchHttpClient.Fetch, async (input) =>
+              Response.json({
+                ...testDescriptor,
+                environmentId: environmentIdByHost[new URL(String(input)).hostname],
               }),
             ),
-          );
+          ),
+        );
 
-          assert.include(output, `Pairing URL: http://192.168.1.50:${port}/pair#token=`);
-          assert.notInclude(output, "only reachable from this machine");
-          assert.deepEqual(probed, [lanUrl]);
-        }),
-      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        assert.include(output, `Pairing URL: http://192.168.1.51:${port}/pair#token=`);
+        assert.notInclude(output, "only reachable from this machine");
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>

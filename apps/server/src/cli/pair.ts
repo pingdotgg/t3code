@@ -289,15 +289,14 @@ const GO_NOT_FOUND_BODY = "404 page not found\n";
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
-  timeout?: Duration.Duration,
 ) => Effect.Effect<EnvironmentProbeResult, never, HttpClient.HttpClient> = Effect.fn(
   "pair.probeEnvironmentDescriptor",
 )(
-  function* (baseUrl: string, timeout: Duration.Duration = PAIR_PROBE_TIMEOUT) {
+  function* (baseUrl: string) {
     const client = yield* HttpClient.HttpClient;
     const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
     const response = yield* client.execute(request).pipe(
-      Effect.timeout(timeout),
+      Effect.timeout(PAIR_PROBE_TIMEOUT),
       Effect.mapError(() => ({ _tag: "unreachable" }) as const),
     );
     // Gateway errors identify stale proxy mappings that pairing may repair.
@@ -306,7 +305,7 @@ const probeEnvironmentDescriptor: (
     }
     if (response.status === 404) {
       const body = yield* response.text.pipe(
-        Effect.timeout(timeout),
+        Effect.timeout(PAIR_PROBE_TIMEOUT),
         Effect.orElseSucceed(() => ""),
       );
       return {
@@ -331,18 +330,17 @@ interface DiscoveredPairTarget {
 
 const resolveDirectPairingBaseUrl = Effect.fn("pair.resolveDirectPairingBaseUrl")(function* (
   target: DiscoveredPairTarget,
-  platform: NodeJS.Platform,
 ) {
   const { state } = target;
   if (state.devUrl) return state.devUrl;
+  const platform = yield* HostProcess.Platform;
   const direct = resolveHeadlessConnectionString(state.host, state.port, {
     privateNetworkOnly: state.privateNetworkOnly,
     platform,
   });
-  if (!isLoopbackHost(new URL(direct).hostname)) return direct;
-  if (target.variant === "dev") return direct;
+  if (!isLoopbackHost(new URL(direct).hostname) || target.variant === "dev") return direct;
 
-  // T3 Connect opens the port on private addresses while the main listener stays on loopback.
+  // T3 Connect opens the port on private addresses while the recorded host stays loopback.
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   const candidates = resolveBoundEndpoints({
     platform,
@@ -350,22 +348,24 @@ const resolveDirectPairingBaseUrl = Effect.fn("pair.resolveDirectPairingBaseUrl"
     port: state.port,
     interfaces: networkInterfaces(),
   }).toSorted((left, right) => Number(left.kind === "tailnet") - Number(right.kind === "tailnet"));
-  if (candidates.length === 0) return direct;
-
-  const origins = yield* Effect.forEach(
+  const matches = yield* Effect.filter(
     candidates,
-    (candidate) =>
-      probeEnvironmentDescriptor(candidate.httpBaseUrl, DIRECT_PROBE_TIMEOUT).pipe(
-        Effect.map((probed) =>
-          probed._tag === "descriptor" &&
-          probed.descriptor.environmentId === target.descriptor.environmentId
-            ? new URL(candidate.httpBaseUrl).origin
-            : undefined,
+    ({ httpBaseUrl }) =>
+      probeEnvironmentDescriptor(httpBaseUrl).pipe(
+        Effect.map(
+          (probed) =>
+            probed._tag === "descriptor" &&
+            probed.descriptor.environmentId === target.descriptor.environmentId,
         ),
+        // Bounds the body too, so a stalled address cannot hold up one that answers.
+        Effect.timeoutOrElse({
+          duration: DIRECT_PROBE_TIMEOUT,
+          orElse: () => Effect.succeed(false),
+        }),
       ),
     { concurrency: "unbounded" },
   );
-  return origins.find((origin) => origin !== undefined) ?? direct;
+  return matches[0]?.httpBaseUrl ?? direct;
 });
 
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
@@ -693,7 +693,7 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
       } else {
-        pairingBaseUrl = yield* resolveDirectPairingBaseUrl(target, yield* HostProcess.Platform);
+        pairingBaseUrl = yield* resolveDirectPairingBaseUrl(target);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           const upCommand = yield* resolveHostCliHint(
             "up",
