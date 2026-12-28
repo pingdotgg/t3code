@@ -7952,6 +7952,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const sessionSubagentTaskIdsByToolUseId = yield* Ref.make(new Map<string, string>());
         const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
         const subagentProviderThreads = new Map<ThreadId, OrchestrationV2ProviderThread>();
+        const subagentAutoCompactWindows = new Map<ThreadId, string>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
         // Runs T3 stopped reading at their turn's end, though Claude can keep working on their agents.
@@ -11446,13 +11447,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const instanceId = adapterOptions.instanceId;
           const model = canonicalClaudeSubagentModel(modelCatalog, reportedModel);
           // The reported id omits the window, and a subagent on its parent's model shares its window.
-          const parentSelection = (yield* Ref.get(queryContext))?.lastTurn?.input.modelSelection;
-          const maxTokens = claudeContextWindow(
-            parentSelection?.model === model ? parentSelection : { instanceId, model },
-          );
+          const live = yield* Ref.get(queryContext);
+          const parentTurn = live?.lastTurn;
+          const parentSelection = parentTurn?.input.modelSelection;
+          const sharesParentModel = parentSelection?.model === model;
+          const selection = sharesParentModel ? parentSelection : { instanceId, model };
+          // Settings can give each model its own window. Read them once per subagent, not per message.
+          let autoCompactWindow = sharesParentModel
+            ? parentTurn?.autoCompactWindow
+            : subagentAutoCompactWindows.get(childThreadId);
+          if (autoCompactWindow === undefined && live !== null) {
+            autoCompactWindow = yield* resolveAutoCompactWindow(
+              live.settingsCwd,
+              selection,
+              live.launchArgSettings,
+            );
+            subagentAutoCompactWindows.set(childThreadId, autoCompactWindow);
+          }
           const now = yield* DateTime.now;
-          const { usedTokens, inputTokens, cachedInputTokens, outputTokens } =
-            claudeProviderTurnTokenUsage(usage, maxTokens, DateTime.formatIso(now));
+          const { usedTokens, maxTokens, inputTokens, cachedInputTokens, outputTokens } =
+            claudeProviderTurnTokenUsage(
+              usage,
+              claudeContextWindow(selection),
+              DateTime.formatIso(now),
+              autoCompactWindow,
+            );
           const previous = subagentProviderThreads.get(childThreadId);
           // Claude repeats a message's usage on each of its blocks.
           if (inputTokens <= 0 || previous?.contextUsage?.usedTokens === usedTokens) return;
