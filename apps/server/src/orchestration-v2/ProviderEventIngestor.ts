@@ -976,18 +976,21 @@ export const layer: Layer.Layer<
               if (input.event.status !== "failed") {
                 return ended;
               }
-              const occurredAt = yield* DateTime.now;
+              const occurredAt = input.observedAt ?? (yield* DateTime.now);
               const reported = (yield* agentScope.oomKilled(input.threadId))
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
-              // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
-              const endpoint =
-                reported.class === "usage_limit" && reported.resetAt == null
-                  ? (yield* Effect.flatMap(
-                      instances.getInstance(input.providerInstanceId),
-                      (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
-                    ))?.auth.endpoint
-                  : undefined;
+              // A proxied CLI can report a bare 429 or drop the reset time; ask the hub at its origin.
+              const askHub =
+                reported.resetAt == null &&
+                (reported.class === "usage_limit" ||
+                  (input.event.rateLimited === true && reported.code !== "oom_kill"));
+              const endpoint = askHub
+                ? (yield* Effect.flatMap(
+                    instances.getInstance(input.providerInstanceId),
+                    (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
+                  ))?.auth.endpoint
+                : undefined;
               const hubResetAt =
                 endpoint === undefined
                   ? null
@@ -1006,14 +1009,20 @@ export const layer: Layer.Layer<
                     }).pipe(
                       Effect.orElseSucceed(() => null),
                       Effect.flatMap((model) =>
-                        usageLimitResets.resetAt(input.event.driver, endpoint, model),
+                        usageLimitResets.resetAt(input.event.driver, endpoint, model, {
+                          freshOnly: reported.class !== "usage_limit",
+                        }),
                       ),
                     );
-              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+              const failure =
+                hubResetAt === null
+                  ? reported
+                  : { ...reported, class: "usage_limit" as const, resetAt: hubResetAt };
               return [
                 ...ended,
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
+                  occurredAt,
                   payload: makeProviderFailureTurnItem({
                     ...(input.event.failureItemId === undefined
                       ? {}

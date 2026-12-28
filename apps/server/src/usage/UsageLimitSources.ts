@@ -17,9 +17,12 @@ import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgro
 import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -72,11 +75,43 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    /**
+     * Reads enabled CLIProxy hubs at `origin` from current settings, without waiting for unrelated
+     * sources or returning kept readings from `current`. Returns undefined when settings fail.
+     */
+    readonly readOrigin: (
+      origin: string,
+    ) => Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot> | undefined>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
   }
 >()("t3/usage/UsageLimitSources") {}
+
+function cliproxyOrigin(config: UsageLimitSourceConfig): string | undefined {
+  if (config.kind !== "cliproxy") return undefined;
+  const url = URL.parse(config.url);
+  return url && /^https?:$/.test(url.protocol) ? url.origin : undefined;
+}
+
+function cliproxyEndpoint(config: UsageLimitSourceConfig): string | undefined {
+  const origin = cliproxyOrigin(config);
+  const url = origin ? URL.parse(config.url) : null;
+  return origin && url
+    ? `${origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`
+    : undefined;
+}
+
+function isOlderReading(
+  candidate: UsageLimitSourceSnapshot,
+  existing: UsageLimitSourceSnapshot,
+): boolean {
+  if (candidate.id !== existing.id || candidate.endpoint !== existing.endpoint) return false;
+  const existingAt = Date.parse(existing.checkedAt);
+  if (!Number.isFinite(existingAt)) return false;
+  const candidateAt = Date.parse(candidate.checkedAt);
+  return !Number.isFinite(candidateAt) || candidateAt < existingAt;
+}
 
 function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
   if (config.label) return config.label;
@@ -182,6 +217,11 @@ export const make = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const scope = yield* Effect.scope;
+  const inFlightOriginReads = new Map<
+    string,
+    Deferred.Deferred<ReadonlyArray<UsageLimitSourceSnapshot> | undefined>
+  >();
   const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function* (
     config: UsageLimitSourceConfig,
   ) {
@@ -200,16 +240,13 @@ export const make = Effect.gen(function* () {
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const url = URL.parse(config.url);
+    const origin = cliproxyOrigin(config);
+    const endpoint = cliproxyEndpoint(config);
     const base = {
       id,
       kind: config.kind,
       label: sourceLabel(id, config),
-      ...(config.kind === "cliproxy" && url && /^https?:$/.test(url.protocol)
-        ? {
-            origin: url.origin,
-            endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
-          }
-        : {}),
+      ...(origin && endpoint ? { origin, endpoint } : {}),
       // A token or query can scope the dataset, and neither may reach clients, so only an
       // anonymous bare URL names a source that environments share. Its path is kept as is.
       ...(config.kind === "http" &&
@@ -267,23 +304,26 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const publish = Effect.fn("UsageLimitSources.publish")(function* (
-    next: ReadonlyArray<UsageLimitSourceSnapshot>,
+  const commitState = Effect.fn("UsageLimitSources.commitState")(function* <A>(
+    update: (
+      previous: ReadonlyArray<UsageLimitSourceSnapshot>,
+    ) => readonly [ReadonlyArray<UsageLimitSourceSnapshot>, A],
   ) {
-    const changed = yield* Ref.modify(stateRef, (previous) =>
-      samePlainValue(previous, next) ? [false, previous] : [true, next],
-    );
-    if (changed) yield* PubSub.publish(changes, next);
+    const [next, result] = yield* Ref.modify(stateRef, (previous) => {
+      const [candidate, value] = update(previous);
+      const nextState = samePlainValue(previous, candidate) ? undefined : candidate;
+      return [[nextState, value] as const, nextState ?? previous] as const;
+    });
+    if (next !== undefined) yield* PubSub.publish(changes, next);
+    return result;
   });
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
     function* (automatic: boolean) {
-      const settings = yield* settingsService.getSettings.pipe(
-        Effect.orElseSucceed((): ServerSettings | null => null),
-      );
-      const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
+      const settings = yield* settingsService.getSettings;
+      const entries = Object.entries(settings.usageLimitSources).filter(
         ([, config]) => config.enabled,
       );
       const previous = yield* Ref.get(stateRef);
@@ -301,13 +341,93 @@ export const make = Effect.gen(function* () {
         },
         { concurrency: "unbounded" },
       );
-      yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      yield* commitState((current) => [
+        keepLastGoodReadings(current, snapshots).map((candidate) => {
+          const existing = current.find(
+            (source) => source.id === candidate.id && source.endpoint === candidate.endpoint,
+          );
+          return existing && isOlderReading(candidate, existing) ? existing : candidate;
+        }),
+        undefined,
+      ]);
     },
     refreshLock.withPermits(1),
     Effect.ignoreCause({ log: true }),
   );
   const refresh = refreshSources(false);
   const automaticRefresh = refreshSources(true);
+
+  const publishOrigin = Effect.fn("UsageLimitSources.publishOrigin")(function* (
+    snapshots: ReadonlyArray<UsageLimitSourceSnapshot>,
+  ) {
+    if (snapshots.length === 0) return snapshots;
+    const settings = yield* settingsService.getSettings.pipe(Effect.option);
+    if (Option.isNone(settings)) return undefined;
+    const allEligible = snapshots.every((snapshot) => {
+      const config = settings.value.usageLimitSources[snapshot.id];
+      return config?.enabled === true && cliproxyEndpoint(config) === snapshot.endpoint;
+    });
+    if (!allEligible) return undefined;
+    const superseded = yield* commitState((previous) => {
+      const merged = keepLastGoodReadings(previous, snapshots);
+      const mergedById = new Map(merged.map((snapshot) => [snapshot.id, snapshot] as const));
+      const seen = new Set<UsageLimitSourceId>();
+      let hasNewerExisting = false;
+      const updated = previous.map((existing) => {
+        const candidate = mergedById.get(existing.id);
+        if (!candidate) return existing;
+        seen.add(existing.id);
+        if (isOlderReading(candidate, existing)) {
+          hasNewerExisting = true;
+          return existing;
+        }
+        return candidate;
+      });
+      for (const candidate of merged) {
+        if (!seen.has(candidate.id)) updated.push(candidate);
+      }
+      return [updated, hasNewerExisting] as const;
+    });
+    return superseded ? undefined : snapshots;
+  });
+
+  const readOriginOnce = Effect.fn("UsageLimitSources.readOrigin")(
+    function* (origin: string) {
+      const settings = yield* settingsService.getSettings;
+      const entries = Object.entries(settings.usageLimitSources).filter(
+        ([, config]) => config.enabled && cliproxyOrigin(config) === origin,
+      );
+      const snapshots = yield* Effect.forEach(
+        entries,
+        ([id, config]) => readSource(id as UsageLimitSourceId, config),
+        { concurrency: "unbounded" },
+      );
+      return yield* publishOrigin(snapshots);
+    },
+    Effect.catchCause((cause) => Effect.log(cause).pipe(Effect.as(undefined))),
+  );
+
+  // Coalesce concurrent origin lookups so burst 429s share one hub read.
+  const readOrigin = (origin: string) =>
+    // Register and fork atomically so an interrupted caller cannot strand an entry in the map.
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        const pending = inFlightOriginReads.get(origin);
+        if (pending !== undefined) return Effect.succeed(pending);
+        const deferred = Deferred.makeUnsafe<ReadonlyArray<UsageLimitSourceSnapshot> | undefined>();
+        inFlightOriginReads.set(origin, deferred);
+        return readOriginOnce(origin).pipe(
+          Effect.onExit((exit) => {
+            inFlightOriginReads.delete(origin);
+            return Deferred.succeed(deferred, Exit.isSuccess(exit) ? exit.value : undefined).pipe(
+              Effect.asVoid,
+            );
+          }),
+          Effect.forkIn(scope),
+          Effect.as(deferred),
+        );
+      }),
+    ).pipe(Effect.flatMap(Deferred.await));
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
@@ -334,8 +454,12 @@ export const make = Effect.gen(function* () {
     );
     // A redemption changes the reading, so a refused re-read must not bring back the one before it.
     const snapshot = yield* readSource(input.sourceId, config);
-    const previous = yield* Ref.get(stateRef);
-    yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
+    yield* commitState((previous) => [
+      previous.map((source) =>
+        source.id === input.sourceId && !isOlderReading(snapshot, source) ? snapshot : source,
+      ),
+      undefined,
+    ]);
     return result;
   }, refreshLock.withPermits(1));
 
@@ -407,6 +531,7 @@ export const make = Effect.gen(function* () {
     current: Ref.get(stateRef),
     consumeResetCredit,
     refresh,
+    readOrigin,
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {
@@ -451,10 +576,15 @@ export function hubPoolResetAt(
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{
+  /**
+   * A cached reading can fill in a known limit's reset. `freshOnly` is for proving a limit: a pool
+   * that was spent may have room again, so it counts only what its own refresh read.
+   */
   readonly resetAt: (
     driver: ProviderDriverKind,
     endpoint: string,
     model: string | null,
+    options: { readonly freshOnly: boolean },
   ) => Effect.Effect<string | null>;
 }>("t3/usage/UsageLimitResetFallback", {
   defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
@@ -465,20 +595,35 @@ export const layerResetFallback = Layer.effect(
   Effect.gen(function* () {
     const sources = yield* UsageLimitSources;
     return {
-      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
-        // Only the hub at the instance's endpoint serves its turns.
-        const atEndpoint = Effect.map(sources.current, (current) =>
-          current.filter((source) => source.origin === endpoint),
-        );
-        if ((yield* atEndpoint).length === 0) return null;
-        // The pool usually ran out after the last poll, so the cached accounts still show room.
-        yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
-        return hubPoolResetAt(
-          yield* atEndpoint,
-          driver,
-          model,
-          DateTime.toEpochMillis(yield* DateTime.now),
-        );
+      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (
+        driver,
+        endpoint,
+        model,
+        { freshOnly },
+      ) {
+        // Without the model, the pool is only this driver's accounts, and another may serve it.
+        if (freshOnly && !model?.trim()) return null;
+        const read = yield* sources.readOrigin(endpoint).pipe(Effect.timeoutOption("5 seconds"));
+        const fresh = Option.getOrUndefined(read);
+        if (freshOnly) {
+          const hubs = fresh ?? [];
+          // Proof needs every account that may serve the model, so an unknown one leaves it open.
+          const incomplete = hubs.some(
+            (hub) =>
+              hub.error !== undefined ||
+              (hub.unreadProviders?.length ?? 0) > 0 ||
+              hub.accounts.some(
+                (account) => account.driver !== driver && account.models === undefined,
+              ),
+          );
+          if (hubs.length === 0 || incomplete) return null;
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          // Hubs that share an origin route apart, so auto-resume waits until every hub has refilled.
+          const resets = hubs.map((hub) => hubPoolResetAt([hub], driver, model, now));
+          return resets.includes(null) ? null : (resets.toSorted().at(-1) ?? null);
+        }
+        const hubs = (yield* sources.current).filter((source) => source.origin === endpoint);
+        return hubPoolResetAt(hubs, driver, model, DateTime.toEpochMillis(yield* DateTime.now));
       }),
     };
   }),
