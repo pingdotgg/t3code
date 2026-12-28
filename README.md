@@ -113,7 +113,7 @@ You read the answer. Everything the agent said and did on the way there is one l
 
 ### Horizon, a quiet look
 
-Horizon is the new default theme. It is black, white and gray, so the color that is left means something. Use it light or dark, plain or with a planet behind the chat. Text is set in SF Pro on Apple devices and Inter elsewhere, code in Geist Mono. Every other theme and font is still there.
+Horizon is the new default theme. It is black, white and gray, so the color that is left means something. Use it light or dark, plain or with a planet behind the chat. Text is set in DM Sans, code in Geist Mono. Every other theme and font is still there.
 
 <img src="./.github/readme/better-t3/horizon.webp" width="100%" alt="A new chat on the Planet version of Horizon, split down the middle: light on the left, dark on the right" />
 

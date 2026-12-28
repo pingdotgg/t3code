@@ -5,9 +5,10 @@ import { T, useGT } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  BUNDLED_FONT_LABEL,
   displayFontFamily,
   isMonospaceFamily,
+  OFFERED_FONTS,
+  OFFERED_MONO_FONTS,
   queryInstalledFontFamilies,
 } from "../../appearanceFonts";
 import {
@@ -122,10 +123,10 @@ export function FontFamilyPicker({
   const enumeration = useFontEnumeration();
 
   const installed = enumeration.status === "granted" ? enumeration.families : [];
-  const families =
-    defaultFamily === BUNDLED_FONT_LABEL || installed.includes(BUNDLED_FONT_LABEL)
-      ? installed
-      : [BUNDLED_FONT_LABEL, ...installed];
+  const offered = (requireMonospace ? OFFERED_MONO_FONTS : OFFERED_FONTS).filter(
+    (family) => family !== defaultFamily && !installed.includes(family),
+  );
+  const families = [...offered, ...installed];
 
   const defaultLabel = gt({ context: "marks the default font" })`default`;
   const items = (() => {

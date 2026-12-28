@@ -13,7 +13,7 @@ import { getMessages, msg, onLocaleChange } from "gt-react";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import {
   applyAppearanceFontVariables,
-  BUNDLED_FONT_FAMILY,
+  BUNDLED_FONT_FAMILIES,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -152,8 +152,10 @@ function startClientAppearance(): void {
     }
   };
   subscribeClientSettings(apply);
-  // List markers are measured in the interface font, so measure again once the bundled one is in.
-  void document.fonts.load(`1em "${BUNDLED_FONT_FAMILY}"`).then(
+  // List markers are measured in the interface font, so measure again once the bundled ones are in.
+  void Promise.all(
+    BUNDLED_FONT_FAMILIES.map((family) => document.fonts.load(`1em "${family}"`)),
+  ).then(
     () => {
       applied = null;
       apply();
