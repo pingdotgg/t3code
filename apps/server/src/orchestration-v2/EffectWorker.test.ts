@@ -12,9 +12,12 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -25,11 +28,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -195,6 +201,209 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+const gatewayId = ProviderInstanceId.make("codex-t3");
+const limitedModel = "codex/gpt-6.3-astra";
+const otherModels = ["zcode/GLM-5.4", "capy/deepseek/deepseek-v4.1-flash-1214"];
+
+const makeLimitedLaunches = Effect.fn("makeLimitedLaunches")(function* (
+  auth: ServerProvider["auth"],
+  owner?: "t3" | "provider",
+) {
+  const snapshot = yield* SubscriptionRef.make<ServerProvider>({
+    instanceId: gatewayId,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth,
+    checkedAt: DateTime.formatIso(yield* DateTime.now),
+    models: [limitedModel, ...otherModels].map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: true,
+      capabilities: null,
+    })),
+    slashCommands: [],
+    skills: [],
+  });
+  const instance = {
+    instanceId: gatewayId,
+    driverKind: ProviderDriverKind.make("codex"),
+    ...(owner && { auth: { credentialBinding: { owner, key: "shared" } } }),
+    snapshot: { getSnapshot: SubscriptionRef.get(snapshot) },
+  } as ProviderInstance;
+  const layer = DelegateLaunches.layer.pipe(
+    Layer.updateService(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) => ({
+      ...empty,
+      getInstance: () => Effect.succeed(instance),
+      listInstances: Effect.succeed([instance]),
+    })),
+    Layer.updateService(ProviderRegistry.ProviderRegistry, (empty) => ({
+      ...empty,
+      getProviders: Effect.map(SubscriptionRef.get(snapshot), (provider) => [provider]),
+      streamChanges: Stream.map(SubscriptionRef.changes(snapshot), (provider) => [provider]),
+    })),
+    Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, ProviderRegistry.layerEmpty)),
+  );
+  const launches = Context.get(yield* Layer.build(layer), DelegateLaunches.DelegateLaunches);
+  const failedAt = yield* DateTime.now;
+  const refusal = {
+    id: TurnItemId.make("quota"),
+    providerThreadId,
+    startedAt: failedAt,
+    updatedAt: failedAt,
+    status: "failed",
+    failure: {
+      class: "usage_limit",
+      code: "usageLimitExceeded",
+      message: "Usage limit reached",
+      retryable: false,
+      resetAt: DateTime.formatIso(DateTime.add(failedAt, { hours: 1 })),
+    },
+  } as const;
+  yield* launches.observe(gatewayId, refusal, { model: limitedModel, timedRetries: new Map() });
+  yield* TestClock.adjust(1);
+  const slot = { capacity: 1, release: Effect.void };
+  const start = (model: string) =>
+    launches.acquire(gatewayId, threadId, RunAttemptId.make(model), slot, model).pipe(
+      Effect.flatMap(({ valid }) => valid),
+      Effect.scoped,
+    );
+  const succeed = (model: string, startedAt: number) =>
+    launches.finish(RunAttemptId.make("foreground"), true, {
+      instanceId: gatewayId,
+      model,
+      startedAt,
+    });
+  return {
+    launches,
+    snapshot,
+    start,
+    succeed,
+    refusal,
+    failedAt: DateTime.toEpochMillis(failedAt),
+  };
+});
+
+it.effect.each([
+  { auth: { type: "customEndpoint" }, owner: undefined },
+  { auth: { endpoint: "https://gateway.test" }, owner: "provider" },
+  { auth: { type: "customEndpoint" }, owner: "t3" },
+] as const)(
+  "isolates gateway upstreams and wakes queued delegates on a newer success (%o)",
+  ({ auth, owner }) =>
+    Effect.gen(function* () {
+      const { launches, start, succeed, failedAt } = yield* makeLimitedLaunches(
+        {
+          status: "authenticated",
+          ...auth,
+        },
+        owner,
+      );
+      assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, limitedModel]]);
+      const waiting = yield* start("codex/another-model").pipe(Effect.forkScoped);
+      for (const model of otherModels) assert.isTrue(yield* start(model));
+      yield* succeed("zcode/GLM-5.4", failedAt + 1);
+      yield* succeed(limitedModel, failedAt);
+      yield* TestClock.adjust(1);
+      assert.isUndefined(waiting.pollUnsafe());
+      yield* succeed(limitedModel, failedAt + 1);
+      assert.deepEqual(yield* launches.quotaBlocks, []);
+      assert.isTrue(yield* Fiber.join(waiting));
+    }),
+);
+
+it.effect("a later gateway refusal keeps its own retry delay after the quota reopens", () =>
+  Effect.gen(function* () {
+    const { launches, start, succeed, failedAt, refusal } = yield* makeLimitedLaunches({
+      status: "authenticated",
+      type: "customEndpoint",
+    });
+    const retryAt = yield* DateTime.now;
+    yield* launches.observe(
+      gatewayId,
+      {
+        ...refusal,
+        startedAt: retryAt,
+        updatedAt: retryAt,
+        status: "running",
+        failure: { ...refusal.failure, retryable: true },
+        retry: { attempt: 1, maxAttempts: null, retryDelayMs: 10_000 },
+      },
+      { model: limitedModel, timedRetries: new Map() },
+    );
+    const waiting = yield* start(limitedModel).pipe(Effect.forkScoped);
+    yield* succeed(limitedModel, failedAt + 1);
+    assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, limitedModel]]);
+    yield* TestClock.adjust(1);
+    yield* succeed(limitedModel, failedAt + 2);
+    assert.deepEqual(yield* launches.quotaBlocks, []);
+    yield* TestClock.adjust(9_998);
+    assert.isUndefined(waiting.pollUnsafe());
+    yield* TestClock.adjust(1);
+    assert.isTrue(yield* Fiber.join(waiting));
+  }),
+);
+
+it.effect("a successful turn cannot override a confirmed gateway quota", () =>
+  Effect.gen(function* () {
+    const { launches, snapshot, start, succeed, failedAt } = yield* makeLimitedLaunches({
+      status: "authenticated",
+      type: "customEndpoint",
+    });
+    const report = (usedPercent: number) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const checkedAt = DateTime.formatIso(now);
+        yield* SubscriptionRef.update(snapshot, (provider) => ({
+          ...provider,
+          checkedAt,
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "weekly",
+                kind: "weekly" as const,
+                label: "Weekly",
+                usedPercent,
+                resetsAt: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
+              },
+            ],
+          },
+        }));
+        yield* TestClock.adjust(1);
+      });
+    const waiting = yield* start(limitedModel).pipe(Effect.forkScoped);
+    yield* report(100);
+    yield* succeed(limitedModel, failedAt + 2);
+    assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, limitedModel]]);
+    assert.isUndefined(waiting.pollUnsafe());
+    yield* report(0);
+    assert.isTrue(yield* Fiber.join(waiting));
+  }),
+);
+
+it.effect("ordinary accounts share limits across model prefixes even after a success", () =>
+  Effect.gen(function* () {
+    const { launches, start, succeed, failedAt } = yield* makeLimitedLaunches(
+      {
+        status: "authenticated",
+        type: "chatgpt",
+        email: "user@example.test",
+      },
+      "provider",
+    );
+    const waiting = yield* start("zcode/GLM-5.4").pipe(Effect.forkScoped);
+    yield* succeed(limitedModel, failedAt + 1);
+    yield* TestClock.adjust(1);
+    assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, null]]);
+    assert.isUndefined(waiting.pollUnsafe());
+    yield* TestClock.adjust("1 hour");
+    assert.isTrue(yield* Fiber.join(waiting));
+  }),
 );
 
 const lockedIndexMessage =
