@@ -556,7 +556,7 @@ function transformNativeMarkdown(
   autolinks: boolean,
   documentChecks?: FileLinkChecks,
 ): string {
-  // Wrapping URLs in the tree the other edits use saves a parse; only CJK text needs its own.
+  // Wrapping URLs in the tree the other edits use saves a parse; only URLs that may end early need their own.
   const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
   const markdown = ownAutolinkParse ? markdownWithNativeAutolinks(input) : input;
   const linkUrls = autolinks && !ownAutolinkParse && /https?:\/\//i.test(markdown);

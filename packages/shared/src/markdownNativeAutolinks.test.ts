@@ -57,6 +57,8 @@ it.each([
   ["(http://a.dev/x_(y))를", "(<http://a.dev/x_(y)>)를"],
   ["http://a.dev/wiki/A_(b)의", "<http://a.dev/wiki/A_(b)의>"],
   ["http://a.dev/한글)을", "<http://a.dev/한글)을>"],
+  ["(http://a.dev/name_)을", "(<http://a.dev/name_>)을"],
+  ["http://a.dev/a)b(c)을", "<http://a.dev/a)b(c)을>"],
 ])("ends a bare URL at an unmatched paren before non-ASCII text: %s", (markdown, expected) => {
   expect(markdownWithNativeAutolinks(markdown)).toBe(expected);
 });

@@ -2,8 +2,9 @@ import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } fro
 import type { Processor, Transformer } from "unified";
 import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
-// A `)`, maybe closing emphasis too, with non-ASCII right after it, as in Korean `(http://a.dev/)을`.
-const PAREN_THEN_UNICODE = /\)[*_~]*(?=[^\x00-\x7f])/;
+// A URL whose `)`, maybe closing emphasis too, has non-ASCII right after it, as in Korean
+// `(http://a.dev/)을`. Narrow, so prose like `f(x)를` doesn't cost a streaming reply a full reparse.
+const PAREN_THEN_UNICODE = /(?:https?:\/\/|www\.)[!-~]*\)[*_~]*(?=[^\x00-\x7f])/i;
 
 /** Whether a bare URL in this text may need to end before GFM ends it. */
 export const mayEndAutolinksEarly = (text: string): boolean =>
@@ -15,7 +16,13 @@ function textAfterUnmatchedParen(url: string): number {
   if (index < 1) return -1;
   const head = url.slice(0, index).replace(/[*_~]+$/, "");
   if (!head.endsWith(")")) return -1;
-  return head.split(")").length > head.split("(").length ? index : -1;
+  // Parens pair in order, so in `a)b(c)` the last one is matched despite the stray before it.
+  let depth = 0;
+  for (const character of head.slice(0, -1)) {
+    if (character === "(") depth++;
+    else if (character === ")" && depth > 0) depth--;
+  }
+  return depth === 0 ? index : -1;
 }
 
 // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
@@ -38,7 +45,10 @@ function urlLengthBefore(label: string, at: number): number {
  */
 export function urlLengthBeforeParenSuffix(label: string): number {
   const at = textAfterUnmatchedParen(label);
-  return at < 0 ? -1 : urlLengthBefore(label, at);
+  if (at < 0) return -1;
+  const length = urlLengthBefore(label, at);
+  // Keep `_` and `~`, which remarkKeepAutolinkSuffixes restores for the remark pipeline.
+  return length + /^[_~]*/.exec(label.slice(length))![0].length;
 }
 
 /**

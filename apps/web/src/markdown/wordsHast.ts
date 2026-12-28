@@ -1122,18 +1122,25 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       if (child.position) props.href = restoreIpv6Host(props.href);
       // Words runs a bare URL past a `)` that closes nothing in it, into `(http://a.dev)를`.
       const label = child.children.length === 1 ? child.children[0] : undefined;
-      if (label?.type === "text" && /^https?:\/\//i.test(label.value)) {
+      const { start, end } = child.position ?? {};
+      // Written links keep their destination: only a bare URL's source is its own label.
+      if (
+        label?.type === "text" &&
+        /^(?:https?:\/\/|www\.)/i.test(label.value) &&
+        walk.source.slice(start?.offset, end?.offset) === label.value
+      ) {
         const length = urlLengthBeforeParenSuffix(label.value);
-        const tail = label.value.slice(length);
-        const suffix = encodeURI(tail);
-        // Only a bare URL's text is its own destination.
-        if (length > 0 && String(props.href).endsWith(suffix)) {
-          props.href = String(props.href).slice(0, -suffix.length);
-          label.value = label.value.slice(0, length);
-          (expanded ??= expandChildren(children)).replace(index, [
-            child,
-            { type: "text", value: tail },
-          ]);
+        if (length > 0) {
+          const tail = label.value.slice(length);
+          const suffix = encodeURI(tail);
+          if (String(props.href).endsWith(suffix)) {
+            props.href = String(props.href).slice(0, -suffix.length);
+            label.value = label.value.slice(0, length);
+            (expanded ??= expandChildren(children)).replace(index, [
+              child,
+              { type: "text", value: tail },
+            ]);
+          }
         }
       }
     } else if (tagName === "img" && typeof props.src === "string") {

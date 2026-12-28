@@ -750,13 +750,22 @@ describe("a bare URL whose unmatched paren runs into Unicode text", () => {
     ["(http://a.dev/)을", 'href="http://a.dev/">http://a.dev/</a>', ")을"],
     ["**(http://a.dev)**에서", 'href="http://a.dev">http://a.dev</a>', ")**에서"],
     ["(http://a.dev/x_(y))를", 'href="http://a.dev/x_(y)">http://a.dev/x_(y)</a>', ")를"],
+    ["(http://a.dev/name_)을", 'href="http://a.dev/name_">http://a.dev/name_</a>', ")을"],
+    ["(www.a.dev)을", 'href="http://www.a.dev">www.a.dev</a>', ")을"],
   ])("ends before the paren: %s", (markdown, link, tail) => {
     const html = wordsHtml(markdown);
     expect(html).toContain(link);
     expect(html.replace(/<[^>]*>/g, "")).toContain(tail);
   });
 
-  it("keeps a written link's destination", () => {
-    expect(wordsHtml("[http://a.dev/)을](http://b.dev/)")).toContain('href="http://b.dev/"');
+  it.each(["[http://a.dev/)을](<http://a.dev/)을>)", "<http://a.dev/)을>"])(
+    "keeps a delimited link whole: %s",
+    (markdown) => {
+      expect(wordsHtml(markdown)).toContain(">http://a.dev/)을</a>");
+    },
+  );
+
+  it.each(["http://a.dev/😀", "http://a.dev/a)b(c)을"])("leaves %s linked", (url) => {
+    expect(wordsHtml(url)).toContain(`>${url}</a>`);
   });
 });
