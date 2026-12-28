@@ -48,3 +48,30 @@ describe("Android workspace tab bar", () => {
     expect(titles.has(tab), `no title branch for the ${tab} tab`).toBe(true);
   });
 });
+
+// The floating iOS dock is a native UITabBar too. It builds its items from a fixed list, and a tab
+// missing from the list (Messaging and Bots were) is dropped from the bar without any error.
+describe("iOS workspace tab dock", () => {
+  const swift = NodeFS.readFileSync(
+    NodePath.resolve(
+      import.meta.dirname,
+      "../../../../modules/t3-native-controls/ios/T3SidebarTabBarView.swift",
+    ),
+    "utf8",
+  );
+  const built = [...(swift.match(/for tab in \[([^\]]+)\]/)?.[1] ?? "").matchAll(/"(\w+)"/g)].map(
+    (match) => match[1]!,
+  );
+  const symbols = branches(swift, /"(\w+)": "([\w.]+)"/g);
+
+  it.each(tabs)("%s is built into the dock", (tab) => {
+    expect(built, `the dock never builds an item for the ${tab} tab`).toContain(tab);
+  });
+
+  it.each(tabs.filter((tab) => tab !== "pullRequests" && tab !== "issues"))(
+    "%s has an SF Symbol",
+    (tab) => {
+      expect(symbols.has(tab), `no SF Symbol for the ${tab} tab`).toBe(true);
+    },
+  );
+});

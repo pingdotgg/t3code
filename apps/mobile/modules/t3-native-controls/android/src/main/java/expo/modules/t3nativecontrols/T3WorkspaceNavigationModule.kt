@@ -453,7 +453,7 @@ class T3WorkspaceNavigationView(
     "bots" -> "Bots"
     "workflows" -> "Workflows"
     "usage" -> "Usage"
-    else -> "Settings"
+    else -> "More"
   }
 
   private fun expandedTabTitle(tab: String) =
@@ -469,7 +469,8 @@ class T3WorkspaceNavigationView(
       "issues" -> R.drawable.t3_issues
       "workflows" -> R.drawable.t3_workflows
       "usage" -> R.drawable.t3_usage
-      "settings" -> R.drawable.t3_settings
+      // Settings is the More page: it lists pull requests, issues and usage with Settings itself.
+      "settings" -> R.drawable.t3_more
       // Never the Settings gear: an unmapped tab must not look like Settings.
       // android-tab-icons.test.ts fails when a tab reaches this branch.
       else -> R.drawable.t3_menu

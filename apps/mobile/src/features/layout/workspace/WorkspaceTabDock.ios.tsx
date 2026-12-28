@@ -47,7 +47,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const gt = useGT();
   const m = useMessages();
   const tabLabels = Object.fromEntries(
-    tabs.map((tab) => [tab, tab === "settings" ? gt`Settings` : m(WORKSPACE_TAB_LABELS[tab])]),
+    tabs.map((tab) => [tab, tab === "settings" ? gt`More` : m(WORKSPACE_TAB_LABELS[tab])]),
   );
   const { colors, colorScheme } = useControlTheme();
   const compose = useWorkspaceCompose();

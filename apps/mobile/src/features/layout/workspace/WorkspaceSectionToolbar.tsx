@@ -51,8 +51,8 @@ export function WorkspaceTabToolbarButtons() {
       ))}
       <Toolbar.Button
         identifier="workspace-tab-settings"
-        accessibilityLabel={gt`Settings`}
-        icon="gearshape"
+        accessibilityLabel={gt`More`}
+        icon="square.grid.2x2"
         tintColor={selected === "settings" ? selectedTint : undefined}
         onPress={() => selectTab("settings")}
       />

@@ -70,7 +70,9 @@ interface NativeNavigationProps extends ViewProps {
 const TAB_TITLES = {
   ...NAVIGATION_TAB_LABELS,
   threads: msg({ context: "navigation tab, list of chat threads" })`Chats`,
-  settings: msg("Settings"),
+  settings: msg({
+    context: "navigation tab, the page with pull requests, issues, usage and settings",
+  })`More`,
 };
 
 const NativeNavigation = requireNativeView<NativeNavigationProps>("T3WorkspaceNavigation");
