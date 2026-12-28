@@ -314,6 +314,24 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 
+  it.effect("rejects HTTP(S) repository URLs without a valid project path locally", () =>
+    Effect.gen(function* () {
+      const glab = yield* GitLabCli.GitLabCli;
+      for (const repository of [
+        "https://gitlab.example.com/-/profile",
+        "https://user:secret@gitlab.example.com/group/%zz?token=1",
+      ]) {
+        const error = yield* Effect.flip(glab.getRepositoryCloneUrls({ cwd: "/repo", repository }));
+        expect(error).toMatchObject({
+          _tag: "GitLabCliCommandError",
+          userFacingDetail: "Enter a valid GitLab project URL.",
+          cause: "Enter a valid GitLab project URL.",
+        });
+      }
+      expect(mockedRun).not.toHaveBeenCalled();
+    }),
+  );
+
   it.effect.each([
     { host: "gitlab.com", withheld: {} },
     {

@@ -29,6 +29,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
+const INVALID_REPOSITORY_URL = "Enter a valid GitLab project URL.";
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -486,7 +487,7 @@ function parseRepositoryPath(repository: string): {
 function parseRepositoryLookup(repository: string): {
   readonly host: string | null;
   readonly projectPath: string;
-} {
+} | null {
   const trimmed = repository.trim();
   if (!/^https?:\/\//i.test(trimmed)) return { host: null, projectPath: repository };
   try {
@@ -495,11 +496,9 @@ function parseRepositoryLookup(repository: string): {
       .replace(/\/-(?:\/.*)?$/, "")
       .replace(/^\/+|\/+$/g, "")
       .replace(/\.git$/, "");
-    return projectPath.length === 0
-      ? { host: null, projectPath: repository }
-      : { host: url.host, projectPath };
+    return projectPath.length === 0 ? null : { host: url.host, projectPath };
   } catch {
-    return { host: null, projectPath: repository };
+    return null;
   }
 }
 
@@ -785,7 +784,19 @@ export const make = Effect.gen(function* () {
       );
     }),
     getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
-      const { host, projectPath } = parseRepositoryLookup(input.repository);
+      const lookup = parseRepositoryLookup(input.repository);
+      if (lookup === null) {
+        return Effect.fail(
+          new GitLabCliCommandError({
+            operation: "execute",
+            command: "glab",
+            cwd: input.cwd,
+            cause: INVALID_REPOSITORY_URL,
+            userFacingDetail: INVALID_REPOSITORY_URL,
+          }),
+        );
+      }
+      const { host, projectPath } = lookup;
       return execute({
         cwd: input.cwd,
         ...(host === null ? {} : { callerNamedHost: host }),
