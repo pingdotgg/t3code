@@ -93,6 +93,7 @@ function candidate(
       providerSessionId,
       title: "Imported thread",
       model: modelSelection.model,
+      contextTokens: null,
       createdAt: timestamp,
       updatedAt: timestamp,
       omittedMessageCount: 0,

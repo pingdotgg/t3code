@@ -446,6 +446,8 @@ const make = Effect.gen(function* () {
             lastRunOrdinal: null,
             handoffIds: [],
             forkedFrom: null,
+            contextUsage:
+              thread.contextTokens === null ? null : { usedTokens: thread.contextTokens },
             pendingBackgroundTasks: [],
             createdAt,
             updatedAt,
