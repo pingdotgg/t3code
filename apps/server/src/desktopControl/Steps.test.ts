@@ -201,3 +201,51 @@ describe("desktop_step", () => {
     }),
   );
 });
+
+describe("Actor.parseLocateReply", () => {
+  const ultrawide = { data: "jpeg", width: 1568, height: 656 };
+
+  it.effect("accepts Qwen3-VL [x, y] pair in x and scales its 0-1000 coordinates", () =>
+    Effect.gen(function* () {
+      const normalized = Actor.usesNormalizedGrid("qwen/qwen3-vl-30b-a3b-instruct");
+      expect(normalized).toBe(true);
+      expect(Actor.usesNormalizedGrid("claude-haiku-4-5")).toBe(false);
+
+      const first = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "x": [820, 213], "y": 213}',
+        { normalized },
+      );
+      expect(first).toEqual({ kind: "found", x: 1286, y: 140 });
+
+      const second = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "x": [557, 122], "y": 122}',
+        { normalized },
+      );
+      expect(second).toEqual({ kind: "found", x: 873, y: 80 });
+
+      const pairOnly = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "x": [500, 500]}',
+        {
+          normalized,
+        },
+      );
+      expect(pairOnly).toEqual({ kind: "found", x: 784, y: 328 });
+
+      const box = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "bbox_2d": [400, 200, 600, 400]}',
+        { normalized },
+      );
+      expect(box).toEqual({ kind: "found", x: 784, y: 197 });
+
+      const rawPixels = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "x": 1287, "y": 143}',
+      );
+      expect(rawPixels).toEqual({ kind: "found", x: 1287, y: 143 });
+    }),
+  );
+});
