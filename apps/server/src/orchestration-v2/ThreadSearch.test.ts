@@ -393,6 +393,51 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
+  it.effect("keeps exact phrase search within its whitespace gap", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:search-phrase-gap");
+      const matching = ThreadId.make("thread:search-phrase-gap-matching");
+      const punctuation = ThreadId.make("thread:search-phrase-gap-punctuation");
+      const distant = ThreadId.make("thread:search-phrase-gap-distant");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(matching, project),
+          message(
+            matching,
+            "phrase-gap-matching",
+            "assistant",
+            `Then alpha${" ".repeat(16)}beta before you push`,
+          ),
+          thread(punctuation, project),
+          message(
+            punctuation,
+            "phrase-gap-punctuation",
+            "assistant",
+            "Then alpha/beta before you push",
+          ),
+          thread(distant, project),
+          message(
+            distant,
+            "phrase-gap-distant",
+            "assistant",
+            `Then alpha${" ".repeat(17)}beta before you push`,
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      const result = yield* search.search({ query: '"alpha beta"' });
+      assert.deepEqual(
+        result.matches.map((match) => match.threadId),
+        [matching],
+      );
+    }),
+  );
+
   it.effect("indexes a message when it finishes streaming and follows later edits", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

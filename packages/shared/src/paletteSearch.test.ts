@@ -825,6 +825,24 @@ describe("findSearchTokenRanges", () => {
     expect(highlighted(findSearchTokenRanges(text, "किताबे"))).toEqual(["किताबें"]);
     expect(highlighted([{ start: 13, end: 15 }])).toEqual(["👍🏽"]);
   });
+
+  it("keeps exact phrase highlights contiguous through markdown and literal symbols", () => {
+    expect(findSearchTokenRanges("**run vp**", '"run vp"')).toEqual([{ start: 2, end: 8 }]);
+    expect(findSearchTokenRanges("_run vp_", '"run vp"')).toEqual([{ start: 1, end: 7 }]);
+    for (const symbol of ["_", "*", "~", "`"]) {
+      const text = `foo${symbol}bar baz`;
+      expect(findSearchTokenRanges(text, `"foo${symbol}bar baz"`), text).toEqual([
+        { start: 0, end: text.length },
+      ]);
+    }
+    expect(findSearchTokenRanges("Then run vp test** before you push", '"run vp test"')).toEqual([
+      { start: 5, end: 16 },
+    ]);
+    expect(findSearchTokenRanges("Then Cafe\u0301** open late", '"cafe open"')).toEqual([
+      { start: 5, end: 10 },
+      { start: 13, end: 17 },
+    ]);
+  });
 });
 
 describe("scoreMessageMatch", () => {

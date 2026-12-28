@@ -1401,7 +1401,7 @@ function wordsTogether(
   const formatting = String.raw`[*_~\x60]*`;
   return exact
     ? new RegExp(
-        `${escaped.join(`${formatting}${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}${formatting}`)}${formatting}${accents("")}`,
+        `${escaped.join(`${between}${formatting}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}${formatting}`)}${accents("")}`,
         "giu",
       )
     : new RegExp(
@@ -1811,23 +1811,33 @@ export function findSearchTokenRanges(
         found !== null;
         found = findPhrase(text, searched, phrase, found.end)
       ) {
-        if (!/[*_~`]/.test(text.slice(found.start, found.end))) {
-          ranges.push(found);
-          continue;
-        }
+        const wordRanges: SearchRange[] = [];
         for (const word of phraseWords) {
           const wordPattern = new RegExp(accentedWordPattern(word, voiced), "gu");
           for (const hit of tokenHits(searched.slice(found.start, found.end), wordPattern)) {
             const start = found.start + hit.start;
             const end = found.start + hit.end;
-            ranges.push({
-              start,
-              end:
-                end > start && ALPHANUMERIC.test(text[end - 1] ?? "")
-                  ? skipAccents(text, end)
-                  : end,
-            });
+            wordRanges.push({ start, end });
           }
+        }
+        let formattingOutsideWords = false;
+        for (let position = found.start; position < found.end; position++) {
+          if (!/[*_~`]/.test(text[position] ?? "")) continue;
+          if (!wordRanges.some(({ start, end }) => position >= start && position < end)) {
+            formattingOutsideWords = true;
+            break;
+          }
+        }
+        if (!formattingOutsideWords) {
+          ranges.push(found);
+          continue;
+        }
+        for (const { start, end } of wordRanges) {
+          ranges.push({
+            start,
+            end:
+              end > start && ALPHANUMERIC.test(text[end - 1] ?? "") ? skipAccents(text, end) : end,
+          });
         }
       }
     }
