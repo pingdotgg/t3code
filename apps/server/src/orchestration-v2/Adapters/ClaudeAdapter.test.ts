@@ -14388,5 +14388,36 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         assert.equal(goals.at(-1)?.status, "active");
       }).pipe(Effect.provide(layerAdapterTest)),
     );
+
+    it.effect("normalizes missing input on streamed tool_use content_block_start to {}", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Read the file");
+        yield* h.claude.emitAll([
+          F.streamDelta({ type: "message_start", message: { id: "msg_tool_no_input" } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "tool_use", id: "toolu_no_input", name: "Read" } as never,
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "input_json_delta", partial_json: '{"file_path":"README.md"}' },
+          }),
+          F.streamDelta({ type: "content_block_stop", index: 0 }),
+          F.streamDelta({ type: "message_stop" }),
+          F.result({ result: "Done." }),
+        ]);
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+        const toolEvents = h.harness
+          .eventsOf("turn_item.updated")
+          .filter((e) => e.turnItem.type === "dynamic_tool");
+        assert.ok(toolEvents.length > 0);
+        for (const event of toolEvents) {
+          assert.notEqual(event.turnItem.input, undefined);
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
   });
 });
