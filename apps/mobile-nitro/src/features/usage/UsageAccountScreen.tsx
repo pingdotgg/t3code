@@ -17,7 +17,7 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import { formatStaleLimitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -190,6 +190,7 @@ export function UsageAccountScreen() {
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
+  const staleNotice = account ? formatStaleLimitsNotice(account.limits, now, m) : null;
 
   return (
     <ScrollPage
@@ -260,6 +261,19 @@ export function UsageAccountScreen() {
             {reset && reset.restoresPercent > 0 ? (
               <Text fontSize={14} color={theme.secondary}>
                 {m(msg`Restores ${{ percent: reset.restoresPercent }}% of the pool`)}
+              </Text>
+            ) : null}
+            {staleNotice ? (
+              <Text
+                fontSize={14}
+                color={
+                  account.limits.lastRefreshFailedAt === undefined
+                    ? theme.secondary
+                    : theme.warningForeground
+                }
+                numberOfLines={0}
+              >
+                {staleNotice}
               </Text>
             ) : null}
           </Card>

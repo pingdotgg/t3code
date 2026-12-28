@@ -19,6 +19,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatStaleLimitsNotice,
   poolStaleLimitsNotices,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
@@ -790,6 +791,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
+  const staleNotice = account ? formatStaleLimitsNotice(account.limits, now, m) : null;
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -874,6 +877,17 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <T>
                     Restores <Var>{reset.restoresPercent}</Var>% of the pool
                   </T>
+                </Text>
+              ) : null}
+              {staleNotice ? (
+                <Text
+                  className={
+                    account.limits.lastRefreshFailedAt === undefined
+                      ? "text-sm text-foreground-muted"
+                      : "text-sm text-warning-foreground"
+                  }
+                >
+                  {staleNotice}
                 </Text>
               ) : null}
             </View>

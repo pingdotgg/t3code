@@ -6,7 +6,6 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -1148,7 +1147,7 @@ describe("makeManagedServerProvider", () => {
   );
 
   it.effect(
-    "rereads a window after it resets and retries failed reads with backoff until one lands",
+    "rereads an expired window on the interval of a healthy provider until a read lands",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -1156,7 +1155,6 @@ describe("makeManagedServerProvider", () => {
           const initialCheckedAt = isoAt(t0);
           const resetsAt1 = isoAt(t0 + 60 * 60_000);
           const resetsAt2 = isoAt(t0 + 7 * 24 * 60 * 60_000);
-          const delayMs = 10_000;
           yield* TestClock.setTime(t0);
 
           const initialWindows = [
@@ -1189,7 +1187,7 @@ describe("makeManagedServerProvider", () => {
             checkUsageLimits: Effect.gen(function* () {
               const attempt = yield* Ref.updateAndGet(usageChecks, (count) => count + 1);
               const nowIso = isoAt(yield* Clock.currentTimeMillis);
-              if (attempt <= 6) {
+              if (attempt === 1) {
                 return makeUnavailableUsageLimits({ checkedAt: nowIso, reason: "probeFailed" });
               }
               return {
@@ -1218,41 +1216,26 @@ describe("makeManagedServerProvider", () => {
           yield* Deferred.succeed(releaseInitialCheck, undefined);
           yield* Queue.take(published);
 
-          // Attempt 1 fails at T0 + 1h + delay -> keeps bars + original checkedAt, stamps lastRefreshFailedAt.
-          yield* TestClock.adjust(Duration.millis(60 * 60_000 + delayMs));
-          const firstFailedAt = isoAt(t0 + 60 * 60_000 + delayMs);
-          const afterFirstFailure = yield* Queue.take(published);
-          assert.strictEqual(yield* Ref.get(usageChecks), 1);
-          assert.deepStrictEqual(afterFirstFailure.usageLimits?.windows, initialWindows);
-          assert.strictEqual(afterFirstFailure.usageLimits?.checkedAt, initialCheckedAt);
-          assert.strictEqual(afterFirstFailure.usageLimits?.lastRefreshFailedAt, firstFailedAt);
-
-          // Exponential backoff schedule: 30s -> 60s -> 120s -> 240s -> 480s -> 900s (15m cap).
-          // Consecutive failures keep the original lastRefreshFailedAt stamp without republishing churn.
-          const expectedBackoffsMs = [30_000, 60_000, 120_000, 240_000, 480_000, 900_000] as const;
-          let expectedAttempt = 1;
-          for (const backoffMs of expectedBackoffsMs) {
-            yield* TestClock.adjust(Duration.millis(backoffMs - 1));
-            assert.strictEqual(yield* Ref.get(usageChecks), expectedAttempt);
-            yield* TestClock.adjust(Duration.millis(1));
-            expectedAttempt += 1;
-            assert.strictEqual(yield* Ref.get(usageChecks), expectedAttempt);
-            if (expectedAttempt <= 6) {
-              const current = yield* provider.getSnapshot;
-              assert.deepStrictEqual(current.usageLimits?.windows, initialWindows);
-              assert.strictEqual(current.usageLimits?.checkedAt, initialCheckedAt);
-              assert.strictEqual(current.usageLimits?.lastRefreshFailedAt, firstFailedAt);
-            } else {
-              const nextPublished = yield* Queue.take(published);
-              assert.strictEqual(nextPublished.usageLimits?.windows[0]?.usedPercent, 0);
-              assert.strictEqual(nextPublished.usageLimits?.windows[0]?.resetsAt, resetsAt2);
-              assert.isUndefined(nextPublished.usageLimits?.lastRefreshFailedAt);
-            }
-          }
-
-          // After recovery, retries stop completely.
           yield* TestClock.adjust("1 hour");
-          assert.strictEqual(yield* Ref.get(usageChecks), 7);
+          assert.strictEqual(yield* Ref.get(usageChecks), 0);
+
+          // A failed read keeps the bars and their age, and says that it failed.
+          yield* TestClock.adjust("5 minutes");
+          const failed = yield* Queue.take(published);
+          assert.strictEqual(yield* Ref.get(usageChecks), 1);
+          assert.deepStrictEqual(failed.usageLimits, {
+            checkedAt: initialCheckedAt,
+            windows: initialWindows,
+            lastRefreshFailedAt: isoAt(t0 + 65 * 60_000),
+          });
+
+          yield* TestClock.adjust("5 minutes");
+          const recovered = yield* Queue.take(published);
+          assert.strictEqual(recovered.usageLimits?.windows[0]?.resetsAt, resetsAt2);
+          assert.isUndefined(recovered.usageLimits?.lastRefreshFailedAt);
+
+          yield* TestClock.adjust("1 hour");
+          assert.strictEqual(yield* Ref.get(usageChecks), 2);
         }),
       ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
   );

@@ -16,6 +16,7 @@ import {
   providerProbeEnvironment,
   resolveProviderProbeTimeoutMs,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -158,6 +159,7 @@ const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cw
     models: yield* copilotCall("models.own", () => client.ownModels()),
     autoTiers: [],
     quota: undefined,
+    quotaFailed: false,
     account: undefined,
   };
   if (!auth.isAuthenticated) {
@@ -198,7 +200,15 @@ const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cw
     }
     if (Result.isFailure(listed)) return yield* listed.failure;
   }
-  return { auth, ...listed.success, quota, account, skills, agents };
+  return {
+    auth,
+    ...listed.success,
+    quota,
+    quotaFailed: quota === undefined,
+    account,
+    skills,
+    agents,
+  };
 });
 
 /** `models` holds the full catalog, and is absent when Copilot could not list it. */
@@ -273,11 +283,16 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
   if (found.noAccess !== undefined) {
     return failed(found.noAccess, { auth: signedInAuth(found.auth) });
   }
-  const { auth, models, autoTiers, quota, account, skills, agents } = found;
+  const { auth, models, autoTiers, quota, quotaFailed, account, skills, agents } = found;
   const plan = account?.plan;
   const label = plan === undefined ? undefined : PLAN_LABELS[plan];
+  // A failed read is reported as one, or it would look like a plan without limits.
   const usageLimits =
-    quota === undefined ? undefined : copilotUsageLimits(quota, checkedAt, account?.quotaReset);
+    quota !== undefined
+      ? copilotUsageLimits(quota, checkedAt, account?.quotaReset)
+      : quotaFailed
+        ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
+        : undefined;
   const probe: ProviderProbeResult = {
     installed: true,
     version,

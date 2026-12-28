@@ -1302,6 +1302,47 @@ function projectFileFailureContext(
 
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
+const onlyUsageLimitsChanged = (
+  previous: ReadonlyArray<ServerProvider>,
+  next: ReadonlyArray<ServerProvider>,
+): boolean => {
+  const deltas = serverProviderUsageLimitsDeltas(previous, next);
+  if (deltas === null) return false;
+  const before = new Map(previous.map((provider) => [provider.instanceId, provider.usageLimits]));
+  // A check that only confirmed the reading can wait with the other status updates.
+  return deltas.some(
+    ({ instanceId, usageLimits }) =>
+      !sameJsonValue(before.get(instanceId) ?? null, usageLimits, true),
+  );
+};
+
+/**
+ * Drops the first element, the state the client already has, and sends a new usage reading at once,
+ * since someone may be watching the meter. Every element is the full state, so one that replaces a
+ * waiting status change still carries it.
+ */
+const debounceExceptUsageLimits = <E, R>(
+  updates: Stream.Stream<ReadonlyArray<ServerProvider>, E, R>,
+) =>
+  updates.pipe(
+    Stream.mapAccum(
+      (): ReadonlyArray<ServerProvider> | null => null,
+      (previous, providers) => [
+        providers,
+        previous === null
+          ? []
+          : [{ providers, immediate: onlyUsageLimitsChanged(previous, providers) }],
+      ],
+    ),
+    Stream.switchMap(({ providers, immediate }) =>
+      immediate
+        ? Stream.succeed(providers)
+        : Stream.fromEffect(
+            Effect.as(Effect.sleep(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)), providers),
+          ),
+    ),
+  );
+
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 
@@ -2826,13 +2867,18 @@ export const layerServerConfigWsRpc = (options: {
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([serverConfig.providers]), updates),
                 Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
-                Stream.drop(1),
+                (updates) =>
+                  input.usageLimitDeltas === true
+                    ? debounceExceptUsageLimits(updates)
+                    : updates.pipe(
+                        Stream.drop(1),
+                        Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
+                      ),
                 Stream.map((providers) => ({
                   version: 1 as const,
                   type: "providerStatuses" as const,
                   payload: { providers },
                 })),
-                Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
               );
               // Gate capability-specific events; older clients reject them and lose their config subscription.
               const environmentThemeUpdates =

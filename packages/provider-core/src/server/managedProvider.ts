@@ -71,12 +71,7 @@ const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
 // Bounds `provider.refresh` so a stalled or long-lived enrichment cannot wedge callers indefinitely.
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 // Providers can take a moment to roll a window over once it resets.
-const EXPIRED_WINDOW_REFRESH_DELAY_MS = 10_000;
-const EXPIRED_WINDOW_RETRY_MS = 30_000;
-const EXPIRED_WINDOW_MAX_RETRY_MS = 15 * 60_000;
-// A monthly reset is past the longest timer Node takes, and a sleeping machine stops timers.
-const EXPIRED_WINDOW_MAX_WAIT_MS = 60 * 60_000;
-const EXPIRED_WINDOW_INACTIVE_RETRY = "60 seconds";
+const WINDOW_ROLLOVER_GRACE_MS = 10_000;
 
 /**
  * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
@@ -118,8 +113,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly recoverUsageOnInterval?: boolean;
   /** Rereads shown usage windows on the interval; an undefined result keeps the current reading. */
   readonly refreshUsageOnInterval?: Effect.Effect<UsageLimitsProbeResult>;
-  /** Rereads a window past its reset when neither usage read above does it, as in Antigravity. */
-  readonly refreshExpiredUsage?: Effect.Effect<void>;
   readonly invalidateUsageCache?: Effect.Effect<void>;
   readonly enrichSnapshot?: (input: {
     readonly settings: Settings;
@@ -157,11 +150,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     PubSub.unbounded<ServerProvider>(),
     PubSub.shutdown,
   );
-  const expiredWindowWake = yield* Queue.sliding<void>(1);
-  const publishChange = (snapshot: ServerProvider) =>
-    Queue.offer(expiredWindowWake, undefined).pipe(
-      Effect.andThen(PubSub.publish(changesPubSub, snapshot)),
-    );
   const initialSettings = yield* input.getSettings;
   const initialSnapshot = yield* input.initialSnapshot(initialSettings);
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
@@ -190,7 +178,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ? ([state.snapshot, { ...state, published: true }] as const)
         : ([null, state] as const),
     ).pipe(
-      Effect.flatMap((snapshot) => (snapshot === null ? Effect.void : publishChange(snapshot))),
+      Effect.flatMap((snapshot) =>
+        snapshot === null ? Effect.void : PubSub.publish(changesPubSub, snapshot),
+      ),
     );
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
@@ -219,7 +209,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     if (snapshotToPublish === null) {
       return;
     }
-    yield* publishChange(snapshotToPublish);
+    yield* PubSub.publish(changesPubSub, snapshotToPublish);
   });
 
   const restartSnapshotEnrichment = Effect.fn("restartSnapshotEnrichment")(function* (
@@ -429,7 +419,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           }
         }
         if (!deferPublish) {
-          yield* publishChange(snapshot);
+          yield* PubSub.publish(changesPubSub, snapshot);
         }
         yield* restore(restartSnapshotEnrichment(nextSettings, snapshot, generation)).pipe(
           Effect.onInterrupt(() => publishPendingSnapshot(generation)),
@@ -479,7 +469,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ] as const;
       });
       if (snapshotToPublish !== null) {
-        yield* publishChange(snapshotToPublish);
+        yield* PubSub.publish(changesPubSub, snapshotToPublish);
       }
     },
   );
@@ -607,7 +597,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ] as const;
     });
     if (next !== null) {
-      yield* publishChange(next);
+      yield* PubSub.publish(changesPubSub, next);
     }
   });
 
@@ -643,24 +633,32 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
   });
 
-  const intervalUsageRead = (snapshot: ServerProvider) => {
+  const needsProviderRefresh = (snapshot: ServerProvider) =>
+    input.refreshOnInterval !== false &&
+    (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
+
+  const intervalUsageRead = (snapshot: ServerProvider, nowMs: number) => {
     if (!snapshot.installed || snapshot.status !== "ready") return undefined;
     if (snapshot.auth.status !== "authenticated") return undefined;
     if (input.recoverUsageOnInterval && snapshot.usageLimits?.unavailable?.reason === "probeFailed")
       return input.checkUsageLimits;
-    return snapshot.usageLimits?.windows.length ? input.refreshUsageOnInterval : undefined;
+    if (!snapshot.usageLimits?.windows.length) return undefined;
+    if (input.refreshUsageOnInterval || needsProviderRefresh(snapshot))
+      return input.refreshUsageOnInterval;
+    // Nothing else rereads a healthy provider the interval skips, so its spent window would
+    // outlive its reset.
+    const resetAt = nextPendingWindowResetMs(snapshot.usageLimits);
+    return resetAt !== null && resetAt + WINDOW_ROLLOVER_GRACE_MS <= nowMs
+      ? input.checkUsageLimits
+      : undefined;
   };
-
-  const needsProviderRefresh = (snapshot: ServerProvider) =>
-    input.refreshOnInterval !== false &&
-    (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
 
   const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* (
     deferFailure: boolean,
   ) {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
-    const usageRead = intervalUsageRead(snapshot);
+    const usageRead = intervalUsageRead(snapshot, yield* Clock.currentTimeMillis);
     if (!usageRead) {
       if (needsProviderRefresh(snapshot)) {
         yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure });
@@ -670,23 +668,23 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     yield* usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(usageRead));
   });
 
-  const hasBackgroundDemand = (instanceId: ServerProvider["instanceId"]) =>
-    Effect.all([
-      host.shouldRunBackgroundWork({ type: "provider-status" }),
-      host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
-    ]).pipe(Effect.map(([generic, instance]) => generic || instance));
-
   const shouldRefreshOnInterval = Effect.gen(function* () {
     const state = yield* Ref.get(snapshotStateRef);
+    const nowMs = yield* Clock.currentTimeMillis;
     // A disabled instance has nothing to probe; a periodic check would only
     // republish a snapshot that differs in checkedAt.
     if (
       !state.snapshot.enabled ||
-      (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
+      (!intervalUsageRead(state.snapshot, nowMs) && !needsProviderRefresh(state.snapshot))
     ) {
       return false;
     }
-    return yield* hasBackgroundDemand(state.snapshot.instanceId);
+    const instanceId = state.snapshot.instanceId;
+    const [genericDemand, instanceDemand] = yield* Effect.all([
+      host.shouldRunBackgroundWork({ type: "provider-status" }),
+      host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
+    ]);
+    return genericDemand || instanceDemand;
   });
 
   const getRefreshInterval =
@@ -758,66 +756,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   ).pipe(
     (loop) => (input.delayFirstInterval ? Effect.andThen(Deferred.await(firstCheck), loop) : loop),
     // Runs for the provider's lifetime; under this span every check would join one endless trace.
-    Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
-    Effect.forkScoped,
-  );
-
-  const expiredWindowReset = (snapshot: ServerProvider) =>
-    snapshot.enabled &&
-    snapshot.installed &&
-    snapshot.status === "ready" &&
-    snapshot.auth.status === "authenticated"
-      ? nextPendingWindowResetMs(snapshot.usageLimits)
-      : null;
-  const refreshExpiredUsage =
-    input.refreshExpiredUsage ??
-    (input.refreshUsageOnInterval
-      ? usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(input.refreshUsageOnInterval))
-      : refreshUsage());
-  let failedReset: {
-    readonly at: number;
-    readonly retryMs: number;
-    readonly dueAt: number;
-  } | null = null;
-
-  // The interval skips a healthy idle provider, so its window would show the old usage long after
-  // it reset. Each reset is read once, then retried with backoff until a read lands.
-  yield* Effect.forever(
-    Effect.gen(function* () {
-      yield* Queue.clear(expiredWindowWake);
-      const { snapshot } = yield* Ref.get(snapshotStateRef);
-      const resetAt = expiredWindowReset(snapshot);
-      if (resetAt === null) {
-        yield* Queue.take(expiredWindowWake);
-        return;
-      }
-      const failed = failedReset?.at === resetAt ? failedReset : null;
-      const dueAt = failed?.dueAt ?? resetAt + EXPIRED_WINDOW_REFRESH_DELAY_MS;
-      const waitMs = dueAt - (yield* Clock.currentTimeMillis);
-      if (waitMs > 0) {
-        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the reset against a newer snapshot, not a timeout
-        yield* Effect.raceFirst(
-          Effect.sleep(Math.min(waitMs, EXPIRED_WINDOW_MAX_WAIT_MS)),
-          Queue.take(expiredWindowWake),
-        );
-        return;
-      }
-      if (!(yield* hasBackgroundDemand(snapshot.instanceId))) {
-        yield* Effect.sleep(EXPIRED_WINDOW_INACTIVE_RETRY);
-        return;
-      }
-      yield* refreshExpiredUsage.pipe(Effect.ignoreCause({ log: true }));
-      const retryMs = failed
-        ? Math.min(failed.retryMs * 2, EXPIRED_WINDOW_MAX_RETRY_MS)
-        : EXPIRED_WINDOW_RETRY_MS;
-      failedReset = {
-        at: resetAt,
-        retryMs,
-        dueAt: (yield* Clock.currentTimeMillis) + retryMs,
-      };
-    }),
-  ).pipe(
-    (loop) => Effect.andThen(Deferred.await(firstCheck), loop),
     Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
     Effect.forkScoped,
   );
