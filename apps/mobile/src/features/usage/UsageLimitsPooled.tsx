@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectHttpQuotaSources,
@@ -340,7 +341,8 @@ function PoolWindowRow({
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
         const timeLeft = paceRemainingPercent(window, now);
-        const credits = account.limits.resetCredits?.availableCount ?? 0;
+        const credits =
+          resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
         const resetsIn = resetLabels(window, now, m)?.compact;
         return (
           <Pressable
@@ -441,7 +443,8 @@ function PoolWindowRow({
         const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
-        const credits = account.limits.resetCredits?.availableCount ?? 0;
+        const credits =
+          resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
         const reset = resetLabels(window, now, m);
         const resetsIn = reset?.full;
         return (
@@ -767,6 +770,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const credits = window && resetCreditsForWindow(account?.limits.resetCredits, window.id);
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
@@ -874,19 +878,14 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 <Text className="text-sm text-foreground-muted">{account.sourceLabel}</Text>
               )}
             </View>
-            {account.redeem && account.limits.resetCredits ? (
-              <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
-                <Text className="text-sm font-t3-medium text-foreground">
-                  <T>Reset credits</T>
-                </Text>
-                <ResetCredits
-                  key={account.key}
-                  environmentId={account.redeem.environmentId}
-                  input={account.redeem.input}
-                  credits={account.limits.resetCredits}
-                  now={now}
-                />
-              </View>
+            {account.redeem && credits ? (
+              <ResetCredits
+                key={account.key}
+                environmentId={account.redeem.environmentId}
+                input={account.redeem.input}
+                credits={credits}
+                now={now}
+              />
             ) : null}
           </>
         )}

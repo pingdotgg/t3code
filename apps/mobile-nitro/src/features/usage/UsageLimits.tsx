@@ -1,8 +1,10 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -175,9 +177,9 @@ function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: 
   );
 }
 
-function CreditCount(props: { readonly account: LimitAccount }) {
+function CreditCount(props: { readonly credits: ServerProviderResetCredits | undefined }) {
   const theme = useTheme();
-  const credits = props.account.limits.resetCredits?.availableCount ?? 0;
+  const credits = props.credits?.availableCount ?? 0;
   if (!credits) return null;
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -400,7 +402,9 @@ function PoolWindowRow(props: {
                   </Text>
                 </View>
               ) : null}
-              <CreditCount account={account} />
+              <CreditCount
+                credits={resetCreditsForWindow(account.limits.resetCredits, window.id)}
+              />
             </Pressable>
           );
         })}
@@ -439,7 +443,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
         ) : null}
       </View>
       {single?.email ? <AccountChip email={single.email} /> : null}
-      {single ? <CreditCount account={single} /> : null}
+      {single ? <CreditCount credits={single.limits.resetCredits} /> : null}
     </View>
   );
   const rows = displayLimitWindows(pool).map((window) => ({

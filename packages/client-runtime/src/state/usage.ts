@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import {
   UsageProviderKind,
   type UsageModelFilter,
@@ -60,6 +61,24 @@ export function toggleUsageProvider(
   if (next.has(provider)) next.delete(provider);
   else next.add(provider);
   return next;
+}
+
+/**
+ * The banked resets one usage bar offers. A reset that names no windows stays on every bar, which
+ * is also all a server from before `windowIds` can say.
+ */
+export function resetCreditsForWindow(
+  credits: ServerProviderResetCredits | undefined,
+  windowId: string,
+): ServerProviderResetCredits | undefined {
+  const options = credits?.options?.filter(
+    (option) => option.windowIds === undefined || option.windowIds.includes(windowId),
+  );
+  if (!credits || !options || options.length === credits.options?.length) return credits;
+  return {
+    options,
+    availableCount: options.reduce((total, option) => total + option.availableCount, 0),
+  };
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */

@@ -13,7 +13,43 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import { refreshUsage, refreshUsageLimits, resetCreditsForWindow } from "./usage.ts";
+
+describe("resetCreditsForWindow", () => {
+  const option = (creditId: string, availableCount: number, windowIds?: string[]) => ({
+    creditId,
+    label: creditId,
+    description: creditId,
+    availableCount,
+    ...(windowIds ? { windowIds } : {}),
+  });
+  const offered = (options: Array<ReturnType<typeof option>>, windowId: string) => {
+    const credits = resetCreditsForWindow(
+      { availableCount: 4, nextCreditId: "weekly", options },
+      windowId,
+    );
+    return [credits?.availableCount, credits?.options?.map(({ creditId }) => creditId)];
+  };
+
+  it("offers a reset only on the windows it refills", () => {
+    const options = [
+      option("fable", 2, ["five_hour", "seven_day_fable"]),
+      option("weekly", 1, ["seven_day"]),
+      option("full", 1),
+    ];
+    expect(offered(options, "five_hour")).toEqual([3, ["fable", "full"]]);
+    expect(offered(options, "seven_day")).toEqual([2, ["weekly", "full"]]);
+    expect(offered(options, "seven_day_fable")).toEqual([3, ["fable", "full"]]);
+    expect(offered([option("fable", 2, ["seven_day_fable"])], "seven_day")).toEqual([0, []]);
+  });
+
+  it("keeps resets from a server that names no windows redeemable on every bar", () => {
+    const unnamed = { availableCount: 2, options: [option("fable", 1), option("weekly", 1)] };
+    expect(resetCreditsForWindow(unnamed, "seven_day")).toBe(unnamed);
+    const total = { availableCount: 1, nextCreditId: "weekly_a" };
+    expect(resetCreditsForWindow(total, "seven_day")).toBe(total);
+  });
+});
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
