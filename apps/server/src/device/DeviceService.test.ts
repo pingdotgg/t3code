@@ -11,6 +11,7 @@ import type { ServerSettings as Settings } from "@t3tools/contracts/settings";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
+import { SshCommandError } from "@t3tools/ssh/errors";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -1471,6 +1472,53 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
       ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
   ),
+);
+
+it.effect("retrying an SSH host without Android Emulator names the missing component", () =>
+  Effect.gen(function* () {
+    const hostId = "build-box";
+    const startFailure = (step: string) =>
+      new DeviceHost.DeviceHostError({
+        hostId,
+        step,
+        cause: new SshCommandError({
+          message: "SSH command failed.",
+          command: ["ssh"],
+          exitCode: 1,
+          stderr:
+            "iOS needs macOS with Xcode and working xcrun simctl. Android Emulator is missing from /opt/android-sdk. Install it in Android Studio SDK Manager.\n",
+        }),
+      });
+    const host: DeviceHost.DeviceHost["Service"] = {
+      id: hostId,
+      label: "Build box",
+      summary: Effect.succeed({
+        id: hostId,
+        kind: "ssh",
+        label: "Build box",
+        platforms: [],
+        hubInstalled: false,
+        agentDeviceInstalled: false,
+      }),
+      platformAvailability: (platform) => Effect.succeed({ platform, available: false }),
+      ensureReady: () => Effect.fail(startFailure("start")),
+      ensureAgentReady: () => Effect.fail(startFailure("agent-start")),
+      current: Effect.succeed(null),
+      stopAgent: Effect.void,
+      stop: Effect.void,
+    };
+    const service = yield* DeviceService.makeWithHosts(new Map([[hostId, host]])).pipe(
+      Effect.provide(NodeCrypto.layer),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("A host that cannot start serves no requests")),
+      ),
+    );
+
+    const state = yield* service.retryHost(hostId);
+    expect(state.hostStatuses[hostId]?.status).toBe("failed");
+    expect(state.hostStatuses[hostId]?.detail).toContain("Android Emulator is missing");
+  }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
 );
 
 describe("agent session release on close", () => {
