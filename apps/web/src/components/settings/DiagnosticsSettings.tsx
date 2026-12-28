@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isStaleProcessSignalMessage } from "@t3tools/client-runtime/process-signal";
 
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
@@ -56,7 +57,6 @@ import {
   formatCpuPercent,
   formatCpuTime,
   formatHistoryWindowLabel,
-  isStaleProcessSignalMessage,
 } from "./ResourceTelemetryDiagnostics.logic";
 import { SettingsLoadingNotice, SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";

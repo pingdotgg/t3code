@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isStaleProcessSignalMessage } from "@t3tools/client-runtime/process-signal";
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 import type { BackgroundBooleanState } from "@t3tools/contracts/background";
@@ -61,7 +62,6 @@ import {
   formatDurationSeconds,
   formatHistoryWindowLabel,
   formatSamplingStatus,
-  isStaleProcessSignalMessage,
   processIdentityKey,
   resourceHistoryBarHeight,
   resourceHistoryCpuScaleMax,
