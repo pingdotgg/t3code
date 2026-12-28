@@ -4,6 +4,7 @@ import { describe, it } from "@effect/vitest";
 
 import { CursorOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import { messageRestartInput } from "../testkit/fixtures/message_steering/input.ts";
+import { assertRestartSteerOutput } from "../testkit/fixtures/message_steering/shared_output.ts";
 import {
   findReplayFixture,
   itRunsReplayFixtures,
@@ -31,6 +32,7 @@ describe("Cursor replay fixtures", () => {
             "../testkit/fixtures/message_steering/cursor_restart_transcript.ndjson",
             import.meta.url,
           ),
+          assertOutput: assertRestartSteerOutput,
         },
         harness: CursorOrchestratorReplayHarness,
       }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),

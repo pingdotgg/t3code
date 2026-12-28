@@ -1,14 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  type ExecutionEnvironmentDescriptor,
-  type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderThreadId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -44,6 +39,7 @@ import * as PeerForwarding from "../src/peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
 import * as PeerMcpClient from "../src/peer/PeerMcpClient.ts";
+import * as LaunchNotices from "../src/mcp/LaunchNotices.ts";
 import * as RemoteDelegation from "../src/peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
@@ -79,6 +75,7 @@ import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { makeProviderSession, makeProviderThread } from "./PersistenceFixtures.ts";
 
 const layerTerminalManager = Layer.effect(
   TerminalManager.TerminalManager,
@@ -150,11 +147,13 @@ const layerWorkspaceServices = Layer.mergeAll(
 
 const layerProjectOrchestration = Layer.mergeAll(
   ProjectCloneTracker.layer,
-  ManagedProjectFolders.layer,
   ProjectSetupScriptRunner.layer,
   Layer.fresh(RemoteDelegation.layer),
+  Layer.fresh(LaunchNotices.layer),
   Layer.fresh(ThreadHandoff.layer),
-).pipe(Layer.provideMerge(layerWorkspaceServices));
+).pipe(
+  Layer.provideMerge(ManagedProjectFolders.layer.pipe(Layer.provideMerge(layerWorkspaceServices))),
+);
 
 const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrchestration));
 
@@ -285,41 +284,31 @@ export const makeScriptedProviderAdapter = (options: {
         instanceId: options.instanceId,
         driver: options.driver,
         providerSessionId: input.providerSessionId,
-        providerSession: {
-          id: input.providerSessionId,
+        providerSession: makeProviderSession(input.providerSessionId, now, {
           driver: options.driver,
           providerInstanceId: options.instanceId,
-          status: "ready",
           cwd: options.cwd,
           model: options.model,
           capabilities: options.capabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
+        }),
         events: Stream.fromQueue(events),
-        ensureThread: ({ threadId }) =>
-          Effect.succeed({
-            id: ProviderThreadId.make(`provider-thread:${threadId}`),
-            driver: options.driver,
-            providerInstanceId: options.instanceId,
-            providerSessionId: input.providerSessionId,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: {
+        ensureThread: ({ threadId }) => {
+          const id = ProviderThreadId.make(`provider-thread:${threadId}`);
+          return Effect.succeed(
+            makeProviderThread(threadId, id, now, {
               driver: options.driver,
-              nativeId: `native:${threadId}`,
-              strength: "strong",
-            },
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          }),
+              providerInstanceId: options.instanceId,
+              providerSessionId: input.providerSessionId,
+              nativeThreadRef: {
+                driver: options.driver,
+                nativeId: `native:${threadId}`,
+                strength: "strong",
+              },
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+            }),
+          );
+        },
         resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
         startTurn: (turn) =>
           Effect.gen(function* () {

@@ -1,11 +1,12 @@
 import {
-  issueAssigneeHeld,
+  issueAssigneeSelection,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
+  matchingIssueAssignees,
   matchingIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
-import { foldSearchText } from "@t3tools/shared/path";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -59,7 +60,7 @@ export function IssueLabelsScreen() {
       candidates={candidates.map((label) => ({
         key: label.name,
         title: label.name,
-        ...(label.description ? { subtitle: label.description } : {}),
+        ...(label.description ? { subtitle: withTextDirectionMark(label.description) } : {}),
         leading: <LabelDot color={labelColor(label.color)} />,
         selected: isSelected(draft, label.name, applied.has(label.name)),
       }))}
@@ -97,9 +98,12 @@ export function IssueAssigneesScreen() {
   });
   const { detail, access, draft } = picker;
   const allowed = access?.assignees === true;
-  const needle = foldSearchText(query.trim());
-  const candidates = (picker.candidates?.assignees ?? []).filter((candidate) =>
-    foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
+  const selection = issueAssigneeSelection(detail, draft);
+  const candidates = matchingIssueAssignees(
+    detail,
+    picker.candidates?.assignees ?? null,
+    [],
+    query,
   );
   return (
     <IssueCandidatesScreen
@@ -117,11 +121,7 @@ export function IssueAssigneesScreen() {
         ) : (
           <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
         ),
-        selected: isSelected(
-          draft,
-          candidate.id,
-          detail ? issueAssigneeHeld(detail, candidate) : false,
-        ),
+        selected: selection.selected(candidate),
       }))}
       allowed={allowed}
       notice={
@@ -135,10 +135,7 @@ export function IssueAssigneesScreen() {
       truncated={picker.candidates?.truncated === true}
       onToggle={(id) => {
         const candidate = candidates.find((entry) => entry.id === id);
-        if (candidate && detail)
-          picker.setDraft(
-            toggleSelection(draft, id, candidate, issueAssigneeHeld(detail, candidate)),
-          );
+        if (candidate && detail) picker.setDraft(selection.toggle(candidate));
       }}
     />
   );

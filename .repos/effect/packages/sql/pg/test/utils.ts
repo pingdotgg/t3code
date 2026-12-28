@@ -72,6 +72,12 @@ const instrumentClient = <A, E, R>(
     inner.pipe(Layer.tap(() => Effect.addFinalizer(() => marker(containerId, `${name} disposal start`))))
   )
 
+// Docker can keep removing after a client timeout, so teardown accepts
+// "removal already in progress" without waiting for removal to finish.
+const isRemoved = (error: any) =>
+  error?.statusCode === 404 ||
+  (error?.statusCode === 409 && /removal of container .* is already in progress/.test(error.json?.message))
+
 // Shared with the regression tests so they exercise the real container finalizer.
 export const releasePgContainer = Effect.fnUntraced(
   function*(id: string, options?: {
@@ -81,15 +87,13 @@ export const releasePgContainer = Effect.fnUntraced(
     lifecycleLog(id, "container-release", "start", 0)
     const client = yield* Effect.promise(() => lifecycle(id, "runtime-client", () => getContainerRuntimeClient()))
     const handle = client.container.getById(id)
-    // Force-remove in one request; retries are safe (404 = already gone) and
-    // spaced so an overlapping Docker 409 ("removal already in progress") settles.
     yield* Effect.tryPromise((signal) =>
       lifecycle(
         id,
         "remove",
         () =>
           handle.remove({ force: true, v: true, abortSignal: signal }).catch((error) => {
-            if (error?.statusCode !== 404) throw error
+            if (!isRemoved(error)) throw error
           }),
         signal
       )
@@ -119,7 +123,12 @@ export class PgContainer extends Context.Service<PgContainer>()("test/PgContaine
         lifecycle(
           "new",
           "container-start",
-          () => new PostgreSqlContainer("postgres:14-alpine").withWaitStrategy(pgWaitStrategy()).start()
+          () =>
+            new PostgreSqlContainer("postgres:14-alpine")
+              // Tests don't require crash durability; skip fsync waits during table setup.
+              .withCommand(["postgres", "-c", "fsync=off"])
+              .withWaitStrategy(pgWaitStrategy())
+              .start()
         ),
       catch: (cause) => new ContainerError({ cause })
     }).pipe(Effect.tap((container) => marker(container.getId(), "container-started"))),

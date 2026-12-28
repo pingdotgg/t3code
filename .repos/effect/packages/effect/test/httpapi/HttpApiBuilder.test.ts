@@ -41,6 +41,7 @@ import {
   HttpApiSecurity,
   HttpApiTest
 } from "effect/http-api"
+import { RateLimiter } from "effect/persistence"
 import { TestClock } from "effect/testing"
 
 const textDecoder = new TextDecoder()
@@ -390,6 +391,30 @@ it.layer(TestServices)("HttpApiBuilder.handler", (it) => {
       const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(Effect.provide(GroupLayer))
 
       assert.deepStrictEqual(yield* client.test.get({ params: { "a$b": "value" } }), {})
+    }))
+
+  it.effect("preserves omitted params for raw HttpRouter.RouteContext handlers", () =>
+    Effect.gen(function*() {
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("users").add(
+          HttpApiEndpoint.get("get", "/users/:id", {
+            success: Schema.String
+          })
+        )
+      )
+      const GroupLayer = HttpApiBuilder.group(Api, "users", (handlers) =>
+        handlers.handle("get", () =>
+          Effect.map(HttpRouter.RouteContext, (ctx) => ctx.params.id ?? "")))
+      const { handler } = HttpRouter.toWebHandler(
+        HttpApiBuilder.layer(Api).pipe(
+          Layer.provide(GroupLayer),
+          Layer.provideMerge(TestServices)
+        )
+      )
+      const response = yield* Effect.promise(() =>
+        handler(new Request("http://localhost/users/42"))
+      )
+      assert.strictEqual(yield* Effect.promise(() => response.text()), "\"42\"")
     }))
 
   it.effect("returns the callback unchanged and supports registration in a group", () =>
@@ -2086,6 +2111,49 @@ it.layer(TestServices)("HttpApiBuilder middleware error responses", (it) => {
       const error = yield* Effect.flip(client.test.limited())
 
       assert.deepStrictEqual(error, { retryAfter: 30n })
+    }))
+
+  it.effect("adds Retry-After to a declared 429 from HttpMiddleware.rateLimit", () =>
+    Effect.gen(function*() {
+      class TooManyRequests extends Schema.TaggedError<TooManyRequests>()("TooManyRequests", {}, {
+        httpApiStatus: 429
+      }) {}
+      class LoginLimit extends HttpApiMiddleware.Service<LoginLimit>()("LoginLimit", {
+        error: TooManyRequests
+      }) {}
+
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("test").add(
+          HttpApiEndpoint.post("login", "/login", { success: Schema.String }).middleware(LoginLimit)
+        )
+      )
+      const GroupLayer = HttpApiBuilder.group(Api, "test", (handlers) =>
+        handlers.handle("login", () =>
+          Effect.succeed("ok")))
+      const LoginLimitLayer = Layer.effect(
+        LoginLimit,
+        Effect.gen(function*() {
+          const rateLimit = HttpMiddleware.rateLimit({
+            limiter: yield* RateLimiter.make,
+            limit: 1,
+            window: "1 minute",
+            key: () =>
+              "login",
+            exceededResponse: () => Effect.fail(new TooManyRequests())
+          })
+          return (httpEffect) =>
+            rateLimit(httpEffect).pipe(Effect.catchTag("RateLimiterError", (error) => Effect.die(error)))
+        })
+      ).pipe(Layer.provide(RateLimiter.layerStoreMemory))
+
+      const client = yield* HttpApiTest.groups(Api, ["test"]).pipe(
+        Effect.provide(GroupLayer),
+        Effect.provide(LoginLimitLayer)
+      )
+      yield* client.test.login()
+      const response = yield* client.test.login({ responseMode: "response-only" })
+
+      assert.deepStrictEqual([response.status, response.headers["retry-after"]], [429, "60"])
     }))
 })
 

@@ -1,4 +1,4 @@
-import type { HostPressureAgent } from "@t3tools/contracts";
+import type { HostPressureAgent } from "@t3tools/contracts/resourceTelemetry";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg, part, plural } from "gt-i18n";
 

@@ -1,8 +1,16 @@
 import { fileBasename } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
-import { createContext, useContext, useEffect, useState } from "react";
 import {
-  createListDataSource,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
@@ -14,6 +22,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -100,8 +109,29 @@ export function ChangedFilesInspectorPane(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(16);
+  const onSelectFileRef = useRef(props.onSelectFile);
+  useLayoutEffect(() => {
+    onSelectFileRef.current = props.onSelectFile;
+  });
+  const selectFile = useCallback((fileId: string) => {
+    onSelectFileRef.current(fileId);
+  }, []);
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          file: (left, right) =>
+            left.data.file.id === right.data.file.id &&
+            left.data.file.path === right.data.file.path &&
+            left.data.file.additions === right.data.file.additions &&
+            left.data.file.deletions === right.data.file.deletions &&
+            left.data.viewed === right.data.viewed &&
+            left.data.selected === right.data.selected,
+        },
+      }),
+  );
 
   useEffect(() => {
     const items: Array<ListItem<Rows>> = props.files.map((file) => ({
@@ -127,7 +157,7 @@ export function ChangedFilesInspectorPane(props: {
   );
 
   return (
-    <SelectFileContext.Provider value={props.onSelectFile}>
+    <SelectFileContext.Provider value={selectFile}>
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar title={{ text: m(msg("Changed files")), subtitle }} />
         <List
@@ -138,7 +168,7 @@ export function ChangedFilesInspectorPane(props: {
             left: insets.left,
             right: insets.right,
             top: 6,
-            bottom: insets.bottom + 16,
+            bottom: listBottomPadding,
           }}
           layout={{ flex: 1 }}
         />

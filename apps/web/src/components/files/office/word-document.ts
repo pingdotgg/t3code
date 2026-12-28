@@ -101,6 +101,15 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
     mediaTokens: true,
   });
 
+  // BetterOffice 0.7.1 justifies equal columns across the page. Its per-column path divides the available width
+  // evenly when no individual widths are supplied; Word ignores any listed beside equal columns.
+  for (const section of request.regions.sections) {
+    const { columnCount, equalWidth } = section.properties;
+
+    if ((columnCount ?? 1) > 1 && equalWidth !== false)
+      section.properties = { ...section.properties, equalWidth: false, columns: [] };
+  }
+
   const requirements = decodeFontRequirements(
     session.layoutFontRequirementsJson(JSON.stringify(request)),
   ).map(({ scripts, ...requirement }) => ({
@@ -302,7 +311,7 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
 
       await rasterizeDisplayPageToBackBuffer(
         surface,
-        paintable,
+        scaleTiledPictures(paintable, images.tileScale),
         { glyphCache, resolveImage: images.resolve },
         ratio,
         scale,
@@ -392,9 +401,14 @@ type CropRect = {
   readonly bottom?: number;
 };
 
-/** Points tiled picture fills at their own source, so a picture drawn both tiled and sized on a page keeps both. */
-export function withIntrinsicTiles(page: DisplayPage): DisplayPage {
-  const tiles = (primitives: readonly DisplayPrimitive[]) =>
+function mapTiledPictures(
+  page: DisplayPage,
+  map: (
+    fill: NonNullable<Extract<DisplayPrimitive, { kind: "shape" }>["fillPaint"]>,
+    source: string,
+  ) => NonNullable<Extract<DisplayPrimitive, { kind: "shape" }>["fillPaint"]> | undefined,
+): DisplayPage {
+  const visit = (primitives: readonly DisplayPrimitive[]) =>
     primitives.map((primitive) => {
       if (primitive.kind !== "shape" || primitive.fillPaint?.kind !== "picture") return primitive;
 
@@ -403,22 +417,49 @@ export function withIntrinsicTiles(page: DisplayPage): DisplayPage {
 
       if (fill.pictureFillMode !== "tile" || !source) return primitive;
 
-      return { ...primitive, fillPaint: { ...fill, pictureSrc: intrinsicSource(source) } };
+      const next = map(fill, source);
+      return next ? { ...primitive, fillPaint: next } : primitive;
     });
 
   return {
     ...page,
-    primitives: tiles(page.primitives),
-    ...(page.header && { header: { ...page.header, primitives: tiles(page.header.primitives) } }),
-    ...(page.footer && { footer: { ...page.footer, primitives: tiles(page.footer.primitives) } }),
+    primitives: visit(page.primitives),
+    ...(page.header && { header: { ...page.header, primitives: visit(page.header.primitives) } }),
+    ...(page.footer && { footer: { ...page.footer, primitives: visit(page.footer.primitives) } }),
     ...(page.noteAreas && {
       noteAreas: page.noteAreas.map((area) => ({
         ...area,
-        ...(area.separatorPrimitives && { separatorPrimitives: tiles(area.separatorPrimitives) }),
-        ...(area.primitives && { primitives: tiles(area.primitives) }),
+        ...(area.separatorPrimitives && { separatorPrimitives: visit(area.separatorPrimitives) }),
+        ...(area.primitives && { primitives: visit(area.primitives) }),
       })),
     }),
   };
+}
+
+/** Points tiled picture fills at their own source, so a picture drawn both tiled and sized on a page keeps both. */
+export function withIntrinsicTiles(page: DisplayPage): DisplayPage {
+  return mapTiledPictures(page, (fill, source) => ({
+    ...fill,
+    pictureSrc: intrinsicSource(source),
+  }));
+}
+
+export function scaleTiledPictures(
+  page: DisplayPage,
+  scaleFor: (source: string) => { readonly x: number; readonly y: number } | undefined,
+): DisplayPage {
+  return mapTiledPictures(page, (fill, source) => {
+    const scale = scaleFor(source);
+    if (!scale) return undefined;
+    return {
+      ...fill,
+      pictureTile: {
+        ...fill.pictureTile,
+        scaleX: finite(fill.pictureTile?.scaleX, 1) * scale.x,
+        scaleY: finite(fill.pictureTile?.scaleY, 1) * scale.y,
+      },
+    };
+  });
 }
 
 /**
