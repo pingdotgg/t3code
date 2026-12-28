@@ -4,30 +4,33 @@ import { assert, it } from "@effect/vitest";
 import {
   BotId,
   CheckpointScopeId,
-  DEFAULT_BOT_OWNER_GATEWAY,
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderCapabilities,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
-  TeamRelayError,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_BOT_OWNER_GATEWAY } from "@t3tools/contracts/bots";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderCapabilities,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -492,7 +495,6 @@ it.effect(
         // over an isolated empty store: no project tracks folders or setup scripts here.
         ProviderTurnStartFixtures.layer,
         serverSettingsLayer,
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-bot-turn-start-" }),
         Layer.succeed(
           ProviderAuthService.ProviderAuthService,
           ProviderAuthService.ProviderAuthService.of({
@@ -517,6 +519,8 @@ it.effect(
             runSetupOnce: (_path, run) => run,
           }),
         ),
+      ).pipe(
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-bot-turn-start-" })),
       );
 
       const testLayer = ProviderTurnStartService.layer.pipe(
@@ -855,7 +859,6 @@ it.effect(
           // over an isolated empty store: no project tracks folders or setup scripts here.
           ProviderTurnStartFixtures.layer,
           serverSettingsLayer,
-          ServerConfig.layerTest(brainPath, { prefix: "t3-owner-dm-start-" }),
           Layer.succeed(
             ProviderAuthService.ProviderAuthService,
             ProviderAuthService.ProviderAuthService.of({
@@ -880,6 +883,8 @@ it.effect(
               runSetupOnce: (_path, run) => run,
             }),
           ),
+        ).pipe(
+          Layer.provideMerge(ServerConfig.layerTest(brainPath, { prefix: "t3-owner-dm-start-" })),
         );
 
         const testLayer = ProviderTurnStartService.layer.pipe(

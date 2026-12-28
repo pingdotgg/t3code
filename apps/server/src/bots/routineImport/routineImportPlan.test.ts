@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { BotId, ROUTINE_SELF_EXPORT_FORMAT, type RoutineImportPlanItem } from "@t3tools/contracts";
+import { BotId } from "@t3tools/contracts/baseSchemas";
+import {
+  ROUTINE_SELF_EXPORT_FORMAT,
+  type RoutineImportPlanItem,
+} from "@t3tools/contracts/routineImport";
 
 import { parseCsv } from "./csv.ts";
 import { cronToSchedule } from "./cron.ts";

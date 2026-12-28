@@ -2,7 +2,7 @@ import type {
   TeamRelayChatChannel,
   TeamRelayThreadActivityEntry,
   TeamRelayThreadInvite,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

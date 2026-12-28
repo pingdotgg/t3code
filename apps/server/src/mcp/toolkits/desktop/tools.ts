@@ -8,10 +8,12 @@ import {
   DesktopRememberResult,
   DesktopStepInput,
   DesktopStepResult,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopControl";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as Actor from "../../../desktopControl/Actor.ts";
 import * as DesktopControl from "../../../desktopControl/DesktopControl.ts";

@@ -3,7 +3,7 @@
  * TruSphere gateway can check that the person a turn acts for really wrote it, against the relay's
  * key binding, instead of trusting this host's word.
  */
-import type { BotChannelId } from "@t3tools/contracts";
+import type { BotChannelId } from "@t3tools/contracts/bots";
 
 import { asNostrEvent, hasValidSignature, KIND, tagValues, type NostrEvent } from "./nostr.ts";
 

@@ -3,7 +3,7 @@ import type {
   TeamRelayChatChannel,
   TeamRelayChatOverview,
   TeamRelayConversation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { HashIcon, LockIcon, PencilIcon, ShieldIcon, UserPlusIcon } from "lucide-react";
 

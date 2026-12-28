@@ -1,12 +1,10 @@
 import {
   type BotBrainFileEntry,
   type BotBrainFileTier,
-  type BotId,
   type BotKind,
-  BrowserProfileId,
-  CommandId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type BotId, CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

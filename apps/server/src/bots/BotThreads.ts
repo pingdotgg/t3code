@@ -2,21 +2,24 @@ import {
   BOT_T3_CHANNEL,
   BotAsker,
   BotGatewaySettings,
-  BotId,
   type BotKind,
   BotToolPolicy,
+} from "@t3tools/contracts/bots";
+import {
+  BotId,
   CommandId,
   MessageId,
+  type RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  type RunId,
-  RuntimeMode,
-  RuntimeRequestId,
-  TeamRelayError,
-  TeamRelayIdentity,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { TeamRelayError, TeamRelayIdentity } from "@t3tools/contracts/teamRelay";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

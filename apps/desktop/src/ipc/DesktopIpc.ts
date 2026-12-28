@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import { isTrustedRendererFrame } from "./trustedRendererWindows.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 
 export interface DesktopIpcInvokeEvent {
@@ -185,9 +186,10 @@ export const layer = (ipcMain: DesktopIpcMain) =>
         Effect.map(
           electronWindow.main,
           (main) =>
-            Option.isSome(main) &&
-            main.value.webContents.id === event.sender.id &&
-            main.value.webContents.mainFrame === event.senderFrame,
+            (Option.isSome(main) &&
+              main.value.webContents.id === event.sender.id &&
+              main.value.webContents.mainFrame === event.senderFrame) ||
+            isTrustedRendererFrame(event),
         ),
       );
     }),

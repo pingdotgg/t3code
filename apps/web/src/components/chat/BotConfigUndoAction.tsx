@@ -1,4 +1,4 @@
-import type { BotId, EnvironmentId } from "@t3tools/contracts";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";

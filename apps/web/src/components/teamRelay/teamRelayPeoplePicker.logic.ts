@@ -1,4 +1,4 @@
-import type { TeamRelayChatOverview } from "@t3tools/contracts";
+import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 
 import { personKey } from "./teamRelayAvatar.logic";
 

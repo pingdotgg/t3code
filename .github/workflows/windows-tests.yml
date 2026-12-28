@@ -35,30 +35,27 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      # setup-vp's own cache restores a Linux-shaped store on Windows, which is
-      # slower than no cache (see #7975). Cache pnpm's Windows store directly.
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+      # Only an exact workspace path gets a filtered install. Windows also accepts
+      # .\scripts or Packages/ssh/, and evals, scripts, provider-pi and ssh have tests
+      # that use workspaces they do not declare, so all of those install everything.
+      - name: Resolve install filters
+        id: install
+        shell: bash
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          if [[ "$PACKAGE" =~ ^(apps|packages|infra)/[[:lower:][:digit:]-]+$ &&
+            ! "$PACKAGE" =~ ^packages/(provider-pi|ssh)$ ]]; then
+            echo "args=--filter={./$PACKAGE}... --filter=@t3tools/shared... --filter=@t3tools/monorepo" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Vite+ and install
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: false
-          run-install: false
-
-      - name: Resolve package cache path
-        id: package_cache_path
-        shell: pwsh
-        run: '"path=$(vp pm cache dir)" >> $env:GITHUB_OUTPUT'
-
-      - name: Cache packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.package_cache_path.outputs.path }}
-          key: windows-tests-packages-v1-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install
-        run: vp install
+          install-args: ${{ steps.install.outputs.args }}
 
       - name: Ensure Electron runtime is installed
         if: inputs.package == '' || inputs.package == 'apps/desktop'

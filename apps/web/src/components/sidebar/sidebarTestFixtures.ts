@@ -11,29 +11,32 @@ import {
   type EnvironmentProject,
   type EnvironmentShellState,
 } from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   BotId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   IsoDateTime,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
   TrimmedNonEmptyString,
-  type Bot,
-  type OrchestrationProjectShell,
-  type OrchestrationV2ThreadShell,
-  type ServerConfig,
-  type TeamRelayBot,
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type Bot } from "@t3tools/contracts/bots";
+import { type OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { type ServerConfig } from "@t3tools/contracts/server";
+import { type TeamRelayBot, type TeamRelayStatus } from "@t3tools/contracts/teamRelay";
+import {
   type TeamRelayChatHistory,
   type TeamRelayChatOverview,
-  type TeamRelayStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { botsEnvironment } from "~/state/bots";

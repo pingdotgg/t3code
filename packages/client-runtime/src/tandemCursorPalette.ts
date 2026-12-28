@@ -1,4 +1,4 @@
-import { TANDEM_CURSOR_DEFAULT_COLOR } from "@t3tools/contracts";
+import { TANDEM_CURSOR_DEFAULT_COLOR } from "@t3tools/contracts/desktopControl";
 
 /** Every shade of the agent cursor, from the one colour the user picks. */
 export interface TandemCursorPalette {

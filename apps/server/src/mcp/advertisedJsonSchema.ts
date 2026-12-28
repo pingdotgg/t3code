@@ -1,7 +1,7 @@
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 declare module "effect/Schema" {
   namespace Annotations {

@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { type Bot, type EnvironmentId } from "@t3tools/contracts";
+import { type Bot } from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, msg, useGT, useMessages } from "gt-react";

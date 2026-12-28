@@ -1,10 +1,6 @@
-import {
-  BOT_T3_CHANNEL,
-  BotAsker,
-  BotBehaviours,
-  DEFAULT_BOT_BEHAVIOURS,
-  type BotId,
-} from "@t3tools/contracts";
+import { BOT_T3_CHANNEL, BotAsker } from "@t3tools/contracts/bots";
+import { BotBehaviours, DEFAULT_BOT_BEHAVIOURS } from "@t3tools/contracts/botSkills";
+import { type BotId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

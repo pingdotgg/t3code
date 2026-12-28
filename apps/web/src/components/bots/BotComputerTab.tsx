@@ -5,7 +5,7 @@ import {
   type BotComputerLeaseRef,
   type BotComputerState,
   type BotComputerStatusResponse,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botComputers";
 import { Link } from "@tanstack/react-router";
 import { EyeIcon, EyeOffIcon, HandIcon, MonitorIcon, ShieldIcon } from "lucide-react";
 import * as Schema from "effect/Schema";

@@ -1,12 +1,12 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  isManagedSettingPath,
-  type ServerSettingsPatch,
   TANDEM_CURSOR_PRESETS,
   TANDEM_CURSOR_STYLES,
   type TandemCursorStyle,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopControl";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   tandemCursorColorLabel,

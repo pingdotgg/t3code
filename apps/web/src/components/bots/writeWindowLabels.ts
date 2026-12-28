@@ -1,4 +1,4 @@
-import type { BotWriteWindowChoice } from "@t3tools/contracts";
+import type { BotWriteWindowChoice } from "@t3tools/contracts/bots";
 import { useGT } from "gt-react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";

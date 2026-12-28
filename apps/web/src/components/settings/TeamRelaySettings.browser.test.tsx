@@ -1,12 +1,12 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type TeamRelayComplianceDirectory } from "@t3tools/contracts/teamRelayChat";
 import {
-  EnvironmentId,
-  type TeamRelayComplianceDirectory,
   type TeamRelayHold,
   type TeamRelayOrg,
   type TeamRelayPerson,
   type TeamRelayStatus,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/teamRelay";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -46,7 +46,7 @@ const state = vi.hoisted(() => ({
 }));
 
 // Test as a release build, which bakes the org's relay into the client.
-vi.mock("@t3tools/contracts", async (importOriginal) => ({
+vi.mock("@t3tools/contracts/settings", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   TEAM_RELAY_BUILT_IN: true,
 }));
@@ -371,7 +371,7 @@ describe("MessagingSettingsPanel", () => {
       },
       { googleClientId: "", truSphereUrl: "https://trusphere.test" },
     );
-    const { TeamRelayError } = await import("@t3tools/contracts");
+    const { TeamRelayError } = await import("@t3tools/contracts/teamRelay");
     state.relayTrust.mockImplementation(async () => ({
       _tag: "Failure",
       cause: (await import("effect/Cause")).fail(

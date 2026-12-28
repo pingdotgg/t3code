@@ -261,3 +261,6 @@ export const TANDEM_CURSOR_PRESETS = [
 ] as const;
 export const TANDEM_CURSOR_DEFAULT_COLOR = "#6366f1";
 export const TandemCursorColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/));
+
+/** Ids of unfinished real-time voice drafts; outward forwarding waits until a non-draft final arrives. */
+export const TANDEM_DRAFT_MESSAGE_ID_PREFIX = `${TANDEM_MESSAGE_ID_PREFIX}draft:`;

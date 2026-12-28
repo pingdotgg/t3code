@@ -1,3 +1,5 @@
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { studioAppForPath } from "@t3tools/contracts/studio";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -7,17 +9,20 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
@@ -28,6 +33,8 @@ import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
+import { openWorkspaceFileInStudio } from "~/components/studio/openInStudio";
+import { useStudioEnabled } from "~/components/studio/useStudioEnabled";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import {
   PIERRE_TREE_UNSAFE_CSS,
@@ -66,12 +73,15 @@ interface FileBrowserPanelProps {
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onOpenFilePreview?: (relativePath: string) => void;
+  onSelectedFilesChange?: (paths: readonly string[]) => void;
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
   hostFolder?: boolean;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
+  /** The thread whose Studio opens files; without it the menu offers no Studio entry. */
+  threadRef?: ScopedThreadRef | undefined;
 }
 
 function treePath(entry: ProjectEntry): string {
@@ -184,10 +194,12 @@ export default function FileBrowserPanel({
   selectedPathRevealId,
   onOpenFile,
   onOpenFilePreview,
+  onSelectedFilesChange,
   onRefreshSelectedFile,
   workspaceMutationId,
   hostFolder = false,
   answersPanelFind = false,
+  threadRef,
 }: FileBrowserPanelProps) {
   const selectedPath =
     requestedPath && !hostFolder ? projectEntryPath(requestedPath) : requestedPath;
@@ -197,7 +209,9 @@ export default function FileBrowserPanel({
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
+  const view = useOwnerWindow();
   const fileContextMenu = useFileContextMenu(environmentId);
+  const studioEnabled = useStudioEnabled(environmentId);
   const downloadFile = useFileDownload(environmentId);
   const copyFile = useFileCopy(environmentId);
   const {
@@ -224,6 +238,7 @@ export default function FileBrowserPanel({
   const entryKindsRef = useRef(entryKinds);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
+  const selectedFilesRef = useRef<readonly string[]>([]);
   const treeSelectionPathRef = useRef<string | null>(null);
   const handledRevealRef = useRef<{ path: string; revealId: number } | null>(null);
   // Tree path of the revealed row. Folders restored or loaded later insert rows above it, so each
@@ -246,9 +261,7 @@ export default function FileBrowserPanel({
         return;
       }
       const relativePath = item.path.replace(/\/$/, "");
-      const mention = serializeComposerFileLink(
-        hostFolder ? hostEntryPath(relativePath) : relativePath,
-      );
+      const mention = serializeComposerFileLink(panelPath(relativePath));
       const pointer = contextMenuPointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
       const anchorRect = context.anchorElement.getBoundingClientRect();
@@ -263,8 +276,13 @@ export default function FileBrowserPanel({
       };
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
       const isFile = entryKindsRef.current.get(relativePath) === "file";
+      const selectedFiles = selectedFilesRef.current;
+      const downloadPaths = selectedFiles.includes(item.path) ? selectedFiles : [item.path];
+      const count = downloadPaths.length;
       const canOpenPreview =
         onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
+      const studioApp =
+        studioEnabled && threadRef && isFile && !hostFolder ? studioAppForPath(relativePath) : null;
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
@@ -272,9 +290,20 @@ export default function FileBrowserPanel({
           [
             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
+            ...(studioApp
+              ? [{ id: "open-in-studio", label: gt`Open in ${{ app: studioApp.name }}` }]
+              : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
-              ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
+              ? [
+                  {
+                    id: "download",
+                    label:
+                      count > 1
+                        ? gt`${plural({ count }, { one: part`Download ${{ count }} file`, other: part`Download ${{ count }} files` })}`
+                        : gt({ context: "verb, saves a file" })`Download`,
+                  },
+                ]
               : []),
             ...(copyFile && item.kind !== "directory"
               ? [{ id: "copy-file", label: gt`Copy file` }]
@@ -298,12 +327,18 @@ export default function FileBrowserPanel({
           onOpenFile(panelPath(relativePath), "kept");
           return;
         }
+        if (clicked === "open-in-studio") {
+          if (threadRef) {
+            openWorkspaceFileInStudio({ threadRef, environmentId, cwd, relativePath });
+          }
+          return;
+        }
         if (clicked === "open-preview") {
           onOpenFilePreview?.(panelPath(relativePath));
           return;
         }
         if (clicked === "download") {
-          downloadFile?.(cwd, projectPanelPath(relativePath));
+          downloadFile?.(cwd, downloadPaths.map(projectPanelPath));
           return;
         }
         if (clicked === "copy-file") {
@@ -340,7 +375,9 @@ export default function FileBrowserPanel({
               title: gt`Unable to add to chat`,
               description: gt`The chat isn't ready to accept input right now.`,
             });
+            return;
           }
+          dismissChatOverlaysIn(view);
         }
       }).then((result) => {
         if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
@@ -350,9 +387,7 @@ export default function FileBrowserPanel({
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
-  const dragMention = createFileTreeDragMentionController(
-    hostFolder ? { mentionPath: hostEntryPath } : {},
-  );
+  const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -371,6 +406,8 @@ export default function FileBrowserPanel({
     onSelectionChange: (selectedPaths) => {
       // Update drag selection even for reveals so subsequent drags cannot use stale paths.
       dragMention.handleSelectionChange(selectedPaths);
+      selectedFilesRef.current = selectedPaths.filter((path) => !path.endsWith("/"));
+      onSelectedFilesChange?.(selectedFilesRef.current.map(panelPath));
       if (syncingSelectionRef.current) return;
       if (dragMention.isDragInProgress()) {
         return;
@@ -404,6 +441,8 @@ export default function FileBrowserPanel({
     loadingDirectoriesRef.current = loadingDirectories;
     model.setComposition(model.getComposition());
   }, [loadingDirectories, model]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the selection lives in the Pierre tree model, which is gone once this panel unmounts
+  useEffect(() => () => onSelectedFilesChange?.([]), [onSelectedFilesChange]);
   const search = useFileTreeSearch(model);
   // Pierre restores the unfiltered tree when a search has no matches.
   const hasNoSearchMatches = search.value.trim().length > 0 && search.matchingPaths.length === 0;
@@ -429,7 +468,6 @@ export default function FileBrowserPanel({
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
   };
-  const view = useOwnerWindow();
   const onPanelAction = useEffectEvent((action: PreviewAction) => {
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
     if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();

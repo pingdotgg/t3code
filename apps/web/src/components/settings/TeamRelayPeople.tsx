@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamRelayAdminAction,
   TeamRelayOrgRole,
   TeamRelayPerson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelay";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 

@@ -9,7 +9,7 @@ import {
   type ExtensionRpcCommand,
 } from "@t3tools/client-runtime/state/extension";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ExtensionCommandStore,
   ExtensionHost,
@@ -23,7 +23,9 @@ import type {
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import type * as Rpc from "effect/rpc/Rpc";
-import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";

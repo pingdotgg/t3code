@@ -10,14 +10,14 @@ import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, concatBytes, randomBytes } from "@noble/hashes/utils";
 import * as Schema from "effect/Schema";
+import { BotWriteWindowChoice } from "@t3tools/contracts/bots";
 import {
-  BotWriteWindowChoice,
   TeamRelayReadCursor,
   type TeamRelayChannelRole,
   type TeamRelayChatSearchInput,
   type TeamRelayThreadAction,
-  type TeamRelayThreadShareLevel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { type TeamRelayThreadShareLevel } from "@t3tools/contracts/teamRelay";
 
 export interface NostrEvent {
   readonly id: string;

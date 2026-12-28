@@ -1,9 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
-import { BACKGROUND_WORK_BLOCKS_SWITCH_CODE } from "../src/orchestration-v2/providerSwitchStoppedWork.ts";
+import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contracts/orchestrationV2";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider switch with running background work", () => {
@@ -90,7 +90,7 @@ describe("Spec: Provider switch with running background work", () => {
           const refused = p.turnItems.findLast((item) => item.type === "error");
           assert.equal(
             refused?.type === "error" ? refused.failure.code : undefined,
-            BACKGROUND_WORK_BLOCKS_SWITCH_CODE,
+            ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
           );
         }),
 

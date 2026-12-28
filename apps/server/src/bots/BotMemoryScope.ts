@@ -1,6 +1,6 @@
 // Per-asker bot memory (GAP-15). A turn for anyone but the owner reads the bot's shared brain and
 // writes only its asker's own folder, so a stranger can't plant memory another asker's turns read.
-import { BOT_T3_CHANNEL, type BotAsker, type BotKind } from "@t3tools/contracts";
+import { BOT_T3_CHANNEL, type BotAsker, type BotKind } from "@t3tools/contracts/bots";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import * as Effect from "effect/Effect";

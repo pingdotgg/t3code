@@ -2,7 +2,7 @@
  * The Tandem pill's timing log: one `tandem.voice` line per request, ids and times only, never
  * what was said. `scripts/tandem-voice-metrics.ts` reads the lines back.
  */
-import type { MessageId, ThreadId } from "@t3tools/contracts";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";

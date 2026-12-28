@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamRelayAttachment,
   TeamRelayChatOverview,
   TeamRelayChatPerson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import {
   AtSignIcon,

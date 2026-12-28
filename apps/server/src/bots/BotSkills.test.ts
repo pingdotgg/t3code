@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { BotId, ScheduledTaskId, ThreadId, type BotSkillSaveInput } from "@t3tools/contracts";
+import { BotId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type BotSkillSaveInput } from "@t3tools/contracts/botSkills";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";

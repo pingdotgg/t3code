@@ -1,4 +1,5 @@
-import { teamRelayConversationKey, type EnvironmentId } from "@t3tools/contracts";
+import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { SquarePenIcon } from "lucide-react";

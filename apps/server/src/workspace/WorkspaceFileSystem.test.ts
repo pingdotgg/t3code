@@ -8,6 +8,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -419,7 +421,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     it.effect.each([
       { name: "a NUL byte", bytes: [0x61, 0, 0x62] },
       { name: "invalid UTF-8", bytes: [0x63, 0x61, 0x66, 0xe9] },
-    ])("rejects files with $name without leaking their contents", ({ bytes }) =>
+    ])("rejects files with $name as text and copies them as base64", ({ bytes }) =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fileSystem = yield* FileSystem.FileSystem;
@@ -441,6 +443,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         });
         expect("cause" in error).toBe(false);
         expect("contents" in error).toBe(false);
+
+        const { contents } = yield* workspaceFileSystem.readFile({
+          cwd,
+          relativePath: "asset.bin",
+          encoding: "base64",
+        });
+        yield* writeTextFile(cwd, "copy.bin", "\uFEFFold");
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "copy.bin",
+          contents,
+          encoding: "base64",
+        });
+        const copy = yield* fileSystem.readFile(path.join(cwd, "copy.bin"));
+        expect(Array.from(copy)).toEqual(bytes);
       }),
     );
   });
@@ -592,6 +609,51 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(deleted._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.exists(file)).toBe(false);
       }),
+    );
+
+    // A file size limit makes the kernel stop a write partway, as a full disk does.
+    it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
+      "keeps the old text when a save fails partway, and lets the next save through",
+      () =>
+        Effect.gen(function* () {
+          const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const before = "// old line\n".repeat(250);
+          const after = "// new line\n".repeat(550);
+          const file = path.join(cwd, "a.ts");
+          // Unlike readFileString, this keeps the BOM.
+          const readText = Effect.map(fileSystem.readFile(file), (bytes) =>
+            Buffer.from(bytes).toString("utf8"),
+          );
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const limitFileSize = (soft: string) =>
+            spawner
+              .exitCode(ChildProcess.make("prlimit", [`--pid=${process.pid}`, `--fsize=${soft}:`]))
+              .pipe(Effect.orDie);
+
+          // An autosave names the text it replaces; "Save" over a changed file names none.
+          for (const ifRevisions of [[fileContentRevision(before)], undefined]) {
+            yield* writeTextFile(cwd, "a.ts", `\uFEFF${before}`);
+            const save = workspaceFileSystem.writeFile({
+              cwd,
+              relativePath: "a.ts",
+              contents: after,
+              ...(ifRevisions && { ifRevisions }),
+            });
+            const failed = yield* Effect.acquireUseRelease(
+              limitFileSize("4096"),
+              () => Effect.flip(save),
+              () => limitFileSize("unlimited"),
+            );
+            expect(failed).toMatchObject({ operation: "write-file", cause: { code: "EFBIG" } });
+            expect.soft(yield* readText).toBe(`\uFEFF${before}`);
+
+            expect.soft(Exit.isSuccess(yield* Effect.exit(save))).toBe(true);
+            expect.soft(yield* readText).toBe(`\uFEFF${after}`);
+          }
+        }),
     );
 
     it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
@@ -843,6 +905,103 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           yield* workspaceFileSystem.writeFile({ cwd, relativePath, contents: "ok\n" });
           expect(yield* fileSystem.readFileString(path.join(cwd, relativePath))).toBe("ok\n");
         }
+      }),
+    );
+  });
+
+  describe("writeBinaryFile", () => {
+    it.effect("writes the exact bytes, creating parent folders and replacing a file", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const bytes = new Uint8Array([0, 0xff, 0, 0xef, 0xbb, 0xbf, 10, 0]);
+
+        const result = yield* workspaceFileSystem.writeBinaryFile({
+          cwd,
+          relativePath: "studio/deck/doc.bin",
+          bytes,
+        });
+        yield* workspaceFileSystem.writeBinaryFile({
+          cwd,
+          relativePath: "studio/short.bin",
+          bytes: new Uint8Array([1, 2, 3, 4]),
+        });
+        yield* workspaceFileSystem.writeBinaryFile({
+          cwd,
+          relativePath: "studio/short.bin",
+          bytes: new Uint8Array([9]),
+        });
+
+        expect(result).toEqual({ relativePath: "studio/deck/doc.bin" });
+        expect([...(yield* fileSystem.readFile(path.join(cwd, "studio/deck/doc.bin")))]).toEqual([
+          ...bytes,
+        ]);
+        expect([...(yield* fileSystem.readFile(path.join(cwd, "studio/short.bin")))]).toEqual([9]);
+      }),
+    );
+
+    it.effect("refuses unknown workspaces, escapes and git's folders", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parentDir = yield* makeTempDir;
+        const cwd = path.join(parentDir, "workspace");
+        yield* writeTextFile(cwd, ".git/config", "[core]\n");
+        const unknown = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: UNKNOWN_WORKSPACE_PREFIX,
+        });
+        const bytes = new Uint8Array([0, 1, 2]);
+        const write = (input: { cwd: string; relativePath: string }) =>
+          workspaceFileSystem.writeBinaryFile({ ...input, bytes }).pipe(Effect.flip);
+
+        expect(yield* write({ cwd: unknown, relativePath: "doc.bin" })).toBeInstanceOf(
+          KnownWorkspaces.UnknownWorkspaceError,
+        );
+        for (const relativePath of ["../escape.bin", "sub/../../escape.bin"]) {
+          expect(yield* write({ cwd, relativePath })).toBeInstanceOf(
+            WorkspacePaths.WorkspacePathOutsideRootError,
+          );
+        }
+        for (const relativePath of [".git/config", ".git/hooks/pre-commit", ".GIT/config"]) {
+          expect(yield* write({ cwd, relativePath })).toBeInstanceOf(
+            WorkspaceFileSystem.WorkspaceFilePathEscapeError,
+          );
+        }
+
+        expect(yield* fileSystem.readDirectory(unknown)).toEqual([]);
+        expect((yield* fileSystem.readDirectory(parentDir)).toSorted()).toEqual(["workspace"]);
+        expect(yield* fileSystem.readFileString(path.join(cwd, ".git/config"))).toBe("[core]\n");
+        expect(yield* fileSystem.exists(path.join(cwd, ".git/hooks"))).toBe(false);
+      }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)("refuses to write through a symlink out of the root", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const outsideDir = yield* makeTempDir;
+        yield* writeTextFile(outsideDir, "existing.bin", "outside\n");
+        yield* fileSystem.symlink(outsideDir, path.join(cwd, "linked-dir"));
+        yield* fileSystem.symlink(
+          path.join(outsideDir, "existing.bin"),
+          path.join(cwd, "linked-file.bin"),
+        );
+
+        for (const relativePath of ["linked-dir/new.bin", "linked-file.bin"]) {
+          const error = yield* workspaceFileSystem
+            .writeBinaryFile({ cwd, relativePath, bytes: new Uint8Array([0]) })
+            .pipe(Effect.flip);
+          expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
+        }
+        expect((yield* fileSystem.readDirectory(outsideDir)).toSorted()).toEqual(["existing.bin"]);
+        expect(yield* fileSystem.readFileString(path.join(outsideDir, "existing.bin"))).toBe(
+          "outside\n",
+        );
       }),
     );
   });

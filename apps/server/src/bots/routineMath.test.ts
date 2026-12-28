@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { TurnTokenUsage } from "@t3tools/contracts";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 
 import { createOverrideRateTable } from "../usage/usagePricing.ts";
 import {

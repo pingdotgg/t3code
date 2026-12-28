@@ -6,14 +6,13 @@ import {
   getQuestionTextPreview,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  BotId,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  type EnvironmentId,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2TurnItem,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { BotId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { splitThreadNames } from "@t3tools/client-runtime/thread-origin";
 import { useSyncLayout } from "@legendapp/list/react";
@@ -65,7 +64,7 @@ import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { environmentPresentations } from "../../state/presentation";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useTurnItemDetail } from "../../state/queries";
@@ -205,9 +204,7 @@ export function ThreadReadLabel({
     children: label.title,
   };
   const title = !linked ? (
-    // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
-    // scroll container's text at the wrong offset, so this clips without scrolling.
-    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
+    <span className="min-w-0 truncate" dir={dir}>
       {label.title}
     </span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
@@ -1004,7 +1001,7 @@ function QuestionAnswerHistory({
   hidden,
   revealRef,
 }: {
-  answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  answer: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
   hidden: boolean;
   revealRef: ReturnType<typeof findRevealRef>;

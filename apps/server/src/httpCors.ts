@@ -1,5 +1,5 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
 import { LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [

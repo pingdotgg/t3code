@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { TEAM_RELAY_BUILT_IN, type EnvironmentId, type TeamRelayStatus } from "@t3tools/contracts";
+import { TEAM_RELAY_BUILT_IN } from "@t3tools/contracts/settings";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useLocale, useMessages, msg } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";

@@ -3,16 +3,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
   PreviewAutomationRecordingTransferError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
-  OrchestratorMcpFailure,
-  type ToolActivityIcon,
-  type ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
@@ -21,8 +21,8 @@ import {
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 
 import {
   parseAttachmentUuid,
@@ -60,7 +60,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   tabId?: PreviewTabId,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  import("@t3tools/contracts").PreviewAutomationError,
+  import("@t3tools/contracts/previewAutomation").PreviewAutomationError,
   McpInvocationContext.McpInvocationContext | PreviewAutomationBroker.PreviewAutomationBroker
 > {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
@@ -82,10 +82,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       ? (result as { tabId?: PreviewTabId }).tabId
       : undefined) ?? targetTabId;
   const page = yield* broker
-    .invoke<PreviewAutomationStatus>({
+    .invoke<Pick<PreviewAutomationStatus, "url">>({
       scope,
       operation: "status",
-      input: {},
+      input: { urlOnly: true },
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
@@ -248,6 +248,9 @@ const makeHandlers = Effect.fn("PreviewToolkit.makeHandlers")(function* () {
         return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
           target,
           tabId: opened.tabId,
+          ...((input.open ?? input.show) === true
+            ? { [PreviewAutomationBroker.explicitReveal]: true }
+            : {}),
         });
       }),
     ),

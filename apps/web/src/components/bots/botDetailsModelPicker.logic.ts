@@ -1,11 +1,7 @@
-import type {
-  Bot,
-  BotId,
-  BotUpsertInput,
-  ModelSelection,
-  ProjectId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { Bot, BotUpsertInput } from "@t3tools/contracts/bots";
+import type { BotId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 /** Key tying an in-flight model pick to the bot and persisted selection it replaces. */
 export function botModelSelectionKey(botId: BotId, selection: ModelSelection): string {

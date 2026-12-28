@@ -5,12 +5,9 @@ import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { assert, it } from "@effect/vitest";
-import {
-  BotId,
-  DEFAULT_BOT_BEHAVIOURS,
-  type BotBehaviours,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { BotId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_BOT_BEHAVIOURS, type BotBehaviours } from "@t3tools/contracts/botSkills";
+import { type ServerSettings } from "@t3tools/contracts/settings";
 import type { DeepPartial } from "@t3tools/shared/Struct";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -23,7 +20,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Logger from "effect/Logger";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";

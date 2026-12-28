@@ -3,10 +3,10 @@ import {
   type BotAsker,
   type BotError,
   type BotKind,
-  type BotRoutineProposal,
-  type OrchestrationV2ThreadShell,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type BotRoutineProposal } from "@t3tools/contracts/botRoutineProposals";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as BotRoutines from "../../../bots/BotRoutines.ts";

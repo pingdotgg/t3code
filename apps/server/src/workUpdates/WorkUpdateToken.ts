@@ -1,18 +1,19 @@
+import { AuthEnvironmentMaintainScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthEnvironmentMaintainScope,
-  AuthSettingsWriteScope,
   type WorkUpdateFeedProblem,
   WORK_UPDATE_TOKEN_ROUTE,
   WorkUpdateTokenRequest,
   WorkUpdateTokenResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workUpdates";
 import type { SignedHttpError } from "@t3tools/extension-api";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";

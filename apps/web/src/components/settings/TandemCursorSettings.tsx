@@ -2,7 +2,7 @@ import {
   TANDEM_CURSOR_DEFAULT_COLOR,
   TANDEM_CURSOR_PRESETS,
   TANDEM_CURSOR_STYLES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopControl";
 import {
   tandemCursorColorLabel,
   tandemCursorStyleLabel,

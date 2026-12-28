@@ -6,9 +6,9 @@ import {
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
   searchSettings,
-  settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
+  settingsNavGroups,
   type SettingsSearchItem,
 } from "./settingsSearch";
 
@@ -82,26 +82,6 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
-    for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
-      const searchPaths = searchSettings(
-        "mcp",
-        filterAvailableSettingsSearchItems({
-          hasCloudPublicConfig: false,
-          hasEnvironment: true,
-          hasProviderSettingsEnvironment: true,
-          canManageLocalBackend: false,
-          isWslSettingsRowVisible: false,
-          hasThreadAutoSettlement: false,
-          hasMcpGatewayEnvironment: enabled,
-        }),
-      ).map((item) => item.to);
-      expect(navPaths.includes("/settings/tools")).toBe(enabled);
-      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
-    }
-  });
-
   it("always lists Messaging, and finds it and Comms admin by search", () => {
     const availability = {
       hasCloudPublicConfig: false,
@@ -112,7 +92,7 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: false,
     };
     for (const secrets of [false, true]) {
-      const navPaths = settingsNavGroups(secrets, false).flatMap((group) => group.paths);
+      const navPaths = settingsNavGroups(secrets).flatMap((group) => group.paths);
       expect(navPaths.includes("/settings/messaging")).toBe(true);
     }
     const items = filterAvailableSettingsSearchItems(availability);
@@ -132,7 +112,35 @@ describe("searchSettings", () => {
     expect(ids("confirmations")).toEqual(
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
+    expect(ids("display")).toEqual(
+      expect.arrayContaining(["usage-limits-show-used", "language", "time-format"]),
+    );
+    expect(ids("updates")).toEqual(
+      expect.arrayContaining(["provider-update-checks", "continue-threads-after-server-update"]),
+    );
+    const german = (message: string | Msg) =>
+      mSource(message) === "Background activity" ? "Hintergrundaktivität" : mSource(message);
+    for (const query of ["Background activity", "Hintergrundaktivität"]) {
+      expect(searchSettings(query, undefined, german).map((item) => item.id)).toEqual([
+        "background-activity",
+        "keep-awake-while-agents-work",
+        "git-fetch-interval",
+      ]);
+    }
     expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
+    expect(ids("checkouts")).toContain("project-overview");
+    expect(ids("browsing")).toEqual(
+      expect.arrayContaining([
+        "browser-profiles",
+        "browser-default-profile",
+        "browser-link-target",
+        "browser-auto-show-floating-preview",
+        "browser-search-engine",
+        "browser-default-viewport",
+        "browser-default-zoom",
+        "browser-default-appearance",
+      ]),
+    );
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {
@@ -205,7 +213,6 @@ describe("searchSettings", () => {
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
-      hasMcpGatewayEnvironment: true,
     }).filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems

@@ -1,19 +1,20 @@
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  TeamRelayError,
-  WS_METHODS,
-  type EnvironmentId,
   type TeamRelayChatEvent,
   type TeamRelayChatMessage,
-  type TeamRelayPersonStatus,
   type TeamRelayPresenceStatus,
   type TeamRelayReadReceipt,
   type TeamRelayThreadActivityEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { type TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   createAtomCommandScheduler,

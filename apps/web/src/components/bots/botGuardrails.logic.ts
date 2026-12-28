@@ -1,16 +1,18 @@
 import {
   BOT_KILL_SWITCH_SYSTEMS,
-  botApprovalPolicyOfRuntimeMode,
-  type BotApprovalPolicy,
   type BotAuditEntry,
   type BotKind,
   type BotKillSwitchResult,
   type BotKillSwitchStep,
   type BotKillSwitchSystem,
+} from "@t3tools/contracts/bots";
+import {
+  botApprovalPolicyOfRuntimeMode,
+  type BotApprovalPolicy,
   type BotTransferState,
-  type RuntimeMode,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botLifecycle";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { type ServerProvider } from "@t3tools/contracts/server";
 
 // Servers predating the capability only enforced bot policies on Claude.
 export const supportsBotToolPolicy = (

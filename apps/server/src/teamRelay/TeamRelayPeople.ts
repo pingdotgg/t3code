@@ -7,7 +7,6 @@
 import { SignedHttpError } from "@t3tools/extension-api";
 import {
   TEAM_RELAY_PEOPLE_CARDS_BATCH,
-  TeamRelayError,
   liveTeamRelayStatus,
   type TeamRelayMyProfile,
   type TeamRelayMyProfilePatch,
@@ -17,7 +16,8 @@ import {
   type TeamRelayPersonProfile,
   type TeamRelayPersonProfileResult,
   type TeamRelayPersonStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayPeople";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

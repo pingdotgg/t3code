@@ -1,4 +1,5 @@
-import { EnvironmentId, type TeamRelayStatus } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import { describe, expect, it } from "vite-plus/test";
 
 import { messagingSignInPrompt } from "./messagingSignInPrompt.logic";

@@ -1,4 +1,4 @@
-import type { BotId, EnvironmentId } from "@t3tools/contracts";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { BotHubPage } from "../components/bots/BotHubPage";

@@ -7,15 +7,14 @@ import {
   type MessagingAttachmentSummary,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { TeamRelayIncomingState } from "@t3tools/client-runtime/state/team-relay";
-import type {
-  EnvironmentId,
-  TeamRelayChatMessage,
-  TeamRelayChatOverview,
-  TeamRelayStatus,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
+import type { TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import type { AnyRouter } from "@tanstack/react-router";
-import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, type M, mSource, msg, type Msg, onLocaleChange } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 

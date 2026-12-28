@@ -1,18 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  BotError,
-  BotId,
-  DEFAULT_MODEL_BY_PROVIDER,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type Bot,
-  type ServerProvider,
-  type ServerSettings as ServerSettingsContract,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { BotError, type Bot } from "@t3tools/contracts/bots";
+import { BotId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ServerProvider } from "@t3tools/contracts/server";
+import { type ServerSettings as ServerSettingsContract } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as Cause from "effect/Cause";
@@ -22,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";

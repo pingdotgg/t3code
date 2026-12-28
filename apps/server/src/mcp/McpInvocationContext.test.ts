@@ -1,22 +1,25 @@
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  BotId,
   EnvironmentId,
-  EventId,
-  McpCapabilityUnavailableError,
-  MessageId,
-  NodeId,
-  PreviewAutomationUnavailableError,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
   ThreadId,
-} from "@t3tools/contracts";
+  BotId,
+  EventId,
+  RunId,
+  NodeId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  McpCapabilityUnavailableError,
+  PreviewAutomationUnavailableError,
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
-import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 

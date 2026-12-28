@@ -7,9 +7,10 @@ import {
   botRunState,
 } from "@t3tools/client-runtime/state/bots";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, BotKillSwitchResult, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, BotKillSwitchResult } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

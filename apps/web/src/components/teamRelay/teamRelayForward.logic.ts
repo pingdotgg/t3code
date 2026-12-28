@@ -5,7 +5,7 @@ import type {
   TeamRelayChatOverview,
   TeamRelayChatPerson,
   TeamRelayForward,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 
 import { channelTitle, otherPeople } from "./teamRelayChat.logic";
 

@@ -1,11 +1,8 @@
-import {
-  BOT_T3_CHANNEL,
-  type BotToolPolicy,
-  type OrchestrationV2AppThread,
-  type ProviderInstanceId,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { BOT_T3_CHANNEL, type BotToolPolicy } from "@t3tools/contracts/bots";
+import { type OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ServerSettings } from "@t3tools/contracts/settings";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";

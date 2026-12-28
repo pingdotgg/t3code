@@ -1,11 +1,11 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import {
   teamRelayConversationKey,
-  type EnvironmentId,
   type TeamRelayChatChannel,
   type TeamRelayChatOverview,
   type TeamRelayConversation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { T, useGT } from "gt-react";

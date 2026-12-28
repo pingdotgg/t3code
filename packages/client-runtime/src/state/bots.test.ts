@@ -1,14 +1,7 @@
-import {
-  AuthSettingsWriteScope,
-  BotError,
-  BotId,
-  BotSecretRequestError,
-  EnvironmentAuthorizationError,
-  EnvironmentId,
-  ThreadId,
-  type BotKillSwitchResult,
-  type BotSecretRequest,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { BotError, type BotKillSwitchResult } from "@t3tools/contracts/bots";
+import { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BotSecretRequestError, type BotSecretRequest } from "@t3tools/contracts/botLifecycle";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

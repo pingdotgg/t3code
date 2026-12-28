@@ -1,4 +1,5 @@
-import type { RoutineImportNote, ScheduledTaskUpsertSchedule } from "@t3tools/contracts";
+import type { RoutineImportNote } from "@t3tools/contracts/routineImport";
+import type { ScheduledTaskUpsertSchedule } from "@t3tools/contracts/scheduledTask";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;

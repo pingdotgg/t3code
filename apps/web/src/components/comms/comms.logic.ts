@@ -1,9 +1,5 @@
-import type {
-  RoutinePauseRecord,
-  RoutineSystemPauseReason,
-  TeamRelayOrgRole,
-  TeamRelayStatus,
-} from "@t3tools/contracts";
+import type { RoutinePauseRecord, RoutineSystemPauseReason } from "@t3tools/contracts/bots";
+import type { TeamRelayOrgRole, TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import { mSource, msg, type M } from "gt-react";
 
 export type CommsTab = "chat" | "bots" | "people" | "org" | "compliance";

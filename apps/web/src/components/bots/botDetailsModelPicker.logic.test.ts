@@ -1,11 +1,7 @@
-import {
-  BotId,
-  DEFAULT_BOT_ACCESS,
-  ProjectId,
-  ProviderInstanceId,
-  type Bot,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { BotId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_BOT_ACCESS, type Bot } from "@t3tools/contracts/bots";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

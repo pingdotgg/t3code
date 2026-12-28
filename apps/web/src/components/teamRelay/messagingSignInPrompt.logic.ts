@@ -1,4 +1,5 @@
-import type { EnvironmentId, TeamRelayStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 
 export type MessagingSignInPrompt =
   | { readonly kind: "hidden" }

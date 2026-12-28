@@ -1,25 +1,18 @@
-import {
-  BotAccess,
-  BotId,
-  BotOwnerGateway,
-  BotWake,
-  IssueTrackerKind,
-  KeybindingCommand,
-  KeybindingValue,
-  KeybindingWhen,
-  McpServerName,
-  ModelSelection,
-  OrchestratorMcpFailure,
-  ProviderInstanceId,
-  ProviderInstanceMutation,
-  RuntimeMode,
-  SecretRef,
-  SourceControlProviderKind,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { BotAccess, BotOwnerGateway, BotWake } from "@t3tools/contracts/bots";
+import { BotId, SecretRef, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { KeybindingCommand, KeybindingValue, KeybindingWhen } from "@t3tools/contracts/keybindings";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInstanceId, ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import * as BotConfigChanges from "../../../bots/BotConfigChanges.ts";

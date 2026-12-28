@@ -1,4 +1,8 @@
-import { installedExtension, isBuildExtension, type InstalledAddon } from "@t3tools/contracts";
+import {
+  installedExtension,
+  isBuildExtension,
+  type InstalledAddon,
+} from "@t3tools/contracts/extension";
 import { installAddonExtension, setExtensionAvailable } from "@t3tools/contracts/extensionHost";
 import { registerServerExtension } from "@t3tools/extension/server";
 import {

@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ROUTINE_SELF_EXPORT_FORMAT } from "@t3tools/contracts";
+import { ROUTINE_SELF_EXPORT_FORMAT } from "@t3tools/contracts/routineImport";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

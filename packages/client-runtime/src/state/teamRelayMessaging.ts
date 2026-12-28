@@ -1,6 +1,5 @@
 import {
   teamRelayConversationKey,
-  type EnvironmentId,
   type TeamRelayChatAction,
   type TeamRelayChatChannel,
   type TeamRelayChatHistory,
@@ -9,10 +8,13 @@ import {
   type TeamRelayChatPerson,
   type TeamRelayConversation,
   type TeamRelayThreadActivityEntry,
+} from "@t3tools/contracts/teamRelayChat";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
   type TruSpherePushDevice,
   type TruSpherePushPlatform,
   type TruSpherePushPreferences,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/trusphere";
 import type {
   MessagingConversationNotify,
   MessagingNotifications,

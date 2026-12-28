@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  TeamRelayChatMessage,
-  TeamRelayChatOverview,
-} from "@t3tools/contracts";
-import { teamRelayForwardComment } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
+import { teamRelayForwardComment } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { HashIcon, LockIcon } from "lucide-react";
 import { useState } from "react";

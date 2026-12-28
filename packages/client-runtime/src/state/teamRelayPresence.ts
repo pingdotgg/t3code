@@ -4,7 +4,7 @@ import type {
   TeamRelayChatPerson,
   TeamRelayPresenceStatus,
   TeamRelayReadReceipt,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 
 import type { TeamRelayLivePresence, TeamRelayLiveState } from "./teamRelay.ts";
 

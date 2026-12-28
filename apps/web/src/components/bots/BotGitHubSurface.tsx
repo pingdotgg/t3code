@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  IssueTrackerKind,
-  ProjectId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import type { ShortcutMatchContext } from "~/keybindings";

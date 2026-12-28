@@ -6,11 +6,11 @@
 import {
   addonFileCap,
   addonWebRoute,
-  installedExtension,
   verifyAddonWebFiles,
   type AddonManifest,
   type AddonWebFile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/addon";
+import { installedExtension } from "@t3tools/contracts/extension";
 import { installAddonExtension } from "@t3tools/contracts/extensionHost";
 import { EXTENSION_API_VERSION, type ExtensionContracts } from "@t3tools/extension-api";
 import type { RegisterWebExtension } from "@t3tools/extension-api/web";

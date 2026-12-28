@@ -1,6 +1,7 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
-import type { EnvironmentId, TeamRelayChatAction } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayChatAction } from "@t3tools/contracts/teamRelayChat";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

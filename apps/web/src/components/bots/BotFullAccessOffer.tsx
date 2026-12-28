@@ -1,6 +1,7 @@
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import type { Bot } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { KeyRoundIcon } from "lucide-react";
 import { useState } from "react";

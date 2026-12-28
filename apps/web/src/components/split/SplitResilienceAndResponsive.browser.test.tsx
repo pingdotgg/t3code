@@ -1,11 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  BotId,
-  EnvironmentId,
-  ThreadId,
-  type BotComputerStatusResponse,
-  type TeamRelayChatOverview,
-} from "@t3tools/contracts";
+import { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type BotComputerStatusResponse } from "@t3tools/contracts/botComputers";
+import { type TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

@@ -5,22 +5,25 @@ import {
   type BotAsker,
   BOT_SHARED_ALLOW_GLOBS,
   BotError,
-  BotId,
-  BrowserProfileId,
   DEFAULT_BOT_ALLOW_GLOBS,
+  type BotUpsertInput,
+} from "@t3tools/contracts/bots";
+import {
+  BotId,
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  type BotUpsertInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";

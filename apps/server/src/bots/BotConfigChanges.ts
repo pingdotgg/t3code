@@ -1,20 +1,21 @@
 import {
   BotError,
   type BotConfigArea,
-  type BotId,
   type BotUndoConfigChangeInput,
   type BotUndoConfigChangeResult,
   BotUpsertInput,
-  CommandId,
-  McpServerConfig,
-  McpServerName,
+} from "@t3tools/contracts/bots";
+import { type BotId, CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { McpServerConfig, McpServerName } from "@t3tools/contracts/agentTools";
+import {
   ServerSettings as ServerSettingsSchema,
   type ServerSettings,
   ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import {
   ServerUpsertKeybindingInput,
   ServerRemoveKeybindingInput,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";

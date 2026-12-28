@@ -2,11 +2,10 @@ import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   BotBehaviours,
-  BotId,
   BotSkillSummary,
   BotSkillVersionSummary,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botSkills";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { PlayIcon } from "lucide-react";
 import { useState } from "react";

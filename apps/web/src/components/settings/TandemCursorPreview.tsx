@@ -1,4 +1,4 @@
-import type { TandemCursorStyle } from "@t3tools/contracts";
+import type { TandemCursorStyle } from "@t3tools/contracts/desktopControl";
 import type { TandemCursorPalette } from "@t3tools/client-runtime/tandem-cursor-palette";
 import { useId } from "react";
 

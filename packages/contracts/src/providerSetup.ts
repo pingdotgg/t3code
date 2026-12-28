@@ -76,6 +76,11 @@ export const ProviderAuthInteraction = Schema.Union([
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(32)),
   }),
+  // The computer has no system keychain, so the provider asks before it saves the login in a file.
+  Schema.Struct({
+    type: Schema.Literal("plaintextStorage"),
+    id: SetupOperationId,
+  }),
 ]);
 export type ProviderAuthInteraction = typeof ProviderAuthInteraction.Type;
 
@@ -105,6 +110,10 @@ export const ProviderAuthResponse = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("choice"),
     optionId: SetupOperationId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("plaintextStorage"),
+    allow: Schema.Boolean,
   }),
 ]);
 export type ProviderAuthResponse = typeof ProviderAuthResponse.Type;

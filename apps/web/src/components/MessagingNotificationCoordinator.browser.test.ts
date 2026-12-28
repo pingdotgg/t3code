@@ -1,11 +1,13 @@
 import type { TeamRelayIncomingState } from "@t3tools/client-runtime/state/team-relay";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import type { AnyRouter } from "@tanstack/react-router";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import { stubGlobal } from "../../test/render";

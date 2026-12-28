@@ -16,15 +16,15 @@ import {
   threadTimeline,
   type MessagingTimelineItem,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   type TeamRelayAttachment,
   type TeamRelayChatAction,
   type TeamRelayChatHistory,
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayConversation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { getDocumentAsync } from "expo-document-picker";
 import { File, Paths } from "expo-file-system";

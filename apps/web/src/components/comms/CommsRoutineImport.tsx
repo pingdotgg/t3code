@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  BotId,
-  EnvironmentId,
   RoutineImportBotMapping,
   RoutineImportInput,
   RoutineImportPlan,
   RoutineImportPlanItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/routineImport";
 import { T, msg, part, plural, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 

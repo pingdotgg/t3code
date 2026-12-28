@@ -1,4 +1,5 @@
-import type { EnvironmentId, TeamRelayChatOverview } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, XIcon } from "lucide-react";
 import { useState } from "react";

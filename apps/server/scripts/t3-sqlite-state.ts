@@ -12,7 +12,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Argument, Command, Flag } from "effect/cli";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import { INSTALL_IDENTITY, LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";

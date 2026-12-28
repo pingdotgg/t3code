@@ -3,12 +3,9 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   BotBehaviours,
-  BotError,
-  BotId,
   BotSkillFile,
   BotSkillName,
   type BotBehavioursSetInput,
-  type BotErrorReason,
   type BotSkillAuthor,
   type BotSkillDecideInput,
   type BotSkillGetInput,
@@ -19,9 +16,9 @@ import {
   type BotSkillsListInput,
   type BotSkillsListResult,
   type BotSkillSummary,
-  type ScheduledTaskId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botSkills";
+import { BotError, type BotErrorReason } from "@t3tools/contracts/bots";
+import { BotId, type ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

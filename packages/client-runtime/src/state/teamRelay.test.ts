@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { TeamRelayChatEvent } from "@t3tools/contracts";
+import type { TeamRelayChatEvent } from "@t3tools/contracts/teamRelayChat";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Stream from "effect/Stream";

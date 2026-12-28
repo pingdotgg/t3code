@@ -7,7 +7,7 @@ import {
   type TeamRelayThreadActivityEntry,
   type TeamRelayThreadInvite,
   type TeamRelayThreadInviteLevel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 
 /**
  * Thread invites as every client shows them: the invite card's state for the person looking, and

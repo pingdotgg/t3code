@@ -1,16 +1,15 @@
 import { useGT } from "gt-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import type {
-  EditorId,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewAnnotationPayload,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
@@ -35,6 +34,8 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import { StudioTabSlot } from "../studio/StudioKeepAlive";
+import { studioSurfaceScope } from "../studio/studioTabs";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
@@ -118,8 +119,8 @@ const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
 
 /**
  * The selected tab's content, and behind it the file panels of recently selected Office
- * documents. Their viewer parses and lays out the whole file, so a document that unmounted on
- * every tab switch would start over each time the reader came back to it.
+ * documents. Their viewers parse and lay out the whole file, so one that unmounted on every tab
+ * switch would start over each time. Studio apps stay mounted in the window's keep-alive layer.
  */
 export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const { surface, files } = props;
@@ -455,6 +456,15 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
+    case "studio":
+      // The app runs in the window's keep-alive layer, laid over this slot.
+      return visible ? (
+        <StudioTabSlot
+          scope={studioSurfaceScope(threadRef, surface)}
+          viewer={threadRef}
+          className="flex min-h-0 flex-1"
+        />
+      ) : null;
     case "files":
     case "file":
       return null;

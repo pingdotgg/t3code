@@ -15,15 +15,15 @@ import {
   threadTimeline,
   type MessagingTimelineItem,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamRelayChatAction,
   TeamRelayChatMessage,
   TeamRelayChatOverview,
   TeamRelayConversation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

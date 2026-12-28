@@ -1,4 +1,4 @@
-import type { BotComputerScreenHello } from "@t3tools/contracts";
+import type { BotComputerScreenHello } from "@t3tools/contracts/botComputers";
 import { T } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 

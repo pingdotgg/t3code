@@ -1,11 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import type { TeamRelayPersonStatus } from "@t3tools/contracts";
+import type { TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";

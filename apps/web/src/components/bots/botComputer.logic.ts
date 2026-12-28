@@ -7,7 +7,7 @@ import {
   type BotComputerRights,
   type BotComputerState,
   type BotComputerStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botComputers";
 import * as Schema from "effect/Schema";
 
 /** Steps a lifecycle change walks through, so the tab can say "step 2 of 3". */

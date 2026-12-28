@@ -3,10 +3,12 @@
  * at runtime only, so these helpers take the extension's own `Rpc` definition for their types
  * instead of a tag from the static group; otherwise they are the environment RPC helpers.
  */
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import type * as Rpc from "effect/rpc/Rpc";
-import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type { EnvironmentRpcUnavailableError } from "../rpc/client.ts";

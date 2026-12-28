@@ -1,4 +1,4 @@
-import { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type M, mSource, msg } from "gt-react";
 
 import type { DraftId } from "../../composerDraftStore";

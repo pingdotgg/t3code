@@ -3,14 +3,9 @@ import {
   Bot,
   BotAccess,
   BotAsker,
-  BotBehaviours,
   BotError,
   BotGatewaySettings,
-  BotId,
   type BotKind,
-  CommandId,
-  MessageId,
-  ThreadId,
   type BotBrainFileReadInput,
   type BotBrainFileReadResult,
   type BotBrainFilesInput,
@@ -24,8 +19,6 @@ import {
   type BotListResult,
   type BotMessageInput,
   type BotMutationResult,
-  type BotRunProactiveInput,
-  type BotRunProactiveResult,
   type BotSetEnabledInput,
   type BotAnswerFullAccessOfferInput,
   type BotAnswerOwnerGatewayOfferInput,
@@ -43,12 +36,25 @@ import {
   type BotWriteGrantsInput,
   type BotWriteGrantsResult,
   type BotWriteWindowChoice,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2RuntimeRequest,
-  type ProviderApprovalDecision,
+} from "@t3tools/contracts/bots";
+import {
+  BotBehaviours,
+  type BotRunProactiveInput,
+  type BotRunProactiveResult,
+} from "@t3tools/contracts/botSkills";
+import {
+  BotId,
+  CommandId,
+  MessageId,
+  ThreadId,
   type RunId,
   type RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
+import { type ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

@@ -3,7 +3,7 @@
  * loop guards every event trigger has (docs/bots.md, "Routines and operations"), then one run per
  * event. A tripped guard leaves a routine_trigger_skip row with reason `loop_guard`.
  */
-import { isScheduledTaskEventSchedule, type ScheduledTask } from "@t3tools/contracts";
+import { isScheduledTaskEventSchedule, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

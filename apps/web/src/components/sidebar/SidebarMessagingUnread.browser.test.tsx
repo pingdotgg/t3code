@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { TeamRelayChatChannel, TeamRelayChatOverview } from "@t3tools/contracts";
+import type { TeamRelayChatChannel, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

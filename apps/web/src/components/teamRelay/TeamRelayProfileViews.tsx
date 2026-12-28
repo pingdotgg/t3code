@@ -8,17 +8,19 @@ import {
   STATUS_CLEAR_AFTER,
   type StatusClearAfter,
 } from "@t3tools/client-runtime/state/team-relay-people";
+import type { TeamRelayBot } from "@t3tools/contracts/teamRelay";
 import type {
-  TeamRelayBot,
   TeamRelayChatPerson,
+  TeamRelayPresenceStatus,
+} from "@t3tools/contracts/teamRelayChat";
+import type {
   TeamRelayMyProfile,
   TeamRelayMyProfilePatch,
   TeamRelayPersonCard,
   TeamRelayPersonProfile,
   TeamRelayPersonRef,
   TeamRelayPersonStatus,
-  TeamRelayPresenceStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayPeople";
 import { T, Var, part, plural, useGT, useLocale } from "gt-react";
 import {
   ChevronDownIcon,

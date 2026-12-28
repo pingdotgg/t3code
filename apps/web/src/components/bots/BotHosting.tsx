@@ -1,4 +1,5 @@
-import type { BotTransferJob, BotTransferMode, EnvironmentId } from "@t3tools/contracts";
+import type { BotTransferJob, BotTransferMode } from "@t3tools/contracts/botLifecycle";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, Var, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, CircleAlertIcon, CloudIcon, ServerIcon, Undo2Icon } from "lucide-react";
 import { useState } from "react";

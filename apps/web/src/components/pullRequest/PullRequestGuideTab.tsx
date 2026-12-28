@@ -1,5 +1,8 @@
-import type { EnvironmentId, PullRequestRef, PullRequestReviewGuideStop } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import { Link } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
 import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 
@@ -55,7 +58,6 @@ export function PullRequestGuideTab({
   onTourShown?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const resolve = useMessages();
   const { query, data, running, canWrite, write } = useReviewGuideWriter({
     environmentId,
     reference,
@@ -97,6 +99,12 @@ export function PullRequestGuideTab({
   const stale = guide !== null && currentHeadSha !== null && currentHeadSha !== guide.headSha;
   const failure =
     runState?._tag === "Failed" && runState.headSha === currentHeadSha ? runState.detail : null;
+  const guideSettings = {
+    to: "/settings/source-control",
+    search: { machine: environmentId },
+    hash: "review-guides",
+    className: "underline underline-offset-2 hover:text-foreground",
+  } as const;
   const writeButton = (label: string, size: "sm" | "xs") =>
     canWrite ? (
       <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
@@ -131,13 +139,18 @@ export function PullRequestGuideTab({
               : gt`Could not write a review guide`}
         </p>
         <p className="max-w-md text-xs text-muted-foreground">
-          {running
-            ? (query.error ??
-              gt`An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.`)
-            : failure === null
-              ? (query.error ??
-                gt`A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.`)
-              : resolve(FAILURE_HINT)}
+          {running ? (
+            (query.error ??
+            gt`An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.`)
+          ) : failure === null ? (
+            (query.error ??
+            gt`A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.`)
+          ) : (
+            <T>
+              Check the review guide model in{" "}
+              <Link {...guideSettings}>Settings → Source control & issues</Link>.
+            </T>
+          )}
         </p>
         {writeButton(failure === null ? gt`Write guide` : gt`Try again`, "sm")}
         {failure === null || running ? null : <FailureDetails detail={failure} />}
@@ -156,7 +169,12 @@ export function PullRequestGuideTab({
             gt`Written before the latest push.`
           ) : (
             <>
-              {gt`Could not rewrite this guide. Check the review guide model in Settings → Source control.`}
+              <p>
+                <T>
+                  Could not rewrite this guide. Check the review guide model in{" "}
+                  <Link {...guideSettings}>Settings → Source control & issues</Link>.
+                </T>
+              </p>
               <FailureDetails detail={failure} />
             </>
           )}
@@ -189,8 +207,6 @@ export function PullRequestGuideTab({
     </GuideProseContext>
   );
 }
-
-const FAILURE_HINT = msg("Check the review guide model in Settings → Source control & issues.");
 
 function FailureDetails({ detail }: { detail: string }) {
   return (

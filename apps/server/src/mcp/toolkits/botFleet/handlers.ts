@@ -4,10 +4,10 @@ import {
   type BotError,
   BOT_FULL_ACCESS_GLOB,
   DEFAULT_BOT_ALLOW_GLOBS,
-  type OrchestrationV2ThreadShell,
-  OrchestratorMcpFailure,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 

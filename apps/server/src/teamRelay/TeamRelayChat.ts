@@ -21,12 +21,8 @@ import {
   TEAM_RELAY_FORWARD_HEADER,
   TEAM_RELAY_FORWARD_TAG,
   TEAM_RELAY_MAX_UPLOAD_BYTES,
-  TeamRelayError,
   TeamRelayForward,
-  TeamRelayIdentity,
   TeamRelayThreadActivity,
-  ThreadId,
-  teamRelayBotState,
   teamRelayConversationKey,
   type TeamRelayAttachment,
   type TeamRelayChatAction,
@@ -39,11 +35,17 @@ import {
   type TeamRelayChatOverview,
   type TeamRelayChatSubscribeInput,
   type TeamRelayForwardSource,
-  type TeamRelayPersonStatus,
   type TeamRelayPresenceStatus,
   type TeamRelayThreadActivityEntry,
+} from "@t3tools/contracts/teamRelayChat";
+import {
+  TeamRelayError,
+  TeamRelayIdentity,
+  teamRelayBotState,
   type TeamRelayThreadShareLevel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelay";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";

@@ -1,9 +1,7 @@
-import {
-  teamRelayBotState,
-  type EnvironmentId,
-  type TruSphereProfileClaims,
-  type WorkspaceProfile,
-} from "@t3tools/contracts";
+import { teamRelayBotState } from "@t3tools/contracts/teamRelay";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type TruSphereProfileClaims } from "@t3tools/contracts/trusphere";
+import { type WorkspaceProfile } from "@t3tools/contracts/workspaceProfile";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";

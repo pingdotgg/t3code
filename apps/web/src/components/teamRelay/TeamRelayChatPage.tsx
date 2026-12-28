@@ -2,10 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import {
   teamRelayConversationKey,
-  type EnvironmentId,
   type TeamRelayChatOverview,
   type TeamRelayConversation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CompassIcon, MessagesSquareIcon, SquarePenIcon } from "lucide-react";

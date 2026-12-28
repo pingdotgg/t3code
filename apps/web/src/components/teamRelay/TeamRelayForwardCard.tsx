@@ -3,7 +3,7 @@ import {
   type TeamRelayAttachment,
   type TeamRelayChatOverview,
   type TeamRelayForward,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { useNavigate } from "@tanstack/react-router";
 import { plural, part, useGT } from "gt-react";
 import { ForwardIcon } from "lucide-react";

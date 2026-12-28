@@ -5,6 +5,8 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import {
   appSectionHref,
+  isShellLessPage,
+  isStudioWindowPage,
   startMainAppLocationTracking,
   useCloseAppModal,
   useNavigateToMainApp,
@@ -36,6 +38,14 @@ async function settled(router: AnyRouter, navigation: Promise<void>) {
 }
 
 describe("main app return location", () => {
+  it("treats only the exact /studio page as the shell-less Studio window", () => {
+    expect(isStudioWindowPage("/studio")).toBe(true);
+    expect(isShellLessPage("/studio")).toBe(true);
+    for (const pathname of ["/", "/studios", "/studio/x", "/pair"]) {
+      expect(isStudioWindowPage(pathname)).toBe(false);
+    }
+  });
+
   it("closes Usage without leaving the current document when the app started with history", async () => {
     await using screen = await render(<ReturnControls />, { router: "/" });
     const router = screen.router!;

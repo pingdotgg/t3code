@@ -1,15 +1,14 @@
+import { BOT_WRITE_WINDOW_CHOICES, type BotWriteWindowChoice } from "@t3tools/contracts/bots";
 import {
-  BOT_WRITE_WINDOW_CHOICES,
   TEAM_RELAY_FORWARD_TAG,
   TeamRelayForward,
-  type BotWriteWindowChoice,
   TEAM_RELAY_AGENT_REF_ID,
-  ThreadId,
   type TeamRelayAttachment,
   type TeamRelayChatMessage,
   type TeamRelayReaction,
   type TeamRelayThreadInvite,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

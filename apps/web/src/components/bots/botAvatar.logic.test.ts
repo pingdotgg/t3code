@@ -1,4 +1,4 @@
-import { BOT_AVATAR_IDS } from "@t3tools/contracts";
+import { BOT_AVATAR_IDS } from "@t3tools/contracts/bots";
 import { expect, it } from "vite-plus/test";
 import {
   BOT_CHARACTERS,

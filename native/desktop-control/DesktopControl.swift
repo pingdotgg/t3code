@@ -515,7 +515,16 @@ func handle(_ line: String) async {
     answer([:])
   case "voice":
     let careful = request["careful"] as? Bool ?? false
-    onMain { launcher.carefulVoice = careful }
+    let realtime = request["realtime"] as? Bool ?? false
+    onMain {
+      launcher.carefulVoice = careful
+      launcher.realtimeVoice = realtime
+    }
+    answer([:])
+  case "ack":
+    if let utteranceId = request["id"] as? String, let rev = request["rev"] as? Int {
+      onMain { launcher.acked(id: utteranceId, rev: rev) }
+    }
     answer([:])
   case "cursor":
     let prefs = CursorPrefs(style: request["style"] as? String, color: request["color"] as? String)

@@ -1,4 +1,4 @@
-import type { TeamRelayThreadInviteLevel } from "@t3tools/contracts";
+import type { TeamRelayThreadInviteLevel } from "@t3tools/contracts/teamRelayChat";
 import { msg, type useGT } from "gt-react";
 
 /** What an invite lets people do, in the words the invite form and card use. */

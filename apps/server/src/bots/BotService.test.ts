@@ -3,20 +3,24 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   BotId,
-  type BotUpsertInput,
-  DEFAULT_BOT_CONFIGURE_TRUHUB,
-  DEFAULT_BOT_OWNER_GATEWAY,
   CommandId,
   MessageId,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2ServerCommand,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type BotUpsertInput,
+  DEFAULT_BOT_CONFIGURE_TRUHUB,
+  DEFAULT_BOT_OWNER_GATEWAY,
+} from "@t3tools/contracts/bots";
+import {
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,7 +36,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Option from "effect/Option";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";

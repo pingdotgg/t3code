@@ -1,4 +1,4 @@
-import type { BotId, EnvironmentId } from "@t3tools/contracts";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link, Navigate, Outlet, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";

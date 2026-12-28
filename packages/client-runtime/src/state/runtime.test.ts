@@ -1,18 +1,18 @@
+import { type StudioAutomationStreamEvent } from "@t3tools/contracts/studio";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
+import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  EnvironmentId,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
-  type PreviewEvent,
-  type ServerConfig,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
   type TerminalSummary,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -26,7 +26,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -41,6 +43,7 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
+import { createStudioAutomationAtoms } from "./studioAutomation.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
@@ -1783,6 +1786,53 @@ describe("preview event subscriptions", () => {
       yield* Deferred.succeed(releaseEvents, undefined);
       yield* Deferred.await(sawLast);
       expect(observed).toEqual([...opened, ...closed]);
+    }),
+  );
+});
+
+describe("studio automation requests", () => {
+  it.effect("delivers every agent request when several arrive in one batch", () =>
+    Effect.gen(function* () {
+      const events: StudioAutomationStreamEvent[] = [
+        { type: "connected", connectionId: "conn-1" },
+        ...["req-1", "req-2"].map((requestId): StudioAutomationStreamEvent => ({
+          type: "request",
+          connectionId: "conn-1",
+          request: { requestId, operation: "status", threadId: null, timeoutMs: 1_000 },
+        })),
+      ];
+      // One iterable is one RPC chunk.
+      const stream = Stream.fromIterable(events).pipe(Stream.concat(Stream.never));
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+        rpcSession: {
+          client: { [WS_METHODS.studioAutomationConnect]: () => stream },
+        } as unknown as RpcSession.RpcSession,
+      });
+      const atom = createStudioAutomationAtoms(harness.runtime).requests({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: { clientId: "client-1" },
+      });
+      const registry = AtomRegistry.make();
+      const observed: StudioAutomationStreamEvent[] = [];
+      const sawLast = yield* Deferred.make<void>();
+      const unsubscribe = registry.subscribe(
+        atom,
+        (result) => {
+          if (!AsyncResult.isSuccess(result)) return;
+          observed.push(result.value);
+          if (result.value === events[events.length - 1]) Deferred.doneUnsafe(sawLast, Exit.void);
+        },
+        { immediate: true },
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unsubscribe();
+          registry.dispose();
+        }),
+      );
+
+      yield* Deferred.await(sawLast);
+      expect(observed).toEqual(events);
     }),
   );
 });

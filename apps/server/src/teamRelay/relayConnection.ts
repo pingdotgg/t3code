@@ -7,7 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
-import { TeamRelayError } from "@t3tools/contracts";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 
 import { asNostrEvent, KIND, publicKeyOf, signEvent, type NostrEvent } from "./nostr.ts";
 import type { RelayWire } from "./TeamRelaySocket.ts";

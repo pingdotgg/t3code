@@ -7,13 +7,12 @@
 import {
   BOT_WRITE_WINDOW_CHOICES,
   type BotAsker,
-  type BotId,
   type BotMaxWriteWindow,
   type BotWriteGrant,
   type BotWriteWindowChoice,
   DEFAULT_BOT_MAX_WRITE_WINDOW,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type BotId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

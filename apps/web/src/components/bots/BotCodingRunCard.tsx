@@ -1,4 +1,4 @@
-import type { BotCodingRun, BotComputerCodingRunPhase } from "@t3tools/contracts";
+import type { BotCodingRun, BotComputerCodingRunPhase } from "@t3tools/contracts/botComputers";
 import { ExternalLinkIcon } from "lucide-react";
 import { T, msg, useGT, useLocale, useMessages } from "gt-react";
 

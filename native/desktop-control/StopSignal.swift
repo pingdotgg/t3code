@@ -13,9 +13,11 @@ final class StopSignal {
   var current: String? { lock.withLock { reason } }
   func set(_ why: String) { lock.withLock { if reason == nil { reason = why } } }
 
-  /// A new pill request: ends the running batch and returns the request's number.
-  func request() -> Int {
+  /// A new pill request: ends the running batch (unless it is an additive continuation) and returns
+  /// the request's generation number.
+  func request(interrupt: Bool = true) -> Int {
     lock.withLock {
+      if !interrupt { return newest }
       newest += 1
       if reason == nil { reason = "steer" }
       return newest

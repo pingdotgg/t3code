@@ -12,6 +12,7 @@ import {
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
   mcpClientScopes,
+  AuthFilesystemWriteScope,
 } from "./auth.ts";
 import { extensionRpcScope, isExtensionRpcMethod } from "./extension.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
@@ -133,6 +134,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeWidgetsDelete]: AuthOrchestrationOperateScope,
+  // Downloads an app build into this server's state directory.
+  [WS_METHODS.studioInstallApp]: AuthOrchestrationOperateScope,
+  // The URL it returns writes one workspace file.
+  [WS_METHODS.studioCreateSaveUrl]: AuthFilesystemWriteScope,
+  // Hands out a FigCraft server token signed in as this server's TruSphere person.
+  [WS_METHODS.studioFigcraftSession]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeWidgetsApplyEdits]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,

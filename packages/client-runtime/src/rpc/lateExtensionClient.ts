@@ -1,8 +1,5 @@
-import {
-  RpcScopeAuthorization,
-  isExtensionRpcMethod,
-  lateExtensionRpcGroup,
-} from "@t3tools/contracts";
+import { RpcScopeAuthorization } from "@t3tools/contracts/rpc";
+import { isExtensionRpcMethod, lateExtensionRpcGroup } from "@t3tools/contracts/extension";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type * as RpcGroup from "effect/rpc/RpcGroup";

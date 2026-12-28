@@ -1,14 +1,10 @@
 import { assert, it } from "@effect/vitest";
+import { BotId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  BotId,
-  MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
-  ProjectId,
-  RunId,
-  TextGenerationError,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ThreadTitleGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

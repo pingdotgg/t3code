@@ -1,4 +1,4 @@
-import type { TeamRelayChatChannel } from "@t3tools/contracts";
+import type { TeamRelayChatChannel } from "@t3tools/contracts/teamRelayChat";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sharedChannelCount } from "./teamRelayPeoplePicker.logic";

@@ -1,4 +1,6 @@
-import type { TeamRelayStatus, TruSphereProfileClaims, WorkspaceProfile } from "@t3tools/contracts";
+import type { TeamRelayStatus } from "@t3tools/contracts/teamRelay";
+import type { TruSphereProfileClaims } from "@t3tools/contracts/trusphere";
+import type { WorkspaceProfile } from "@t3tools/contracts/workspaceProfile";
 import { msg } from "gt-react";
 
 import { isRelayAdminRole } from "../comms/comms.logic";

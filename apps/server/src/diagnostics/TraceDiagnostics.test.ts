@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { installedExtension } from "@t3tools/contracts";
+import { installedExtension } from "@t3tools/contracts/extension";
 import {
   installExtensionForTest,
   resetInstalledExtensionForTest,

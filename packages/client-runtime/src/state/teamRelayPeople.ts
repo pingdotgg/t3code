@@ -1,10 +1,10 @@
 // oxlint-disable effecttsgo/global-date -- Status expiry, tenure and local time are calendar values in the viewer's zone, read with Intl.
 import {
   liveTeamRelayStatus,
-  type TeamRelayChatPerson,
   type TeamRelayPersonCard,
   type TeamRelayPersonStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayPeople";
+import { type TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
 
 import type { TeamRelayLiveStatus } from "./teamRelay.ts";
 

@@ -3,7 +3,7 @@ import type {
   AbilityCategory,
   BotAbilitiesState,
   GatewayAbilityView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/mcpGateway";
 import { T, msg, type Msg, useGT, useMessages } from "gt-react";
 import { CloudOffIcon, LockIcon } from "lucide-react";
 

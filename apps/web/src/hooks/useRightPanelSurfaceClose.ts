@@ -2,8 +2,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
@@ -30,10 +30,12 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useStableCallback } from "./useStableCallback";
+import { studioTabScope } from "../components/studio/studioStore";
+import { confirmDiscardStudioChanges, studioScopeIsDirty } from "../components/studio/studioTabs";
 
 /**
  * Closing releases preview and terminal sessions, and deletes a side chat that never ran.
- * Agent-driven browsers and terminal tabs require confirmation.
+ * Agent-driven browsers, terminal tabs and Studio tabs with unsaved changes require confirmation.
  */
 export function useRightPanelSurfaceClose(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -116,7 +118,7 @@ export function useRightPanelSurfaceClose(input: {
       () => undefined,
     );
   };
-  const finishClose = (toClose: readonly RightPanelSurface[]) => {
+  const closeNow = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
     const store = useRightPanelStore.getState();
     const { activeSurfaceId, surfaces } = selectThreadRightPanelState(store.byThreadKey, threadRef);
@@ -143,6 +145,20 @@ export function useRightPanelSurfaceClose(input: {
       setActivePreviewTab(threadRef, nextActiveSurface.resourceId);
     }
     focusPanelTerminalAfterClose(threadRef, activeSurfaceId);
+  };
+  const finishClose = (toClose: readonly RightPanelSurface[]) => {
+    if (!threadRef) return;
+    // Closing a shared copy leaves the owner's app running, so only owned tabs can lose work.
+    const studioScopes = toClose.flatMap((surface) =>
+      surface.kind === "studio" && !surface.owner ? [studioTabScope(threadRef, surface.id)] : [],
+    );
+    if (!studioScopes.some(studioScopeIsDirty)) {
+      closeNow(toClose);
+      return;
+    }
+    void confirmDiscardStudioChanges(studioScopes, view).then((confirmed) => {
+      if (confirmed) closeNow(toClose);
+    });
   };
   const labelFor = (terminalId: string) =>
     terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m);

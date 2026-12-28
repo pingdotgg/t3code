@@ -1,10 +1,6 @@
-import {
-  teamRelayBotState,
-  type Bot,
-  type BotId,
-  type EnvironmentId,
-  type TeamRelayBot,
-} from "@t3tools/contracts";
+import { teamRelayBotState, type TeamRelayBot } from "@t3tools/contracts/teamRelay";
+import { type Bot } from "@t3tools/contracts/bots";
+import { type BotId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /** Longest message a bot is sent. Longer text is cut to fit, and the message says so. */
 export const BOT_HANDOFF_MAX_TEXT_LENGTH = 16_000;

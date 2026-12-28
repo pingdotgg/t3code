@@ -1,5 +1,5 @@
+import type { TeamRelayComplianceDirectory } from "@t3tools/contracts/teamRelayChat";
 import type {
-  TeamRelayComplianceDirectory,
   TeamRelayComplianceScope,
   TeamRelayHold,
   TeamRelayHoldSpec,
@@ -7,7 +7,7 @@ import type {
   TeamRelayPerson,
   TeamRelaySearchFilters,
   TeamRelayStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelay";
 
 export const isRelayAdmin = (role: TeamRelayOrgRole) => role === "super_admin" || role === "admin";
 

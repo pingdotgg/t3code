@@ -1,15 +1,12 @@
-import {
-  type EnvironmentId,
-  type OrchestrationV2LinkOrigin,
-  OrchestratorMcpEnvironmentTarget,
-  OrchestratorMcpFailure,
-  type ProviderInteractionMode,
-  type RunId,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -21,8 +18,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import { McpSchema } from "effect/ai";
-import type { Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import type * as Tool from "effect/ai/Tool";
+import type * as Toolkit from "effect/ai/Toolkit";
 
 import {
   DispatchModeLimit,
@@ -504,6 +502,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.ownerThreadsOnly,
   McpInvocationContext.ownerThreadsWhileTandemMemoryOn,
   McpInvocationContext.ownerThreadsWithTandemActor,
+  McpInvocationContext.threadsWhileStudioOn,
 ]);
 
 /**
@@ -521,10 +520,10 @@ export const audited = <P, A, E, R>(
     { timeout },
   );
 
-const rateLimited = () =>
+const rateLimited = (retryAfterMs: number) =>
   new OrchestratorMcpFailure({
     code: "rate_limited",
-    message: `Over ${McpCallBudget.CALLS_PER_MINUTE} calls a minute to T3 Code's configuration tools. Wait a minute, then retry.`,
+    message: `Over ${McpCallBudget.CALLS_PER_MINUTE} calls a minute to T3 Code's configuration tools. Retry in ${Math.max(1, Math.ceil(retryAfterMs / 1000))}s.`,
   });
 
 const timedOut = (tool: string) =>
@@ -546,17 +545,16 @@ const withAudit =
         Predicate.hasProperty(params, "environmentId") && typeof params.environmentId === "string"
           ? params.environmentId
           : undefined;
-      const call: Effect.Effect<A, E | OrchestratorMcpFailure, R> = budget.take(
-        McpInvocationContext.pendingUploadOwner(scope),
-        startedAt,
-      )
-        ? handle(params).pipe(
-            Effect.timeoutOrElse({
-              duration: audit.timeout,
-              orElse: () => Effect.fail(timedOut(tool)),
-            }),
-          )
-        : Effect.fail(rateLimited());
+      const retryAfterMs = budget.take(McpInvocationContext.pendingUploadOwner(scope), startedAt);
+      const call: Effect.Effect<A, E | OrchestratorMcpFailure, R> =
+        retryAfterMs === 0
+          ? handle(params).pipe(
+              Effect.timeoutOrElse({
+                duration: audit.timeout,
+                orElse: () => Effect.fail(timedOut(tool)),
+              }),
+            )
+          : Effect.fail(rateLimited(retryAfterMs));
       return yield* call.pipe(
         Effect.onExit((exit) =>
           Effect.gen(function* () {

@@ -4,14 +4,8 @@
  * Every message the app hears also goes to the bot's Slack routines. With `botsSlackTruSphereInbox`
  * and a `trusphereBotId`, events TruSphere receives over HTTP take the same path (SlackInbox.ts).
  */
-import {
-  RuntimeRequestId,
-  type Bot,
-  type BotAsker,
-  type BotChannelId,
-  type BotId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { RuntimeRequestId, type BotId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type Bot, type BotAsker, type BotChannelId } from "@t3tools/contracts/bots";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import * as Context from "effect/Context";

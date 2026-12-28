@@ -1,4 +1,5 @@
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import type { Bot } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 export type BotConversation = Pick<
   Bot,

@@ -1,14 +1,12 @@
 import { assert, it } from "@effect/vitest";
+import { BotError, type Bot } from "@t3tools/contracts/bots";
+import { BotId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ROUTINE_SELF_EXPORT_FORMAT } from "@t3tools/contracts/routineImport";
 import {
-  BotError,
-  BotId,
-  ProjectId,
-  ProviderInstanceId,
-  ROUTINE_SELF_EXPORT_FORMAT,
-  type Bot,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";

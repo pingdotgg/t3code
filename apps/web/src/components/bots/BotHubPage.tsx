@@ -10,19 +10,16 @@ import {
   filterNonRolledBackSubagentShells,
   partitionProjectionSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthPreviewOperateScope,
   BROWSER_PROFILE_MAX_COUNT,
   BROWSER_PROFILE_NAME_MAX_LENGTH,
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
-  ThreadId,
-  type Bot,
-  type BotId,
-  type BotUpsertInput,
-  type EnvironmentId,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { ThreadId, type BotId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type Bot, type BotUpsertInput } from "@t3tools/contracts/bots";
+import { type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { PanelRightIcon, SquareMenuIcon, XIcon } from "lucide-react";

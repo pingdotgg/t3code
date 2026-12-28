@@ -1,5 +1,5 @@
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   DesktopCommandError,
   type DesktopActLineResult,
   type DesktopActResult,
@@ -7,14 +7,12 @@ import {
   DesktopControlUnavailableError,
   type DesktopInk,
   type DesktopObserveResult,
-  MessageId,
-  type OrchestrationV2RunStatus,
-  type RunId,
   TANDEM_CURSOR_DEFAULT_COLOR,
+  TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
   type TandemCursorStyle,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopControl";
+import { type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -37,7 +35,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import * as Ndjson from "effect/encoding/Ndjson";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
@@ -98,9 +97,27 @@ const HelperPrompt = Schema.Struct({
   voiceEnd: Schema.optional(Schema.Number),
   sentAt: Schema.optional(Schema.Number),
 });
+const HelperUtterance = Schema.Struct({
+  event: Schema.Literal("utterance"),
+  id: Schema.String,
+  rev: Schema.Int,
+  final: Schema.Boolean,
+  continuation: Schema.optional(Schema.Boolean),
+  text: Schema.String,
+  generation: Schema.optional(Schema.Int),
+  voiceStart: Schema.optional(Schema.Number),
+  voiceEnd: Schema.optional(Schema.Number),
+  sentAt: Schema.optional(Schema.Number),
+});
 const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
 const HelperOpened = Schema.Struct({ event: Schema.Literal("opened") });
 const HelperHeard = Schema.Struct({ event: Schema.Literal("heard") });
+export type UtteranceAckOutcome = "dispatched" | "duplicate" | "superseded" | "dropped";
+export interface UtteranceRevision {
+  readonly id: string;
+  readonly rev: number;
+  readonly final: boolean;
+}
 /** From the pill: the user opening it, a request they typed or said, or closing it, which ends its session. */
 export type PillEvent =
   | { readonly kind: "opened" }
@@ -111,6 +128,16 @@ export type PillEvent =
       /** Which of the helper's pill requests this is, counted from 1. */
       readonly generation: number;
       readonly revises?: boolean;
+      readonly timing?: VoiceTiming.PromptTiming;
+    }
+  | {
+      readonly kind: "utterance";
+      readonly id: string;
+      readonly rev: number;
+      readonly final: boolean;
+      readonly continuation: boolean;
+      readonly text: string;
+      readonly generation: number;
       readonly timing?: VoiceTiming.PromptTiming;
     }
   | { readonly kind: "closed" }
@@ -283,11 +310,20 @@ export class MacHelper extends Context.Service<
      */
     readonly answer: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Whether the pill waits for finished sentences before it sends speech. */
-    readonly voice: (careful: boolean) => Effect.Effect<void, DesktopControlUnavailableError>;
+    readonly voice: (
+      careful: boolean,
+      realtime: boolean,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** How the agent cursor looks: a TandemCursorStyle and a `#rrggbb` colour. */
     readonly cursor: (
       style: TandemCursorStyle,
       color: string,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** Acknowledges receipt of a real-time utterance revision so the helper stops resending it. */
+    readonly ack: (
+      id: string,
+      rev: number,
+      outcome: UtteranceAckOutcome,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
   }
 >()("t3/desktopControl/DesktopControl/MacHelper") {}
@@ -317,13 +353,17 @@ export class Turns extends Context.Service<
       threadId: ThreadId,
       text: string,
       revises?: boolean,
+      utterance?: UtteranceRevision,
     ) => Effect.Effect<Delivery, DesktopControlUnavailableError>;
     /** Whether a message sent into a running turn is still waiting for the agent to read it. */
     readonly unread: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<boolean>;
+    /** Whether the thread's provider supports steering an active run without interrupting tools. */
+    readonly canSteer: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** A new thread in the scratch project for the user's request, with `like`'s model if set. */
     readonly launch: (
       text: string,
       like: ThreadId | undefined,
+      utterance?: UtteranceRevision,
     ) => Effect.Effect<Delivery & { readonly threadId: ThreadId }, DesktopControlUnavailableError>;
     /** Every change of every run's status. */
     readonly runs: Stream.Stream<{
@@ -350,15 +390,38 @@ const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 // context gets them back), never with every utterance: copies grow the conversation and blur with speech.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then reply: your reply streams into that card.`;
 
-const pillRules = (patient: boolean, answerOnScreen: boolean) =>
+const pillRules = (patient: boolean, answerOnScreen: boolean, realtime = false) =>
   `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
-    patient
-      ? ` I speak into the pill: read past likely transcription errors and fillers. A request can reach you in several messages while I'm still talking; start safe work as soon as my intent is clear and adjust when more arrives. If my intent isn't clear yet, reply only "${WAITING_REPLY}".`
-      : ""
+    realtime
+      ? ` I speak into the pill live: read past likely transcription errors and fillers. Speech arrives as drafts ([Tandem <id> · draft N]) until a message with the same id says finished. Start reads, looks, and reversible navigation or prep right away on drafts, and adjust if the finished words change. Never send messages, delete, buy, or change roles until the finished message arrives. Keep replies quiet: reply "Done." or a title of at most 5 words; never narrate.`
+      : patient
+        ? ` I speak into the pill: read past likely transcription errors and fillers. A request can reach you in several messages while I'm still talking; start safe work as soon as my intent is clear and adjust when more arrives. If my intent isn't clear yet, reply only "${WAITING_REPLY}".`
+        : ""
   } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}]`;
 
 const fromPill = (text: string, rules: string | undefined) =>
   `${rules ?? "[From the Tandem pill.]"}\n\n${text}`;
+
+const utteranceFromPill = (
+  text: string,
+  utterance: UtteranceRevision,
+  rules: string | undefined,
+) => {
+  const marker = utterance.final
+    ? `[Tandem ${utterance.id} · finished: you may now send, delete, buy or change roles]`
+    : `[Tandem ${utterance.id} · draft ${utterance.rev}]`;
+  return `${rules === undefined ? marker : `${rules}\n\n${marker}`}\n\n${text}`;
+};
+
+const utteranceMessageId = (utterance: UtteranceRevision) =>
+  MessageId.make(
+    `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.rev}`,
+  );
+
+const utteranceCommandId = (utterance: UtteranceRevision) =>
+  CommandId.make(
+    `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.rev}`,
+  );
 
 // Orchestration cannot take back a sent message, so the agent is told which request this replaces.
 const revisedFromPill = (text: string, rules: string | undefined) =>
@@ -410,18 +473,30 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         ? null
         : { run: shell.activeRunId ?? shell.latestRunId, running: shell.activeRunId !== null };
     }),
-    send: Effect.fn("Turns.send")(function* (threadId, text, revises) {
+    send: Effect.fn("Turns.send")(function* (threadId, text, revises, utterance) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
       const dispatch = Effect.fn("Turns.dispatch")(function* (mode: "auto" | "restart") {
         const id = yield* random.uuidV4();
-        const messageId = MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`);
+        const messageId =
+          utterance === undefined
+            ? MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`)
+            : utteranceMessageId(utterance);
+        const commandId =
+          utterance === undefined
+            ? CommandId.make(`desktop-pill:${id}`)
+            : utteranceCommandId(utterance);
         yield* threads.sendToThread({
           projectId: shell.projectId,
-          commandId: CommandId.make(`desktop-pill:${id}`),
+          commandId,
           threadId,
           messageId,
-          text: revises === true ? revisedFromPill(text, undefined) : fromPill(text, undefined),
+          text:
+            utterance !== undefined
+              ? utteranceFromPill(text, utterance, undefined)
+              : revises === true
+                ? revisedFromPill(text, undefined)
+                : fromPill(text, undefined),
           attachments: [],
           mode,
           createdBy: "user",
@@ -429,14 +504,23 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         });
         return { messageId, dispatchedAt: yield* Clock.currentTimeMillis };
       });
-      // A turn that can't be restarted (or just ended) takes the revision as its next message.
+      // Real-time revisions never restart; careful revisions restart if active.
       const delivery = yield* (
-        revises === true && shell.activeRunId !== null
+        utterance === undefined && revises === true && shell.activeRunId !== null
           ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto")))
           : dispatch("auto")
       ).pipe(Effect.mapError(couldNot("send")));
       yield* snooze(threadId);
       return delivery;
+    }),
+    canSteer: Effect.fn("Turns.canSteer")(function* (threadId) {
+      const projection = yield* threads
+        .getThreadRecords(threadId, ["providerSessions"])
+        .pipe(Effect.orElseSucceed(() => null));
+      const latestSession = projection?.providerSessions.at(-1);
+      if (latestSession === undefined) return true;
+      const turns = latestSession.capabilities.turns;
+      return turns.supportsActiveSteering === true && turns.activeSteeringInterruptsTools !== true;
     }),
     unread: Effect.fn("Turns.unread")(function* (threadId, messageId) {
       if (
@@ -468,7 +552,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       }
       return false;
     }),
-    launch: Effect.fn("Turns.launch")(function* (text, like) {
+    launch: Effect.fn("Turns.launch")(function* (text, like, utterance) {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
         Effect.mapError(couldNot("start a thread for")),
       );
@@ -491,10 +575,19 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       }
       const id = yield* random.uuidV4();
       const careful = yield* patient;
-      const messageId = MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`);
+      const realtime = current?.desktopControlRealtimeVoice === true;
+      const rules = pillRules(careful, current?.tandemAnswerOnScreen === true, realtime);
+      const messageId =
+        utterance === undefined
+          ? MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`)
+          : utteranceMessageId(utterance);
+      const commandId =
+        utterance === undefined
+          ? CommandId.make(`desktop-pill:${id}`)
+          : utteranceCommandId(utterance);
       const launched = yield* launches
         .launch({
-          commandId: CommandId.make(`desktop-pill:${id}`),
+          commandId,
           projectId,
           title: text.slice(0, 80),
           generateTitle: true,
@@ -506,7 +599,10 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId,
-            text: fromPill(text, pillRules(careful, current?.tandemAnswerOnScreen === true)),
+            text:
+              utterance === undefined
+                ? fromPill(text, rules)
+                : utteranceFromPill(text, utterance, rules),
             attachments: [],
           },
           createdBy: "user",
@@ -667,9 +763,14 @@ const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
 const HELPER_RESTART = Duration.seconds(1);
 const ANSWER_BATCH = Duration.millis(120);
 const QUIET_REPLY_WORDS = 3;
+const REALTIME_QUIET_MAX_WORDS = 8;
 /** Quiet from the pill, after a turn that waited for more, before the agent is asked to clarify. */
 const CLARIFY_AFTER = Duration.seconds(4);
 const wordCount = (text: string) => text.split(/\s+/).filter((word) => word !== "").length;
+const truncateWords = (text: string, max: number) => {
+  const words = text.split(/\s+/).filter((word) => word !== "");
+  return words.length <= max ? text : `${words.slice(0, max).join(" ")}…`;
+};
 
 /** An answer as the pill shows it: plain text, without Markdown's marks. */
 const plainAnswer = (markdown: string) =>
@@ -700,6 +801,37 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const owner = yield* Ref.make<ThreadId | undefined>(undefined);
   const stopped = yield* Ref.make(new Map<ThreadId, RunId | null>());
 
+  // A batch belongs to the newest pill request its agent had read when it called. `routed` is the
+  // newest request that has gone to its thread; `requests` is the last one each thread was sent.
+  // Both track the current helper process and reset when it stops or restarts.
+  const routed = yield* Ref.make(0);
+  const requests = yield* Ref.make(
+    new Map<ThreadId, { readonly messageId: MessageId; readonly generation: number }>(),
+  );
+  type UtteranceEvent = Extract<PillEvent, { readonly kind: "utterance" }>;
+  const utterances = yield* Ref.make(
+    new Map<
+      string,
+      { readonly threadId: ThreadId; readonly lastRev: number; readonly final: boolean }
+    >(),
+  );
+  const delivered = yield* Ref.make(
+    new Map<
+      ThreadId,
+      { readonly utteranceId: string; readonly rev: number; readonly final: boolean }
+    >(),
+  );
+  const pendingUtterances = yield* Ref.make(new Map<string, UtteranceEvent>());
+  const inFlightUtterances = yield* Ref.make(new Set<string>());
+  const latestAnswers = yield* Ref.make(new Map<ThreadId, string>());
+  const resetGenerations = Ref.set(routed, 0).pipe(
+    Effect.andThen(Ref.set(requests, new Map())),
+    Effect.andThen(Ref.set(utterances, new Map())),
+    Effect.andThen(Ref.set(delivered, new Map())),
+    Effect.andThen(Ref.set(pendingUtterances, new Map())),
+    Effect.andThen(Ref.set(inFlightUtterances, new Set())),
+  );
+
   // A stop ends the agent's turn. Its later calls in that turn are refused, so a model that keeps
   // going anyway cannot touch the desktop again until the user sends a new message.
   const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
@@ -708,18 +840,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const current = yield* turns.current(threadId);
     if (current === null) return;
     yield* Ref.update(stopped, (map) => new Map(map).set(threadId, current.run));
+    yield* Ref.update(delivered, (all) => {
+      if (!all.has(threadId)) return all;
+      const next = new Map(all);
+      next.delete(threadId);
+      return next;
+    });
     yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops Tandem`);
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
-
-  // A batch belongs to the newest pill request its agent had read when it called. `routed` is the
-  // newest request that has gone to its thread; `requests` is the last one each thread was sent.
-  // Both track the current helper process and reset when it stops or restarts.
-  const routed = yield* Ref.make(0);
-  const requests = yield* Ref.make(
-    new Map<ThreadId, { readonly messageId: MessageId; readonly generation: number }>(),
-  );
-  const resetGenerations = Ref.set(routed, 0).pipe(Effect.andThen(Ref.set(requests, new Map())));
 
   // While desktop control is on, the helper runs, so the pill and its shortcuts are always there.
   const wanted = settings.getSettings.pipe(
@@ -734,7 +863,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       return yield* helper.stop;
     }
     const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
-    yield* helper.voice(current?.desktopControlCarefulVoice === true).pipe(Effect.ignore);
+    yield* helper
+      .voice(
+        current?.desktopControlCarefulVoice === true,
+        current?.desktopControlRealtimeVoice === true,
+      )
+      .pipe(Effect.ignore);
     yield* helper
       .cursor(
         current?.tandemCursorStyle ?? "named",
@@ -748,6 +882,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       [
         current.enableDesktopControl,
         current.desktopControlCarefulVoice,
+        current.desktopControlRealtimeVoice,
         current.tandemCursorStyle,
         current.tandemCursorColor,
       ].join(":"),
@@ -793,6 +928,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       tandemRules: pillRules(
         current?.desktopControlCarefulVoice === true,
         current?.tandemAnswerOnScreen === true,
+        current?.desktopControlRealtimeVoice === true,
       ),
     };
   });
@@ -828,6 +964,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       yield* turns.nudge(threadId);
     }).pipe(Effect.forkIn(layerScope));
   });
+  const isRealtime = settings.getSettings.pipe(
+    Effect.map((current) => current.desktopControlRealtimeVoice === true),
+    Effect.orElseSucceed(() => false),
+  );
   yield* turns.runs.pipe(
     Stream.runForEach(({ threadId, runId, status }) =>
       Effect.gen(function* () {
@@ -837,7 +977,28 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           yield* setWait(threadId, (wait) => (wait?.run === runId ? wait : undefined));
         }
         if (threadId !== (yield* Ref.get(owner))) return;
+        const realtime = yield* isRealtime;
         if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
+        if (realtime) {
+          const state = (yield* Ref.get(delivered)).get(threadId);
+          // Runs that only saw drafts stay quiet; final runs emit at most one short reply on finish.
+          if (state !== undefined && !state.final) {
+            yield* show(false, "");
+            return;
+          }
+          yield* show(false, word);
+          if (word === "Done") {
+            const replyText = (yield* Ref.get(latestAnswers)).get(threadId) ?? "";
+            if (wordCount(replyText) > QUIET_REPLY_WORDS) {
+              const short = truncateWords(replyText, REALTIME_QUIET_MAX_WORDS);
+              if ((yield* Ref.getAndSet(answered, short)) !== short) {
+                yield* helper.answer(short).pipe(Effect.ignore);
+              }
+            }
+          }
+          yield* voiceTiming.flushThread(threadId);
+          return;
+        }
         const quiet = word === "Done" && (yield* Ref.get(waiting)).has(threadId);
         yield* show(false, quiet ? "" : word);
         if (quiet) yield* askLater(threadId);
@@ -852,13 +1013,18 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const answered = yield* Ref.make("");
   yield* turns.answers.pipe(
     Stream.tap(({ threadId, runId, text }) =>
-      setWait(threadId, (wait) =>
-        mayWait(text) || (isWaiting(text) && wait?.run === runId)
-          ? wait
-          : isWaiting(text)
-            ? { run: runId, asked: wait?.asked ?? false }
-            : undefined,
-      ),
+      Effect.gen(function* () {
+        const plain = plainAnswer(text);
+        yield* Ref.update(latestAnswers, (all) => new Map(all).set(threadId, plain));
+        if (yield* isRealtime) return;
+        yield* setWait(threadId, (wait) =>
+          mayWait(text) || (isWaiting(text) && wait?.run === runId)
+            ? wait
+            : isWaiting(text)
+              ? { run: runId, asked: wait?.asked ?? false }
+              : undefined,
+        );
+      }),
     ),
     Stream.filterEffect(({ threadId }) =>
       Ref.get(session).pipe(Effect.map((current) => current === threadId)),
@@ -866,6 +1032,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Stream.groupedWithin(256, ANSWER_BATCH),
     Stream.runForEach((batch) =>
       Effect.gen(function* () {
+        if (yield* isRealtime) return;
         const text = plainAnswer(batch.at(-1)?.text ?? "");
         // "Done." and the like say nothing the action and the pill's status don't already.
         if (isWaiting(text) || wordCount(text) <= QUIET_REPLY_WORDS) return;
@@ -911,7 +1078,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         new Map(all).set(target, { messageId: sent.messageId, generation }),
       );
     }
-    const delivered = yield* (
+    const deliveredResult = yield* (
       (
         sent !== undefined && target !== undefined
           ? Effect.succeed(sent)
@@ -920,11 +1087,100 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         // Also when it could not be sent: no agent will read it, so no batch waits for it.
         .pipe(Effect.ensuring(Ref.set(routed, generation)))
     );
-    const { threadId } = delivered;
+    const { threadId } = deliveredResult;
     yield* voiceTiming.dispatched({
-      ...delivered,
+      ...deliveredResult,
       revises: revises === true,
       timing: { ...timing, receivedAt },
+    });
+    yield* Ref.set(session, threadId);
+    yield* Ref.update(delivered, (all) => {
+      if (!all.has(threadId)) return all;
+      const next = new Map(all);
+      next.delete(threadId);
+      return next;
+    });
+    yield* Ref.update(latestAnswers, (all) => {
+      if (!all.has(threadId)) return all;
+      const next = new Map(all);
+      next.delete(threadId);
+      return next;
+    });
+    yield* Ref.update(pillThreads, (all) =>
+      all.has(threadId)
+        ? all
+        : new Map(all).set(threadId, sent === undefined ? "launched" : undefined),
+    );
+    yield* Ref.set(owner, threadId);
+    yield* show(true, (yield* Ref.get(title)) || "Thinking");
+  });
+
+  const ackUtterance = (id: string, rev: number, outcome: UtteranceAckOutcome) =>
+    helper.ack(id, rev, outcome).pipe(Effect.ignore);
+
+  const dispatchUtterance = Effect.fn("DesktopControl.dispatchUtterance")(function* (
+    event: UtteranceEvent,
+  ) {
+    const existing = (yield* Ref.get(utterances)).get(event.id);
+    if (existing !== undefined && (event.rev <= existing.lastRev || existing.final)) {
+      yield* ackUtterance(event.id, event.rev, "duplicate");
+      return;
+    }
+    const receivedAt = event.timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
+    const using = yield* Ref.get(owner);
+    const running = using !== undefined && (yield* turns.current(using))?.running === true;
+    const current = yield* Ref.get(session);
+    // An utterance stays pinned to the thread its first revision went to.
+    const target = existing?.threadId ?? (running ? using : current);
+    if (!event.final && target !== undefined && !(yield* turns.canSteer(target))) {
+      yield* Ref.update(routed, (n) => Math.max(n, event.generation));
+      yield* ackUtterance(event.id, event.rev, "dropped");
+      return;
+    }
+    if (!event.continuation) yield* Ref.set(answered, "");
+    yield* Ref.set(title, pillTitle(event.text));
+    if (target !== undefined) yield* setWait(target, () => undefined);
+    const revision: UtteranceRevision = { id: event.id, rev: event.rev, final: event.final };
+    const sent =
+      target === undefined
+        ? undefined
+        : yield* turns.send(target, event.text, false, revision).pipe(
+            Effect.map((delivery) => ({ ...delivery, threadId: target })),
+            Effect.orElseSucceed(() => undefined),
+          );
+    if (target !== undefined && sent !== undefined && !event.continuation) {
+      yield* Ref.update(requests, (all) =>
+        new Map(all).set(target, { messageId: sent.messageId, generation: event.generation }),
+      );
+    }
+    const deliveredResult = yield* (
+      sent !== undefined && target !== undefined
+        ? Effect.succeed(sent)
+        : turns.launch(event.text, using, revision)
+    ).pipe(Effect.ensuring(Ref.update(routed, (n) => Math.max(n, event.generation))));
+    const { threadId } = deliveredResult;
+    yield* Ref.update(utterances, (all) =>
+      new Map(all).set(event.id, { threadId, lastRev: event.rev, final: event.final }),
+    );
+    yield* Ref.update(delivered, (all) =>
+      new Map(all).set(threadId, { utteranceId: event.id, rev: event.rev, final: event.final }),
+    );
+    yield* Ref.update(latestAnswers, (all) => {
+      if (!all.has(threadId)) return all;
+      const next = new Map(all);
+      next.delete(threadId);
+      return next;
+    });
+    yield* voiceTiming.dispatched({
+      ...deliveredResult,
+      revises: event.rev > 1,
+      timing: {
+        ...event.timing,
+        receivedAt,
+        utteranceId: event.id,
+        rev: event.rev,
+        final: event.final,
+      },
     });
     yield* Ref.set(session, threadId);
     yield* Ref.update(pillThreads, (all) =>
@@ -933,7 +1189,66 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         : new Map(all).set(threadId, sent === undefined ? "launched" : undefined),
     );
     yield* Ref.set(owner, threadId);
-    yield* show(true, (yield* Ref.get(title)) || "Thinking");
+    yield* show(true, (yield* Ref.get(title)) || "Listening");
+    yield* ackUtterance(event.id, event.rev, "dispatched");
+  });
+
+  const onUtterance = Effect.fn("DesktopControl.onUtterance")(function* (event: UtteranceEvent) {
+    const existing = (yield* Ref.get(utterances)).get(event.id);
+    if (existing !== undefined && (event.rev <= existing.lastRev || existing.final)) {
+      yield* ackUtterance(event.id, event.rev, "duplicate");
+      return;
+    }
+    const alreadyInFlight = yield* Ref.modify(inFlightUtterances, (active) => {
+      if (active.has(event.id)) return [true, active] as const;
+      const next = new Set(active);
+      next.add(event.id);
+      return [false, next] as const;
+    });
+    if (alreadyInFlight) {
+      // Keep at most one pending revision per utterance; supersede any older queued one.
+      type ReplaceResult =
+        | { readonly kind: "duplicate" }
+        | { readonly kind: "replaced"; readonly previous: UtteranceEvent | undefined };
+      const replaced = yield* Ref.modify(
+        pendingUtterances,
+        (all): readonly [ReplaceResult, Map<string, UtteranceEvent>] => {
+          const previous = all.get(event.id);
+          if (previous !== undefined && event.rev <= previous.rev) {
+            return [{ kind: "duplicate" }, all];
+          }
+          const next = new Map(all).set(event.id, event);
+          return [{ kind: "replaced", previous }, next];
+        },
+      );
+      if (replaced.kind === "duplicate") {
+        yield* ackUtterance(event.id, event.rev, "duplicate");
+      } else if (replaced.previous !== undefined) {
+        yield* ackUtterance(replaced.previous.id, replaced.previous.rev, "superseded");
+      }
+      return;
+    }
+    yield* Effect.gen(function* () {
+      let next: UtteranceEvent | undefined = event;
+      while (next !== undefined) {
+        yield* dispatchUtterance(next);
+        next = yield* Ref.modify(pendingUtterances, (all) => {
+          const queued = all.get(event.id);
+          if (queued === undefined) return [undefined, all] as const;
+          const remaining = new Map(all);
+          remaining.delete(event.id);
+          return [queued, remaining] as const;
+        });
+      }
+    }).pipe(
+      Effect.ensuring(
+        Ref.update(inFlightUtterances, (active) => {
+          const next = new Set(active);
+          next.delete(event.id);
+          return next;
+        }),
+      ),
+    );
   });
 
   const admit = Effect.fn("DesktopControl.admit")(function* (caller: Caller) {
@@ -1132,12 +1447,27 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             })
           : event.kind === "closed"
             ? Ref.set(pillOpen, false).pipe(
-                Effect.andThen(Ref.set(session, undefined)),
+                Effect.andThen(
+                  Ref.getAndSet(session, undefined).pipe(
+                    Effect.flatMap((closedThread) =>
+                      closedThread === undefined
+                        ? Effect.void
+                        : Ref.update(delivered, (all) => {
+                            if (!all.has(closedThread)) return all;
+                            const next = new Map(all);
+                            next.delete(closedThread);
+                            return next;
+                          }),
+                    ),
+                  ),
+                ),
                 Effect.andThen(Ref.set(answered, "")),
                 Effect.andThen(heard),
                 Effect.andThen(voiceTiming.flush),
               )
-            : heard.pipe(Effect.andThen(onPrompt(event)))
+            : event.kind === "utterance"
+              ? heard.pipe(Effect.andThen(onUtterance(event)))
+              : heard.pipe(Effect.andThen(onPrompt(event)))
       ).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Desktop control could not take the pill's request", {
@@ -1478,6 +1808,7 @@ const Reply = Schema.Struct({
 const decodeReply = Schema.decodeUnknownEffect(Reply);
 const isHelperStop = Schema.is(HelperStop);
 const isHelperPrompt = Schema.is(HelperPrompt);
+const isHelperUtterance = Schema.is(HelperUtterance);
 const isHelperClosed = Schema.is(HelperClosed);
 const isHelperOpened = Schema.is(HelperOpened);
 const isHelperHeard = Schema.is(HelperHeard);
@@ -1571,13 +1902,36 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                   }),
                 ),
               )
-            : isHelperClosed(value)
-              ? PubSub.publish(prompts, { kind: "closed" })
-              : isHelperOpened(value)
-                ? PubSub.publish(prompts, { kind: "opened" })
-                : isHelperHeard(value)
-                  ? PubSub.publish(prompts, { kind: "heard" })
-                  : Queue.offer(replies, Option.some(value)),
+            : isHelperUtterance(value)
+              ? Clock.currentTimeMillis.pipe(
+                  Effect.flatMap((receivedAt) =>
+                    PubSub.publish(prompts, {
+                      kind: "utterance",
+                      id: value.id,
+                      rev: value.rev,
+                      final: value.final,
+                      continuation: value.continuation === true,
+                      text: value.text,
+                      generation: value.generation ?? 0,
+                      timing: {
+                        receivedAt,
+                        utteranceId: value.id,
+                        rev: value.rev,
+                        final: value.final,
+                        ...(value.voiceStart === undefined ? {} : { voiceStart: value.voiceStart }),
+                        ...(value.voiceEnd === undefined ? {} : { voiceEnd: value.voiceEnd }),
+                        ...(value.sentAt === undefined ? {} : { sentAt: value.sentAt }),
+                      },
+                    }),
+                  ),
+                )
+              : isHelperClosed(value)
+                ? PubSub.publish(prompts, { kind: "closed" })
+                : isHelperOpened(value)
+                  ? PubSub.publish(prompts, { kind: "opened" })
+                  : isHelperHeard(value)
+                    ? PubSub.publish(prompts, { kind: "heard" })
+                    : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
@@ -1685,10 +2039,12 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
     request({ op: "answer", name: ANSWER_CALLOUT, text }, undefined).pipe(Effect.flatMap(done));
-  const voice = (careful: boolean) =>
-    request({ op: "voice", careful }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const voice = (careful: boolean, realtime: boolean) =>
+    request({ op: "voice", careful, realtime }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const cursor = (style: TandemCursorStyle, color: string) =>
     request({ op: "cursor", style, color }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const ack = (id: string, rev: number, outcome: UtteranceAckOutcome) =>
+    request({ op: "ack", id, rev, outcome }, Duration.seconds(5)).pipe(Effect.flatMap(done));
 
   return MacHelper.of({
     info,
@@ -1704,6 +2060,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     answer,
     voice,
     cursor,
+    ack,
   });
 });
 

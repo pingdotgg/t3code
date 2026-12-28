@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { BotId, ThreadId } from "@t3tools/contracts";
+import { BotId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";

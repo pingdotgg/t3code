@@ -1,4 +1,4 @@
-import type { BotId, EnvironmentId } from "@t3tools/contracts";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 
 /**

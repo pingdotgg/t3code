@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, type OrchestrationV2RunStatus, RunId, ThreadId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -33,6 +34,8 @@ const thread = { threadId: ThreadId.make("thread-a") };
 const setup = (options: {
   readonly enabled?: boolean;
   readonly carefulVoice?: boolean;
+  readonly realtimeVoice?: boolean;
+  readonly canSteer?: boolean;
   readonly platform?: NodeJS.Platform;
   readonly act?: DesktopControl.HelperActOutput;
   readonly capturedAt?: number;
@@ -67,11 +70,21 @@ const setup = (options: {
   const shell = { run: RunId.make("run-1"), running: true };
   /** The pill as the helper sees it: its newest request, and whether the agent has yet to read it. */
   const pill = { newest: 0, unread: false };
-  const sentTo: Array<{ threadId: string; text: string; revises?: boolean }> = [];
-  const voices: Array<boolean> = [];
+  const sentTo: Array<{
+    threadId: string;
+    text: string;
+    revises?: boolean;
+    utterance?: DesktopControl.UtteranceRevision;
+  }> = [];
+  const voices: Array<{ careful: boolean; realtime: boolean }> = [];
   const cursors: Array<{ style: string; color: string }> = [];
+  const acks: Array<{ id: string; rev: number; outcome: DesktopControl.UtteranceAckOutcome }> = [];
   const nudged: Array<string> = [];
-  const launched: Array<{ text: string; like: string | undefined }> = [];
+  const launched: Array<{
+    text: string;
+    like: string | undefined;
+    utterance?: DesktopControl.UtteranceRevision;
+  }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
   const replies: Array<string> = [];
   const answered: Array<string> = [];
@@ -93,8 +106,9 @@ const setup = (options: {
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
-    voice: (careful) => Effect.sync(() => void voices.push(careful)),
+    voice: (careful, realtime) => Effect.sync(() => void voices.push({ careful, realtime })),
     cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
+    ack: (id, rev, outcome) => Effect.sync(() => void acks.push({ id, rev, outcome })),
     act: (steps, generation) =>
       Effect.sync(() => {
         // As StopSignal.begin does: a batch from before the newest request posts nothing.
@@ -111,16 +125,22 @@ const setup = (options: {
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
     interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
     nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
-    send: (threadId, text, revises) =>
+    send: (threadId, text, revises, utterance) =>
       Effect.gen(function* () {
-        sentTo.push(revises ? { threadId, text, revises } : { threadId, text });
+        sentTo.push({
+          threadId,
+          text,
+          ...(revises ? { revises } : {}),
+          ...(utterance === undefined ? {} : { utterance }),
+        });
         return yield* delivery;
       }),
     unread: (_threadId, messageId) =>
       Effect.sync(() => pill.unread && messageId === `message-${sentTo.length + launched.length}`),
-    launch: (text, like) =>
+    canSteer: () => Effect.succeed(options.canSteer ?? true),
+    launch: (text, like, utterance) =>
       Effect.gen(function* () {
-        launched.push({ text, like });
+        launched.push({ text, like, ...(utterance === undefined ? {} : { utterance }) });
         return { threadId: ThreadId.make("thread-new"), ...(yield* delivery) };
       }),
     runs:
@@ -145,6 +165,7 @@ const setup = (options: {
       ServerSettingsService.layerTest({
         enableDesktopControl: options.enabled ?? true,
         desktopControlCarefulVoice: options.carefulVoice ?? false,
+        desktopControlRealtimeVoice: options.realtimeVoice ?? false,
       }),
     ),
     Layer.provide(
@@ -167,6 +188,7 @@ const setup = (options: {
     answered,
     voices,
     cursors,
+    acks,
     nudged,
     layer,
   };
@@ -195,9 +217,152 @@ describe("DesktopControl", () => {
     return Effect.gen(function* () {
       yield* DesktopControl.DesktopControl;
       yield* Effect.yieldNow;
-      expect(voices).toEqual([true]);
+      expect(voices).toEqual([{ careful: true, realtime: false }]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("tells the helper when real-time voice is on", () => {
+    const { voices, layer } = setup({ realtimeVoice: true });
+    return Effect.gen(function* () {
+      yield* DesktopControl.DesktopControl;
+      yield* Effect.yieldNow;
+      expect(voices).toEqual([{ careful: false, realtime: true }]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("dedupes real-time utterances, keeps drafts quiet, and caps final pill replies", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const answers = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly text: string;
+      }>();
+      const { acks, answered, launched, sentTo, layer } = setup({
+        prompts,
+        runs,
+        answers,
+        realtimeVoice: true,
+      });
+      const session = ThreadId.make("thread-new");
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        // Draft 1 launches the thread; duplicate rev 1 is acked as duplicate and not re-sent.
+        yield* Queue.offer(prompts, {
+          kind: "utterance",
+          id: "u-1",
+          rev: 1,
+          final: false,
+          continuation: false,
+          generation: 1,
+          text: "Open the helpdesk chat",
+        });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(prompts, {
+          kind: "utterance",
+          id: "u-1",
+          rev: 1,
+          final: false,
+          continuation: false,
+          generation: 1,
+          text: "Open the helpdesk chat",
+        });
+        yield* Effect.yieldNow;
+        expect(launched).toHaveLength(1);
+        expect(launched[0]?.utterance).toEqual({ id: "u-1", rev: 1, final: false });
+        expect(acks).toEqual([
+          { id: "u-1", rev: 1, outcome: "dispatched" },
+          { id: "u-1", rev: 1, outcome: "duplicate" },
+        ]);
+
+        // Draft-only run produces no pill bubble, even if the model wrote a long reply.
+        yield* Queue.offer(answers, {
+          threadId: session,
+          text: "I am opening the helpdesk chat right now for you",
+        });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(runs, { threadId: session, status: "completed" });
+        yield* TestClock.adjust("500 millis");
+        expect(answered).toEqual([]);
+
+        // Final arrives even with identical text, and only its completed reply appears (capped at 8 words).
+        yield* Queue.offer(prompts, {
+          kind: "utterance",
+          id: "u-1",
+          rev: 2,
+          final: true,
+          continuation: true,
+          generation: 1,
+          text: "Open the helpdesk chat",
+        });
+        yield* Effect.yieldNow;
+        expect(sentTo).toEqual([
+          {
+            threadId: "thread-new",
+            text: "Open the helpdesk chat",
+            utterance: { id: "u-1", rev: 2, final: true },
+          },
+        ]);
+        yield* Queue.offer(answers, {
+          threadId: session,
+          text: "One two three four five six seven eight nine ten words",
+        });
+        yield* Effect.yieldNow;
+        // Still streaming: nothing shown yet.
+        yield* TestClock.adjust("500 millis");
+        expect(answered).toEqual([]);
+        // Run finishes: quiet pill emits the single capped reply.
+        yield* Queue.offer(runs, { threadId: session, status: "completed" });
+        yield* Effect.yieldNow;
+        expect(answered).toEqual(["One two three four five six seven eight…"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("drops real-time drafts for non-steerable providers and delivers the final", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const { acks, sentTo, layer } = setup({
+        prompts,
+        realtimeVoice: true,
+        canSteer: false,
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        // Establish an active owner thread first.
+        yield* desktop.observe({}, thread);
+        yield* Queue.offer(prompts, {
+          kind: "utterance",
+          id: "u-2",
+          rev: 1,
+          final: false,
+          continuation: false,
+          generation: 1,
+          text: "Open the helpdesk chat",
+        });
+        yield* Effect.yieldNow;
+        expect(sentTo).toHaveLength(0);
+        expect(acks).toEqual([{ id: "u-2", rev: 1, outcome: "dropped" }]);
+
+        yield* Queue.offer(prompts, {
+          kind: "utterance",
+          id: "u-2",
+          rev: 2,
+          final: true,
+          continuation: true,
+          generation: 1,
+          text: "Open the helpdesk chat and reply.",
+        });
+        yield* Effect.yieldNow;
+        expect(sentTo).toHaveLength(1);
+        expect(sentTo[0]?.utterance).toEqual({ id: "u-2", rev: 2, final: true });
+        expect(acks.at(-1)).toEqual({ id: "u-2", rev: 2, outcome: "dispatched" });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 
   it.effect("an agent waiting for the rest of a request shows nothing under the pill", () =>
     Effect.gen(function* () {

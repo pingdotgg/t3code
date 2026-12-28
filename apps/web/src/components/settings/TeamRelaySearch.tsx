@@ -1,10 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamRelayComplianceScopeEstimate,
   TeamRelayExport,
   TeamRelayFoundEvent,
   TeamRelayPerson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelay";
 import { T, useGT, useMessages, msg, plural, part } from "gt-react";
 import { DownloadIcon } from "lucide-react";
 import { useState } from "react";

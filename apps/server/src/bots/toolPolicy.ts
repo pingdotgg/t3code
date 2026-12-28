@@ -4,8 +4,8 @@ import {
   type BotKind,
   type BotToolPolicy,
   LEGACY_BOT_OWNER_GATEWAY,
-  type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
 
 export const supportsBotToolPolicy = (capabilities: OrchestrationV2ProviderCapabilities) =>
   capabilities.toolPolicy.enforcement === "native";

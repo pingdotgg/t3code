@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamRelayComplianceAction,
   TeamRelayComplianceResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelay";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

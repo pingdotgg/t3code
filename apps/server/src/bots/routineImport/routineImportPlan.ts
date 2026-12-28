@@ -1,8 +1,7 @@
+import { CommandId, type BotId, type ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   ROUTINE_SELF_EXPORT_FORMAT,
   RoutineSelfExport,
-  type BotId,
   type RoutineImportBehaviour,
   type RoutineImportBotMapping,
   type RoutineImportNote,
@@ -10,8 +9,7 @@ import {
   type RoutineImportPlanBot,
   type RoutineImportPlanItem,
   type RoutineSelfExportTriggerType,
-  type ScheduledTaskId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/routineImport";
 import * as Schema from "effect/Schema";
 
 import { scheduledTaskIdForCommand } from "../../scheduledTasks/ScheduledTaskService.ts";

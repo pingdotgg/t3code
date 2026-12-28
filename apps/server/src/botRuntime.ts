@@ -1,6 +1,7 @@
 // How the server wires bots: one BotChannels registry, read by BotService and written by every
 // channel adapter. server.ts uses these exact layers, so the composition test exercises them.
-import { BOT_T3_CHANNEL, ProjectId } from "@t3tools/contracts";
+import { BOT_T3_CHANNEL } from "@t3tools/contracts/bots";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

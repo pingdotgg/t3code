@@ -2,12 +2,10 @@ import { backgroundCompactionDescription } from "@t3tools/client-runtime/contrac
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  isManagedSettingPath,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
@@ -41,12 +39,12 @@ type MachineBetaSetting =
   | "backgroundCompactionEnabled"
   | "enableDesktopControl"
   | "desktopControlCarefulVoice"
+  | "desktopControlRealtimeVoice"
   | "tandemMemoryEnabled"
-  | "tandemAnswerOnScreen"
-  | "mcpGatewayEnabled";
+  | "tandemAnswerOnScreen";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
-  void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+  runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
     environmentId,
     input: { patch },
   });
@@ -74,6 +72,10 @@ export function LabsScreen() {
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const foldBackgroundUpdates = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.foldBackgroundUpdates,
+  );
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -111,6 +113,21 @@ export function LabsScreen() {
           onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
         />
       </GroupedSection>
+      <GroupedSection
+        key="chat"
+        title={m(msg("Chat"))}
+        footer={m(
+          msg(
+            "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Fold background updates"))}
+          value={foldBackgroundUpdates}
+          onChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+        />
+      </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"
@@ -140,7 +157,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+              "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
             ),
           )}
         >
@@ -191,6 +208,23 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {tandemOn.length === 0 ? null : (
+        <GroupedSection
+          key="desktop-control-realtime-voice"
+          title={m(msg("Tandem: real-time voice (experimental)"))}
+          footer={m(
+            msg("Tandem starts on your words while you speak. Sends wait until you finish."),
+          )}
+        >
+          {tandemOn.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="desktopControlRealtimeVoice"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {tandemOn.map((entry) => (
         <TandemCursorSections
           key={`tandem-cursor-${entry.environmentId}`}
@@ -203,7 +237,7 @@ export function LabsScreen() {
       {desktopControl.length === 0 ? null : (
         <GroupedSection
           key="tandem-answer-on-screen"
-          title={m(msg`Beta: ${{ feature: m(msg("Tandem answers on screen")) }}`)}
+          title={m(msg("Tandem answers on screen"))}
           footer={m(
             msg(
               "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
@@ -222,7 +256,7 @@ export function LabsScreen() {
       {desktopControl.length === 0 ? null : (
         <GroupedSection
           key="tandem-memory"
-          title={m(msg`Beta: ${{ feature: m(msg("Tandem memory")) }}`)}
+          title={m(msg("Tandem memory"))}
           footer={m(
             msg(
               "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
@@ -272,25 +306,6 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
-      {environments.length === 0 ? null : (
-        <GroupedSection
-          key="mcp-gateway"
-          title={m(msg`Beta: ${{ feature: m(msg("MCP gateway")) }}`)}
-          footer={m(
-            msg(
-              "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
-            ),
-          )}
-        >
-          {environments.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="mcpGatewayEnabled"
-            />
-          ))}
-        </GroupedSection>
-      )}
       {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
@@ -331,6 +346,7 @@ function LabsNotice() {
       </View>
       <Pressable
         onPress={() => void savePreferences({ labsWarningAccepted: true })}
+        accessibilityTitle={m(msg("Dismiss"))}
         layout={{
           width: 40,
           height: 40,
@@ -364,7 +380,15 @@ function MachineBetaRow(props: {
         : {})}
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
+      onChange={(value) => {
+        const patch: ServerSettingsPatch =
+          value && setting === "desktopControlRealtimeVoice"
+            ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
+            : value && setting === "desktopControlCarefulVoice"
+              ? { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false }
+              : { [setting]: value };
+        updateSettings(environment.environmentId, patch);
+      }}
     />
   );
 }

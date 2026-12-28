@@ -21,7 +21,6 @@ import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import {
   TeamRelayBots,
-  TeamRelayComplianceDirectory,
   TeamRelayError,
   TeamRelayExport,
   TeamRelayFullAccessShare,
@@ -36,7 +35,6 @@ import {
   TeamRelayPeople,
   TeamRelayRetentionPolicy,
   TEAM_RELAY_TRUSPHERE_RETURN_PATH,
-  TruSphereSignInResult,
   type TeamRelayAdminAction,
   type TeamRelayComplianceAction,
   type TeamRelayComplianceResult,
@@ -51,7 +49,9 @@ import {
   type TeamRelayTruSphereSignInStart,
   type TeamRelayTruSphereConnect,
   type TruSphereBindingFailure,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelay";
+import { TeamRelayComplianceDirectory } from "@t3tools/contracts/teamRelayChat";
+import { TruSphereSignInResult } from "@t3tools/contracts/trusphere";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as KevBinding from "../bots/KevBinding.ts";

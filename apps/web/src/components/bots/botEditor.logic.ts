@@ -7,14 +7,13 @@ import type {
   BotAvatarColor,
   BotAvatarId,
   BotGatewayInput,
-  BotId,
   BotKind,
   BotUpsertInput,
-  ModelSelection,
-  ProjectId,
-  RuntimeMode,
-  ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import type { BotId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   BOT_ACCESS_MAX_PEOPLE,
   DEFAULT_BOT_ACCESS,
@@ -23,7 +22,7 @@ import {
   DEFAULT_BOT_OWNER_GATEWAY,
   LEGACY_BOT_CONFIGURE_TRUHUB,
   LEGACY_BOT_OWNER_GATEWAY,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import { botLocalMcpAllowed, checkBotGlobs } from "./botAbilities.logic";

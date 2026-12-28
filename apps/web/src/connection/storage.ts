@@ -39,7 +39,9 @@ import {
   pullRequestRoutingPermissionFor,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VcsListRefsResult } from "@t3tools/contracts/git";
+import { ServerConfig } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -90,7 +92,7 @@ const isStoredQuery = Schema.is(
 );
 /**
  * A saved thread whose text is gzipped. `head` repeats the start of that text, up to the
- * projection, so a save can compare sequences inside its transaction.
+ * projection, so a save can compare cursors inside its transaction.
  */
 const isPackedThread = Schema.is(
   Schema.Struct({ head: Schema.String, gzip: Schema.instanceOf(Uint8Array<ArrayBuffer>) }),
@@ -1146,10 +1148,7 @@ export const layer = Layer.effectContext(
               encoded.value,
               (stored) =>
                 wanted() &&
-                storedThreadIsOlderThan(
-                  isPackedThread(stored) ? stored.head : stored,
-                  snapshot.snapshotSequence,
-                ),
+                storedThreadIsOlderThan(isPackedThread(stored) ? stored.head : stored, snapshot),
             ),
           );
         },

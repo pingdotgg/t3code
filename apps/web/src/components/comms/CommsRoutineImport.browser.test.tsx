@@ -1,11 +1,7 @@
-import {
-  BotId,
-  EnvironmentId,
-  ScheduledTaskId,
-  type Bot,
-  type RoutineImportPlan,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { BotId, EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { type Bot } from "@t3tools/contracts/bots";
+import { type RoutineImportPlan } from "@t3tools/contracts/routineImport";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

@@ -1,4 +1,4 @@
-import { teamRelayConversationKey } from "@t3tools/contracts";
+import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { T, useGT, useMessages } from "gt-react";
 import { Columns2Icon } from "lucide-react";

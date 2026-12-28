@@ -1,4 +1,4 @@
-import type { DesktopStep } from "@t3tools/contracts";
+import type { DesktopStep } from "@t3tools/contracts/desktopControl";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

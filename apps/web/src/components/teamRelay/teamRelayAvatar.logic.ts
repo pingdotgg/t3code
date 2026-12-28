@@ -1,6 +1,9 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
-import type { TeamRelayChatPerson, TeamRelayPresenceStatus } from "@t3tools/contracts";
+import type {
+  TeamRelayChatPerson,
+  TeamRelayPresenceStatus,
+} from "@t3tools/contracts/teamRelayChat";
 
 type People = ReadonlyArray<TeamRelayChatPerson>;
 

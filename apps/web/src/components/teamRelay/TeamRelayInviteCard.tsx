@@ -6,8 +6,8 @@ import type {
   TeamRelayChatMessage,
   TeamRelayChatOverview,
   TeamRelayThreadInvite,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
 

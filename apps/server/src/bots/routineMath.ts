@@ -1,4 +1,5 @@
-import type { RoutineHealth, TurnTokenUsage } from "@t3tools/contracts";
+import type { RoutineHealth } from "@t3tools/contracts/bots";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 
 import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "../usage/usagePricing.ts";
 

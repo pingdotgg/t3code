@@ -1,10 +1,6 @@
-import {
-  BOT_T3_CHANNEL,
-  type BotId,
-  MessageId,
-  requireSettingsSecretLiteral,
-  ThreadId,
-} from "@t3tools/contracts";
+import { BOT_T3_CHANNEL } from "@t3tools/contracts/bots";
+import { type BotId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -17,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";

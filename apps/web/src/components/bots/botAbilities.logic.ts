@@ -2,12 +2,14 @@ import {
   type AbilityAccessLevel,
   type AbilityCategory,
   type BotAbilitiesState,
+  type GatewayAbilityView,
+} from "@t3tools/contracts/mcpGateway";
+import {
   BOT_FULL_ACCESS_GLOB,
   BOT_SHARED_ALLOW_GLOBS,
   type BotKind,
-  type GatewayAbilityView,
-  type WorkspaceProfile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type WorkspaceProfile } from "@t3tools/contracts/workspaceProfile";
 
 import { botToolAllowed } from "./botGuardrails.logic";
 

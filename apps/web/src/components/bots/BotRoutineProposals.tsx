@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { Bot } from "@t3tools/contracts/bots";
 import type {
-  Bot,
   BotRoutineProposal,
   BotRoutineProposalItem,
-  EnvironmentId,
-  ScheduledTaskSchedule,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botRoutineProposals";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTaskSchedule } from "@t3tools/contracts/scheduledTask";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { CalendarClockIcon } from "lucide-react";
 import { useEffect, useState } from "react";
