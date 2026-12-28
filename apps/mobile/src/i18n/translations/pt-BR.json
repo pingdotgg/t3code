@@ -8190,7 +8190,7 @@
   "3914739e91f90ad4": "Não é possível sair",
   "940ae462e03dfa36": ["Este provedor usa ", ["driver"], ", que esta versão do T3 Code não inclui. As configurações dele são mantidas."],
   "7471dec1deaa688e": "Remover provedor",
-  "7a011c17a2c1423b": "Modo rápido",
+  "81e89c2eba640b1c": "Compatível com o modo rápido",
   "5d6fbee1bb17357c": "Sem raciocínio",
   "0b22b1c734847fe6": [["count", "plural", { "one": [["count"], " modelo"], "other": [["count"], " modelos"] }]],
   "d418eea30fe3a72c": [["count", "plural", { "one": [["count"], " favorito"], "other": [["count"], " favoritos"] }]],

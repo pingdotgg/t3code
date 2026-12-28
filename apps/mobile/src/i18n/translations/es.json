@@ -8226,7 +8226,7 @@
   "3914739e91f90ad4": "No se puede cerrar sesión",
   "940ae462e03dfa36": ["Este proveedor usa ", ["driver"], ", que no está incluido en esta versión de T3 Code. Se conservan sus ajustes."],
   "7471dec1deaa688e": "Quitar proveedor",
-  "7a011c17a2c1423b": "Modo rápido",
+  "81e89c2eba640b1c": "Admite el modo rápido",
   "5d6fbee1bb17357c": "Sin razonamiento",
   "0b22b1c734847fe6": [["count", "plural", { "one": [["count"], " modelo"], "other": [["count"], " modelos"] }]],
   "d418eea30fe3a72c": [["count", "plural", { "one": [["count"], " favorito"], "other": [["count"], " favoritos"] }]],

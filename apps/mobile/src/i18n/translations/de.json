@@ -8386,7 +8386,7 @@
   "3914739e91f90ad4": "Abmelden nicht möglich",
   "940ae462e03dfa36": ["Dieser Anbieter verwendet ", ["driver"], ", das in dieser Version von T3 Code nicht enthalten ist. Seine Einstellungen bleiben erhalten."],
   "7471dec1deaa688e": "Anbieter entfernen",
-  "7a011c17a2c1423b": "Schnellmodus",
+  "81e89c2eba640b1c": "Unterstützt Schnellmodus",
   "5d6fbee1bb17357c": "Kein Reasoning",
   "0b22b1c734847fe6": [["count", "plural", { "one": [["count"], " Modell"], "other": [["count"], " Modelle"] }]],
   "d418eea30fe3a72c": [["count", "plural", { "one": [["count"], " Favorit"], "other": [["count"], " Favoriten"] }]],
