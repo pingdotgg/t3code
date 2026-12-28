@@ -785,8 +785,6 @@ interface CloseRequest {
   readonly runId: RunId;
   readonly requestedAt: DateTime.Utc;
   readonly requestedSequence: number;
-  /** Runs seen complete while it waits; a Stop before a checkpoint rewrites one to interrupted. */
-  readonly completedRunIds: Set<RunId>;
 }
 
 /** Whether the agent goes on in `run` with `turn`, which something other than the user cut short. */
@@ -2046,6 +2044,48 @@ const make = Effect.gen(function* () {
   /** The requests of running agents to close their own threads; in memory, like the wait for each. */
   const closeRequests = new Set<CloseRequest>();
 
+  /** The runs whose completion was stored before the first Stop of them, both since the request. */
+  const runsCompletedBeforeStop = Effect.fnUntraced(function* ({
+    threadId,
+    requestedSequence,
+  }: CloseRequest) {
+    // Read now, so it covers every Stop the caller has already seen.
+    const throughSequence = yield* orchestrator.getThreadEventSequence(threadId);
+    const completed = new Set<RunId>();
+    const completedFirst = new Set<RunId>();
+    const stopped = new Set<RunId>();
+    const stored = yield* Effect.forEach(
+      ["run.updated", "turn-item.updated"] as const,
+      (eventType) =>
+        orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: requestedSequence,
+            throughSequence,
+            eventType,
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                (event.type === "run.updated" && event.payload.status === "completed") ||
+                (event.type === "turn-item.updated" &&
+                  event.payload.type === "run_interrupt_request"),
+            ),
+            Stream.runCollect,
+          ),
+    );
+    for (const { event } of stored.flat().toSorted((a, b) => a.sequence - b.sequence)) {
+      if (event.type === "run.updated") {
+        completed.add(event.payload.id);
+      } else if (event.type === "turn-item.updated" && event.payload.runId !== null) {
+        const { runId } = event.payload;
+        if (completed.has(runId) && !stopped.has(runId)) completedFirst.add(runId);
+        stopped.add(runId);
+      }
+    }
+    return completedFirst;
+  });
+
   /**
    * Where a request to close a thread stands: `over` once something newer overrides it, `due` once
    * the turn that asked and what followed on its own are done.
@@ -2101,13 +2141,14 @@ const make = Effect.gen(function* () {
     const others = later.filter((run) => !turn.has(run.id));
     const compactions = others.filter((run) => isPlacementCompactionMessage(run.userMessageId));
     // A message steered into the turn and read after the request supersedes it, as a user's Stop
-    // does. One that came after its run completed only ended the work left in the background.
-    const completed = request.completedRunIds;
-    for (const run of runs) if (run.status === "completed") completed.add(run.id);
+    // does. One that came after its run completed only ended the work left in the background, even
+    // when it came before the checkpoint, which then rewrites that run to interrupted.
     const { turnItems } = yield* getProjectThreadRecords(request, ["turnItems"], {
       turnItemRunIds: [...turn, ...compactions.map((run) => run.id)],
       turnItemTypes: ["user_message", "run_interrupt_request"],
     });
+    const stopped = turnItems.some((item) => item.type === "run_interrupt_request");
+    const completedFirst = stopped ? yield* runsCompletedBeforeStop(request) : new Set<RunId>();
     if (
       turnItems.some((item) =>
         item.type === "user_message"
@@ -2115,7 +2156,7 @@ const make = Effect.gen(function* () {
             item.completedAt !== null &&
             !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt)
           : item.type === "run_interrupt_request" &&
-            (item.runId === null || !completed.has(item.runId)) &&
+            (item.runId === null || !completedFirst.has(item.runId)) &&
             (item.message === RUN_STOPPED_BY_USER_REASON || item.message === FORCE_STOP_REASON),
       )
     )
@@ -2151,14 +2192,14 @@ const make = Effect.gen(function* () {
     )
       return waiting;
     if (following.some((run) => run.status !== "queued" && run.status !== "completed")) return over;
-    if (!completed.has(last.id)) {
+    if (last.status !== "completed" && !completedFirst.has(last.id)) {
       // The agent may still go on, on another account or machine, unless the thread leaves idle.
       return thread.handoff?.state === "departing" && thread.handoff.idle === true ? over : waiting;
     }
     // Closing now would cancel a restart's rerun of an earlier run's work.
     if (yield* orchestrator.restartContinuationPending(last)) return waiting;
     const latestRunId = latestRun({ runs })?.id ?? last.id;
-    return { type: "due", sequence, latestRunId } as const;
+    return { type: "due", sequence, latestRunId, stopped } as const;
   });
 
   const closeRequested: ThreadManagementServiceShape["closeRequested"] = Effect.fn(
@@ -2178,11 +2219,14 @@ const make = Effect.gen(function* () {
       ...input,
       requestedAt: yield* DateTime.now,
       requestedSequence: yield* orchestrator.getThreadEventSequence(input.threadId),
-      completedRunIds: new Set(),
     };
+    // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
+    // Stop drops those, so only after it does an ended item leave nothing to wait for.
+    let stopRequested = false;
     const tryAction = Effect.gen(function* () {
       const state = yield* closeRequestState(request);
       if (state.type !== "due") return state.type === "over";
+      stopRequested ||= state.stopped;
       return yield* orchestrator
         .closeThreadIfUnchanged({
           action: input.action,
@@ -2205,12 +2249,8 @@ const make = Effect.gen(function* () {
     });
     yield* Effect.gen(function* () {
       closeRequests.add(request);
-      // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
-      // Stop drops those, so only after it does an ended item leave nothing to wait for.
-      let stopRequested = false;
-      const { timedOut, run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
+      const { timedOut } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
       if (timedOut) return;
-      if (run?.status === "completed") request.completedRunIds.add(run.id);
       const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       yield* Stream.fromEffect(tryAction).pipe(
         Stream.concat(
@@ -2233,9 +2273,6 @@ const make = Effect.gen(function* () {
             { concurrency: "unbounded" },
           ).pipe(
             Stream.filter(({ event }) => {
-              if (event.type === "run.updated" && event.payload.status === "completed") {
-                request.completedRunIds.add(event.payload.id);
-              }
               if (event.type !== "turn-item.updated") return true;
               if (event.payload.type === "run_interrupt_request") stopRequested = true;
               return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);

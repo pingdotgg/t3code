@@ -4110,6 +4110,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     "after its run's checkpoint",
     "before its run's checkpoint",
     "before the checkpoint of the run another account went on in",
+    "before the request sees its run complete",
   ] as const)("archives an agent's own thread when Stop ends its last subagent %s", (stopped) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4147,6 +4148,33 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ],
       });
 
+      const early = stopped === "before the request sees its run complete";
+      const stop = [
+        turnItemUpdatedEvent(
+          `${key}-stop-request`,
+          makeTurnItem(threadId, TurnItemId.make(`${key}-stop-request`), now, {
+            type: "run_interrupt_request",
+            runId: run.id,
+            message: "Stopped by user",
+          }),
+        ),
+        ...(stopped.startsWith("before")
+          ? [
+              runEvent(`${key}-checkpoint`, "run.updated", {
+                ...run,
+                status: "interrupted" as const,
+                completedAt: now,
+              }),
+            ]
+          : []),
+      ];
+      const requested = yield* Deferred.make<void>();
+      const readSequence = orchestrator.getThreadEventSequence;
+      using _requested = vi
+        .spyOn(orchestrator, "getThreadEventSequence")
+        .mockImplementationOnce((id) =>
+          readSequence(id).pipe(Effect.ensuring(Deferred.succeed(requested, undefined))),
+        );
       const attempted = yield* Deferred.make<void>();
       const close = orchestrator.closeThreadIfUnchanged;
       using _close = vi
@@ -4161,6 +4189,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         byOwnAgent: true,
       });
       assert.deepEqual(result, { archivesWhenTurnEnds: true });
+      yield* Deferred.await(requested);
       yield* eventSink.write({
         events: [
           ...(switched
@@ -4179,6 +4208,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             status: "completed",
             completedAt: now,
           }),
+          ...(early ? stop : []),
         ],
       });
       yield* Deferred.await(attempted);
@@ -4186,23 +4216,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       yield* eventSink.write({
         events: [
-          turnItemUpdatedEvent(
-            `${key}-stop-request`,
-            makeTurnItem(threadId, TurnItemId.make(`${key}-stop-request`), now, {
-              type: "run_interrupt_request",
-              runId: run.id,
-              message: "Stopped by user",
-            }),
-          ),
-          ...(stopped.startsWith("before")
-            ? [
-                runEvent(`${key}-checkpoint`, "run.updated", {
-                  ...run,
-                  status: "interrupted" as const,
-                  completedAt: now,
-                }),
-              ]
-            : []),
+          ...(early ? [] : stop),
           turnItemUpdatedEvent(`${key}-stop`, {
             ...item,
             status: "interrupted",
@@ -4214,6 +4228,55 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.archived" })
         .pipe(Stream.runHead);
       assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+    }),
+  );
+
+  it.effect("keeps a thread its agent archives open when Stop comes before its run completes", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+      const key = "stop-before-completion";
+      const threadId = ThreadId.make(key);
+      const thread = makeThread(threadId, now);
+      const run = makeRun(threadId, RunId.make(key), now, { status: "running" });
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent(`${key}-thread`, thread),
+          runEvent(`${key}-run`, "run.created", run),
+        ],
+      });
+      const requested = yield* Deferred.make<void>();
+      const readSequence = orchestrator.getThreadEventSequence;
+      using _requested = vi
+        .spyOn(orchestrator, "getThreadEventSequence")
+        .mockImplementationOnce((id) =>
+          readSequence(id).pipe(Effect.ensuring(Deferred.succeed(requested, undefined))),
+        );
+      const request = yield* threadManagement
+        .closeAfterRun({ action: "archive", projectId: thread.projectId, threadId, runId: run.id })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(requested);
+      yield* eventSink.write({
+        events: [
+          turnItemUpdatedEvent(
+            `${key}-stop-request`,
+            makeTurnItem(threadId, TurnItemId.make(`${key}-stop-request`), now, {
+              type: "run_interrupt_request",
+              runId: run.id,
+              message: "Stopped by user",
+            }),
+          ),
+          runEvent(`${key}-completed`, "run.updated", {
+            ...run,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      yield* Fiber.join(request);
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
     }),
   );
 
