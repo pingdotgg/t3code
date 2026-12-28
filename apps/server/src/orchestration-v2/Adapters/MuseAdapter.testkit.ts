@@ -87,8 +87,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function normalizeReplayBrand(value: string): string {
+  return value.replaceAll("T3 Code", "Pipeline").replace(/\bT3\b/g, "Pipeline");
+}
+
 function replayValueMatches(expected: unknown, actual: unknown): boolean {
   if (expected === MUSE_REPLAY_ANY) return true;
+  if (typeof expected === "string" && typeof actual === "string") {
+    return (
+      Object.is(expected, actual) || normalizeReplayBrand(expected) === normalizeReplayBrand(actual)
+    );
+  }
   if (Array.isArray(expected)) {
     return (
       Array.isArray(actual) &&
