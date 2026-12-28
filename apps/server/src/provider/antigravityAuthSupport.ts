@@ -411,6 +411,9 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
         ...((yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : []),
         ...(agentsSkills ? [{ path: agentsSkillsJson }] : []),
       ];
+      const generatedAgentsSkillsContents = agentsSkills
+        ? `${encodeJson({ entries: [agentsSkills] })}\n`
+        : undefined;
       const desired =
         entries.length === 0 && inherits.length === 0
           ? undefined
@@ -455,11 +458,24 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             paths.join("\0") === own.filter((ownPath) => paths.includes(ownPath)).join("\0")
           );
         };
-        // Known by name: after T3's data folder moved, its old path must not look like a user's edit.
-        const inherited = references?.inherits?.map((reference) =>
-          path.basename(reference.path) === path.basename(agentsSkillsJson)
-            ? { path: agentsSkillsJson }
-            : reference,
+        // A moved generated file is still ours only when its contents prove that provenance.
+        const inherited = yield* Effect.forEach(
+          references?.inherits ?? [],
+          Effect.fnUntraced(function* (reference) {
+            if (
+              reference.path === agentsSkillsJson ||
+              generatedAgentsSkillsContents === undefined ||
+              path.basename(reference.path) !== path.basename(agentsSkillsJson)
+            ) {
+              return reference;
+            }
+            const referencePath = path.resolve(path.dirname(profileSkillsJson), reference.path);
+            const isGeneratedFile = yield* fs.readFileString(referencePath).pipe(
+              Effect.map((contents) => contents === generatedAgentsSkillsContents),
+              Effect.orElseSucceed(() => false),
+            );
+            return isGeneratedFile ? { path: agentsSkillsJson } : reference;
+          }),
         );
         const hasInherits = isOurs(inherited, [userSkillsJson, agentsSkillsJson]);
         const hasEntries = isOurs(references?.entries, userSkillDirectories);

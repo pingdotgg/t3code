@@ -524,6 +524,48 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.layer(NodeServices.layer)("preserves a foreign same-named Antigravity skills file", (it) =>
+    it.effect("does not infer generated ownership from the basename", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const configSkills = path.join(userHome, ".gemini", "config", "skills");
+        const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
+        const agentsSkills = path.join(userHome, ".agents", "skills");
+        const userSkillsJson = path.join(userHome, ".gemini", "config", "skills.json");
+        const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+        const foreignSkillsJson = path.join(
+          temporaryDirectory,
+          "dotfiles",
+          "t3-agents-skills.json",
+        );
+
+        yield* fs.makeDirectory(configSkills, { recursive: true });
+        yield* fs.makeDirectory(cliSkills, { recursive: true });
+        yield* fs.makeDirectory(path.join(agentsSkills, "review"), { recursive: true });
+        yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
+        yield* fs.makeDirectory(path.dirname(foreignSkillsJson), { recursive: true });
+        yield* fs.writeFileString(
+          foreignSkillsJson,
+          `${JSON.stringify({ entries: [{ path: agentsSkills, exclude: ["review"] }] })}\n`,
+        );
+        const customProfileConfig = `${JSON.stringify({
+          inherits: [{ path: foreignSkillsJson }],
+          entries: [{ path: configSkills }, { path: cliSkills }],
+        })}\n`;
+        yield* fs.makeDirectory(path.dirname(profileSkillsJson), { recursive: true });
+        yield* fs.writeFileString(profileSkillsJson, customProfileConfig);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe(customProfileConfig);
+      }),
+    ),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "replaces legacy skill links and links skills only beside the profile's own skills.json",
     () =>

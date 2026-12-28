@@ -308,10 +308,53 @@ export const antigravityAgentsSkillsEntry = Effect.fn("antigravityAgentsSkillsEn
 
   const geminiHome = path.join(userHome, ".gemini");
   const configDirectory = path.join(geminiHome, "config");
-  const userConfig = yield* fileSystem
-    .readFileString(path.join(configDirectory, "skills.json"))
-    .pipe(Effect.map(decodeSkillsConfig), Effect.orElseSucceed(Option.none));
-  const listed = (Option.getOrUndefined(userConfig)?.entries ?? []).map((entry) => {
+  const readConfigEntries: (
+    configPath: string,
+    baseDirectory: string,
+    visitedConfigs: ReadonlySet<string>,
+    depth: number,
+  ) => Effect.Effect<ReadonlyArray<typeof SkillConfigEntry.Type>, never, FileSystem.FileSystem> =
+    Effect.fn("readAntigravitySkillsConfigEntries")(function* (
+      configPath: string,
+      baseDirectory: string,
+      visitedConfigs: ReadonlySet<string>,
+      depth: number,
+    ) {
+      if (depth > MAX_INHERIT_DEPTH) return [];
+      const resolvedConfigPath = path.resolve(configPath);
+      if (visitedConfigs.has(resolvedConfigPath)) return [];
+      const parsed = yield* fileSystem
+        .readFileString(resolvedConfigPath)
+        .pipe(Effect.map(decodeSkillsConfig), Effect.orElseSucceed(Option.none));
+      const config = Option.getOrUndefined(parsed);
+      if (config === undefined) return [];
+
+      const nextVisited = new Set(visitedConfigs);
+      nextVisited.add(resolvedConfigPath);
+      const inherited = yield* Effect.forEach(
+        config.inherits ?? [],
+        Effect.fnUntraced(function* (entry) {
+          const inheritedPath = resolveSkillsConfigPath(path, entry.path, baseDirectory, userHome);
+          return yield* readConfigEntries(
+            inheritedPath,
+            path.dirname(inheritedPath),
+            nextVisited,
+            depth + 1,
+          );
+        }),
+      );
+      const entries = (config.entries ?? []).map((entry) => ({
+        ...entry,
+        path: resolveSkillsConfigPath(path, entry.path, baseDirectory, userHome),
+      }));
+      return [...inherited.flat(), ...entries];
+    });
+  const listed = (yield* readConfigEntries(
+    path.join(configDirectory, "skills.json"),
+    configDirectory,
+    new Set(),
+    0,
+  )).map((entry) => {
     const target = path.resolve(
       resolveSkillsConfigPath(path, entry.path, configDirectory, userHome),
     );
@@ -323,7 +366,7 @@ export const antigravityAgentsSkillsEntry = Effect.fn("antigravityAgentsSkillsEn
     const realPath = (target: string) =>
       fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
     const isInside = (folder: string, parent: string) =>
-      `${folder}${path.sep}`.startsWith(`${parent}${path.sep}`);
+      folder === parent || `${folder}${path.sep}`.startsWith(`${parent}${path.sep}`);
     const realDirectory = yield* realPath(directory);
     for (const entry of listed) {
       if (isInside(entry.path, directory)) return undefined;
@@ -488,6 +531,12 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
           EMPTY_SKILL_FILTER,
           pluginName,
           type,
+        ).pipe(
+          Effect.catchIf(
+            (error) =>
+              error._tag === "AntigravitySkillsProbeError" && error.reason === "filesystem-error",
+            () => Effect.void,
+          ),
         );
       }
     }

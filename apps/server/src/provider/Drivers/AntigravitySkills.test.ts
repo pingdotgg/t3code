@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 
 import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -58,6 +59,97 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }
 
       assert.deepEqual(yield* discoverAntigravitySkills(input), expected);
+    }),
+  );
+
+  it.effect("keeps inherited filters when discovering shared user skills", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const sharedSkills = path.join(input.userHome, ".agents", "skills");
+      const safePath = yield* writeSkill(path.join(sharedSkills, "safe"), "---\nname: safe\n---\n");
+      yield* writeSkill(path.join(sharedSkills, "private"), "---\nname: private\n---\n");
+
+      const configDirectory = path.join(input.userHome, ".gemini", "config");
+      const inheritedConfig = path.join(input.userHome, "shared-skills.json");
+      yield* fileSystem.makeDirectory(configDirectory, { recursive: true });
+      yield* fileSystem.writeFileString(
+        inheritedConfig,
+        JSON.stringify({ entries: [{ path: "~/.agents/skills", exclude: ["private"] }] }),
+      );
+      yield* fileSystem.writeFileString(
+        path.join(configDirectory, "skills.json"),
+        JSON.stringify({ inherits: [{ path: inheritedConfig }] }),
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "safe", path: safePath, scope: "user", enabled: true },
+      ]);
+    }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "keeps filters when a listed directory is a symlink alias",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const sharedSkills = path.join(input.userHome, ".agents", "skills");
+        yield* writeSkill(path.join(sharedSkills, "safe"), "---\nname: safe\n---\n");
+        yield* writeSkill(path.join(sharedSkills, "private"), "---\nname: private\n---\n");
+        const alias = path.join(input.userHome, "shared-skills");
+        yield* fileSystem.symlink(sharedSkills, alias);
+
+        const configDirectory = path.join(input.userHome, ".gemini", "config");
+        yield* fileSystem.makeDirectory(configDirectory, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(configDirectory, "skills.json"),
+          JSON.stringify({ entries: [{ path: alias, exclude: ["private"] }] }),
+        );
+
+        assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          {
+            name: "safe",
+            path: path.join(alias, "safe", "SKILL.md"),
+            scope: "user",
+            enabled: true,
+          },
+        ]);
+      }),
+  );
+
+  it.effect("continues after an unreadable skill directory", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const root = path.join(input.cwd, ".agents", "skills");
+      const goodPath = yield* writeSkill(path.join(root, "good"), "---\nname: good\n---\n");
+      const blocked = path.join(root, "blocked");
+      yield* fileSystem.makeDirectory(blocked, { recursive: true });
+      const originalReadDirectoryEntries = fileSystem.readDirectoryEntries;
+      const failingFileSystem: FileSystem.FileSystem = {
+        ...fileSystem,
+        readDirectoryEntries: (target) =>
+          target === blocked
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "readDirectoryEntries",
+                }),
+              )
+            : originalReadDirectoryEntries(target),
+      };
+
+      assert.deepEqual(
+        yield* discoverAntigravitySkills(input).pipe(
+          Effect.provideService(FileSystem.FileSystem, failingFileSystem),
+        ),
+        [{ name: "good", path: goodPath, scope: "project", enabled: true }],
+      );
     }),
   );
 
