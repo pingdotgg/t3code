@@ -97,6 +97,27 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
+export function adaptBrowseQueryForEnvironment(input: {
+  readonly query: string;
+  readonly targetPlatform: string;
+  readonly targetInitialQuery: string;
+}): string {
+  const trimmed = input.query.trim();
+  const fallback = isFilesystemBrowseQuery(input.targetInitialQuery, input.targetPlatform)
+    ? input.targetInitialQuery
+    : "~/";
+  if (isWindowsPlatform(input.targetPlatform)) {
+    return trimmed.startsWith("/") ? fallback : input.query;
+  }
+  if (isUnsupportedWindowsProjectPath(trimmed, input.targetPlatform)) {
+    return fallback;
+  }
+  if (trimmed.startsWith(".\\") || trimmed.startsWith("..\\")) {
+    return input.query.replaceAll("\\", "/");
+  }
+  return input.query;
+}
+
 export function resolveProjectPathForDispatch(
   value: string,
   cwd: string | null | undefined,

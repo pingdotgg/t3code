@@ -173,6 +173,7 @@ import {
 } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import {
+  adaptBrowseQueryForEnvironment,
   appendBrowsePathSegment,
   findProjectByPath,
   getBrowseDirectoryPath,
@@ -214,7 +215,6 @@ import {
   resolveWslProjectSelection,
 } from "../wslPaths";
 import {
-  adaptBrowseQueryForEnvironment,
   resolveCommandPaletteProject,
   ADDON_ICON_CLASS,
   browseInputEndPaddingClass,
@@ -1161,17 +1161,10 @@ function OpenCommandPaletteDialog(props: {
     setIsRemoteProjectLookingUp(false);
     setAddProjectCloneFlow(null);
     setNewProjectFlow(null);
-    const parentGroupValue = viewStack.at(-2)?.view.groups[0]?.value;
-    const parentSourceEnvironmentId = parentGroupValue?.startsWith("sources:")
-      ? (environments.find((candidate) => `sources:${candidate.environmentId}` === parentGroupValue)
-          ?.environmentId ?? null)
-      : null;
     if (viewStack.length <= 1) {
       setAddProjectEnvironmentId(null);
     } else if (newProjectFlow?.sourcesEnvironmentId) {
       setAddProjectEnvironmentId(newProjectFlow.sourcesEnvironmentId);
-    } else if (parentSourceEnvironmentId !== null) {
-      setAddProjectEnvironmentId(parentSourceEnvironmentId);
     }
     dispatchSearch({ type: "back" });
     setHighlightedItemValue(null);
@@ -2169,12 +2162,8 @@ function OpenCommandPaletteDialog(props: {
   }
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
-  const sourceSelectionViewValue =
-    addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
-    addProjectEnvironmentId !== null &&
-    currentView !== null &&
-    currentView.groups[0]?.value === sourceSelectionViewValue
+    addProjectEnvironmentId !== null && currentView?.groups[0]?.value.startsWith("sources:")
       ? buildAddProjectSourceGroups(
           addProjectEnvironmentId,
           buildPaletteRemoteSourceReadiness(sourceControlDiscovery.data, messages),
@@ -2950,40 +2939,21 @@ function OpenCommandPaletteDialog(props: {
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     setHighlightedItemValue(null);
+    setAddProjectEnvironmentId(environmentId);
     if (environmentId === browseEnvironmentId && nextQuery === query) {
       return;
     }
-    setAddProjectEnvironmentId(environmentId);
     if (nextQuery !== query) {
       setQuery(nextQuery);
     }
     setBrowseGeneration((generation) => generation + 1);
   };
 
-  const browseEnvironmentGroup: CommandPaletteView["groups"][number] | null =
-    !isBrowsing ||
-    workspaceFolder !== null ||
-    isRemoteProjectCloneFlow ||
-    orderedAddProjectEnvironmentOptions.length <= 1
-      ? null
-      : {
-          value: "browse-environments",
-          label: gt`Environments`,
-          items: orderedAddProjectEnvironmentOptions.map((option) => ({
-            ...buildEnvironmentItem(
-              option,
-              `browse-environment:${option.environmentId}`,
-              switchBrowseEnvironment,
-            ),
-            ...(option.environmentId === browseEnvironmentId
-              ? {
-                  titleTrailingContent: (
-                    <CheckIcon className="ms-auto size-4 shrink-0 text-muted-foreground/70" />
-                  ),
-                }
-              : {}),
-          })),
-        };
+  const showBrowseEnvironmentSwitcher =
+    isBrowsing &&
+    workspaceFolder === null &&
+    !isRemoteProjectCloneFlow &&
+    orderedAddProjectEnvironmentOptions.length > 1;
 
   const newProjectsRoot = newProjectFlow ? newProjectsRootFor(newProjectFlow.environmentId) : null;
   const newProjectPathPreview =
@@ -3126,16 +3096,7 @@ function OpenCommandPaletteDialog(props: {
   } else if (addProjectCloneFlow?.step === "confirm") {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
   } else if (isBrowsing || workspaceFolder !== null) {
-    const visibleBrowseGroups = browseGroups.filter((group) => group.items.length > 0);
-    displayedGroups =
-      isBrowsing && !relativePathNeedsActiveProject
-        ? [
-            ...(browseEnvironmentGroup ? [browseEnvironmentGroup] : []),
-            ...(browseEnvironmentGroup ? visibleBrowseGroups : browseGroups),
-          ]
-        : browseEnvironmentGroup
-          ? [browseEnvironmentGroup]
-          : [];
+    displayedGroups = isBrowsing && !relativePathNeedsActiveProject ? browseGroups : [];
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
@@ -3172,9 +3133,7 @@ function OpenCommandPaletteDialog(props: {
   // Subscribe only to what the input and footer show, so an ordinary move renders just its rows.
   const hasHighlightedBrowseItem = useStore(
     highlight,
-    ({ value }) =>
-      (value?.startsWith("browse:") ?? false) ||
-      (value?.startsWith("browse-environment:") ?? false),
+    ({ value }) => value?.startsWith("browse:") ?? false,
   );
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
@@ -3801,6 +3760,36 @@ function OpenCommandPaletteDialog(props: {
           description={addProjectCloneFlow.repository?.url ?? addProjectCloneFlow.remoteUrl}
         />
       ) : null}
+      {showBrowseEnvironmentSwitcher ? (
+        <div
+          role="group"
+          aria-label={gt`Environments`}
+          className="flex max-h-20 shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-b border-foreground/[0.07] px-3 py-2"
+        >
+          {orderedAddProjectEnvironmentOptions.map((option) => {
+            const selected = option.environmentId === browseEnvironmentId;
+            return (
+              <Button
+                key={option.environmentId}
+                variant={selected ? "secondary" : "ghost-muted"}
+                size="xs"
+                aria-pressed={selected}
+                disabled={!option.isConnected}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                }}
+                onClick={() => switchBrowseEnvironment(option.environmentId)}
+              >
+                <EnvironmentMachineIcon aria-hidden kind={option.machine} />
+                <span dir="auto" className="max-w-36 truncate">
+                  {option.label}
+                </span>
+                {selected ? <CheckIcon aria-hidden /> : null}
+              </Button>
+            );
+          })}
+        </div>
+      ) : null}
       {workspaceFolderError ? (
         <div role="alert" className="px-4 py-3 text-sm text-destructive">
           {workspaceFolderError}
@@ -3810,10 +3799,6 @@ function OpenCommandPaletteDialog(props: {
         <div role="alert" className="px-4 py-3 text-sm text-muted-foreground">
           {browseAccessError}
         </div>
-      ) : relativePathNeedsActiveProject && browseEnvironmentGroup !== null ? (
-        <div role="status" className="px-4 py-3 text-sm text-muted-foreground">
-          {gt`Relative paths require an active project.`}
-        </div>
       ) : isBrowsePending && browseResult === null ? (
         <div role="status" className="px-4 py-3 text-sm text-muted-foreground">
           <T>Loading folders...</T>
@@ -3821,7 +3806,7 @@ function OpenCommandPaletteDialog(props: {
       ) : null}
       <CommandPaletteThreadQueryContext value={threadSearchQuery}>
         <CommandPaletteVirtualizedResults
-          rows={resultRows.rows}
+          rows={willCreateProjectPath && resultRows.itemValues.length === 0 ? [] : resultRows.rows}
           listRef={resultListRef}
           highlight={highlight}
           highlightsFirstRow={autoHighlightsFirstRow}

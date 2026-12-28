@@ -41,11 +41,6 @@ import type {
   SourceControlRepositoryInfo,
 } from "@t3tools/contracts/sourceControl";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
-import {
-  isFilesystemBrowseQuery,
-  isUnsupportedWindowsProjectPath,
-  isWindowsPlatform,
-} from "@t3tools/client-runtime/state/projects";
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -945,27 +940,6 @@ export function getEnvironmentBrowsePlatform(os: string | null | undefined): str
     return "Linux";
   }
   return typeof navigator === "undefined" ? "" : navigator.platform;
-}
-
-export function adaptBrowseQueryForEnvironment(input: {
-  readonly query: string;
-  readonly targetPlatform: string;
-  readonly targetInitialQuery: string;
-}): string {
-  const trimmed = input.query.trim();
-  const fallback = isFilesystemBrowseQuery(input.targetInitialQuery, input.targetPlatform)
-    ? input.targetInitialQuery
-    : "~/";
-  if (isWindowsPlatform(input.targetPlatform)) {
-    return trimmed.startsWith("/") ? fallback : input.query;
-  }
-  if (isUnsupportedWindowsProjectPath(trimmed, input.targetPlatform)) {
-    return fallback;
-  }
-  if (trimmed.startsWith(".\\") || trimmed.startsWith("..\\")) {
-    return input.query.replaceAll("\\", "/");
-  }
-  return input.query;
 }
 
 export interface AddProjectEnvironmentOption {

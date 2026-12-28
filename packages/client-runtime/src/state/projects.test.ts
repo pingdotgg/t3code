@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  adaptBrowseQueryForEnvironment,
   hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
   resolveProjectPathForDispatch,
@@ -41,4 +42,36 @@ describe("hasUnrepresentableProjectPathWhitespace", () => {
   it("allows a normal folder with a trailing slash and whitespace in a parent folder", () => {
     expect(hasUnrepresentableProjectPathWhitespace("/workspace/demo /child/", "Linux")).toBe(false);
   });
+});
+
+describe("adaptBrowseQueryForEnvironment", () => {
+  it.each([
+    {
+      query: "/srv/app",
+      targetPlatform: "Win32",
+      targetInitialQuery: "C:\\work\\",
+      expected: "C:\\work\\",
+    },
+    { query: "C:\\work\\app", targetPlatform: "Linux", targetInitialQuery: "~/", expected: "~/" },
+    {
+      query: ".\\sub\\app",
+      targetPlatform: "Linux",
+      targetInitialQuery: "~/",
+      expected: "./sub/app",
+    },
+    {
+      query: "~/apps",
+      targetPlatform: "Win32",
+      targetInitialQuery: "C:\\work\\",
+      expected: "~/apps",
+    },
+    { query: "/srv", targetPlatform: "Win32", targetInitialQuery: "", expected: "~/" },
+  ])(
+    "adapts $query for $targetPlatform",
+    ({ query, targetPlatform, targetInitialQuery, expected }) => {
+      expect(adaptBrowseQueryForEnvironment({ query, targetPlatform, targetInitialQuery })).toBe(
+        expected,
+      );
+    },
+  );
 });
