@@ -756,7 +756,8 @@ it.layer(
         expect(yield* updateFor(script)).toMatchObject(owned);
       }
 
-      expect(yield* updateFor(direct.replace("package-tool", "another-tool"))).toBeNull();
+      writeExecutable(NodePath.join(pkg, "bin", "other.js"));
+      expect(yield* updateFor(direct.replace("tool.js", "other.js"))).toBeNull();
       expect(yield* updateFor(`${head}other.exe\nexit /b 0\n${target}   %*\n`)).toBeNull();
       const shadow = NodePath.join(prefix, "package-tool.exe");
       writeExecutable(shadow);
