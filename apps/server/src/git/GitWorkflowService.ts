@@ -508,7 +508,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true));
         if (!target) return "checkout-changed" as const;
 
-        const result = yield* withCheckoutLease(
+        return yield* withCheckoutLease(
           repository.rootPath,
           Effect.gen(function* () {
             const current = yield* readCandidate;
@@ -528,10 +528,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
             };
           }),
         );
-        if (typeof result !== "string" && target.recurseSubmodules) {
-          yield* git.cloneMissingSubmodules(cwd);
-        }
-        return result;
       },
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {

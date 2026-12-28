@@ -1585,7 +1585,7 @@ describe("pullCurrentBranch", () => {
   );
 
   it.effect(
-    "recursive automatic pulls update a clean submodule offline, then clone an added one",
+    "recursive automatic pulls update a clean submodule offline and clone an added one",
     () =>
       Effect.gen(function* () {
         const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -1619,8 +1619,6 @@ describe("pullCurrentBranch", () => {
         yield* fs.remove(dep, { recursive: true });
         yield* driver.fastForward(cwd, target);
         assert.equal(yield* fs.readFileString(NodePath.join(cwd, "lib", "README.md")), "updated");
-        assert.isFalse(yield* fs.exists(NodePath.join(cwd, "added", "README.md")));
-        yield* driver.cloneMissingSubmodules(cwd);
         assert.isTrue(yield* fs.exists(NodePath.join(cwd, "added", "README.md")));
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
