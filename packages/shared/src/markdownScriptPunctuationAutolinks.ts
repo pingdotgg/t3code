@@ -42,8 +42,8 @@ function urlLengthBefore(label: string, at: number): number {
 }
 
 /**
- * The bare URL without an unmatched `)` that runs into Unicode text, and what follows it. For code
- * that finds or ends URLs without the remark plugin below.
+ * Cuts a bare URL before an unmatched `)` that runs into Unicode text. For code that finds or ends
+ * URLs without the remark plugin below.
  */
 export function urlBeforeParenSuffix(url: string): string {
   const at = textAfterUnmatchedParen(url);
