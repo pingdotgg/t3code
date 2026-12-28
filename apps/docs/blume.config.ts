@@ -48,7 +48,6 @@ export default defineConfig({
     copyright: `© ${new Date().getFullYear()} T3 Tools Inc · MIT licensed`,
     links: [
       { label: "GitHub", href: "https://github.com/pingdotgg/t3code" },
-      { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
       { label: "Download", href: "https://t3.codes/download" },
       {
         label: "iOS app",
