@@ -8799,7 +8799,7 @@
   "e8d82adfda357fd2": "Filtrar por nombre",
   "636887a1984f3fcf": [["shown"], " de ", ["count"]],
   "a8407ad2baaf4575": "Vincular",
-  "97fbdbbff412a096": [["connected"], " de ", ["total"], " conectados"],
+  "97fbdbbff412a096": [["connected"], " de ", ["total"], ["connected", "plural", { "=1": " conectado", "other": " conectados" }]],
   "d4c276eefad167a3": "Cada línea que sale de aquí es una ruta guardada hacia un entorno.",
   "c1352e0a5ec0144f": [["count", "plural", { "=0": "Ninguna máquina conocida vincula aquí", "one": ["Vinculada desde ", 0, " máquina"], "other": ["Vinculada desde ", 0, " máquinas"] }]],
   "440885a7fd44b6c8": ["Añade ", ["label"], " a esta app para conectarte."],
