@@ -2796,6 +2796,61 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("drops scripts whose server exited even when its replacement still lists them", () =>
+    Effect.gen(function* () {
+      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const job = { id: "cm_orphan", kind: "codemode", sessionID: SESSION, status: "running" };
+      const gate = makeProviderReplayGate(["server-gone"]);
+      const reconnecting = yield* Deferred.make<void>();
+      let activeReads = 0;
+      const inventory = [
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, []),
+      ];
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...activeSeq(),
+          ...inventory,
+          ...reqData("job.list", query, [job]),
+          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...inventory,
+          ...activeSeq(),
+          // The job row outlives its process; only the exited server could have finished it.
+          ...reqData("job.list", query, [job]),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execOk(),
+        ],
+        {
+          version: "2.3.1",
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path === "/api/session/active" && ++activeReads === 2
+              ? Deferred.succeed(reconnecting, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      );
+      const { session } = harness;
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      assert.isTrue(
+        yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+      );
+      gate.release("server-gone");
+      yield* Deferred.await(reconnecting);
+      // A turn waits for the reconnect, so recovery has settled once it ends.
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
+    }),
+  );
+
   it.effect("keeps a rejected steer unconfirmed through Stop", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
