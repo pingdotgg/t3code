@@ -192,6 +192,8 @@ const wakeNotification = F.taskNotification({
   summary: WAKE_SUMMARY,
 });
 const wakeAssistant = F.assistantText(WAKE_ASSISTANT_TEXT);
+const wakeTurnInit = F.init();
+const wakeResult = F.result({ result: WAKE_ASSISTANT_TEXT, origin: { kind: "task-notification" } });
 
 /** A temp folder holding one task's output file, as Claude Code lays it out. */
 const makeTaskOutputFile = (taskId: string, sessionId: string) =>
@@ -205,8 +207,6 @@ const makeTaskOutputFile = (taskId: string, sessionId: string) =>
     yield* write("step 1\n");
     return { environment: { CLAUDE_CODE_TMPDIR: tmp }, write };
   });
-const wakeTurnInit = F.init();
-const wakeResult = F.result({ result: WAKE_ASSISTANT_TEXT, origin: { kind: "task-notification" } });
 
 interface ClaudeHarnessOptions {
   readonly settings?: ClaudeSettings;
