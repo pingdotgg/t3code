@@ -707,14 +707,15 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     const onlyGate = detail({ checks: [gate] });
-    const partial = detail({
-      checks: [gate, { ...check("Workflow status", "pending"), placeholder: true }],
-    });
+    const partial = detail({ checks: [gate], workflowRunsUnread: true });
     const incomplete = evaluatePullRequestWatch(queued.next, partial, noRemarks);
     assert.isTrue(
       pullRequestWatchWillWake({ source: "agent", snapshot: null, watch: incomplete.next }),
     );
-    assert.isFalse(evaluatePullRequestWatch(watch(), partial, noRemarks).next.checksPending);
+    // A watch that owes no workflow wake hears about the required checks at once.
+    assert.deepEqual(evaluatePullRequestWatch(watch(), partial, noRemarks).changes, [
+      { kind: "checks-passed", count: 1, required: true },
+    ]);
     assert.deepEqual(incomplete.changes, []);
     const finished = evaluatePullRequestWatch(incomplete.next, onlyGate, noRemarks);
     assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 1, required: false }]);

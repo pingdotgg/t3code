@@ -208,20 +208,8 @@ function withWorkflowApprovals(
 // GitHub adds a run's check runs only as its jobs start, so a queued run can have none yet.
 function withUnfinishedWorkflowRuns(
   checks: ReadonlyArray<PullRequestCheck>,
-  runs: ReadonlyArray<GitHubUnfinishedWorkflowRun> | undefined,
+  runs: ReadonlyArray<GitHubUnfinishedWorkflowRun>,
 ): ReadonlyArray<PullRequestCheck> {
-  if (runs === undefined) {
-    return [
-      ...checks,
-      {
-        name: "Workflow status",
-        status: "pending",
-        description: "GitHub could not determine whether workflows are still running.",
-        url: null,
-        placeholder: true,
-      },
-    ];
-  }
   const runningRunIds = new Set<number>();
   for (const check of checks) {
     if (check.status !== "pending" && check.status !== "action-required") continue;
@@ -453,16 +441,12 @@ export const make = Effect.gen(function* () {
     return {
       ...pullRequest,
       checks: withWorkflowApprovals(
-        // The approval placeholder already marks the read incomplete. A credential that cannot
-        // read Actions fails both reads every time, and a pending row would never settle.
-        withUnfinishedWorkflowRuns(
-          pullRequest.checks,
-          unfinishedRuns ?? (approvals.unavailable ? [] : undefined),
-        ),
+        withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns ?? []),
         approvals.runs,
         approvals.unavailable,
       ),
       ...(approvals.unavailable ? {} : { workflowApprovalsRequired: approvals.runs.length }),
+      ...(unfinishedRuns === undefined && { workflowRunsUnread: true as const }),
     };
   });
 

@@ -244,6 +244,7 @@ export function evaluatePullRequestWatch(
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
+    | "workflowRunsUnread"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
@@ -267,7 +268,10 @@ export function evaluatePullRequestWatch(
   // below runs.
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
-  const unread = detail.checks.some((check) => check.placeholder === true);
+  // Unread workflow runs matter only to a watch that owes a wake for one.
+  const unread =
+    detail.checks.some((check) => check.placeholder === true) ||
+    (owedWorkflow && detail.workflowRunsUnread === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
   const { failed, newlyFailed } = orderedFailures(checks, failedChecks, failedAttemptIds);
   const held = checks.filter((check) => check.status === "action-required");

@@ -908,6 +908,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       inFlight:
         detail.mergeability === "unknown" ||
         running ||
+        // The run was pending until this read missed it, so keep reading as if it still were.
+        (detail.workflowRunsUnread === true && targets.some(({ watch }) => watch.owedWorkflow)) ||
         detail.checks.some((check) => check.status === "action-required" && !check.placeholder),
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {

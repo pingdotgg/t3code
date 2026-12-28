@@ -298,6 +298,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly unresolvedThreadsBlockMerge?: boolean;
   readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
+  readonly workflowRunsUnread?: true;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
 }
 

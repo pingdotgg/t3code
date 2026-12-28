@@ -470,43 +470,33 @@ const sameRepositoryChecks = [
   },
 ];
 
-it.effect.each([
-  { approvals: "read", placeholder: "Workflow status" },
-  { approvals: "unavailable", placeholder: "Workflow approval status" },
-])(
-  "marks checks incomplete once when unfinished workflows cannot be read (approvals: $approvals)",
-  ({ approvals, placeholder }) => {
-    const failed = (operation: string) =>
-      Effect.fail(
-        new GitHubRequestPolicy.GitHubApiResponseError({
-          host: "github.com",
-          operation,
-          status: 500,
-        }),
-      );
-    return Effect.gen(function* () {
-      const provider = yield* make;
-      const result = yield* provider.getChangeRequestChecks!({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-      expect(result.checks.filter((check) => check.placeholder).map((check) => check.name)).toEqual(
-        [placeholder],
-      );
-    }).pipe(
-      Effect.provide(
-        mockApi({
-          revalidateChecks: (_input, read) => read,
-          getPullRequestChecks: () => Effect.succeed(openDetail),
-          listWorkflowRunsRequiringApproval: () =>
-            approvals === "read" ? Effect.succeed([]) : failed("listWorkflowRunsRequiringApproval"),
-          listUnfinishedWorkflowRuns: () => failed("listUnfinishedWorkflowRuns"),
-        }),
-      ),
-    );
-  },
+it.effect("reports unread workflow runs without listing a check for them", () =>
+  Effect.gen(function* () {
+    const provider = yield* make;
+    const detail = yield* provider.getChangeRequest({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "github.com",
+      number: 7,
+    });
+    expect(detail.workflowRunsUnread).toBe(true);
+    expect(detail.checks).toEqual(openDetail.checks);
+  }).pipe(
+    Effect.provide(
+      mockApi({
+        getPullRequestDetail: () => Effect.succeed(openDetail),
+        listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+        listUnfinishedWorkflowRuns: () =>
+          Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host: "github.com",
+              operation: "listUnfinishedWorkflowRuns",
+              status: 500,
+            }),
+          ),
+      }),
+    ),
+  ),
 );
 
 it.effect("shows deployment reviewer holds without adding fork workflow approvals", () =>
