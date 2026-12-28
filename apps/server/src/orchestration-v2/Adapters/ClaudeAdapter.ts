@@ -2876,9 +2876,14 @@ export const makeClaudeQueryRunner = (
       function* (input: ClaudeAgentSdkQueryOpenInput) {
         const { resumeSessionAt, ...options } = input.options;
         if (options.resume === undefined || resumeSessionAt === undefined) return input;
+        const environment = options.env ?? hostEnvironment;
+        const configDir = environment.CLAUDE_CONFIG_DIR?.trim();
         const source = {
           sessionId: options.resume,
-          environment: options.env ?? hostEnvironment,
+          // Claude resolves a relative CLAUDE_CONFIG_DIR against its own cwd, not the server's.
+          environment: configDir
+            ? { ...environment, CLAUDE_CONFIG_DIR: path.resolve(options.cwd ?? ".", configDir) }
+            : environment,
         };
         if (!(yield* compactedAfter(source.sessionId, source.environment, resumeSessionAt))) {
           return input;

@@ -267,14 +267,18 @@ it.effect("resumes on a fork when a compaction hides the rolled-back head", () =
       ),
     );
     const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
-    const openAt = Effect.fnUntraced(function* (resumeSessionAt: string) {
+    const openAt = Effect.fnUntraced(function* (
+      resumeSessionAt: string,
+      cwd = "/repo",
+      claudeConfigDir = configDir,
+    ) {
       const session = yield* runner.open({
         ...resumedMcpQueryInput,
         options: {
           ...options,
           resumeSessionAt,
-          cwd: "/repo",
-          env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+          cwd,
+          env: { ...process.env, CLAUDE_CONFIG_DIR: claudeConfigDir },
         },
       });
       yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
@@ -290,6 +294,10 @@ it.effect("resumes on a fork when a compaction hides the rolled-back head", () =
     );
     assert.include(transcript, '"text":"hi"');
     assert.notInclude(transcript, "rolled back");
+
+    const relativeHome = yield* openAt(head, path.dirname(configDir), path.basename(configDir));
+    assert.notEqual(relativeHome?.resume, FORK_SESSION_ID);
+    assert.equal(relativeHome?.env?.CLAUDE_CONFIG_DIR, path.basename(configDir));
 
     const reachable = yield* openAt(visibleHead);
     assert.equal(reachable?.resume, FORK_SESSION_ID);
