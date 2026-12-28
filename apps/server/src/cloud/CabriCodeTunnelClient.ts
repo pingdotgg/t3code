@@ -356,8 +356,12 @@ class HostTunnel {
     });
     response.on("error", () => fail("internal_error"));
     response.on("end", () => {
-      this.#send({ type: "http.end", streamId });
-      ended();
+      // Queued behind data still waiting for credit: Node can end a response that is paused.
+      sender.send({
+        data: new Uint8Array(),
+        emit: () => this.#send({ type: "http.end", streamId }),
+        done: ended,
+      });
     });
   }
 
