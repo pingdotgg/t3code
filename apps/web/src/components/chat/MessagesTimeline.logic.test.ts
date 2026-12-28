@@ -4343,3 +4343,71 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     },
   );
 });
+
+it("drops the empty reply of a completed pull request watch run and keeps its notification", () => {
+  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const message = (
+    id: string,
+    run: string,
+    second: number,
+    role: "user" | "assistant",
+    text: string,
+  ): TimelineEntry => ({
+    kind: "message",
+    id,
+    createdAt: time(second),
+    message: {
+      id: MessageId.make(id),
+      role,
+      text,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      updatedAt: time(second),
+      streaming: false,
+    },
+  });
+  const notice = (id: string, run: string, second: number): TimelineEntry => ({
+    kind: "work",
+    id,
+    createdAt: time(second),
+    entry: {
+      id,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      label: "#1: new comments",
+      tone: "info",
+      itemType: "notification",
+      projectedItem: {
+        item: {
+          type: "notification",
+          status: "completed",
+          source: { kind: "monitor" },
+          outcome: "updated",
+          summary: "#1: new comments",
+        },
+      } as never,
+    },
+  });
+  const ids = deriveMessagesTimelineRows({
+    timelineEntries: [
+      message("ask", "asked", 1, "user", "Watch the pull request"),
+      message("watching", "asked", 2, "assistant", "Watching"),
+      message("ask-again", "unanswered", 3, "user", "What changed?"),
+      message("unanswered-reply", "unanswered", 4, "assistant", ""),
+      notice("notice-1", "wake-1", 10),
+      message("quiet-1", "wake-1", 12, "assistant", ""),
+      notice("notice-2", "wake-2", 20),
+      message("quiet-2", "wake-2", 24, "assistant", ""),
+    ],
+    latestRun: {
+      runId: RunId.make("wake-2"),
+      status: "completed",
+      startedAt: time(20),
+      completedAt: time(24),
+    },
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  }).map((row) => row.id);
+  expect(ids).toEqual(["ask", "watching", "ask-again", "unanswered-reply", "notice-1", "notice-2"]);
+});
