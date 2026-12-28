@@ -5,6 +5,7 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   RunId,
   ScheduledTaskId,
@@ -1127,6 +1128,105 @@ it.effect.each([
       );
       assert.equal(finalTask?.lastRunError, outcome.error);
       assert.equal(finalTask?.runCount, 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a one-time task due before its thread's usage limit resets starts no turn", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:limited");
+    const runId = RunId.make("run:limited");
+    const nodeId = NodeId.make("node:limited");
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    } as const;
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      adapters: [makeCapturingCodexAdapter(capturedTurns, { response: "ok", modelSelection })],
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const now = yield* DateTime.now;
+      yield* seedThread(threadId, projectId);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:limited:run"),
+            type: "run.created",
+            threadId,
+            occurredAt: now,
+            payload: makeRun(threadId, runId, now, {
+              status: "failed",
+              rootNodeId: nodeId,
+              completedAt: now,
+            }),
+          },
+          {
+            id: EventId.make("seed:limited:error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("turn-item:limited:error"),
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                message: "You've hit your 5-hour limit",
+                code: null,
+                retryable: true,
+                resetAt: "2026-11-01T08:00:00.000Z",
+              },
+            },
+          },
+        ],
+      });
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:limited"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const handled = yield* service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter(
+          (current) =>
+            current?.lastRunStatus !== "running" &&
+            (current?.nextRunAt !== task.nextRunAt || current.updatedAt !== task.updatedAt),
+        ),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("2 minutes");
+      yield* Fiber.join(handled);
+      yield* effectWorker.drain();
+      assert.lengthOf(yield* Ref.get(capturedTurns), 0);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
