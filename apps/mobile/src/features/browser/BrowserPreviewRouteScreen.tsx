@@ -18,6 +18,7 @@ import { useAppForeground } from "../../lib/appState";
 
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
+import { onThreadClosed } from "../../state/threads";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { BrowserTabMenu } from "./BrowserTabMenu";
@@ -107,6 +108,15 @@ function BrowserPreviewScreen({
   useEffect(() => {
     if (focused && loaded && tabs.length === 0) onClose();
   }, [focused, loaded, tabs.length, onClose]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaves the native picture in picture once the thread closes, here or on another client
+  useEffect(() => {
+    if (!pictureInPicture.active) return;
+    return onThreadClosed({ environmentId, threadId }, () => {
+      streamRef.current?.togglePictureInPicture();
+      // Without focus only picture in picture keeps the stream, so this also ends it there.
+      setPictureInPicture((state) => ({ ...state, active: false }));
+    });
+  }, [environmentId, pictureInPicture.active, threadId]);
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
     if (detail) Dialog.alert(resolveMessage(msg("Picture in picture is unavailable")), detail);

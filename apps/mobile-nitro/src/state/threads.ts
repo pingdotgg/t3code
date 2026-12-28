@@ -16,6 +16,7 @@ import {
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
+  createThreadClosedListener,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
@@ -125,6 +126,12 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+
+/** Runs when a thread is settled, archived or deleted, so its floating windows close. */
+export const onThreadClosed = createThreadClosedListener(appAtomRegistry, {
+  threadShellAtom: (ref) => environmentThreadShells.quietThreadShellAtom(ref),
+  shellStateAtom: (environmentId) => environmentShell.stateValueAtom(environmentId),
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.

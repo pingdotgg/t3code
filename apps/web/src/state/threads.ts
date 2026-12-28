@@ -13,6 +13,7 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   createOlderSettledThreadAtoms,
+  createThreadClosedListener,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
@@ -94,6 +95,11 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+/** Runs when a thread is settled, archived or deleted, so its floating windows close. */
+export const onThreadClosed = createThreadClosedListener(appAtomRegistry, {
+  threadShellAtom: (ref) => environmentThreadShells.quietThreadShellAtom(ref),
+  shellStateAtom: (environmentId) => environmentShell.stateValueAtom(environmentId),
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,

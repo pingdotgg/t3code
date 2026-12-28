@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 
 import { readPreviewStreamAccess } from "~/state/previewStream";
 import { readPreparedConnection } from "~/state/session";
+import { onThreadClosed } from "~/state/threads";
 import { previewStateAtom, type ThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
@@ -96,6 +97,7 @@ export async function openServerPictureInPicture(input: {
   let refusals = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let stopWatchingPreview = () => {};
+  let stopWatchingThread = () => {};
   const onLeave = () => {
     if (active === current) closeServerPictureInPicture();
   };
@@ -145,6 +147,7 @@ export async function openServerPictureInPicture(input: {
     stop: () => {
       stopped = true;
       stopWatchingPreview();
+      stopWatchingThread();
       if (retryTimer !== null) clearTimeout(retryTimer);
       client?.stop();
       painter.stop();
@@ -183,6 +186,7 @@ export async function openServerPictureInPicture(input: {
     throw error;
   }
   if (active === current) {
+    stopWatchingThread = onThreadClosed(input, onLeave);
     const atom = previewStateAtom(scopedThreadKey(input));
     const closeForPdf = (state: ThreadPreviewState) => {
       const navigation = state.sessions[input.tabId]?.navStatus;

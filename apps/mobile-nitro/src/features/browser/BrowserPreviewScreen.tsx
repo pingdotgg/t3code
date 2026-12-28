@@ -10,6 +10,7 @@ import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { environmentSession } from "../../state/server.ts";
+import { onThreadClosed } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -73,6 +74,15 @@ export function BrowserPreviewScreen(props?: {
       else navigation.goBack();
     }
   }, [focused, loaded, tabs.length, navigation, inspector]);
+  // Leaves picture in picture once the thread closes, here or on another client.
+  useEffect(() => {
+    if (!pictureInPicture.active) return;
+    return onThreadClosed({ environmentId, threadId }, () => {
+      streamRef.current?.togglePictureInPicture();
+      // Without focus only picture in picture keeps the stream, so this also ends it there.
+      setPictureInPicture((state) => ({ ...state, active: false }));
+    });
+  }, [environmentId, pictureInPicture.active, threadId]);
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
     if (detail) alert(resolveNow(msg("Picture in picture is unavailable")), detail);

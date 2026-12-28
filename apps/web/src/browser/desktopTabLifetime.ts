@@ -1,11 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import * as Atom from "effect/reactivity/Atom";
 
 import { previewBridge } from "~/components/preview/previewBridge";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentShell } from "~/state/shell";
-import { environmentThreadShells } from "~/state/threads";
+import { onThreadClosed } from "~/state/threads";
 
 import { browserDefaultTabState, resolveBrowserDefaults } from "./browserDefaults";
 import { stopBrowserRecording } from "./browserRecording";
@@ -54,28 +51,6 @@ function forgetDevTools(tabId: string): void {
 function closeDevTools(tabId: string): void {
   forgetDevTools(tabId);
   withDesktopTab(tabId, async () => previewBridge?.closeDevTools(tabId));
-}
-
-/**
- * Settled and removed differ, so archiving a settled thread is a change of its own.
- * A missing row alone proves nothing: idle subagents are listed only while something reads them.
- */
-const threadClosedAtom = (ref: ScopedThreadRef) =>
-  Atom.make((get): "settled" | "removed" | null => {
-    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
-    const removed =
-      shell === null
-        ? get(environmentShell.stateValueAtom(ref.environmentId)).removedAt.has(ref.threadId)
-        : shell.archivedAt !== null;
-    if (removed) return "removed";
-    return shell?.settledOverride === "settled" ? "settled" : null;
-  });
-
-/** Runs when the thread is settled, archived or deleted, not when it already was. */
-export function onThreadClosed(ref: ScopedThreadRef, listener: () => void): () => void {
-  return appAtomRegistry.subscribe(threadClosedAtom(ref), (closed) => {
-    if (closed !== null) listener();
-  });
 }
 
 /** Opens the tab's DevTools until its thread or panel closes, or closes them when open. */
