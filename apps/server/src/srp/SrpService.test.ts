@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Cause from "effect/Cause";
 import * as Path from "effect/Path";
 
 import * as SrpService from "./SrpService.ts";
@@ -75,6 +76,81 @@ it.layer(layerTest)("SrpService", (it) => {
           diff: "diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts\n+++ b/packages/contracts/src/index.ts\n",
         });
         expect(preflight.warnings.length).toBe(1);
+      }),
+    );
+  });
+  describe("held proposals", () => {
+    it.effect("refuses to apply without approval and writes nothing", () =>
+      Effect.gen(function* () {
+        const srp = yield* SrpService.SrpService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* makeFixtureRepo();
+
+        const proposal = yield* srp.generateProposal(root);
+        expect(proposal.files.length).toBeGreaterThan(0);
+        expect(proposal.files.map((file) => file.path)).toContain(".srp/manifest.yaml");
+        expect(proposal.unknowns.length).toBeGreaterThan(0);
+        expect(yield* fileSystem.exists(path.join(root, ".srp"))).toBe(false);
+
+        const refused = yield* Effect.exit(
+          srp.applyProposal({ proposalId: proposal.proposalId, approved: false }),
+        );
+        expect(refused._tag).toBe("Failure");
+        if (refused._tag === "Failure") {
+          expect(Cause.squash(refused.cause)).toBeInstanceOf(
+            SrpService.SrpProposalNotApprovedError,
+          );
+        }
+        expect(yield* fileSystem.exists(path.join(root, ".srp"))).toBe(false);
+        expect((yield* srp.projectState(root)).status).toBe("no-declaration");
+
+        // A refusal is not a consumption: approval afterwards still applies.
+        const outcome = yield* srp.applyProposal({
+          proposalId: proposal.proposalId,
+          approved: true,
+        });
+        expect(outcome.written.length).toBeGreaterThan(0);
+        expect(outcome.validation.ok).toBe(true);
+        expect(outcome.state.status).toBe("declared");
+        expect(outcome.state.repositoryId).toBe(proposal.repositoryId);
+      }),
+    );
+
+    it.effect("errors clearly for an unknown proposal id", () =>
+      Effect.gen(function* () {
+        const srp = yield* SrpService.SrpService;
+        const refused = yield* Effect.exit(
+          srp.applyProposal({ proposalId: "no-such-proposal", approved: true }),
+        );
+        expect(refused._tag).toBe("Failure");
+        if (refused._tag === "Failure") {
+          const error = Cause.squash(refused.cause);
+          expect(error).toBeInstanceOf(SrpService.SrpProposalNotFoundError);
+          expect(error instanceof Error ? error.message : "").toContain("unknown or has expired");
+        }
+      }),
+    );
+
+    it.effect("does not let a proposal apply twice", () =>
+      Effect.gen(function* () {
+        const srp = yield* SrpService.SrpService;
+        const root = yield* makeFixtureRepo();
+
+        const proposal = yield* srp.generateProposal(root);
+        const outcome = yield* srp.applyProposal({
+          proposalId: proposal.proposalId,
+          approved: true,
+        });
+        expect(outcome.state.status).toBe("declared");
+
+        const replayed = yield* Effect.exit(
+          srp.applyProposal({ proposalId: proposal.proposalId, approved: true }),
+        );
+        expect(replayed._tag).toBe("Failure");
+        if (replayed._tag === "Failure") {
+          expect(Cause.squash(replayed.cause)).toBeInstanceOf(SrpService.SrpProposalNotFoundError);
+        }
       }),
     );
   });

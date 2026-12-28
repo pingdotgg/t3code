@@ -1,8 +1,13 @@
-import type { SrpDiffPreflight, SrpProjectState } from "@t3tools/contracts/srp";
+import type {
+  SrpApplyOutcome,
+  SrpDiffPreflight,
+  SrpProjectState,
+  SrpProposal,
+} from "@t3tools/contracts/srp";
 import {
-  applyProposal,
+  applyProposal as applyEngineProposal,
   buildAgentContext,
-  generateProposal,
+  generateProposal as generateEngineProposal,
   preflight,
   preflightDiff,
   readSrp,
@@ -13,10 +18,14 @@ import {
   type SrpAgentContext,
   type ValidationResult,
 } from "@t3tools/srp-engine/engine";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- proposal ids only need to be unguessable and unique; nothing replays or seeds them
+import * as NodeCrypto from "node:crypto";
 
 /**
  * SRP running natively in the fork (protocol by Marcus Frossard
@@ -29,9 +38,35 @@ export class SrpServiceError extends Schema.TaggedError<SrpServiceError>()("SrpS
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return `SRP ${this.operation} failed for ${this.repositoryRoot}.`;
+    const detail = this.cause instanceof Error ? ` ${this.cause.message}` : "";
+    return `SRP ${this.operation} failed for ${this.repositoryRoot}.${detail}`;
   }
 }
+
+/** The proposal id is unknown, expired, or was already applied. */
+export class SrpProposalNotFoundError extends Schema.TaggedError<SrpProposalNotFoundError>()(
+  "SrpProposalNotFoundError",
+  { proposalId: Schema.String },
+) {
+  override get message(): string {
+    return "This SRP proposal is unknown or has expired. Generate a new proposal and review it before applying.";
+  }
+}
+
+/** Applying without explicit human approval writes nothing and keeps the proposal. */
+export class SrpProposalNotApprovedError extends Schema.TaggedError<SrpProposalNotApprovedError>()(
+  "SrpProposalNotApprovedError",
+  { proposalId: Schema.String },
+) {
+  override get message(): string {
+    return "Applying an SRP proposal requires explicit human approval; nothing was written.";
+  }
+}
+
+export type SrpProposalError =
+  | SrpServiceError
+  | SrpProposalNotFoundError
+  | SrpProposalNotApprovedError;
 
 export class SrpService extends Context.Service<
   SrpService,
@@ -52,6 +87,22 @@ export class SrpService extends Context.Service<
       /** Human approval gate: without it the engine writes nothing. */
       readonly approved: boolean;
     }) => Effect.Effect<ApplyResult, SrpServiceError>;
+    /**
+     * Generate a proposal and hold it server-side for human review.
+     * Writes nothing; the returned files are what approval would write.
+     */
+    readonly generateProposal: (
+      repositoryRoot: string,
+    ) => Effect.Effect<SrpProposal, SrpServiceError>;
+    /**
+     * Apply a held proposal. Refuses without explicit human approval,
+     * consumes the proposal on success, then validates and reports the
+     * refreshed project state.
+     */
+    readonly applyProposal: (input: {
+      readonly proposalId: string;
+      readonly approved: boolean;
+    }) => Effect.Effect<SrpApplyOutcome, SrpProposalError>;
     readonly validate: (repositoryRoot: string) => Effect.Effect<ValidationResult, SrpServiceError>;
     readonly preflightPaths: (input: {
       readonly repositoryRoot: string;
@@ -74,29 +125,31 @@ const attempt = <A>(
     catch: (cause) => new SrpServiceError({ operation, repositoryRoot, cause }),
   });
 
+const readProjectState = (repositoryRoot: string): SrpProjectState => {
+  const read = readSrp(repositoryRoot);
+  return {
+    status: read.status,
+    ...(read.repositoryId ? { repositoryId: read.repositoryId } : {}),
+    contracts: read.contracts.map((contract) => ({
+      identity: contract.identity,
+      ...(contract.provider ? { provider: contract.provider } : {}),
+      consumerCount: contract.consumers.length,
+      compatibility: contract.compatibility,
+      paths: [...contract.paths],
+    })),
+    unknowns: read.unknowns.map((unknown) => ({
+      id: unknown.id,
+      question: unknown.question,
+      owner: unknown.owner,
+      resolutionCondition: unknown.resolutionCondition,
+    })),
+    errors: [...read.errors],
+  };
+};
+
 const projectState: SrpService["Service"]["projectState"] = Effect.fn("SrpService.projectState")(
   function* (repositoryRoot) {
-    return yield* attempt("read", repositoryRoot, () => {
-      const read = readSrp(repositoryRoot);
-      return {
-        status: read.status,
-        ...(read.repositoryId ? { repositoryId: read.repositoryId } : {}),
-        contracts: read.contracts.map((contract) => ({
-          identity: contract.identity,
-          ...(contract.provider ? { provider: contract.provider } : {}),
-          consumerCount: contract.consumers.length,
-          compatibility: contract.compatibility,
-          paths: [...contract.paths],
-        })),
-        unknowns: read.unknowns.map((unknown) => ({
-          id: unknown.id,
-          question: unknown.question,
-          owner: unknown.owner,
-          resolutionCondition: unknown.resolutionCondition,
-        })),
-        errors: [...read.errors],
-      } satisfies SrpProjectState;
-    });
+    return yield* attempt("read", repositoryRoot, () => readProjectState(repositoryRoot));
   },
 );
 
@@ -109,14 +162,14 @@ const agentContext: SrpService["Service"]["agentContext"] = Effect.fn("SrpServic
 const generate: SrpService["Service"]["generate"] = Effect.fn("SrpService.generate")(
   function* (repositoryRoot, options) {
     return yield* attempt("generate", repositoryRoot, () =>
-      generateProposal(repositoryRoot, options),
+      generateEngineProposal(repositoryRoot, options),
     );
   },
 );
 
 const apply: SrpService["Service"]["apply"] = Effect.fn("SrpService.apply")(function* (input) {
   return yield* attempt("apply", input.repositoryRoot, () =>
-    applyProposal(input.repositoryRoot, input.proposal, { approved: input.approved }),
+    applyEngineProposal(input.repositoryRoot, input.proposal, { approved: input.approved }),
   );
 });
 
@@ -142,14 +195,120 @@ const preflightDiffService: SrpService["Service"]["preflightDiff"] = Effect.fn(
   );
 });
 
-const make = SrpService.of({
-  projectState,
-  agentContext,
-  generate,
-  apply,
-  validate,
-  preflightPaths,
-  preflightDiff: preflightDiffService,
+// A proposal is a review artifact, not a queue: keep only the newest few
+// and let an unreviewed one expire instead of applying stale evidence.
+const PROPOSAL_TTL_MS = 30 * 60 * 1000;
+const MAX_HELD_PROPOSALS = 16;
+
+interface HeldProposal {
+  readonly repositoryRoot: string;
+  readonly proposal: Proposal;
+  readonly expiresAtMs: number;
+}
+
+const pruneExpired = (
+  held: ReadonlyMap<string, HeldProposal>,
+  nowMs: number,
+): Map<string, HeldProposal> =>
+  new Map(Array.from(held).filter(([, entry]) => entry.expiresAtMs > nowMs));
+
+const make = Effect.gen(function* () {
+  const heldProposals = yield* Ref.make<ReadonlyMap<string, HeldProposal>>(new Map());
+
+  const generateProposal: SrpService["Service"]["generateProposal"] = Effect.fn(
+    "SrpService.generateProposal",
+  )(function* (repositoryRoot) {
+    const proposal = yield* attempt("generate", repositoryRoot, () =>
+      generateEngineProposal(repositoryRoot),
+    );
+    const proposalId = NodeCrypto.randomUUID();
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* Ref.update(heldProposals, (current) => {
+      const next = pruneExpired(current, nowMs);
+      next.set(proposalId, {
+        repositoryRoot,
+        proposal,
+        expiresAtMs: nowMs + PROPOSAL_TTL_MS,
+      });
+      while (next.size > MAX_HELD_PROPOSALS) {
+        const oldest = next.keys().next().value;
+        if (oldest === undefined) break;
+        next.delete(oldest);
+      }
+      return next;
+    });
+    return {
+      proposalId,
+      repositoryId: proposal.repositoryId,
+      authority: proposal.authority,
+      files: Object.entries(proposal.files)
+        .map(([path, content]) => ({ path, content }))
+        .sort((a, b) => a.path.localeCompare(b.path)),
+      unknowns: proposal.unknowns.map((unknown) => ({
+        id: unknown.id,
+        question: unknown.question,
+        owner: unknown.owner,
+        resolutionCondition: unknown.resolutionCondition,
+      })),
+    } satisfies SrpProposal;
+  });
+
+  const applyProposal: SrpService["Service"]["applyProposal"] = Effect.fn(
+    "SrpService.applyProposal",
+  )(function* (input) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const held = yield* Ref.modify(heldProposals, (current) => {
+      const next = pruneExpired(current, nowMs);
+      const entry = next.get(input.proposalId);
+      // Claim an approved proposal before writing so it cannot apply twice;
+      // a refused or failed apply puts it back below.
+      if (entry !== undefined && input.approved === true) next.delete(input.proposalId);
+      return [entry, next] as const;
+    });
+    if (held === undefined) {
+      return yield* new SrpProposalNotFoundError({ proposalId: input.proposalId });
+    }
+    if (input.approved !== true) {
+      return yield* new SrpProposalNotApprovedError({ proposalId: input.proposalId });
+    }
+    return yield* attempt("apply", held.repositoryRoot, () => {
+      const applied = applyEngineProposal(held.repositoryRoot, held.proposal, { approved: true });
+      const validation = validateSrp(held.repositoryRoot);
+      return {
+        written: [...applied.written],
+        unchanged: [...applied.unchanged],
+        conflicts: [...applied.conflicts],
+        stale: [...applied.stale],
+        validation: {
+          ok: validation.ok,
+          errors: [...validation.errors],
+          warnings: [...validation.warnings],
+        },
+        state: readProjectState(held.repositoryRoot),
+      } satisfies SrpApplyOutcome;
+    }).pipe(
+      Effect.tapError(() =>
+        Ref.update(heldProposals, (current) => {
+          if (current.has(input.proposalId) || held.expiresAtMs <= nowMs) return current;
+          const next = pruneExpired(current, nowMs);
+          next.set(input.proposalId, held);
+          return next;
+        }),
+      ),
+    );
+  });
+
+  return SrpService.of({
+    projectState,
+    agentContext,
+    generate,
+    apply,
+    generateProposal,
+    applyProposal,
+    validate,
+    preflightPaths,
+    preflightDiff: preflightDiffService,
+  });
 });
 
-export const layer = Layer.succeed(SrpService, make);
+export const layer = Layer.effect(SrpService, make);
