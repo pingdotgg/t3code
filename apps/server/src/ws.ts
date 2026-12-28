@@ -259,6 +259,7 @@ import {
   dispatchErrorCode,
   userFacingDatabaseErrorMessage,
   userFacingDispatchErrorMessage,
+  userFacingLaunchErrorMessage,
 } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
@@ -3962,7 +3963,7 @@ const layerWsRpc = (
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
                           projectId: input.projectId,
-                          message: "Failed to launch thread",
+                          message: userFacingLaunchErrorMessage(cause) ?? "Failed to launch thread",
                           cause,
                           ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
                             ? { threadIdTaken: true as const }
@@ -3972,7 +3973,7 @@ const layerWsRpc = (
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
                           projectId: input.projectId,
-                          message: "Failed to launch thread",
+                          message: userFacingLaunchErrorMessage(cause) ?? "Failed to launch thread",
                           cause,
                         }),
                       ThreadManagementProviderInstanceDisabledError: (cause) =>

@@ -28,6 +28,7 @@ import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import { userFacingLaunchErrorMessage } from "../../../orchestration-v2/UserFacingErrors.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -670,7 +671,10 @@ const launchesThread = McpToolAccess.startsThreads(
               message: error.cause.message,
             });
           }
-          return unavailable();
+          const reason = userFacingLaunchErrorMessage(error);
+          return reason === undefined
+            ? unavailable()
+            : new OrchestratorMcpFailure({ code: "orchestration_error", message: reason });
         }),
       );
       const thread = result.projection.thread;

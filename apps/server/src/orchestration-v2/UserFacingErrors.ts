@@ -1,8 +1,14 @@
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
+
+import type { OrchestratorCommandPreviouslyRejectedError } from "./Orchestrator.ts";
 
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
@@ -165,4 +171,108 @@ export function userFacingDispatchErrorMessage(cause: unknown): string | undefin
       !isGenericErrorMessage(message) && allMessages.indexOf(message) === index,
   );
   return messages.at(-1);
+}
+
+// A uuid, an id with a prefix such as `thread:`, a drive letter, or a folder between slashes.
+const ID_OR_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-|\w:[\w\\]|[/\\][\w.-]+[/\\]/i;
+
+const TOKEN_CHARACTER = /[\p{L}\p{N}\p{M}_]/u;
+
+/** Whole tokens only, so a short id does not match inside an ordinary word. */
+function containsId(message: string, id: string): boolean {
+  if (id.length === 0) return false;
+  // Ids have no length limit, and a pattern built from a very long one does not compile.
+  for (let start = message.indexOf(id); start !== -1; start = message.indexOf(id, start + 1)) {
+    const end = start + id.length;
+    // Two code units hold any one character.
+    const before = Array.from(message.slice(Math.max(0, start - 2), start)).at(-1) ?? "";
+    const after = Array.from(message.slice(end, end + 2))[0] ?? "";
+    if (!TOKEN_CHARACTER.test(before) && !TOKEN_CHARACTER.test(after)) return true;
+  }
+  return false;
+}
+
+const isPreviousRejection = (
+  cause: unknown,
+): cause is Pick<OrchestratorCommandPreviouslyRejectedError, "detail" | "rejectedThreadId"> =>
+  Predicate.isTagged(cause, "OrchestratorCommandPreviouslyRejectedError");
+
+const SAFE_LAUNCH_ERROR_TAGS: ReadonlySet<string> = new Set([
+  "OrchestrationDispatchCommandError",
+  "OrchestratorRuntimeModeAboveCeilingError",
+  "OrchestratorSubagentThreadReadOnlyError",
+  "OrchestratorThreadMovedError",
+  "ProjectInvalidError",
+  "ScratchFolderError",
+  "ScratchProjectError",
+  "ScratchUnavailableError",
+]);
+
+function collectLaunchErrorMessages(value: unknown, seen: Set<unknown>): ReadonlyArray<string> {
+  if (value === undefined || value === null || seen.has(value)) {
+    return [];
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => collectLaunchErrorMessages(item, seen));
+  }
+
+  if (Cause.isCause(value)) {
+    const error = Cause.findErrorOption(value);
+    return Option.isSome(error) ? collectLaunchErrorMessages(error.value, seen) : [];
+  }
+
+  if (typeof value === "string") {
+    const message = textValue(value);
+    return message === undefined || isGenericErrorMessage(message) ? [] : [message];
+  }
+
+  const databaseMessage = databaseErrorMessage(value);
+  if (databaseMessage !== undefined) return [databaseMessage];
+
+  const friendly = policyRejectionMessage(value);
+  if (friendly !== undefined) return [friendly];
+
+  // Stop at untyped defects and low-level Effect errors so internal text falls back to generic.
+  if (
+    !Predicate.isObject(value) ||
+    Schema.isSchemaError(value) ||
+    PlatformError.isPlatformError(value) ||
+    typeof value._tag !== "string"
+  ) {
+    return [];
+  }
+
+  const message = SAFE_LAUNCH_ERROR_TAGS.has(value._tag) ? messageFrom(value) : undefined;
+  const own = message === undefined || isGenericErrorMessage(message) ? undefined : message;
+  const nested = [
+    ...collectLaunchErrorMessages(value.cause, seen),
+    ...collectLaunchErrorMessages(value.error, seen),
+    ...collectLaunchErrorMessages(value.errors, seen),
+  ];
+
+  return own === undefined ? nested : [own, ...nested];
+}
+
+/**
+ * The deepest safe reason a launch failed that names no id and no server path. Accepts only known
+ * user-facing errors, string causes, and database recovery messages; stops at untyped defects.
+ */
+export function userFacingLaunchErrorMessage(error: {
+  readonly cause: unknown;
+  readonly commandId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly threadId?: string | undefined;
+}): string | undefined {
+  // A repeated command puts its id in front of the reason it was first refused for, and that reason
+  // can name the first attempt's thread.
+  const previous = isPreviousRejection(error.cause) ? error.cause : undefined;
+  // Callers choose these ids, so they can have any shape.
+  const ids = [error.commandId, error.projectId, error.threadId, previous?.rejectedThreadId].filter(
+    Predicate.isNotUndefined,
+  );
+  return collectLaunchErrorMessages(previous?.detail ?? error.cause, new Set()).findLast(
+    (message) => !ID_OR_PATH.test(message) && !ids.some((id) => containsId(message, id)),
+  );
 }
