@@ -54,7 +54,6 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { GIT_REMOTE_UNREACHABLE_DETAIL } from "../vcs/GitVcsDriverCore.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
@@ -1399,9 +1398,10 @@ it.effect.each([
               type: "error",
               failure: {
                 class: "validation_error",
-                message: `Workspace preparation failed during provision worktree: ${GIT_REMOTE_UNREACHABLE_DETAIL}`,
+                message:
+                  "Workspace preparation failed during provision worktree: git fetch origin failed",
                 code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-                retryable: false,
+                retryable: true,
               },
             },
           },

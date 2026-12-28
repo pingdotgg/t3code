@@ -76,7 +76,6 @@ import {
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import { GIT_REMOTE_UNREACHABLE_DETAIL } from "../vcs/GitVcsDriverCore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -1397,13 +1396,13 @@ export const layer = Layer.effect(
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);
-        // The prompt never reached the agent and the remote may be back shortly, so a used
+        // The prompt never reached the agent and Git called its failure temporary, so a used
         // one-time task prepares this run again: after as long as it has already waited,
         // between a minute and an hour, for a day.
         const waitedMs = (yield* Clock.currentTimeMillis) - Date.parse(startedAtIso);
         const retriesPreparation =
           failure?.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
-          failure.message.includes(GIT_REMOTE_UNREACHABLE_DETAIL);
+          failure.retryable === true;
         const retryAt =
           retriesPreparation && waitedMs < PREPARATION_RETRY_WINDOW_MS
             ? iso(
