@@ -268,6 +268,7 @@ describe("composer rich text document model", () => {
     '@"docs/My File.md" and $my-skill please',
     "snake_case stays literal",
     "@@ -20,3 +20,3 @@\n function cn() {\n-  return a;\n+  return b;\n }",
+    "@@ -1,5 +1,5 @@\n import a;\n\n function f() {\n-  return a;\n+  return b;\n }",
     "**bold** then @README.md then *italic*",
   ])("round-trips %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);

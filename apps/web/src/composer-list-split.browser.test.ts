@@ -104,6 +104,17 @@ describe("editing a pasted diff", () => {
     editor.view.dispatch(editor.state.tr.insertText("- "));
     expect(storedDraft(editor)).toBe("@@ -1,2 +1,2 @@\n fn\n-  before\n+after\n- item\n\nprose");
   });
+
+  it.each([
+    ["@@ -1,3 +1,3 @@\n fn\n\n-before\n+after", "@@ -1,3 +1,3 @@\n fn\n\n-  before\n+after"],
+    // Cut off before the hunk's last lines.
+    ["@@ -1,9 +1,9 @@\n fn\n\n-before", "@@ -1,9 +1,9 @@\n fn\n\n-  before"],
+  ])("keeps a line below an empty context line literal in %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, "-before", 1);
+    editor.view.dispatch(editor.state.tr.insertText("  "));
+    expect(storedDraft(editor)).toBe(expected);
+  });
 });
 
 describe("Enter in a list item", () => {
