@@ -312,6 +312,19 @@ function deepActiveElement() {
   return active;
 }
 
+async function selectSourceLines(root: ShadowRoot, from: number, keys: string) {
+  await userEvent.click(root.querySelector<HTMLElement>(`[data-line="${from}"]`)!);
+  await vi.waitFor(() => {
+    expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+    expect(root.querySelector("[data-caret]")).not.toBeNull();
+  });
+  // Anchor the selection at the start of the file regardless of the click column.
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}{ArrowUp}{/Meta}" : "{Control>}{Home}{/Control}",
+  );
+  await userEvent.keyboard(`{Shift>}${keys}{/Shift}`);
+}
+
 describe("source file focus", () => {
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();
@@ -477,7 +490,11 @@ describe("source file focus", () => {
 
     await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
     await userEvent.click(editor()!);
-    await userEvent.keyboard("{Control>}{Home}{/Control}x");
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform)
+        ? "{Meta>}{ArrowUp}{/Meta}x"
+        : "{Control>}{Home}{/Control}x",
+    );
     await vi.waitFor(() => expect(editor()?.textContent).toContain("xconst server"));
     expect(state.optimistic?.contents).toContain("xconst server");
     await userEvent.keyboard(
@@ -610,6 +627,44 @@ describe("source file scroll", () => {
     await screen.rerender(sourceFile("a.ts", 2000));
 
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
+  });
+
+  it("returns a file opened from a line link to where it was scrolled after the panel remounts", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = Array.from({ length: 2000 }, (_, i) => `const line${i} = ${i};`).join("\n");
+    const linkedFile = () => {
+      state.file = {
+        relativePath: "linked.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+          {filePreview("linked.ts", null, { line: 200, requestId: 1 })}
+        </div>
+      );
+    };
+    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+
+    await using screen = await render(linkedFile());
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(1000));
+    // A wheel event is how the user takes the scroll position over from the reveal.
+    scroller()!.dispatchEvent(new WheelEvent("wheel"));
+    scroller()!.scrollTop = 9000;
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(9000));
+
+    await screen.rerender(<div />);
+    await vi.waitFor(() => expect(scroller()).toBeNull());
+    await screen.rerender(linkedFile());
+
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
+    expect(scroller()?.scrollTop).toBe(9000);
   });
 
   it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
@@ -1328,14 +1383,7 @@ describe("source file highlight quoting", () => {
       expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
       return shadowRoot!;
     });
-    const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
-    await userEvent.click(firstLine);
-    await vi.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
-    });
-
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{/Shift}");
+    await selectSourceLines(root, 1, "{ArrowDown}{ArrowDown}{ArrowRight}");
     const quoteButton = await vi.waitFor(() => {
       const toolbar = document.querySelector("[data-file-selection-toolbar]");
       expect(toolbar).not.toBeNull();
@@ -1366,12 +1414,8 @@ describe("source file highlight quoting", () => {
     );
 
     // Highlight again and click Comment -> inline form exposes zero-note Quote action.
-    await userEvent.click(firstLine);
-    await vi.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
-    });
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    // Start elsewhere so a fast second click cannot select a word as a double click.
+    await selectSourceLines(root, 2, "{ArrowDown}{ArrowRight}");
     const commentButton = await vi.waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>(
         '[data-file-selection-toolbar] button[aria-label="Comment on selection"]',
@@ -1571,14 +1615,7 @@ describe("source file highlight quoting", () => {
       expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
       return shadowRoot!;
     });
-    const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
-    await userEvent.click(firstLine);
-    await vi.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
-    });
-
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    await selectSourceLines(root, 1, "{ArrowDown}{ArrowRight}");
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );
@@ -1588,12 +1625,8 @@ describe("source file highlight quoting", () => {
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
 
-    await userEvent.click(firstLine);
-    await vi.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
-    });
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    // Start elsewhere so a fast second click cannot select a word as a double click.
+    await selectSourceLines(root, 2, "{ArrowDown}{ArrowRight}");
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );

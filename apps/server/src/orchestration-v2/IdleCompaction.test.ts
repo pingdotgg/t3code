@@ -10,6 +10,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -36,7 +37,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
+import {
+  idleCompactionWindow,
+  isStaleReturnCompaction,
+  type IdleCompactionRecords,
+} from "./IdleCompaction.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -657,6 +662,33 @@ describe("IdleCompactionService", () => {
       dispatches: 0,
     },
     {
+      label: "after expiry and the completed one-time task has no next run",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "retained",
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 1,
+    },
+    {
+      label: "after expiry and the completed one-time task was removed",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "removed",
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 1,
+    },
+    {
+      label: "unknown because a webhook starts it, though another task runs after expiry",
+      nextRunInMs: 60 * MINUTE_MS,
+      webhook: true,
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 0,
+    },
+    {
+      label: "absent after the only one-time task finishes",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "removed",
+      dispatches: 0,
+    },
+    {
       label: "after expiry, but its checkpoint is still capturing",
       nextRunInMs: 2 * 60 * MINUTE_MS,
       capturing: true,
@@ -734,6 +766,21 @@ describe("IdleCompactionService", () => {
           id: otherTaskId,
           schedule: { type: "interval", everyMs: test.otherTaskNextRunInMs },
           nextRunAt: DateTime.formatIso(at(test.otherTaskNextRunInMs)),
+        });
+      }
+      if ("once" in test) {
+        tasks.set(taskId, {
+          ...task,
+          schedule: { type: "once", runAt: DateTime.formatIso(at(-MINUTE_MS)) },
+          nextRunAt: null,
+        });
+        if (test.once === "removed") tasks.delete(taskId);
+      }
+      if ("webhook" in test) {
+        tasks.set(taskId, {
+          ...task,
+          schedule: { type: "webhook", signature: null },
+          nextRunAt: null,
         });
       }
       const runtimeLayer = makeIdleCompactionRuntime({
@@ -928,6 +975,121 @@ describe("IdleCompactionService", () => {
         } else if (test.command?.type === "thread.settle") {
           expect(after.thread.settledOverride).toBe("settled");
         }
+      }).pipe(Effect.provide(runtimeLayer));
+    }),
+  );
+
+  // The client offers this /compact from its own copy of the thread, which is behind while it
+  // syncs. A /compact that failed reports no usage, so the conversation is still large and cold.
+  it.effect.each([
+    { label: "another device kept the cache warm", usage: {}, compacts: false },
+    { label: "a run is under way", usage: { idleMs: 80 * MINUTE_MS }, busy: true, compacts: false },
+    {
+      label: "another device already compacted",
+      usage: { idleMs: 80 * MINUTE_MS, usedTokens: 40_000 },
+      text: "/compact",
+      compacts: false,
+    },
+    {
+      label: "the last /compact failed",
+      usage: { idleMs: 80 * MINUTE_MS },
+      text: "/compact",
+      compacts: true,
+    },
+    { label: "the cache expired", usage: { idleMs: 80 * MINUTE_MS }, compacts: true },
+    { label: "the last run reported no usage", usage: null, compacts: true },
+  ] as const)("on return, when $label, compacting is $compacts", (test) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const settings = { idleCompaction: "onReturn" } as const;
+      const adapter = {
+        instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: () => Effect.die("no provider session expected"),
+      };
+      const runtimeLayer = Layer.mergeAll(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "return-compaction-stale" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter] as unknown as Parameters<
+            typeof ProviderAdapterRegistry.layerFromAdapters
+          >[0]),
+          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+        ),
+        ServerSettings.layerTest(settings),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const data = records();
+        const attemptId = RunAttemptId.make("attempt-1");
+        const idleMs = test.usage?.idleMs ?? MINUTE_MS;
+        const run = {
+          ...data.runs[0]!,
+          activeAttemptId: attemptId,
+          completedAt: "busy" in test ? null : at(-idleMs),
+          status: "busy" in test ? ("running" as const) : ("completed" as const),
+        };
+        const turn = { ...data.providerTurns[0]!, runAttemptId: attemptId };
+        const seed = {
+          ...data,
+          runs: [run],
+          messages: [{ ...data.messages[0]!, text: "text" in test ? test.text : "Explain" }],
+          providerTurns: [
+            test.usage === null
+              ? { ...turn, tokenUsage: undefined }
+              : {
+                  ...turn,
+                  tokenUsage: {
+                    usedTokens: "usedTokens" in test.usage ? test.usage.usedTokens : 250_000,
+                    updatedAt: DateTime.formatIso(at(-idleMs)),
+                  },
+                },
+          ],
+        };
+        yield* sink.write({
+          events: [
+            ...seedEventsFromRecords(seed, "return"),
+            {
+              id: EventId.make("return:attempt"),
+              type: "run-attempt.created",
+              threadId,
+              runId,
+              occurredAt: at(-idleMs),
+              payload: {
+                id: attemptId,
+                runId,
+                attemptOrdinal: 1,
+                rootNodeId: turn.nodeId,
+                providerInstanceId: instanceId,
+                providerThreadId,
+                providerTurnId: turn.id,
+                reason: "initial",
+                status: "busy" in test ? "running" : "completed",
+                startedAt: at(-idleMs),
+                completedAt: "busy" in test ? null : at(-idleMs),
+              },
+            },
+          ],
+        });
+        const stored = yield* projections.getThreadProjection(threadId);
+        expect(isStaleReturnCompaction(stored, NOW_MS)).toBe(!test.compacts);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("return-compact"),
+          messageId: MessageId.make("return-compact"),
+          threadId,
+          text: "/compact",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "mobile",
+          idleCompaction: "onReturn",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const after = yield* projections.getThreadProjection(threadId);
+        expect(after.runs).toHaveLength(test.compacts ? 2 : 1);
       }).pipe(Effect.provide(runtimeLayer));
     }),
   );

@@ -1,4 +1,4 @@
-import { msg, T, Var } from "gt-react";
+import { msg, T, useGT, Var } from "gt-react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { TRIAGE_CLI_COMMAND } from "~/hooks/useStartTriage";
 
@@ -12,7 +12,9 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function TriageDraftHero(props: {
   readonly machineLabel: string | null;
   readonly serverVersion: string | null;
+  readonly connected: boolean;
 }) {
+  const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
     target: {
@@ -41,7 +43,11 @@ export function TriageDraftHero(props: {
         >
           {props.machineLabel ?? <T>This machine</T>}
           {props.serverVersion === null ? null : (
-            <span className="ml-1.5 font-normal text-muted-foreground">v{props.serverVersion}</span>
+            <span className="ml-1.5 font-normal text-muted-foreground">
+              {props.connected
+                ? `v${props.serverVersion}`
+                : gt`Last known host version ${{ version: props.serverVersion }}`}
+            </span>
           )}
         </SharedTooltipTrigger>
         <span aria-hidden className="text-muted-foreground">
