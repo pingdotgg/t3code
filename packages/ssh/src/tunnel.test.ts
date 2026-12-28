@@ -899,7 +899,7 @@ describe("ssh tunnel scripts", () => {
               }
               return tunnel;
             }
-            if (args.includes("-c")) {
+            if (launchStateKey(command) !== undefined) {
               if (isTarget) {
                 launches += 1;
                 remoteRunning = true;
@@ -1107,10 +1107,11 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         }
         if (command.args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
         const stateKey = launchStateKey(command);
-        const remoteArgs =
-          stateKey === undefined
-            ? command.args.slice(command.args.indexOf("--") + 2)
-            : ["sh", "-s", "--", ...stateKey.split(" ")];
+        const remoteArgs = [
+          "sh",
+          "-s",
+          ...(stateKey === undefined ? [] : ["--", ...stateKey.split(" ")]),
+        ];
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
@@ -1179,19 +1180,32 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.live("adopts a running server bound to IPv6 loopback", () =>
+  it.live.each([
+    ["::1", "the default T3 home"],
+    ["127.0.0.1", "the background service's T3 home"],
+  ] as const)("adopts a running server bound to %s in %s", ([host, homeKind]) =>
     Effect.gen(function* () {
-      const { home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process");
+      const { fs, home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process");
+      let t3Home = `${home}/.t3`;
+      if (homeKind === "the background service's T3 home") {
+        t3Home = `${home}/T3 data 100%`;
+        const unitDir = `${home}/.config/systemd/user`;
+        yield* fs.makeDirectory(unitDir, { recursive: true });
+        yield* fs.writeFileString(
+          `${unitDir}/t3code.service`,
+          `[Service]\nEnvironment=T3CODE_HOME="${t3Home}%"\n`,
+        );
+      }
       const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const external = yield* realSpawner.spawn(
         ChildProcess.make("node", [
           fakeServer,
           "--host",
-          "::1",
+          host,
           "--port",
           "0",
           "--base-dir",
-          `${home}/.t3`,
+          t3Home,
         ]),
       );
       const externalPort = Number(
@@ -1222,7 +1236,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
 
       assert.equal(result.remoteServerKind, "external");
       assert.equal(result.remotePort, externalPort);
-      assert.equal(result.remoteHost, "::1");
+      assert.equal(result.remoteHost, host);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -1830,9 +1844,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
           return realSpawner.spawn(command);
         }
         if (command.args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
-        const [remote = "sh", ...remoteArgs] = command.args.slice(command.args.indexOf("--") + 2);
         return realSpawner.spawn(
-          ChildProcess.make(remote as string, remoteArgs, {
+          ChildProcess.make("sh", ["-s"], {
             ...command.options,
             env: { PATH: process.env.PATH ?? "", HOME: home },
             extendEnv: false,

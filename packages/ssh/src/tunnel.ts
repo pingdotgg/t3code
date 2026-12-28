@@ -694,13 +694,18 @@ fi
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
-T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
+# Launch and pairing write this script to <T3 home>/ssh-launch/<key>/.
+case "$0" in
+  */ssh-launch/*) T3_VERSIONS_DIR="\${0%/ssh-launch/*}/runtime/versions" ;;
+  *) T3_VERSIONS_DIR="$HOME/.t3/runtime/versions" ;;
+esac
+T3_RUNTIME_DIR="$T3_VERSIONS_DIR/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
 }
 if t3_runtime_ready; then exec "$T3_RUNTIME_DIR/t3" "$@"; fi
-mkdir -p "$HOME/.t3/runtime/versions"
-T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
+mkdir -p "$T3_VERSIONS_DIR"
+T3_LOCK="$T3_VERSIONS_DIR/.$T3_ARCHIVE_VERSION.install.lock"
 T3_STAGING=
 ${REMOTE_LOCK_SCRIPT}
 t3_cleanup_install() {
@@ -723,7 +728,7 @@ if ! t3_runtime_ready; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
     exit 1
   fi
-  T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
+  T3_STAGING="$(mktemp -d "$T3_VERSIONS_DIR/.staging-XXXXXX")"
   t3_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
@@ -802,10 +807,51 @@ managed_server_running() {
   ! ps -ww -o args= -p "$$" >/dev/null 2>&1
 }`;
 
-// NFS-shared homes can link ~/.t3 to a directory that does not exist yet, and
+// Every script must pick the same home, or pairing and stop would miss the launched server.
+// Follows T3CODE_HOME, then the installed background service's unit (bootService.ts), because a
+// non-interactive shell often skips the profile line that exports it. Older launchers always
+// used ~/.t3, so it still wins while it alone holds data.
+const REMOTE_T3_HOME_SCRIPT = `service_home() {
+  for UNIT_FILE in "\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/t3code.service" \\
+    "$HOME/.config/systemd/user/t3code.service" \\
+    "$HOME/Library/LaunchAgents/com.t3tools.t3code.service.plist"; do
+    [ -r "$UNIT_FILE" ] || continue
+    sed -n -e '/^Environment=T3CODE_HOME=/{
+      s///
+      s/^"\\(.*\\)"$/\\1/
+      s/%%/%/g
+      p
+    }' -e '/<key>T3CODE_HOME<\\/key>/{
+      n
+      s/^[[:space:]]*<string>\\(.*\\)<\\/string>.*$/\\1/
+      s/&lt;/</g
+      s/&gt;/>/g
+      s/&amp;/\\&/g
+      p
+    }' "$UNIT_FILE"
+    return
+  done
+}
+CUSTOM_HOME="$(printf '%s\\n' "\${T3CODE_HOME:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+[ -n "$CUSTOM_HOME" ] || CUSTOM_HOME="$(service_home)"
+case "$CUSTOM_HOME" in
+  "") CUSTOM_HOME="$HOME/.t3" ;;
+  "~") CUSTOM_HOME="$HOME" ;;
+  "~/"*) CUSTOM_HOME="$HOME/\${CUSTOM_HOME#"~/"}" ;;
+  /*) ;;
+  *) CUSTOM_HOME="$HOME/$CUSTOM_HOME" ;;
+esac
+while [ "$CUSTOM_HOME" != "\${CUSTOM_HOME%/}" ]; do CUSTOM_HOME="\${CUSTOM_HOME%/}"; done
+DEFAULT_SERVER_HOME="$HOME/.t3"
+if [ -d "$CUSTOM_HOME/userdata" ] || [ ! -d "$HOME/.t3/userdata" ]; then
+  DEFAULT_SERVER_HOME="$CUSTOM_HOME"
+fi
+STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/$STATE_KEY"`;
+
+// NFS-shared homes can link the T3 home to a directory that does not exist yet, and
 // mkdir -p fails with EEXIST on a dangling symlink, so create its target first.
-const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3" ]; then
-  (cd "$HOME" && mkdir -p "$(readlink .t3)")
+const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$DEFAULT_SERVER_HOME" ] && [ ! -e "$DEFAULT_SERVER_HOME" ]; then
+  (cd "$(dirname "$DEFAULT_SERVER_HOME")" && mkdir -p "$(readlink "$DEFAULT_SERVER_HOME")")
 fi`;
 
 // The desktop app on the host also takes .launch.lock while it takes the home back from a managed server (DesktopHomeOwner.ts).
@@ -816,8 +862,7 @@ const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
-STATE_DIR="$HOME/.t3/ssh-launch/$STATE_KEY"
-DEFAULT_SERVER_HOME="$HOME/.t3"
+@@T3_HOME_SCRIPT@@
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
 PORT_FILE="$STATE_DIR/port"
 PID_FILE="$STATE_DIR/pid"
@@ -1332,8 +1377,8 @@ exit 0
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
-DEFAULT_SERVER_HOME="$HOME/.t3"
+STATE_KEY="@@T3_STATE_KEY@@"
+@@T3_HOME_SCRIPT@@
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
 @@T3_ENSURE_T3_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
@@ -1346,7 +1391,8 @@ PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_KEY="@@T3_STATE_KEY@@"
+@@T3_HOME_SCRIPT@@
 PID_FILE="$STATE_DIR/pid"
 PORT_FILE="$STATE_DIR/port"
 MANAGED_FILE="$STATE_DIR/managed"
@@ -1378,7 +1424,8 @@ printf '{"stopped":true}\\n'
 `;
 
 const REMOTE_LOG_TAIL_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_KEY="@@T3_STATE_KEY@@"
+@@T3_HOME_SCRIPT@@
 LOG_FILE="$STATE_DIR/server.log"
 if [ -f "$LOG_FILE" ]; then
   tail -n 80 "$LOG_FILE" 2>/dev/null || true
@@ -1458,6 +1505,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
     T3_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
     T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+    T3_HOME_SCRIPT: REMOTE_T3_HOME_SCRIPT,
     T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
     T3_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
     T3_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
@@ -1475,6 +1523,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
 function buildRemotePairingScript(stateKey: string, input?: RemoteT3RunnerOptions): string {
   return applyScriptPlaceholders(REMOTE_PAIRING_SCRIPT, {
     T3_STATE_KEY: stateKey,
+    T3_HOME_SCRIPT: REMOTE_T3_HOME_SCRIPT,
     T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
   });
@@ -1489,12 +1538,14 @@ function buildRemoteStopScript(stateKey: string, launcherId: string | null): str
     T3_STATE_KEY: stateKey,
     T3_LAUNCHER_ID: launcherId ?? "",
     T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+    T3_HOME_SCRIPT: REMOTE_T3_HOME_SCRIPT,
   });
 }
 
 function buildRemoteLogTailScript(stateKey: string): string {
   return applyScriptPlaceholders(REMOTE_LOG_TAIL_SCRIPT, {
     T3_STATE_KEY: stateKey,
+    T3_HOME_SCRIPT: REMOTE_T3_HOME_SCRIPT,
   });
 }
 
@@ -1648,7 +1699,7 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
     stateKey,
   });
   yield* runSshCommand(target, {
-    remoteCommandArgs: ["sh", "-s"],
+    remoteCommandArgs: remoteLoginShellArgs(),
     stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId)),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
@@ -1669,7 +1720,7 @@ const readRemoteServerLogTail = Effect.fn("ssh/tunnel.readRemoteServerLogTail")(
   ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
 > {
   const result = yield* runSshCommand(target, {
-    remoteCommandArgs: ["sh", "-s"],
+    remoteCommandArgs: remoteLoginShellArgs(),
     stdin: buildRemoteLogTailScript(yield* remoteStateKey(target)),
     timeoutMs: 10_000,
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
