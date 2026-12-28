@@ -554,7 +554,7 @@ function revealTarget(target: HTMLElement) {
  * only within the instance that issues the Command); the mount watches its own subtree instead.
  * A new target, or none, drops the wait for the last one.
  */
-const RevealSettingsTarget = Mount.makeStream(
+export const RevealSettingsTarget = Mount.makeStream(
   "RevealSettingsTarget",
   { args: { targetId: Schema.String } },
   (node: HTMLElement, _args, changes) =>
@@ -1363,8 +1363,12 @@ const SettingsViewBase = SettingsDef.make({
         ).pipe(Command.asNoop),
       ),
     OpenedAccessRequest: ($, { environmentId }) =>
-      $.evolve({ scrollTarget: "connect-devices" }).emit(
-        SettingsEvents.SelectedEnvironment({ environmentId }),
+      $.emit(
+        SettingsContentEvents.RequestedScopedJump({
+          environmentId,
+          targetId: "connect-devices",
+          checkout: null,
+        }),
       ),
     OpenedAccessCreateLink: ($, { environmentId }) =>
       $.emit(

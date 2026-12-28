@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { RevealSettingsTarget } from "../src/components/SettingsView.ts";
 import { AppRoute } from "../src/routes.ts";
 import { AuthOrchestrationOperateScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId, GuestShareId } from "@t3tools/contracts/baseSchemas";
@@ -518,6 +519,8 @@ it.effect("a device waiting for approval opens its environment, where it can be 
     yield* play.expect(Locator.text("XYZ-789", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toExist();
     yield* play.expect(HtmlLocator.role("dialog", { name: "Hall phone" })).toHaveCount(0);
+    // apps/web opens it at the row to approve.
+    yield* play.expectMount(RevealSettingsTarget({ targetId: "connect-devices" }));
   }).pipe(
     Effect.provide(
       layerApp([
