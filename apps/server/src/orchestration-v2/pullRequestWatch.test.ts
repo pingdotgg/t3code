@@ -723,6 +723,20 @@ describe("evaluatePullRequestWatch", () => {
     const botDone = detail({ checks: [...done.checks, check("bot", "success")] });
     assert.deepEqual(evaluatePullRequestWatch(churn.next, botDone, noRemarks).changes, []);
 
+    // GitHub lists an unfinished workflow by run URL until its jobs appear. A
+    // manually dispatched run can finish without ever adding a job to the PR.
+    const gate = required("test", "success");
+    const workflow = { ...check("Release", "pending"), url: run(42) };
+    const queued = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [gate, workflow] }),
+      noRemarks,
+    );
+    const onlyGate = detail({ checks: [gate] });
+    const finished = evaluatePullRequestWatch(queued.next, onlyGate, noRemarks);
+    assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+    assert.deepEqual(evaluatePullRequestWatch(finished.next, onlyGate, noRemarks).changes, []);
+
     // A pending check that turns required on the next read still finishes with one wake.
     const promoted = detail({
       checks: [required("test", "success"), required("e2e", "success")],

@@ -359,9 +359,11 @@ export function evaluatePullRequestWatch(
     // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
     const owed =
       !gateFailed && told.length > 0
-        ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
-            .map((check) => check.name)
+        ? owedChecks.filter(
+            (key) =>
+              workflowRunOf(key) === key ||
+              checks.some((check) => check.required !== true && check.name === key),
+          )
         : [];
     const settled =
       failed.length === 0 &&
@@ -381,7 +383,15 @@ export function evaluatePullRequestWatch(
       }
       owedChecks =
         required.length > 0
-          ? unfinished.filter((check) => check.required !== true).map((check) => check.name)
+          ? unfinished
+              .filter((check) => check.required !== true)
+              // GitHub removes a pending workflow from the rollup when it finishes
+              // or its jobs appear. Keep the wake even if no job shares its name.
+              .map((check) =>
+                check.status === "pending" && !isRunJob(check)
+                  ? (workflowRunOf(check.url) ?? check.name)
+                  : check.name,
+              )
           : [];
     } else if (settled && owed.length > 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
