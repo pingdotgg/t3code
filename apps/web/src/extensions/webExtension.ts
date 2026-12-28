@@ -8,11 +8,14 @@ import { registerWebExtension } from "@t3tools/extension/web";
 import { extensionRoutePrefix } from "@t3tools/extension-api";
 import { useSyncExternalStore } from "react";
 import type {
+  ExtensionVisibility,
   ExtensionCatalog,
   ExtensionCommand,
+  ExtensionHost,
   ExtensionMode,
   ExtensionRoute,
   ExtensionSettingsSection,
+  ExtensionStore,
   RegisterWebExtension,
 } from "@t3tools/extension-api/web";
 
@@ -22,11 +25,14 @@ export interface WebExtension {
   readonly commands: ReadonlyArray<ExtensionCommand>;
   readonly settingsSections: ReadonlyArray<ExtensionSettingsSection>;
   readonly catalogs: ReadonlyMap<string, ExtensionCatalog>;
+  /** Null when the extension shows everything to everyone. */
+  readonly visibility: ((host: ExtensionHost) => ExtensionStore<ExtensionVisibility>) | null;
 }
 
 /** Runs `register` for extension `id`; null when it throws or registers nothing usable. */
 export function collectWebExtension(id: string, register: RegisterWebExtension): WebExtension {
   let mode: ExtensionMode | null = null;
+  let visibility: WebExtension["visibility"] = null;
   const commands: Array<ExtensionCommand> = [];
   const settingsSections: Array<ExtensionSettingsSection> = [];
   const catalogs = new Map<string, ExtensionCatalog>();
@@ -43,11 +49,23 @@ export function collectWebExtension(id: string, register: RegisterWebExtension):
         settingsSections.push(section);
       }
     },
+    setVisibility: (next) => {
+      visibility = next;
+    },
     addTranslations: (locale, catalog) => {
       catalogs.set(locale, { ...catalogs.get(locale), ...catalog });
     },
   });
-  return { id, mode, commands, settingsSections, catalogs };
+  return { id, mode, commands, settingsSections, catalogs, visibility };
+}
+
+/** The commands the person may use. */
+export function visibleExtensionCommands(
+  extension: WebExtension | null,
+  visible: ExtensionVisibility | null,
+): ReadonlyArray<ExtensionCommand> {
+  if (extension === null || visible === null) return [];
+  return extension.commands.filter((command) => visible.command(command.id));
 }
 
 function loadBuildWebExtension(): WebExtension | null {

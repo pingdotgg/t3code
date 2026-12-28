@@ -315,8 +315,7 @@ import { SidebarModeSwitcher } from "./sidebar/SidebarModeSwitcher";
 import { SidebarPinnedManage } from "./sidebar/SidebarPinnedManage";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
-import { useExtensionAvailable } from "../extensions/ExtensionHostProvider";
-import { ExtensionSidebar } from "../extensions/ExtensionSidebar";
+import { ExtensionSidebar, useExtensionModeAvailable } from "../extensions/ExtensionSidebar";
 import { moveWorkspaceFocus } from "../lib/workspaceFocus";
 import {
   activateSidebarMode,
@@ -1229,8 +1228,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }
 
   const storedSidebarMode = useSidebarModeStore((store) => store.mode);
-  // A saved extension mode shows Code while the connected server does not run the extension.
-  const extensionAvailable = useExtensionAvailable();
+  // A saved extension mode shows Code while the mode is not available to this person here.
+  const extensionAvailable = useExtensionModeAvailable();
   const sidebarMode =
     storedSidebarMode === "extension" && !extensionAvailable ? "code" : storedSidebarMode;
   const threadSearchQuery = useSidebarModeStore((store) => store.byMode.code.searchQuery);
