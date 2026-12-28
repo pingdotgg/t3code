@@ -730,7 +730,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   // desktop's network access is off, so the desktop has none to offer while the server reports them.
   const usesReportedAddresses =
     isPrimaryAccess &&
-    visibleDesktopAdvertisedEndpoints.length === 0 &&
+    visibleDesktopAdvertisedEndpoints.every((endpoint) => endpoint.status === "unavailable") &&
     !desktopServerExposureState?.endpointUrl &&
     resolveCurrentOriginPairingUrl("", window.location.href) === null;
   const pairingEndpoints =
