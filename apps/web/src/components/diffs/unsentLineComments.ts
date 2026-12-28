@@ -51,7 +51,10 @@ export function useUnsentLineComment<Comment>(scope: string) {
   useEffect(() => {
     const saved = readUnsentLineComment(scope);
     // A different text is newer, from another view of the same diff.
-    if (!saved || saved.text === box.text) saveLineComment(scope, comment, box.text);
+    // A box restored from the store must not resurrect text that another view cancelled.
+    if (saved ? saved.text === box.text : !box.isSaved) {
+      saveLineComment(scope, comment, box.text);
+    }
   }, [scope, comment, box]);
   return {
     unsent,

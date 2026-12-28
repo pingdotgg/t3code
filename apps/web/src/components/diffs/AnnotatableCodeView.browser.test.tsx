@@ -1,6 +1,10 @@
 import type { CodeViewDiffItem, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import { clearUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
+import {
+  clearUnsentLineComments,
+  readUnsentLineComment,
+} from "@t3tools/client-runtime/unsent-line-comments";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { StrictMode, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -55,6 +59,9 @@ import { AnnotatableCodeView } from "./AnnotatableCodeView";
 import type { StyledDiffCodeView } from "./StyledDiffCodeView";
 
 const target = DraftId.make("diff-draft-test");
+const environmentId = EnvironmentId.make("environment");
+const projectId = ProjectId.make("project");
+const scope = `${environmentId}:null:${projectId}:undefined:unstaged`;
 const defaultRange: SelectedLineRange = { start: 1, end: 1, side: "additions" };
 let range: SelectedLineRange = defaultRange;
 let container: HTMLDivElement;
@@ -90,6 +97,8 @@ function view(
     <StrictMode>
       <AnnotatableCodeView
         codeViewKey={codeViewKey}
+        environmentId={environmentId}
+        projectId={projectId}
         files={files}
         pendingFiles={pendingFiles}
         sectionId="unstaged"
@@ -205,5 +214,37 @@ describe("diff comment drafts", () => {
     // The nearest copy to where the comment is now, not to where it was opened.
     await screen.rerender(view([lines(3, "x", "x", "same", "x", "x", "same")]));
     expect(slot()).toBe("additions:6");
+  });
+
+  it("does not restore a cancelled draft from another view during a refresh", async () => {
+    using _drafts = setup();
+    const original = file("a.ts", 1, "change", undefined, "@@ -1 +1 @@\n-old\n+same\n");
+    const refreshed = file(
+      "a.ts",
+      2,
+      "change",
+      undefined,
+      "@@ -1 +1,2 @@\n-old\n+inserted\n+same\n",
+    );
+    const secondContainer = document.createElement("div");
+    document.body.append(secondContainer);
+    try {
+      await using _first = await render(view([original]), { container });
+      await click("Comment on a.ts");
+      await typeComment("Keep this draft");
+
+      await using second = await render(view([original], "second"), {
+        container: secondContainer,
+      });
+      expect(readUnsentLineComment(scope)?.text).toBe("Keep this draft");
+
+      await click("Cancel");
+      expect(readUnsentLineComment(scope)).toBeUndefined();
+
+      await second.rerender(view([refreshed], "refreshed"));
+      expect(readUnsentLineComment(scope)).toBeUndefined();
+    } finally {
+      secondContainer.remove();
+    }
   });
 });
