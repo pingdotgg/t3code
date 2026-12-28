@@ -130,19 +130,28 @@ final class KeyboardInsetHostView: UIView {
     // The composer's frame includes its transform, so this follows the keyboard and a growing draft.
     let contentBottom = composer?.frame.minY ?? bounds.height
     let raised = contentRise > 0 ? children.dropLast().max { $0.bounds.height < $1.bounds.height } : nil
+    let content = raised.flatMap(raisedContentFrame(in:))
     let rise = min(
       max(0, bounds.height - contentBottom) * contentRise,
-      raised.flatMap(riseLimit(of:)) ?? .infinity)
+      content.map { max(0, $0.minY - contentRiseTop) } ?? .infinity)
     let contentTransform = CGAffineTransform(translationX: 0, y: -rise)
     for child in children.dropLast() where child.transform != contentTransform {
       child.transform = contentTransform
     }
-    if let raised {
-      // A mask view, unlike a bare layer, animates with the keyboard.
-      let mask = raised.mask ?? UIView()
-      mask.backgroundColor = .black
-      mask.frame = CGRect(x: 0, y: 0, width: raised.bounds.width, height: contentBottom + rise)
-      if raised.mask !== mask { raised.mask = mask }
+    if let raised, let content, content.maxY - rise > contentBottom {
+      let visible = CGRect(x: 0, y: 0, width: raised.bounds.width, height: contentBottom + rise)
+      if let mask = raised.mask {
+        mask.frame = visible
+      } else {
+        // Inside the keyboard's animation a new mask would otherwise grow from nothing.
+        UIView.performWithoutAnimation {
+          let mask = UIView(frame: visible)
+          mask.backgroundColor = .black
+          raised.mask = mask
+        }
+      }
+    } else if raised?.mask != nil {
+      raised?.mask = nil
     }
     let composerChanged = composer !== observedComposer
     observeComposer(composer)
@@ -179,12 +188,10 @@ final class KeyboardInsetHostView: UIView {
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
   }
 
-  /// How far a child can rise before its content passes `contentRiseTop`. The empty views around the
-  /// content only space it.
-  private func riseLimit(of child: UIView) -> CGFloat? {
+  /// Where a raised child's content rests before it rises. The empty views around it only space it.
+  private func raisedContentFrame(in child: UIView) -> CGRect? {
     guard let content = child.subviews.first(where: { !$0.subviews.isEmpty }) else { return nil }
-    let top = child.center.y - child.bounds.height / 2 + content.frame.minY
-    return max(0, top - contentRiseTop)
+    return content.frame.offsetBy(dx: 0, dy: child.center.y - child.bounds.height / 2)
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
