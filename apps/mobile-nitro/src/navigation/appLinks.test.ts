@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { parseAppLink } from "./appLinks.ts";
-import { notificationLinkFromBody } from "./notificationLinks.ts";
+import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 
 describe("parseAppLink", () => {
   it("maps apps/mobile paths across t3nitro, t3code, and https://app.t3.codes", () => {
@@ -44,6 +44,7 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "Environment", environmentId: "env" },
     });
+    expect(parseAppLink("t3nitro://wrapped")).toEqual({ kind: "wrapped" });
     expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
     expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({
       kind: "workflow-run",
@@ -237,5 +238,20 @@ describe("notificationLinkFromBody", () => {
     expect(
       notificationLinkFromBody('{"deepLink":"/settings","environmentId":"e","threadId":"t"}'),
     ).toEqual({ kind: "thread", environmentId: "e", threadId: "t" });
+  });
+});
+
+describe("threadDeepLinkOnScreen", () => {
+  it("names the open thread on its own pages, not one whose sheet opened over the list", () => {
+    const params = { environmentId: "env", threadId: "mcp:launch:1" };
+    const home = { name: "Home" };
+    const thread = { name: "Thread", params };
+    const link = "/threads/env/mcp%3Alaunch%3A1";
+
+    expect(threadDeepLinkOnScreen([home, thread])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadFiles", params }])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadAgents", params }])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, { name: "ThreadHandoff", params }])).toBeUndefined();
+    expect(threadDeepLinkOnScreen([home])).toBeUndefined();
   });
 });

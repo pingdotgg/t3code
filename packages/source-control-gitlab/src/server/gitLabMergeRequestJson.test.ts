@@ -732,4 +732,12 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     // A target branch moving on leaves merge_status at can_be_merged on fast-forward projects.
     expect(read({ detailedMergeStatus: "NEED_REBASE" })?.status).not.toBe(base?.status);
   });
+
+  // GitLab leaves approvals out of userNotesCount and ONLY_COMMENTS notes, but activity reports them.
+  it("moves remarks when a reviewer approves or withdraws an approval", () => {
+    const approvedBy = (...usernames: ReadonlyArray<string>) =>
+      read({ approvedBy: { nodes: usernames.map((username) => ({ username })) } });
+
+    expect(approvedBy("reviewer")?.remarks).not.toBe(approvedBy()?.remarks);
+  });
 });

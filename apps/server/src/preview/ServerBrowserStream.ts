@@ -177,8 +177,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const window = makePreviewFrameWindow();
       let streamPaused = paused;
       let pending: Frame | null = null;
-      // Chromium's ack for each unacked frame, or null once it has been released.
-      const held: Array<Effect.Effect<void> | null> = [];
+      // Each unacked frame, with Chromium's ack unless it has been released.
+      const held: Array<{ readonly frame: Frame; readonly ack: Effect.Effect<void> | null }> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
@@ -206,7 +206,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         // On a fast link Chromium is released at once: waiting for the viewer would cap
         // capture at the frames Chromium leaves unacked per round trip.
         const release = window.fast();
-        held.push(release ? null : frame.ack);
+        held.push({ frame, ack: release ? null : frame.ack });
         // One write, so no other frame can come between the empty message and its image.
         yield* writeAll(probing ? [LATENCY_PROBE, frame.data] : [frame.data]);
         if (release) yield* Effect.forkScoped(frame.ack);
@@ -278,12 +278,13 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
         const now = yield* Clock.currentTimeMillis;
-        const ack = window.acked(now) === "frame" ? held.shift() : null;
+        const received = window.acked(now) === "frame" ? held.shift() : undefined;
+        received?.frame.onReceived?.();
         const next = !streamPaused && window.canSend(now) ? pending : null;
         if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
         return yield* Effect.andThen(
-          ack ? Effect.forkScoped(ack) : Effect.void,
+          received?.ack ? Effect.forkScoped(received.ack) : Effect.void,
           next ? sendFrame(next, now) : Effect.void,
         );
       });
