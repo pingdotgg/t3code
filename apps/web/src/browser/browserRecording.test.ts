@@ -21,8 +21,9 @@ const {
   return {
     captureScreenshot: vi.fn<DesktopPreviewBridge["captureScreenshot"]>(),
     clientSettings: { browserRecordingFrameRate: 30 as 30 | 60 },
-    createRecordingCompositor: vi.fn(async (stream: MediaStream) => ({
+    createRecordingCompositor: vi.fn((stream: MediaStream) => ({
       stream,
+      ready: Promise.resolve(),
       dispose: vi.fn(),
     })),
     events,
@@ -148,8 +149,9 @@ describe("browser recording", () => {
     FakeMediaRecorder.outputMimeType = undefined;
     FakeMediaRecorder.stopError = undefined;
     clientSettings.browserRecordingFrameRate = 30;
-    createRecordingCompositor.mockImplementation(async (stream: MediaStream) => ({
+    createRecordingCompositor.mockImplementation((stream: MediaStream) => ({
       stream,
+      ready: Promise.resolve(),
       dispose: vi.fn(),
     }));
     animationFrameCount = 0;
@@ -358,42 +360,47 @@ describe("browser recording", () => {
     await expect(stopBrowserRecording("grant-holder-tab")).resolves.not.toBeNull();
   });
 
-  it("waits for compositor setup before stopping the captured stream", async () => {
-    const dispose = vi.fn();
-    const compositor = Promise.withResolvers<{
-      readonly stream: MediaStream;
-      readonly dispose: typeof dispose;
-    }>();
-    createRecordingCompositor.mockImplementationOnce(async () => compositor.promise);
-    const trackStop = vi.fn();
-    const track = { stop: trackStop };
-    const capturedStream = {
-      getVideoTracks: () => [],
-      getTracks: () => [track],
-    } as unknown as MediaStream;
-    getDisplayMedia.mockResolvedValueOnce(capturedStream);
+  it.each(["delayed", "stalled"] as const)(
+    "releases the tab after Stop during %s compositor setup",
+    async (setup) => {
+      const ready = Promise.withResolvers<void>();
+      const dispose = vi.fn();
+      const trackStop = vi.fn();
+      const track = { stop: trackStop };
+      const stream = {
+        getVideoTracks: () => [],
+        getTracks: () => [track],
+      } as unknown as MediaStream;
+      getDisplayMedia.mockResolvedValueOnce(stream);
+      createRecordingCompositor.mockReturnValueOnce({ stream, ready: ready.promise, dispose });
 
-    const starting = startBrowserRecording("compositor-stop-tab");
-    await vi.waitFor(() => expect(createRecordingCompositor).toHaveBeenCalledOnce());
+      const tabId = "compositor-stop-tab";
+      const starting = startBrowserRecording(tabId);
+      await vi.waitFor(() => expect(createRecordingCompositor).toHaveBeenCalledOnce());
+      vi.useFakeTimers();
+      const cancelled = expect(starting).rejects.toSatisfy(isBrowserRecordingStartCancelledError);
+      const stopping = stopBrowserRecording(tabId);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stopScreencast).not.toHaveBeenCalled();
+      expect(trackStop).not.toHaveBeenCalled();
+      expect(dispose).not.toHaveBeenCalled();
 
-    const stopping = stopBrowserRecording("compositor-stop-tab");
-    let stopSettled = false;
-    void stopping.then(() => {
-      stopSettled = true;
-    });
-    await Promise.resolve();
-    expect(stopSettled).toBe(false);
-    expect(stopScreencast).not.toHaveBeenCalled();
-    expect(trackStop).not.toHaveBeenCalled();
+      if (setup === "delayed") ready.resolve();
+      else await vi.advanceTimersByTimeAsync(5_000);
+      await cancelled;
+      await expect(stopping).resolves.toBeNull();
+      expect(stopScreencast).toHaveBeenCalledOnce();
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(trackStop).toHaveBeenCalledOnce();
+      expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
+      expect(save).not.toHaveBeenCalled();
 
-    compositor.resolve({
-      stream: capturedStream,
-      dispose,
-    });
-    await expect(starting).rejects.toSatisfy(isBrowserRecordingStartCancelledError);
-    await expect(stopping).resolves.toBeNull();
-    expect(stopScreencast).toHaveBeenCalledOnce();
-    expect(dispose).toHaveBeenCalledOnce();
-    expect(trackStop).toHaveBeenCalledOnce();
-  });
+      vi.useRealTimers();
+      await startBrowserRecording(tabId);
+      ready.resolve();
+      await expect(stopBrowserRecording(tabId)).resolves.not.toBeNull();
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(save).toHaveBeenCalledOnce();
+    },
+  );
 });

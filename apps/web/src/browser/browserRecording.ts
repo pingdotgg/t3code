@@ -150,7 +150,8 @@ interface ActiveRecording {
   releaseSurfaceActivity: (() => void) | null;
   stream: MediaStream | null;
   recorder: MediaRecorder | null;
-  compositor: Awaited<ReturnType<typeof createRecordingCompositor>> | null;
+  compositor: ReturnType<typeof createRecordingCompositor> | null;
+  cancelCompositorSetup: (() => void) | null;
   lifecycle: BrowserRecordingLifecycle;
 }
 
@@ -499,8 +500,15 @@ const waitForRecordingStartupToSettle = async (recording: ActiveRecording): Prom
   try {
     await Promise.race([
       recording.startupSettled,
-      new Promise<void>((_, reject) => {
+      new Promise<void>((resolve, reject) => {
         timeout = setTimeout(() => {
+          // Once capture is granted we can abandon a missing first frame without
+          // risking a late native grant stopping a newer recording on the same tab.
+          if (recording.cancelCompositorSetup) {
+            recording.cancelCompositorSetup();
+            resolve(recording.startupSettled);
+            return;
+          }
           reject(new Error(`Browser recording startup did not settle for tab ${recording.tabId}.`));
         }, BROWSER_RECORDING_STARTUP_SETTLE_TIMEOUT_MS);
       }),
@@ -563,6 +571,7 @@ export async function startBrowserRecording(
     stream: null,
     recorder: null,
     compositor: null,
+    cancelCompositorSetup: null,
     lifecycle: startingLifecycle,
   };
   activeRecordings.set(tabId, recording);
@@ -655,7 +664,7 @@ export async function startBrowserRecording(
 
     let recorder: MediaRecorder;
     try {
-      recording.compositor = await createRecordingCompositor(
+      recording.compositor = createRecordingCompositor(
         stream,
         {
           showKeyPresses: settings.browserRecordingShowKeyPresses,
@@ -667,12 +676,17 @@ export async function startBrowserRecording(
             if (event.tabId === tabId) listener(event.input);
           }),
       );
-      if (startingLifecycle.stopRequested) {
-        const compositor = recording.compositor;
-        recording.compositor = null;
-        compositor.dispose();
-        throw new BrowserRecordingStartCancelledError({ tabId });
+      try {
+        await Promise.race([
+          recording.compositor.ready,
+          new Promise<void>((resolve) => {
+            recording.cancelCompositorSetup = resolve;
+          }),
+        ]);
+      } finally {
+        recording.cancelCompositorSetup = null;
       }
+      throwIfStartupCancelled();
       recorder = createMediaRecorder(recording.compositor.stream);
       recording.recorder = recorder;
       recorder.addEventListener("dataavailable", (event) => {
