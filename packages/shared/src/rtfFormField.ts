@@ -10,8 +10,8 @@ const RTF_NAMED_CHARACTER = /^(?:e[mn]dash|bullet|[lr](?:dbl)?quote|e[mn]space|q
 // A drop-down form field keeps its choice in the instruction: \ffres indexes the {\*\ffl entry}
 // groups. Given the offset after a \fldinst word, the returned function answers with the offset
 // after the chosen entry's \ffl word, or nothing when the field caches result text to show instead.
-// A check box (\fftype1) keeps its state in the same words, so the answer for one is its mark.
-export function rtfDropDownChoices(source: string) {
+// A check box (\fftype1) keeps its state in the same words; the answer for one is its mark.
+export function rtfFormFieldChoices(source: string) {
   const token = new RegExp(RTF_FIELD_TOKEN);
   // An instruction is scanned once, however many \fldinst words it repeats.
   let scannedThrough = 0;

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { rtfDropDownChoices } from "./rtfFormField.ts";
+import { rtfFormFieldChoices } from "./rtfFormField.ts";
 
 const FIELD = String.raw`{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2CHOICE{\*\ffl Red}{\*\ffl Green}}}}}{\fldrslt RESULT}}`;
 
 function shown(choice: string, result = "") {
   const source = FIELD.replace("CHOICE", choice).replace("RESULT", result);
-  const entry = rtfDropDownChoices(source)(source.indexOf("\\fldinst ") + 9);
+  const entry = rtfFormFieldChoices(source)(source.indexOf("\\fldinst ") + 9);
   return typeof entry === "number" ? source.slice(entry, source.indexOf("}", entry)) : entry;
 }
 
