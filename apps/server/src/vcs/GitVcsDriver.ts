@@ -1634,14 +1634,22 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return yield* scanGitlinks(cwd);
   });
 
-  // Removing .gitmodules leaves populated submodules in the index. Every turn asks, so an index
-  // only Git can read falls back to that file instead of a scan.
-  const mayHaveSubmodules = Effect.fnUntraced(function* (topLevel: string) {
-    const meta = yield* inspectWorkspaceIndex(topLevel);
-    if (meta !== null) return meta.hasGitlinks;
-    return yield* fileSystem
+  // Checked-out submodules outlive .gitmodules on disk: Git then reads it from the index or HEAD,
+  // and `git submodule` fails once neither has it.
+  const mayHaveSubmodules = Effect.fnUntraced(function* (topLevel: string, configured: boolean) {
+    const declared = yield* fileSystem
       .exists(path.join(topLevel, ".gitmodules"))
       .pipe(Effect.orElseSucceed(() => true));
+    if (declared || !configured) return declared;
+    return yield* execute({
+      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      cwd: topLevel,
+      args: ["cat-file", "--batch-check=%(objecttype)"],
+      stdin: ":.gitmodules\nHEAD:.gitmodules\n",
+    }).pipe(
+      Effect.map((result) => result.stdout.split("\n").includes("blob")),
+      Effect.orElseSucceed(() => true),
+    );
   });
 
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
@@ -1702,7 +1710,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     "core.ignorestat=false",
   ];
 
-  // One read for sparse checkout and the config deciding the blobs of unchanged files.
+  // One read for sparse checkout, the config deciding the blobs of unchanged files, and whether
+  // submodules were checked out. Their URLs decide no blob, so they stay out of the fingerprint.
   const readCaptureConfig = (cwd: string, operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION) =>
     execute({
       operation,
@@ -1711,10 +1720,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "config",
         "--null",
         "--get-regexp",
-        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
+        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*|submodule\\..*\\.url)$",
       ],
       allowNonZeroExit: true,
-    });
+    }).pipe(
+      Effect.map(({ exitCode, stdout }) => {
+        const entries = stdout.split("\0");
+        const kept = entries.filter((entry) => !entry.startsWith("submodule."));
+        return {
+          exitCode,
+          stdout: kept.join("\0"),
+          hasSubmodules: kept.length < entries.length,
+        };
+      }),
+    );
 
   // The working-tree root is never ignored. Probe a subdirectory without the trailing slash
   // Git adds to ".", which a blank or whitespace-only ignore line matches as an empty pattern.
@@ -3111,7 +3130,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (preparing) return null;
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
-      if (topLevel !== undefined && !(yield* mayHaveSubmodules(topLevel))) return range;
+      if (topLevel !== undefined && !(yield* mayHaveSubmodules(topLevel, config.hasSubmodules)))
+        return range;
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
@@ -3509,6 +3529,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ] = lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+      let submodulesConfigured = false;
       const unchanged = yield* captureIndexes.unchanged({
         location: captureIndexes.locate({
           gitCommonDir,
@@ -3517,6 +3538,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }),
         fingerprint: Effect.gen(function* () {
           const config = yield* readCaptureConfig(input.cwd);
+          submodulesConfigured = config.hasSubmodules;
           return yield* captureIndexes.fingerprint({
             cwd: input.cwd,
             config: `${config.exitCode}\0${config.stdout}`,
@@ -3536,7 +3558,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       if (!unchanged) return false;
       // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
-      if (yield* mayHaveSubmodules(topLevel)) {
+      if (yield* mayHaveSubmodules(topLevel, submodulesConfigured)) {
         for (const cwd of yield* listSubmodules(input.cwd)) {
           const copied = yield* checkpoints.copyCheckpointRefIfUnchanged({
             cwd,
