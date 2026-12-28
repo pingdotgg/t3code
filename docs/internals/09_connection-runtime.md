@@ -24,12 +24,13 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - On phones, reconnects stop soon after the app goes to the background and resume when it is
   opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting then
   only costs battery and data. A move to a better route still goes through. Work that goes on in
-  the background and needs an environment, such as reading aloud, names it with
-  [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
+  the background and needs an environment, such as an unsent message or reading aloud, names it
+  with [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
 - React Native stops JS timers on Android while the app is in the background, and iOS runs them
-  only during its short background grace. Pings, debounces, and periodic checks go quiet there, so
-  anything that must reach a host as the app backgrounds is sent from the AppState event, not
-  behind a timer. The Nitro app's timers keep running on Android.
+  only until it suspends the app, which without background audio is after a short grace. Pings,
+  debounces, and periodic checks go quiet there, so anything that must reach a host as the app
+  backgrounds is sent from the AppState event, not behind a timer. The Nitro app's timers keep
+  running on Android.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply

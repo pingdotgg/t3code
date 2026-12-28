@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-const environmentsByWork = new Map<string, ReadonlySet<EnvironmentId>>();
+const environmentsByWork = new Map<string | symbol, ReadonlySet<EnvironmentId>>();
 const listeners = new Set<() => void>();
 
 /**
@@ -8,10 +8,11 @@ const listeners = new Set<() => void>();
  * the one that speaks a reply. Their lost connections come back as if the app were open.
  */
 export function setBackgroundUse(
-  work: "read-aloud" | "uploads",
+  work: "read-aloud" | "uploads" | "messages" | symbol,
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): void {
-  environmentsByWork.set(work, new Set(environmentIds));
+  if (environmentIds.length === 0) environmentsByWork.delete(work);
+  else environmentsByWork.set(work, new Set(environmentIds));
   for (const listener of Array.from(listeners)) listener();
 }
 
