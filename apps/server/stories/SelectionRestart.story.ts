@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -80,14 +81,14 @@ describe("Spec: Selection Restart & Account Switches", () => {
     );
   });
 
-  const accountSwitchModes = ["active", "pooled", "separate-home"] as const;
+  const accountSwitchModes = ["active", "pooled", "active-pooled", "separate-home"] as const;
 
   it.effect.each(accountSwitchModes)(
     "preserves native history only for compatible account switches (%s)",
     (mode) => {
-      const active = mode === "active";
+      const active = mode === "active" || mode === "active-pooled";
       const separateHome = mode === "separate-home";
-      const pooled = mode === "pooled";
+      const pooled = mode === "pooled" || mode === "active-pooled";
       const capabilities = pooled
         ? {}
         : {
@@ -209,6 +210,51 @@ describe("Spec: Selection Restart & Account Switches", () => {
       );
     },
   );
+
+  it.effect("[#54516] retries the release after the old account keeps a steered thread", () => {
+    const primarySelection = { instanceId: primaryId, model: "gpt-5.4" };
+    const shadowSelection = { instanceId: shadowId, model: "gpt-5.4" };
+    const account = {
+      driver: "codex",
+      scriptResumeThread: true,
+      continuationKey: "codex:home:/shared",
+    } as const;
+    const story = Story.make({
+      name: "account-switch-unreleased",
+      defaultModel: primarySelection,
+      providers: { codex_primary: account, codex_shadow: account },
+    });
+    const { codex_primary: primary, codex_shadow: shadow } = story.providers;
+    const t1 = Thread.ref("switch-unreleased");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.turnStarts(t1, "first", { provider: primary }),
+      Story.when(Thread.restart(t1, "second", { modelSelection: shadowSelection })),
+      Story.turnInterrupts(t1, { provider: primary }),
+      Story.call(primary.unloadThread, { threadId: t1 }),
+      Story.fail(
+        primary.unloadThread,
+        (call) =>
+          new ProviderAdapterProtocolError({ driver: call.driver, detail: "thread not closed" }),
+      ),
+      Story.runs(t1, ["failed"]),
+
+      Story.when(Thread.send(t1, "third", { modelSelection: shadowSelection })),
+      Story.call(primary.unloadThread, { threadId: t1 }),
+      Story.succeed(primary.unloadThread),
+      Story.call(shadow.resumeThread, { threadId: t1 }),
+      Story.succeed(shadow.resumeThread),
+      // The failed run's message never reached a provider, so it goes along with this one.
+      Story.turnStarts(t1, /second[\s\S]*third/, { provider: shadow }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed"]),
+      Story.projection(t1, (p) => {
+        assert.lengthOf(p.providerThreads, 1);
+        assert.equal(p.providerThreads[0]?.providerInstanceId, shadowId);
+      }),
+    );
+  });
 });
 
 describe("Regressions: Selection Restart & Workspace Handoff", () => {
@@ -217,19 +263,13 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
     model: "restart-model-a",
   };
 
-  it.effect.each([
-    { mode: "pooled", continuationMode: "explicit prompt" },
-    { mode: "exclusive", continuationMode: "explicit prompt" },
-    { mode: "pooled", continuationMode: "automatic resume" },
-    { mode: "exclusive", continuationMode: "automatic resume" },
-  ] as const)(
-    "[#22971] [#39410] a workspace handoff on a $mode session continues with $continuationMode",
-    ({ mode, continuationMode }) =>
+  it.effect.each([{ mode: "pooled" }, { mode: "exclusive" }] as const)(
+    "[#22971] [#39410] a workspace handoff on a $mode session resumes in the worktree",
+    ({ mode }) =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace(`story-handoff-${mode}`);
         const handoffCwd = yield* checkpointWorkspace(`story-handoff-${mode}-target`);
         const exclusive = mode === "exclusive";
-        const automatic = continuationMode === "automatic resume";
         let nativeThreadId: string | undefined;
         const story = Story.make({
           name: `workspace-handoff-${mode}`,
@@ -237,7 +277,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           providers: {
             codex: {
               driver: "codex",
-              scriptResumeThread: automatic,
+              scriptResumeThread: true,
               capabilities: exclusive
                 ? {
                     sessions: {
@@ -275,7 +315,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             Thread.updateMetadata(t1, {
               branch: "repro-handoff",
               worktreePath: handoffCwd,
-              continuation: automatic ? "resume" : { text: "continue in the worktree" },
+              continuation: "resume",
             }),
           ),
           // Pooled sessions interrupt and unload the old turn; the server settles the handoff run as completed.
@@ -289,17 +329,11 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
                 Story.call(Provider.unloadThread, { threadId: t1 }),
                 Story.succeed(Provider.unloadThread),
               ]),
-          ...(automatic
-            ? [
-                Story.call(Provider.resumeThread, { threadId: t1, nativeThreadId: /^native:/ }),
-                Story.succeed(Provider.resumeThread),
-              ]
-            : []),
+          Story.call(Provider.resumeThread, { threadId: t1, nativeThreadId: /^native:/ }),
+          Story.succeed(Provider.resumeThread),
           Story.call(Provider.startTurn, {
             threadId: t1,
-            text: automatic
-              ? /Handoff succeeded\..*If work remains, continue here\. Otherwise, confirm the move and stop\./
-              : /continue in the worktree/,
+            text: /Handoff succeeded\..*If work remains, continue here\. Otherwise, confirm the move and stop\./,
             cwd: handoffCwd,
           }),
           Story.succeed(Provider.startTurn),
@@ -311,19 +345,15 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             assert.equal(p.thread.worktreePath, handoffCwd);
             assert.deepEqual(
               p.turnItems.filter((item) => item.type === "user_message").map((item) => item.text),
-              automatic
-                ? ["move to a worktree"]
-                : ["move to a worktree", "continue in the worktree"],
+              ["move to a worktree"],
             );
-            if (automatic) {
-              assert.isTrue(
-                p.turnItems.some(
-                  (item) => item.type === "notification" && item.summary === "Resumed thread",
-                ),
-              );
-              assert.equal(p.runs[1]?.providerThreadId, p.runs[0]?.providerThreadId);
-              assert.equal(p.providerThreads[0]?.nativeThreadRef?.nativeId, nativeThreadId);
-            }
+            assert.isTrue(
+              p.turnItems.some(
+                (item) => item.type === "notification" && item.summary === "Resumed thread",
+              ),
+            );
+            assert.equal(p.runs[1]?.providerThreadId, p.runs[0]?.providerThreadId);
+            assert.equal(p.providerThreads[0]?.nativeThreadRef?.nativeId, nativeThreadId);
             assert.isFalse(
               p.turnItems.some(
                 (item) => item.type === "run_interrupt_result" || item.type === "error",
@@ -338,37 +368,29 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
       }),
   );
 
-  it.effect("[#64083] a handoff prompt still runs when its caller finished without a Stop", () =>
+  it.effect("[#64083] a handoff that lands after Stop moves the thread without resuming it", () =>
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("story-handoff-finished");
-      const handoffCwd = yield* checkpointWorkspace("story-handoff-finished-target");
-      const story = Story.make({ name: "handoff-finished-caller", defaultModel: codexModel });
-      const t1 = Thread.ref("handoff-finished-caller");
+      const cwd = yield* checkpointWorkspace("story-handoff-stopped");
+      const handoffCwd = yield* checkpointWorkspace("story-handoff-stopped-target");
+      const story = Story.make({ name: "handoff-stopped-caller", defaultModel: codexModel });
+      const t1 = Thread.ref("handoff-stopped-caller");
       yield* story(
         Story.when(Thread.create(t1, { worktreePath: cwd })),
         Story.when(Thread.send(t1, "move to a worktree")),
         Story.call(Provider.startTurn, { threadId: t1, cwd }),
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(t1)),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed"]),
-        Story.when(
-          Thread.updateMetadata(t1, {
-            worktreePath: handoffCwd,
-            continuation: { text: "continue in the worktree" },
-          }),
-        ),
+        Story.when(Thread.interrupt(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.when(Thread.updateMetadata(t1, { worktreePath: handoffCwd, continuation: "resume" })),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
         Story.call(Provider.unloadThread, { threadId: t1 }),
         Story.succeed(Provider.unloadThread),
-        Story.call(Provider.startTurn, {
-          threadId: t1,
-          text: /continue in the worktree/,
-          cwd: handoffCwd,
+        Story.runs(t1, ["interrupted"]),
+        Story.projection(t1, (p) => {
+          assert.equal(p.thread.worktreePath, handoffCwd);
         }),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed", "completed"]),
       );
     }),
   );
@@ -398,6 +420,35 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             ["interrupted"],
           );
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66454] recovering a stopped turn keeps a late report that its prompt was dropped",
+    () => {
+      const thread = Thread.ref("stopped-restart-dropped");
+      const restart = Story.tag("restart", Provider.interruptTurn);
+      const reported = Story.projection(thread, ({ providerTurns }) => {
+        assert.isTrue(providerTurns[0]?.promptDropped);
+      });
+      return Story.make({ name: "stopped-restart-dropped" })(
+        Story.runningTurn(thread, "first"),
+        Story.when(Thread.restart(thread, "second")),
+        Story.call(restart, { threadId: thread }),
+        Story.when(Thread.stop(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("3 seconds"),
+        Story.runs(thread, ["interrupted"]),
+        Story.when(Thread.send(thread, "third")),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        reported,
+        Story.succeed(Provider.interruptTurn),
+        reported,
+        Story.turnStarts(thread, /third/),
+        Story.emit(Provider.turnCompleted(thread)),
       );
     },
   );
