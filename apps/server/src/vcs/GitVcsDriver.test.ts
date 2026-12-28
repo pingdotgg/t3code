@@ -2703,10 +2703,19 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       assert.strictEqual(ref.stdout, "");
     }
 
-    // Git cannot list submodules once no .gitmodules is left; the root is still reused.
+    // `git submodule` fails once the removal is committed.
     yield* git(root, ["commit", "-m", "remove .gitmodules"]);
+    yield* fileSystem.writeFileString(files[1]!, "captured\n");
     yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
     assert.isTrue(yield* copyIfUnchanged);
+    yield* fileSystem.writeFileString(files[1]!, "changed\n");
+    assert.isFalse(yield* copyIfUnchanged);
+    yield* driver.checkpoints.restoreCheckpoint({
+      cwd: root,
+      checkpointRef,
+      fallbackToHead: false,
+    });
+    assert.strictEqual(yield* fileSystem.readFileString(files[1]!), "captured\n");
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

@@ -1295,11 +1295,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       operation: "GitVcsDriver.checkpoints.listSubmodules",
       cwd,
       args: ["submodule", "foreach", "--quiet", 'printf "%s\\0" "$displaypath"'],
-    });
+    }).pipe(Effect.catchTags({ VcsProcessExitError: () => Effect.succeed(null) }));
+    if (result === null) return yield* listCheckedOutGitlinks(cwd);
     return result.stdout
       .split("\0")
       .filter((entry) => entry !== "" && !entry.startsWith("../"))
       .map((entry) => path.join(cwd, entry));
+  });
+
+  // `git submodule` fails on a gitlink that .gitmodules does not name, such as after its removal
+  // is committed.
+  const listCheckedOutGitlinks = Effect.fn("GitVcsDriver.listCheckedOutGitlinks")(function* (
+    cwd: string,
+  ) {
+    const gitlinks: Array<string> = [];
+    yield* streamLines(
+      "GitVcsDriver.checkpoints.listSubmodules",
+      cwd,
+      ["-c", "core.quotePath=true", "ls-files", "--stage"],
+      (line) => {
+        if (!line.startsWith("160000 ")) return;
+        const entry = line.slice(line.indexOf("\t") + 1);
+        gitlinks.push(path.join(cwd, entry.startsWith('"') ? unquoteGitPatchPath(entry) : entry));
+      },
+    );
+    return yield* Effect.filter(gitlinks, (gitlink) =>
+      fileSystem.exists(path.join(gitlink, ".git")).pipe(Effect.orElseSucceed(() => false)),
+    );
   });
 
   // Git defaults and macOS writeout-only can leave empty refs after crashes; flush before publication.
@@ -1634,23 +1656,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return yield* scanGitlinks(cwd);
   });
 
-  // Checked-out submodules outlive .gitmodules on disk: Git then reads it from the index or HEAD,
-  // and `git submodule` fails once neither has it.
-  const mayHaveSubmodules = Effect.fnUntraced(function* (topLevel: string, configured: boolean) {
-    const declared = yield* fileSystem
-      .exists(path.join(topLevel, ".gitmodules"))
-      .pipe(Effect.orElseSucceed(() => true));
-    if (declared || !configured) return declared;
-    return yield* execute({
-      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
-      cwd: topLevel,
-      args: ["cat-file", "--batch-check=%(objecttype)"],
-      stdin: ":.gitmodules\nHEAD:.gitmodules\n",
-    }).pipe(
-      Effect.map((result) => result.stdout.split("\n").includes("blob")),
-      Effect.orElseSucceed(() => true),
-    );
-  });
+  // Checked-out submodules outlive .gitmodules, but Git's config still names them.
+  const mayHaveSubmodules = (topLevel: string, configured: boolean) =>
+    configured
+      ? Effect.succeed(true)
+      : fileSystem
+          .exists(path.join(topLevel, ".gitmodules"))
+          .pipe(Effect.orElseSucceed(() => true));
 
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
   const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
