@@ -53,6 +53,8 @@ const FileReadCodeChunk = memo(function FileReadCodeChunk({
                     </span>
                   ))
                 : text}
+              {/* Copying skips an empty block, so a blank line needs its own break. */}
+              {text === "" ? <br /> : null}
             </code>
           </div>
         );
