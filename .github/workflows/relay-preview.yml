@@ -44,6 +44,7 @@ jobs:
       # domain, so they stay silent and reap nothing outside their own stage.
       APNS_ENABLED: "false"
       RELAY_ACTIVITY_SHADOW_PERCENT: "100"
+      RELAY_ACTIVITY_OBJECTS_PERCENT: "100"
       ALCHEMY_TELEMETRY_DISABLED: "1"
     steps:
       - name: Confirm the PR is still open and labeled

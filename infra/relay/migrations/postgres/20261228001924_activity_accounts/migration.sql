@@ -8,4 +8,5 @@ CREATE TABLE "relay_activity_accounts" (
 	"rollout_place" integer NOT NULL
 );
 --> statement-breakpoint
-CREATE INDEX "idx_relay_activity_accounts_pending" ON "relay_activity_accounts" ("changed_at") WHERE "mode" <> 'off' and "delivered_generation" < "generation";
+CREATE INDEX "idx_relay_activity_accounts_pending" ON "relay_activity_accounts" ("changed_at") WHERE "mode" <> 'off' and "delivered_generation" < "generation";--> statement-breakpoint
+CREATE INDEX "idx_relay_activity_accounts_rollout" ON "relay_activity_accounts" ("mode","rollout_place");

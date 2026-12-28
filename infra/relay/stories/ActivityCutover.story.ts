@@ -292,6 +292,20 @@ describe("Spec: Moving Accounts to Activity Objects and Back", () => {
     );
   });
 
+  it.effect("refuses proofs that a machine's previous account may have used", () => {
+    const bob = Story.User.ref("user_next_owner");
+    return story(
+      ...setUp,
+      Story.Activity.moveAccountsTo("objects"),
+      Story.User.link(bob, box, { managedTunnelsEnabled: false }),
+      Story.Activity.moveAccountsTo("objects"),
+      Story.Host.publishActivity(box, "one", { clockOffsetSeconds: -90 }),
+      Story.status(429),
+      Story.Host.publishActivity(box, "one"),
+      Story.ok(),
+    );
+  });
+
   it.effect("keeps an account paused while its object can't hand it back", () =>
     story(
       ...setUp,

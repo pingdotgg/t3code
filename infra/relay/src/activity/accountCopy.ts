@@ -7,6 +7,8 @@ export interface LinkCopy {
   readonly liveActivitiesEnabled: boolean;
   /** The credentials that may publish for this link. */
   readonly credentials: ReadonlyArray<{ readonly id: string; readonly hash: string }>;
+  /** When another account last lost this machine. That account knows which proofs were used. */
+  readonly leftOtherAccountAt: string | null;
 }
 
 export interface DeviceCopy extends TargetRow {

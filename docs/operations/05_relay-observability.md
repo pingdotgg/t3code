@@ -27,6 +27,16 @@ Threshold monitors in [`infra/relay/src/monitoring.ts`](../../infra/relay/src/mo
 - **Is the permission proof steady?** `relay.permission_feed.round` spans record `relay.permission_feed.gap_ms`, the time since the previous proof. Once objects send, a gap over 25 s pauses them, so it should stay near 10 s. `relay.permission_feed.waiting` counts accounts whose object is behind.
 - **What does it cost?** Each publish of a copied account is one Durable Object request and one row written, about $1.15 per million publishes. Each change to its links or phones rewrites a few rows.
 
+## Moving accounts to activity objects
+
+`RELAY_ACTIVITY_OBJECTS_PERCENT` is the share of accounts whose object sends their alerts and cards, instead of Postgres. Keep it at or below `RELAY_ACTIVITY_SHADOW_PERCENT`, because only accounts already in shadow move. Run the shadow for a day first, so that every phone's token has a known owner.
+
+- **Moving over:** raise the variable and deploy. The feed moves up to 50 accounts every 10 seconds. An account takes about a minute, and its publishes are told to retry meanwhile.
+- **Moving back:** lower the variable and deploy. Each object finishes the alerts it owes, then hands its state to Postgres. Don't revert the deploy that added objects while `select mode, count(*) from relay_activity_accounts group by mode` still shows `active` or `returning`: only this code can bring those accounts back.
+- **An account stuck in `returning`** has an object that doesn't answer. It stays paused, because Postgres doesn't know what the object already sent. Look for `apply copy` failures in the feed's warnings.
+- **Watch** `relay.activity_account.answer` on publishes (mostly `accepted`; steady `retry` means stale copies), `relay.delivery.result` on sends, and `relay.delivery.copy_stale`.
+- **Everything pauses at once** when the permission proof is late. Check `relay.permission_feed.round` first. If Postgres is stalled, this is expected, and hosts catch up by themselves.
+
 ## Mobile crashes and errors
 
 The mobile app sends `expo-observe` telemetry to the relay (`/v1/mobile/observe`), which forwards logs, metrics, and spans to Axiom and symbolicates release Hermes JS stacks using source maps from R2 (`relay.symbolication.status` records the outcome).

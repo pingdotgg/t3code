@@ -168,7 +168,13 @@ const linksOfAccount = jsonRows<AccountCopy["links"][number]>(sql`
       where credentials.environment_id = links.environment_id
         and credentials.environment_public_key = links.environment_public_key
         and credentials.revoked_at is null
-    ), '[]'::json) as credentials
+    ), '[]'::json) as credentials,
+    (
+      select max(others.revoked_at) from ${relayEnvironmentLinks} as others
+      where others.environment_id = links.environment_id
+        and others.environment_public_key = links.environment_public_key
+        and others.user_id <> links.user_id
+    ) as "leftOtherAccountAt"
   from ${relayEnvironmentLinks} as links
   where links.user_id = ${accountId} and links.revoked_at is null
 `);

@@ -1527,7 +1527,11 @@ export const layerServerApi = HttpApiBuilder.group(
           };
           const credential = yield* EnvironmentCredentials.CurrentEnvironmentCredential;
           return yield* credential?.sender === "object"
-            ? publisher.publishToObject({ ...publish, credential })
+            ? publisher.publishToObject({
+                ...publish,
+                proofIssuedAtSeconds: proof.issuedAtSeconds,
+                credential,
+              })
             : publisher.publish(publish);
         },
         mapErrorTags({

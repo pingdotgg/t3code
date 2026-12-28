@@ -4,8 +4,8 @@ Agent activity (phone alerts and Live Activity cards) shares one Postgres with s
 caused by activity can lock people out of their machines. This page is the design for moving
 activity to its own Worker with one SQLite-backed Durable Object per account.
 
-Status: account objects can run in shadow. They copy state and compare decisions, and Postgres still
-sends everything. The sections on moving accounts and on delivery describe what comes next.
+Accounts move one share at a time. Until an account moves, its object only repeats and compares what
+Postgres sends. The [relay runbook](../operations/05_relay-observability.md) covers the settings.
 
 ## Two Workers
 
@@ -61,16 +61,17 @@ its provider, type and value.
 - **Check.** Right before calling APNs or FCM, the sender checks that its claim is still current. A
   push already on its way to Apple or Google can't be recalled.
 
-Before the first account moves, every registration must claim its token directly, whichever store
-holds the account. Otherwise a phone that signs in to an account still on Postgres would leave its old
-account's object believing it owns the token.
+Every registration claims its token directly, whichever store holds the account. Otherwise a phone
+that signs in to an account still on Postgres would leave its old account's object believing it owns
+the token. A registration whose claim fails therefore fails too.
 
 ## Replay protection
 
 A host's publish proof is valid for minutes, and applying one twice would bring back an old state. As
 in Postgres, the proof ids are stored with the thread, keyed by environment, key and thread. A publish
 that changes nothing still records its proof id. A machine that leaves the account takes its content
-along, but its proof ids stay until they expire.
+along, but its proof ids stay until they expire. A machine that comes from another account brings none,
+so its new account refuses proofs that could have been signed before the change.
 
 ## One sender per account
 
@@ -78,18 +79,17 @@ along, but its proof ids stay until they expire.
 The rule for every move is that **whoever decides on a publish also delivers it**. Neither store takes
 over the other's unsent work, so nothing has to work out whether that work was already sent.
 
-- **To the object.** Postgres stops deciding at the commit. The feed then sends a copy that also holds
-  devices, threads and their proof ids. The object treats every alert for those states as decided, and
-  only its own publishes can alert. A card Postgres still had queued can arrive after a newer one, so
-  the object sends the current card again once the queue's retries are over.
+- **To the object.** Relay isolates remember an account's sender for up to 30 seconds, so Postgres can
+  still decide a few publishes after the change. The feed waits until that is over, then sends a copy
+  that also holds devices, threads and their proof ids. Only publishes the object receives can ring. A
+  card Postgres still had queued can arrive after a newer one, so the object sends the current card
+  again once the queue's retries are over.
 - **Back to Postgres.** The object stops deciding when it receives the change, and answers with its
   devices, threads and proof ids. The feed writes them to Postgres and sets the mode in the same
   transaction. The object still delivers the alerts it owes.
 - **There is no way back without the object's answer.** The Postgres state from before the move no
   longer knows which alerts were sent, which proofs were used or which phone has which token. If an
   object can't answer, its account stays paused until it can.
-- **A machine that moves to another account** brings no proof ids. Its new account refuses proofs that
-  may have been signed before the move.
 
 Publishes that arrive during a move are told to retry within seconds.
 
@@ -101,8 +101,11 @@ Publishes that arrive during a move are told to retry within seconds.
   when the alarm runs. Five publishes before the alarm send one card.
 - **Alarms, never timers.** An object can hibernate before an in-memory timer fires, and preventing
   that is billed for the whole wait.
-- **An alert is claimed before it is sent.** Its identity is device, thread, phase and time. A clear
-  refusal releases the claim, and the alert is retried while it is fresh.
+- **An alert is a saved record, not a difference between two cards.** Deriving alerts from the last
+  card, as Postgres does, loses the alert of a thread that didn't fit on it, and can repeat one after
+  the card restarts. Its identity is device, thread, phase and time.
+- **An alert is claimed before it is sent.** A clear refusal releases the claim, and the alert is
+  retried while it is fresh.
 - **An unknown outcome never rings again.** If a crash or timeout hides the answer, the alert may or
   may not have arrived. A card is sent again without sound. A device with only push notifications
   can miss that alert, because repeating it could ring twice.

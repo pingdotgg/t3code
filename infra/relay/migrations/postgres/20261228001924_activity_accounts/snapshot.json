@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "fb600b85-13df-4357-86d1-3e9743e76d4b",
+  "id": "42d4160d-59fb-434a-b209-11d01c502f19",
   "prevIds": ["b0fb4bb2-b8ac-4fb8-b8fb-3b7b79e90217"],
   "footprints": [
     {
@@ -36,6 +36,27 @@
         "n|tbl|public.relay_activity_accounts",
         "n|sch|public",
         "n|col|public.relay_activity_accounts.changed_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_activity_accounts",
+        "idx_relay_activity_accounts_rollout"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_activity_accounts_rollout",
+        "n|idx|public.idx_relay_activity_accounts_rollout",
+        "e|idx|public.idx_relay_activity_accounts_rollout",
+        "n|rel|public.idx_relay_activity_accounts_rollout"
+      ],
+      "reads": [
+        "n|tbl|public.relay_activity_accounts",
+        "n|sch|public",
+        "n|col|public.relay_activity_accounts.mode",
+        "n|col|public.relay_activity_accounts.rollout_place"
       ]
     }
   ],
@@ -179,6 +200,37 @@
         ],
         "isUnique": false,
         "where": "\"mode\" <> 'off' and \"delivered_generation\" < \"generation\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "idx_relay_activity_accounts_rollout",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "mode",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "rollout_place",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
         "with": "",
         "method": "btree",
         "concurrently": false,

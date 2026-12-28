@@ -1,0 +1,63 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "42e7b09c-0ecd-478b-b54d-506287b8463a",
+  "prevIds": ["42d4160d-59fb-434a-b209-11d01c502f19"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_activity_accounts", "moved_at"],
+      "writes": [
+        "s|col|public.relay_activity_accounts.moved_at",
+        "n|col|public.relay_activity_accounts.moved_at",
+        "e|col|public.relay_activity_accounts.moved_at"
+      ],
+      "reads": ["n|tbl|public.relay_activity_accounts", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_activity_accounts", "move_generation"],
+      "writes": [
+        "s|col|public.relay_activity_accounts.move_generation",
+        "n|col|public.relay_activity_accounts.move_generation",
+        "e|col|public.relay_activity_accounts.move_generation"
+      ],
+      "reads": ["n|tbl|public.relay_activity_accounts", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "moved_at",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "move_generation",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

@@ -60,7 +60,10 @@ export class EnvironmentPublishSignatures extends Context.Service<
       readonly environmentPublicKey: string;
       readonly threadId: string;
       readonly request: RelayAgentActivityPublishRequest;
-    }) => Effect.Effect<{ readonly jti: string }, EnvironmentPublishSignatureError>;
+    }) => Effect.Effect<
+      { readonly jti: string; readonly issuedAtSeconds: number },
+      EnvironmentPublishSignatureError
+    >;
   }
 >()("t3code-relay/environments/EnvironmentPublishSignatures") {}
 
@@ -136,7 +139,7 @@ const make = Effect.gen(function* () {
           stage: "validate_claims",
         });
       }
-      return { jti: proof.jti };
+      return { jti: proof.jti, issuedAtSeconds: proof.iat };
     }),
   });
 });

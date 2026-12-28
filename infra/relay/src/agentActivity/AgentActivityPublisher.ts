@@ -83,6 +83,7 @@ export class AgentActivityPublisher extends Context.Service<
       readonly threadId: string;
       readonly state: RelayAgentActivityState | null;
       readonly proofJti: string;
+      readonly proofIssuedAtSeconds: number;
       readonly credential: { readonly credentialId: string; readonly userId: string };
     }) => Effect.Effect<
       RelayPublishResponse,

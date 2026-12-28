@@ -26,6 +26,7 @@ import type { TokenHolder } from "./PushTokenOwnerStore.ts";
 import { observePublish, type PublishObservation } from "./shadowPublish.ts";
 import { claimDeviceTokens, tokenDigest } from "./tokenClaims.ts";
 
+const CLOCK_TOLERANCE_MS = 60_000;
 const PRUNE_INTERVAL_MS = 60 * 60_000;
 // Postgres retries what it had queued for about three minutes, and those cards can arrive late.
 const CARD_REFRESH_AFTER_MOVE_MS = 3 * 60_000;
@@ -44,6 +45,7 @@ export interface AccountPublish {
   readonly threadId: string;
   readonly state: RelayAgentActivityState | null;
   readonly proofJti: string;
+  readonly proofIssuedAtSeconds: number;
 }
 
 export type PublishAnswer =
@@ -191,6 +193,15 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
           link?.environmentPublicKey !== input.environmentPublicKey ||
           !link.credentials.some((credential) => credential.id === input.credentialId) ||
           !(yield* isFresh)
+        ) {
+          return "retry";
+        }
+        // The previous account may have seen this proof, and this object can't know. Hosts sign with
+        // clocks up to a minute ahead.
+        const { leftOtherAccountAt } = link;
+        if (
+          leftOtherAccountAt !== null &&
+          input.proofIssuedAtSeconds * 1_000 <= Date.parse(leftOtherAccountAt) + CLOCK_TOLERANCE_MS
         ) {
           return "retry";
         }
