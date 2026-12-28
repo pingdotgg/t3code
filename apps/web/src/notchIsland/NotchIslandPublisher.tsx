@@ -6,6 +6,8 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { useEffect } from "react";
 import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useDesktopTools, loadDesktopTools } from "../desktopTools";
+import { useSnoozeWakeClock } from "../components/Sidebar.logic";
+import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { accessEnvironmentsAtom } from "../components/settings/accessEnvironments";
 import { environmentCatalog } from "../connection/catalog";
 import { createLocalKeepAliveEnvironmentIdsAtom, environmentThreadShells } from "../state/threads";
@@ -43,14 +45,22 @@ function KeepAwakeActivity() {
   return null;
 }
 
-export function NotchIslandPublisher() {
+function NotchIslandPublisher() {
   const threads = useQuietThreadShells();
   const projects = useProjects();
+  const liveEnvironmentIds = useAtomValue(liveShellEnvironmentIdsAtom);
+  const wakeClock = useSnoozeWakeClock(threads);
   const masked = useBroadcastModeEnabled();
   const mediaControls = useClientSettings((settings) => settings.notchMediaControls);
   const snapshot = masked
     ? null
-    : { ...buildNotchIslandSnapshot(threads, projects), mediaControls };
+    : {
+        ...buildNotchIslandSnapshot(threads, projects, {
+          now: new Date(wakeClock).toISOString(),
+          liveEnvironmentIds,
+        }),
+        mediaControls,
+      };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the sidebar's visible work to the native island
   useEffect(() => {
     void window.desktopBridge?.notchIsland?.publishSnapshot(snapshot);

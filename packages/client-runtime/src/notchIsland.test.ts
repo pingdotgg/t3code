@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 import { buildNotchIslandSnapshot } from "./notchIsland.ts";
 import { presentThreadShell } from "./state/models.ts";
@@ -25,6 +25,7 @@ it("counts work beyond the island's four rows and routes approvals by environmen
       })),
     ],
     [],
+    { now: "2026-06-20T12:00:00.000Z", liveEnvironmentIds: new Set([local, remote]) },
   );
   expect(snapshot).toMatchObject({ lead: "needs-you", count: 2, working: 5 });
   expect(snapshot.rows).toHaveLength(4);
@@ -56,6 +57,7 @@ it("keeps a delegated agent's approval under its idle parent and preserves each 
   const snapshot = buildNotchIslandSnapshot(
     [{ ...reviewer, hasPendingApprovals: true }, child, parent],
     [],
+    { now: "2026-06-20T12:00:00.000Z", liveEnvironmentIds: new Set([local, remote]) },
   );
   expect(snapshot).toMatchObject({
     lead: "needs-you",
@@ -73,4 +75,44 @@ it("keeps a delegated agent's approval under its idle parent and preserves each 
       },
     ],
   });
+});
+
+it("keeps settled families, cached hosts and quota stops out of the active rows and counts", () => {
+  const local = EnvironmentId.make("local");
+  const working = (id: string) =>
+    presentThreadShell(local, {
+      ...v2ThreadShell,
+      id: ThreadId.make(id),
+      status: "running",
+      activityRunStatus: "running",
+    });
+  const failed = presentThreadShell(local, {
+    ...v2ThreadShell,
+    id: ThreadId.make("failure"),
+    status: "failed",
+    latestRunId: RunId.make("failed"),
+  });
+  const parent = { ...working("parent"), settledOverride: "settled" as const };
+  const threads = [
+    parent,
+    {
+      ...working("child"),
+      delegatedFrom: { environmentId: local, threadId: parent.id, title: "Parent" },
+    },
+    { ...working("cached"), environmentId: EnvironmentId.make("offline") },
+    { ...working("later"), snoozedUntil: "2026-06-21T12:00:00.000Z" },
+    {
+      ...failed,
+      id: ThreadId.make("limit"),
+      runtime: { ...failed.runtime!, lastErrorClass: "usage_limit" as const },
+    },
+    failed,
+    working("current"),
+  ];
+  const snapshot = (now: string) =>
+    buildNotchIslandSnapshot(threads, [], { now, liveEnvironmentIds: new Set([local]) });
+  const current = snapshot("2026-06-20T12:00:00.000Z");
+  expect(current).toMatchObject({ working: 1, failed: 1, lead: "working" });
+  expect(current.rows.map((row) => row.threadId)).toEqual(["local:current", "local:failure"]);
+  expect(snapshot("2026-06-21T12:00:00.000Z").working).toBe(2);
 });

@@ -10,6 +10,7 @@ import { scopedThreadKey, scopeThreadRef } from "./environment/scoped.ts";
 import { threadKey } from "./state/entities.ts";
 import { visibilityParentKey } from "./state/threadTagFilter.ts";
 import type { EnvironmentThreadShell, EnvironmentProject } from "./state/models.ts";
+import { effectiveSnoozed } from "./state/threadSettled.ts";
 import { resolveThreadListRowStatus, hasUnseenCompletion } from "./state/threadStatus.ts";
 import { approvalTextParts, type ThreadPendingApproval } from "./state/threadRequests.ts";
 
@@ -34,6 +35,7 @@ function rowState(thread: EnvironmentThreadShell): RowState {
     case "waiting":
       return "working";
     case "limited":
+      return "idle";
     case "failed":
       return "failed";
     case "ready":
@@ -63,10 +65,25 @@ function compareWork(a: IslandThread, b: IslandThread) {
   return rank[a.lead] - rank[b.lead] || b.updatedAt.localeCompare(a.updatedAt);
 }
 
-function islandFamilies(threads: ReadonlyArray<EnvironmentThreadShell>) {
+interface IslandVisibility {
+  readonly now: string;
+  readonly liveEnvironmentIds: ReadonlySet<EnvironmentThreadShell["environmentId"]>;
+}
+
+function islandFamilies(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  visibility: IslandVisibility,
+) {
   const byKey = new Map<string, IslandThread>();
   for (const thread of threads) {
-    if (thread.archivedAt || thread.deletedAt) continue;
+    if (
+      thread.archivedAt ||
+      thread.deletedAt ||
+      thread.settledOverride === "settled" ||
+      !visibility.liveEnvironmentIds.has(thread.environmentId) ||
+      effectiveSnoozed(thread, visibility)
+    )
+      continue;
     const state = rowState(thread);
     byKey.set(threadKey(scopeThreadRef(thread.environmentId, thread.id)), {
       thread,
@@ -84,9 +101,9 @@ function islandFamilies(threads: ReadonlyArray<EnvironmentThreadShell>) {
       lineage,
       ...(delegatedFrom ? { delegatedFrom } : {}),
     });
-    const parent = parentKey === null ? undefined : byKey.get(parentKey);
-    if (parent) parent.children.push(node);
-    else roots.push(node);
+    // A child of a hidden thread must not take its parent's slot as a new root.
+    if (parentKey === null) roots.push(node);
+    else byKey.get(parentKey)?.children.push(node);
   }
   // Walk only reachable branches, children first when rolling up. A cycle has no root.
   const ordered = [...roots];
@@ -110,10 +127,11 @@ function islandFamilies(threads: ReadonlyArray<EnvironmentThreadShell>) {
 export function buildNotchIslandSnapshot(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   projects: ReadonlyArray<EnvironmentProject>,
+  visibility: IslandVisibility,
 ): DesktopNotchIslandSnapshot {
   const counts = { needsYou: 0, working: 0, failed: 0, done: 0 };
   const top: IslandThread[] = [];
-  for (const root of islandFamilies(threads)) {
+  for (const root of islandFamilies(threads, visibility)) {
     const state = root.lead;
     if (state === "idle") continue;
     const group =
