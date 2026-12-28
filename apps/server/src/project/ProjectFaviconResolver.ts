@@ -434,6 +434,12 @@ const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const projectFileLoader = yield* T3ProjectFileLoader.T3ProjectFileLoader;
 
+  const isOnFuseMount = (target: string) =>
+    WorkspacePaths.isOnFuseMount(target).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+
   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href.trim())) return [];
@@ -594,7 +600,8 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    if (faviconPath !== undefined) {
+    // A chosen icon can be an absolute path outside the project.
+    if (faviconPath !== undefined && !(yield* isOnFuseMount(faviconPath))) {
       const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem");
       if (existing) {
         return existing;
@@ -661,6 +668,10 @@ const make = Effect.gen(function* () {
   const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
     "ProjectFaviconResolver.resolvePath",
   )(function* (cwd, faviconPath) {
+    // Icons are optional, and a file call into a stalled FUSE mount never returns.
+    if (yield* isOnFuseMount(cwd)) {
+      return null;
+    }
     const key = faviconCacheKey(cwd, faviconPath);
     const cached = yield* Cache.get(faviconCache, key);
     if (cached === null) {

@@ -1578,6 +1578,55 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("issues and serves no project icon from a Linux FUSE mount without a file call", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-fuse-" });
+      yield* fileSystem.writeFileString(path.join(root, "favicon.svg"), "<svg>a</svg>");
+      const issuedBefore = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: root },
+      });
+      const [token, fileName] = issuedBefore.relativeUrl
+        .slice(`${ASSET_ROUTE_PREFIX}/`.length)
+        .split("/");
+
+      const canonicalRoot = yield* fileSystem.realPath(root);
+      const enteredMount = (file: string) =>
+        file.startsWith(root) || file.startsWith(canonicalRoot)
+          ? Effect.die(`file call into ${file}`)
+          : undefined;
+      const mounted = FileSystem.FileSystem.of({
+        ...fileSystem,
+        stat: (file) => enteredMount(file) ?? fileSystem.stat(file),
+        realPath: (file) => enteredMount(file) ?? fileSystem.realPath(file),
+        readFile: (file) => enteredMount(file) ?? fileSystem.readFile(file),
+        readFileString: (file, encoding) =>
+          file === "/proc/self/mountinfo"
+            ? Effect.succeed(
+                [root, canonicalRoot]
+                  .map(
+                    (mountPoint) =>
+                      `98 27 0:51 / ${mountPoint.replaceAll("\\", "\\134")} rw - fuse.rclone gdrive: rw\n`,
+                  )
+                  .join(""),
+              )
+            : fileSystem.readFileString(file, encoding),
+      });
+
+      yield* Effect.gen(function* () {
+        const issued = yield* issueAssetUrl({
+          resource: { _tag: "project-favicon", cwd: root },
+        });
+        expect(issued.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`)).toBe(true);
+        expect(yield* resolveAsset(token!, fileName!)).toBeNull();
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, mounted),
+        Effect.provideService(HostProcess.Platform, "linux"),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("serves a host's credentialed media through that host's driver", () => {
     const fetched: Array<{
       url: string;

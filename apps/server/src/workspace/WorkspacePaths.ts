@@ -166,6 +166,58 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
   );
 });
 
+const FUSE_MOUNTS_TTL_MS = 10_000;
+const fuseMountReads = new WeakMap<
+  FileSystem.FileSystem,
+  { readonly expiresAt: number; readonly mountPoints: Fiber.Fiber<ReadonlyArray<string>> }
+>();
+
+// A line is `<id> <parent> <dev> <root> <mount point> <options> - <type> <source> <options>`,
+// with space, tab, newline and backslash in the mount point written as octal escapes.
+const fuseMountPoints = (mountInfo: string) =>
+  mountInfo.split("\n").flatMap((line) => {
+    const [mount, fileSystemFields] = line.split(" - ");
+    const mountPoint = mount?.split(" ")[4];
+    const type = fileSystemFields?.split(" ")[0];
+    if (mountPoint === undefined || (type !== "fuse" && !type?.startsWith("fuse."))) return [];
+    return [
+      mountPoint.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+        String.fromCharCode(Number.parseInt(octal, 8)),
+      ),
+    ];
+  });
+
+// A file call into a FUSE mount (rclone, sshfs) waits in the kernel for its daemon and can't be
+// cancelled or frozen: a stalled one holds a libuv thread and fails every suspend. So optional work
+// asks this first. It matches by name, and reads the mount table at most once per ten seconds; the
+// kernel answers that itself. `fuseblk` (NTFS, exFAT) is a local disk. Untraced: a map read.
+export const isOnFuseMount = Effect.fnUntraced(function* (target: string) {
+  if ((yield* HostProcess.Platform) !== "linux") return false;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const now = yield* Clock.currentTimeMillis;
+  let read = fuseMountReads.get(fileSystem);
+  if (read === undefined || read.expiresAt <= now) {
+    read = {
+      expiresAt: now + FUSE_MOUNTS_TTL_MS,
+      mountPoints: yield* Effect.forkDetach(
+        fileSystem.readFileString("/proc/self/mountinfo").pipe(
+          Effect.map(fuseMountPoints),
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        ),
+      ),
+    };
+    fuseMountReads.set(fileSystem, read);
+  }
+  const mountPoints = yield* Fiber.join(read.mountPoints);
+  const resolved = path.resolve(expandHomePath(target, yield* HostProcess.HomeDirectory));
+  return mountPoints.some(
+    (mountPoint) =>
+      resolved === mountPoint ||
+      resolved.startsWith(mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`),
+  );
+});
+
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

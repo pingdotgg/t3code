@@ -789,6 +789,18 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
+      // No file call may enter a FUSE mount for an icon; the project shows the fallback icon.
+      if (yield* WorkspacePaths.isOnFuseMount(input.resource.cwd)) {
+        claims = {
+          version: 1,
+          kind: "project-favicon",
+          workspaceRoot: input.resource.cwd,
+          relativePath: null,
+          expiresAt,
+        };
+        fileName = PROJECT_FAVICON_FALLBACK_MARKER;
+        break;
+      }
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
         Effect.mapError(
           (cause) =>
@@ -1065,6 +1077,8 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   if (claims.kind === "project-favicon") {
     if (claims.relativePath === null) return null;
+    // A URL issued before the folder was known to be on a FUSE mount.
+    if (yield* WorkspacePaths.isOnFuseMount(claims.workspaceRoot)) return null;
     const faviconPath = yield* resolveCanonicalWorkspaceFileForRequest({
       workspaceRoot: claims.workspaceRoot,
       relativePath: claims.relativePath,
@@ -1073,6 +1087,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   }
 
   if (claims.kind === "project-favicon-external") {
+    if (yield* WorkspacePaths.isOnFuseMount(claims.filePath)) return null;
     const faviconPath = yield* resolveCanonicalFile(claims.filePath).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to resolve canonical asset path.", {

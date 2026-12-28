@@ -7,6 +7,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Tracer from "effect/Tracer";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
@@ -58,7 +60,62 @@ const makeRecordingTracer = () => {
   return { ended, tracer };
 };
 
+// A folder on a FUSE mount, where every file call fails the test instead of waiting forever.
+const layerFuseMounted = (mountPoint: string) =>
+  // Fresh: the suite's layers are already built on the real file system.
+  Layer.fresh(ProjectFaviconResolver.layer).pipe(
+    Layer.provide(Layer.fresh(WorkspacePaths.layer)),
+    Layer.provide(Layer.fresh(T3ProjectFileLoader.layer)),
+    Layer.provide(
+      Layer.effect(
+        FileSystem.FileSystem,
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const enteredMount = (file: string) =>
+            file.startsWith(mountPoint) ? Effect.die(`file call into ${file}`) : undefined;
+          return FileSystem.FileSystem.of({
+            ...fileSystem,
+            stat: (file) => enteredMount(file) ?? fileSystem.stat(file),
+            readFileString: (file, encoding) =>
+              file === "/proc/self/mountinfo"
+                ? Effect.succeed(
+                    [
+                      "27 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
+                      `98 27 0:51 / ${mountPoint.replaceAll("\\", "\\134").replaceAll(" ", "\\040")} rw,nosuid,nodev - fuse.rclone gdrive: rw,user_id=1000`,
+                      "",
+                    ].join("\n"),
+                  )
+                : (enteredMount(file) ?? fileSystem.readFileString(file, encoding)),
+          });
+        }),
+      ),
+    ),
+    Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+  );
+
 it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
+  describe("FUSE mounts", () => {
+    it.effect("makes no file call for a project or chosen icon on a Linux FUSE mount", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const mountPoint = path.join(yield* makeTempDir, "Google Drive");
+        const cwd = path.join(mountPoint, "project");
+        yield* writeTextFile(cwd, "favicon.svg", "<svg>favicon</svg>");
+        const local = yield* makeTempDir;
+        yield* writeTextFile(local, "favicon.svg", "<svg>favicon</svg>");
+
+        yield* Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          expect(yield* resolver.resolvePath(cwd)).toBeNull();
+          // A sibling whose name starts with the mount point's is not on the mount.
+          expect(yield* resolver.resolvePath(local, path.join(cwd, "favicon.svg"))).toBe(
+            path.join(local, "favicon.svg"),
+          );
+        }).pipe(Effect.provide(layerFuseMounted(mountPoint)));
+      }),
+    );
+  });
+
   describe("tracing", () => {
     it.effect("records favicon candidate probes as routine spans that never end interrupted", () =>
       Effect.gen(function* () {
