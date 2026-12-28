@@ -762,7 +762,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       return yield* Effect.failCause(detailRead.cause);
     }
     readFailures.delete(group.key);
-    const detail = detailRead.value;
+    let detail = detailRead.value;
     for (const target of group.targets) {
       const life = lifeOf(target);
       const headSha = detail.headSha ?? life.headSha;
@@ -875,6 +875,32 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
+    const evaluate = (watch: WatchTarget["watch"]) =>
+      evaluatePullRequestWatch(watch, detail, remarks, { now, reviewsComplete });
+    const reports = new Map(targets.map((target) => [target, evaluate(target.watch)]));
+    // A retry can finish while remarks load. The whole group and its next poll must use the
+    // same post-comment detail, even if only one watch would skip the save.
+    if (reports.values().some((report) => report.repeatedSave)) {
+      const latest = yield* pullRequests
+        .invalidate({ reference })
+        .pipe(
+          Effect.andThen(pullRequests.detail({ ...reference, allowStale: false })),
+          Effect.option,
+        );
+      if (Option.isSome(latest)) {
+        detail = latest.value;
+        if (detail.state !== "open") {
+          lastReads.delete(group.key);
+          return yield* eachTarget(group, (target) => finished(group.key, target, detail));
+        }
+        for (const target of targets) reports.set(target, evaluate(target.watch));
+      } else {
+        for (const [target, report] of reports) {
+          if (report.repeatedSave)
+            reports.set(target, evaluate({ ...target.watch, botUpdate: undefined }));
+        }
+      }
+    }
     const running = detail.checks.some((check) => check.status === "pending");
     lastReads.set(group.key, {
       ...(pending && { pending }),
@@ -901,28 +927,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
-    const detailAfterRemarks = yield* Effect.cached(
-      pullRequests
-        .invalidate({ reference })
-        .pipe(
-          Effect.andThen(pullRequests.detail({ ...reference, allowStale: false })),
-          Effect.option,
-        ),
-    );
-    const reportFor = (watch: WatchTarget["watch"], snapshot: typeof detail) =>
-      evaluatePullRequestWatch(watch, snapshot, remarks, { now, reviewsComplete });
-    const evaluate = Effect.fnUntraced(function* ({ watch }: WatchTarget) {
-      const report = reportFor(watch, detail);
-      if (!report.repeatedSave) return report;
-      // The detail was read alongside the remarks, so a retry could have finished before the save
-      // without showing in it. Only this rare case pays for a second read.
-      const latest = yield* detailAfterRemarks;
-      return Option.isSome(latest)
-        ? reportFor(watch, latest.value)
-        : reportFor({ ...watch, botUpdate: undefined }, detail);
-    });
     const apply = Effect.fnUntraced(function* (target: WatchTarget) {
-      const report = yield* evaluate(target);
+      const report = reports.get(target)!;
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({

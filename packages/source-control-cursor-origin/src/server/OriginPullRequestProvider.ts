@@ -310,7 +310,7 @@ export const make = Effect.gen(function* () {
   // The detail and the checks tab both list the head commit's check runs, usually together.
   const checkRuns = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", repository = "", sha = ""] = key.split("\n");
+      const [cwd = "", repository = "", , sha = ""] = key.split("\n");
       return readPages(
         {
           cwd,
@@ -328,9 +328,14 @@ export const make = Effect.gen(function* () {
     },
     { capacity: 256, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 second" : 0) },
   );
-  const listChecks = (input: ProviderRepositoryRef & { readonly sha: string | null | undefined }) =>
+  const listChecks = (
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly sha: string | null | undefined;
+    },
+  ) =>
     input.sha
-      ? Cache.get(checkRuns, `${input.cwd}\n${input.repository}\n${input.sha}`)
+      ? Cache.get(checkRuns, `${pullKey(input)}\n${input.sha}`)
       : Effect.succeed({ checks: [], truncated: false });
 
   const readPatch = (cwd: string, path: string) =>
@@ -721,6 +726,30 @@ export const make = Effect.gen(function* () {
         }),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
+
+    forgetChangeRequestReads: Effect.fn("OriginPullRequestProvider.forgetChangeRequestReads")(
+      function* (scope) {
+        if (!scope) {
+          yield* Cache.invalidateAll(pulls);
+          yield* Cache.invalidateAll(checkRuns);
+          return;
+        }
+        const repository = scope.repository.toLowerCase();
+        const matches = (key: string) => {
+          const [, repo, number] = key.split("\n");
+          return (
+            repo?.toLowerCase() === repository &&
+            (scope.number === undefined || number === String(scope.number))
+          );
+        };
+        for (const key of Array.from(yield* Cache.keys(pulls)).filter(matches)) {
+          yield* Cache.invalidate(pulls, key);
+        }
+        for (const key of Array.from(yield* Cache.keys(checkRuns)).filter(matches)) {
+          yield* Cache.invalidate(checkRuns, key);
+        }
+      },
+    ),
 
     getChangeRequestChecks: (input) =>
       withPull(input, (pullRequest) => listChecks({ ...input, sha: pullRequest.head.sha })).pipe(

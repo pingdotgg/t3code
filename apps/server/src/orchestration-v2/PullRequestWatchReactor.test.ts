@@ -1488,21 +1488,26 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         path: null,
         reviewState: null,
       };
+      let status: "success" | "pending" | "failure" = "success";
+      let startRetry = false;
       let reviewsTruncated = false;
       let attemptFingerprint = "first";
       let editedAt: string | null = null;
       const source = layerWatchSource({
         watchFingerprint: () =>
-          Effect.succeed({ status: attemptFingerprint, remarks: editedAt ?? "" }),
+          Effect.succeed(
+            status === "success" ? { status: attemptFingerprint, remarks: editedAt ?? "" } : null,
+          ),
         detail: () =>
           Effect.sync(() => ({
             ...detail,
-            checks: [{ ...detail.checks[0]!, status: "success" as const, attemptFingerprint }],
+            checks: [{ ...detail.checks[0]!, status, attemptFingerprint }],
           })),
         activity: (ref) =>
           Effect.gen(function* () {
             yield* Effect.yieldNow;
             if (ref.projectId === projectId && editedAt !== null) attemptFingerprint = "retry";
+            if (startRetry) status = "pending";
             return {
               comments: [{ ...comment, editedAt }],
               commentCount: 1,
@@ -1516,26 +1521,32 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, source)),
       );
-      yield* reactor.sweep;
-      yield* TestClock.adjust("1 second");
-      editedAt = DateTime.formatIso(yield* DateTime.now);
-      yield* reactor.sweep;
       const records = orchestrator.getThreadRecords(threadId, ["runs"]);
-      assert.lengthOf((yield* records).runs, 2);
-
-      // Only the retry's status fingerprint has caught up. This detail-only poll must
-      // preserve the comparison for the next save on that same attempt.
+      const save = (expectedRuns: number) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust("1 second");
+          editedAt = DateTime.formatIso(yield* DateTime.now);
+          yield* reactor.sweep;
+          assert.lengthOf((yield* records).runs, expectedRuns);
+        });
       yield* reactor.sweep;
-      yield* TestClock.adjust("1 second");
-      editedAt = DateTime.formatIso(yield* DateTime.now);
-      yield* reactor.sweep;
-      assert.lengthOf((yield* records).runs, 2);
+      yield* save(2);
 
+      // The detail-only poll must preserve the comparison for the next save on the same attempt.
+      yield* reactor.sweep;
+      yield* save(2);
       reviewsTruncated = true;
-      yield* TestClock.adjust("1 second");
-      editedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* save(3);
+      reviewsTruncated = false;
+      yield* save(4);
+
+      // Only the post-comment refresh sees this retry start. No fingerprint announces its failure.
+      startRetry = true;
+      yield* save(5);
+      startRetry = false;
+      status = "failure";
       yield* reactor.sweep;
-      assert.lengthOf((yield* records).runs, 3);
+      assert.lengthOf((yield* records).runs, 6);
     }),
   );
 
