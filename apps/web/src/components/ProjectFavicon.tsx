@@ -60,6 +60,7 @@ function renderExplicitProjectIcon(
   icon: ProjectIconOverride | null | undefined,
   className?: string,
   hex?: string,
+  fallback: ReactNode = <DynamicProjectIconFallback />,
 ): ReactNode | null {
   if (icon?.kind === "monogram") {
     return <ProjectMonogram text={icon.text} color={icon.color} hex={hex} className={className} />;
@@ -81,7 +82,7 @@ function renderExplicitProjectIcon(
         {isNoProjectIcon(icon) ? (
           <SquareDashedIcon className={cn("size-full", colorClassName)} />
         ) : (
-          <Suspense fallback={<DynamicProjectIconFallback />}>
+          <Suspense fallback={fallback}>
             <LucideProjectIcon name={icon.name} className={cn("size-full", colorClassName)} />
           </Suspense>
         )}
@@ -344,7 +345,7 @@ export function ThreadGroupIcon(props: { group: ThreadGroup; className: string }
   const { group } = props;
   const hex = useIconColors(({ shades }) => iconShade(shades, group.id, group.icon));
   return group.icon ? (
-    <ProjectIconGlyph icon={group.icon} hex={hex} className={props.className} />
+    renderExplicitProjectIcon(group.icon, props.className, hex, null)
   ) : (
     <ListTreeIcon className={props.className} />
   );

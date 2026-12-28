@@ -15,7 +15,8 @@ Updates that only keep up with T3 Code don't need an entry.
 
 - Browse project and group icons by category and choose a custom color on this device
 - See which threads will leave a group before you ungroup them
-- Custom snooze shows when threads will return
+- New threads show the group icon and name above the project question
+- Pick a day or duration in Custom snooze and see the return time on a clock
 
 ## December 28, 2026: Usage opens on bars, and a new font
 
