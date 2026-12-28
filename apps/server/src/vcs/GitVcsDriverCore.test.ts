@@ -11445,6 +11445,52 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("uses the picked commit author when resolving a cherry-pick", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["switch", "-c", "picked"]);
+        yield* writeTextFile(cwd, "README.md", "picked\n");
+        yield* git(cwd, ["add", "README.md"]);
+        yield* git(cwd, [
+          "-c",
+          "user.name=Picked Author",
+          "-c",
+          "user.email=picked@example.com",
+          "commit",
+          "-m",
+          "picked",
+        ]);
+        const pickedHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["switch", initialBranch]);
+        yield* writeTextFile(cwd, "README.md", "main\n");
+        yield* git(cwd, ["commit", "-am", "main"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const cherryPick = yield* driver.execute({
+          operation: "GitVcsDriver.test.cherryPick",
+          cwd,
+          args: ["cherry-pick", pickedHead],
+          allowNonZeroExit: true,
+        });
+        assert.equal(cherryPick.exitCode, 1);
+        yield* writeTextFile(cwd, "README.md", "resolved\n");
+        yield* git(cwd, ["add", "README.md"]);
+        const hostEnv = yield* HostProcess.Environment;
+
+        yield* driver.commit(cwd, "Resolve cherry-pick", "", { stage: {} }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...hostEnv,
+            GIT_AUTHOR_NAME: "",
+          }),
+        );
+
+        assert.equal(
+          yield* git(cwd, ["show", "-s", "--format=%an <%ae>|%cn <%ce>|%s", "HEAD"]),
+          "Picked Author <picked@example.com>|Test <test@test.com>|Resolve cherry-pick",
+        );
+      }),
+    );
+
     it.effect.each([false])(
       "preserves partial staging and split-index files (split: %s)",
       (split) =>

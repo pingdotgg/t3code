@@ -6687,10 +6687,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 };
           // Check identity without running hooks so a localized Git diagnostic cannot hide the
           // actionable identity guidance, while the real commit below retains the host locale.
-          yield* executeGitWithStableDiagnostics("GitVcsDriver.commit.authorIdentity", cwd, [
-            "var",
-            "GIT_AUTHOR_IDENT",
-          ]);
+          const cherryPickHead = yield* executeGitWithStableDiagnostics(
+            "GitVcsDriver.commit.cherryPickHead",
+            cwd,
+            [
+              "-c",
+              "core.warnAmbiguousRefs=false",
+              "rev-parse",
+              "--verify",
+              "--quiet",
+              "--symbolic-full-name",
+              "CHERRY_PICK_HEAD",
+            ],
+            { allowNonZeroExit: true },
+          );
+          let authorIdentityEnv: NodeJS.ProcessEnv | undefined;
+          if (cherryPickHead.stdout.trim() === "CHERRY_PICK_HEAD") {
+            const cherryPickAuthor = yield* executeGitWithStableDiagnostics(
+              "GitVcsDriver.commit.cherryPickAuthor",
+              cwd,
+              ["show", "-s", "--format=%an%x00%ae", "CHERRY_PICK_HEAD"],
+            );
+            const [name, email] = cherryPickAuthor.stdout.replace(/\r?\n$/u, "").split("\0");
+            if (name !== undefined && email !== undefined) {
+              authorIdentityEnv = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email };
+            }
+          }
+          yield* executeGitWithStableDiagnostics(
+            "GitVcsDriver.commit.authorIdentity",
+            cwd,
+            ["var", "GIT_AUTHOR_IDENT"],
+            authorIdentityEnv === undefined ? {} : { env: authorIdentityEnv },
+          );
           yield* executeGitWithStableDiagnostics("GitVcsDriver.commit.committerIdentity", cwd, [
             "var",
             "GIT_COMMITTER_IDENT",
