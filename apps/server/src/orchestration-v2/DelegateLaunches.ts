@@ -431,12 +431,10 @@ const make = Effect.gen(function* () {
     const binding = instance?.auth?.credentialBinding;
     const individual = `instance:\0${id}`;
     if (instance?.driverKind === "opencode") return { key: `opencode:\0${id}`, provider: cached };
-    if (!instance) return { key: individual, provider: cached };
+    if (!instance || !binding) return { key: individual, provider: cached };
     // The driver can confirm a new login before registry enrichment finishes.
     const provider =
-      cached && (!binding || binding.owner === "t3")
-        ? cached
-        : yield* instance.snapshot.getSnapshot;
+      cached && binding.owner === "t3" ? cached : yield* instance.snapshot.getSnapshot;
     const known = knownAccounts.get(instance);
     let { auth } = provider;
     // A failed probe omits the auth type. Keep the last known override for
@@ -454,10 +452,11 @@ const make = Effect.gen(function* () {
       knownAccounts.set(instance, key);
       return { key, provider };
     }
-    if (!binding || binding.owner === "t3") knownAccounts.delete(instance);
-    if (!binding) return { key: individual, provider: cached };
     const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${instance.usageLimitKey ?? binding.key}`;
-    if (binding.owner === "t3") return { key: shared, provider };
+    if (binding.owner === "t3") {
+      knownAccounts.delete(instance);
+      return { key: shared, provider };
+    }
     const key =
       auth.type !== "apiKey" &&
       auth.type !== "bedrock" &&
@@ -671,14 +670,19 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
-          // A gateway reports login and usage changes on the instance, not per route.
-          for (const pool of accounts.keys()) {
-            const reports = latest.get(gatewayKey(pool) ?? pool);
-            if (reports) latest.set(pool, reports);
-          }
-          for (const [key, reports] of latest) {
-            const account = accounts.get(key);
-            if (!account) continue;
+          for (const [key, account] of accounts) {
+            // A gateway reports login and usage on the instance, not per route. A route
+            // with nothing to release picks up a new login at its next launch.
+            const gateway = gatewayKey(key);
+            if (
+              gateway &&
+              !account.quota &&
+              !account.modelResets.size &&
+              account.pressure.phase === "healthy"
+            )
+              continue;
+            const reports = latest.get(gateway ?? key);
+            if (!reports) continue;
             for (const report of reports) updateLogin(account, report);
             const hold = account.quota;
             reconcileModels(account, reports, now, hold?.at ?? Infinity);
@@ -724,9 +728,7 @@ const make = Effect.gen(function* () {
           account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
         }
       }
-    }
-    for (const [key, account] of accounts) {
-      const { launches, pending } = account;
+      // A gateway's shared limits also gate its routes, which can come first below.
       for (const [model, { reset }] of account.modelResets) {
         if (reset > now) deadline = Math.min(deadline, reset);
         else {
@@ -734,6 +736,9 @@ const make = Effect.gen(function* () {
           limit(account, now);
         }
       }
+    }
+    for (const [key, account] of accounts) {
+      const { launches, pending } = account;
       const shared = sharedAccount(key);
       const blockedUntil = Math.max(quotaDeadline(account.quota), quotaDeadline(shared?.quota));
       if (blockedUntil > now) {
@@ -813,7 +818,15 @@ const make = Effect.gen(function* () {
             blocked.push([instanceId, null]);
             continue;
           }
-          if (!gatewayKey(key) && !account?.modelResets.size) continue;
+          const held = gatewayKey(key)
+            ? accounts
+                .entries()
+                .some(
+                  ([route, { quota, modelResets }]) =>
+                    gatewayKey(route) === key && (quotaDeadline(quota) > now || modelResets.size),
+                )
+            : account?.modelResets.size;
+          if (!held) continue;
         }
         // A delegate's run keeps the model name its parent typed, which can be an alias.
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)

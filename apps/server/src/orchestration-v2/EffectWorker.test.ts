@@ -210,7 +210,7 @@ const otherModels = ["zcode/GLM-5.4", "capy/deepseek/deepseek-v4.1-flash-1214"];
 
 const makeLimitedLaunches = Effect.fn("makeLimitedLaunches")(function* (
   auth: ServerProvider["auth"],
-  owner?: "t3" | "provider",
+  owner: "t3" | "provider" = "provider",
 ) {
   const snapshot = yield* SubscriptionRef.make<ServerProvider>({
     instanceId: gatewayId,
@@ -233,7 +233,7 @@ const makeLimitedLaunches = Effect.fn("makeLimitedLaunches")(function* (
   const instance = {
     instanceId: gatewayId,
     driverKind: ProviderDriverKind.make("codex"),
-    ...(owner && { auth: { credentialBinding: { owner, key: "shared" } } }),
+    auth: { credentialBinding: { owner, key: "shared" } },
     snapshot: { getSnapshot: SubscriptionRef.get(snapshot) },
   } as ProviderInstance;
   const layer = DelegateLaunches.layer.pipe(
@@ -290,7 +290,7 @@ const makeLimitedLaunches = Effect.fn("makeLimitedLaunches")(function* (
 });
 
 it.effect.each([
-  { auth: { type: "customEndpoint" }, owner: undefined },
+  { auth: { type: "customEndpoint" }, owner: "t3" },
   { auth: { endpoint: "https://gateway.test" }, owner: "provider" },
 ] as const)(
   "isolates gateway upstreams and wakes queued delegates on a newer success (%o)",
@@ -373,6 +373,43 @@ it.effect("a confirmed gateway limit holds every upstream until its own reset", 
     // The success disproved the six-day refusal, so only the confirmed reset is left.
     yield* TestClock.adjust("1 hour");
     for (const fiber of waiting) assert.isTrue(yield* Fiber.join(fiber));
+
+    const opus = "claude-opus-4-6";
+    const at = yield* DateTime.now;
+    const opusResetAt = DateTime.formatIso(DateTime.add(at, { hours: 1 }));
+    yield* launches.observe(
+      gatewayId,
+      { ...refusal, startedAt: at, updatedAt: at },
+      {
+        model: opus,
+        timedRetries: new Map(),
+        modelCooldown: { model: opus, resetAt: opusResetAt, windowId: "seven_day_opus" },
+      },
+    );
+    const waitingOpus = yield* start(opus).pipe(Effect.forkScoped);
+    yield* TestClock.adjust(1);
+    const confirmedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* SubscriptionRef.update(snapshot, (provider) => ({
+      ...provider,
+      checkedAt: confirmedAt,
+      usageLimits: {
+        checkedAt: confirmedAt,
+        windows: [
+          {
+            id: "seven_day_opus",
+            kind: "weekly" as const,
+            label: "Weekly Opus",
+            usedPercent: 100,
+            resetsAt: opusResetAt,
+          },
+        ],
+      },
+    }));
+    yield* TestClock.adjust(Duration.subtract(Duration.hours(1), Duration.millis(2)));
+    assert.isUndefined(waitingOpus.pollUnsafe());
+    yield* TestClock.adjust(1);
+    assert.isDefined(waitingOpus.pollUnsafe());
+    assert.isTrue(yield* Fiber.join(waitingOpus));
   }),
 );
 
