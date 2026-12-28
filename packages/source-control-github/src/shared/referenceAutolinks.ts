@@ -45,8 +45,8 @@ export function gitHubReferenceAutolinks(
       });
     } else if (mention) {
       const end = match.index + matched.length;
-      // `@angular/*` and `@testing-library/jest-dom/vitest` are packages, not a user or a team.
-      if (text[end] === "/") continue;
+      // Package subpaths and version specs like `@expo/cli@59.0.7` name no team.
+      if (text[end] === "/" || (text[end] === "@" && mention.includes("/"))) continue;
       // As on GitHub, `@pytest.mark` and `x[bot]@users.noreply.github.com` name no user.
       if (!mention.includes("/") && /^(?:\[bot\]|\.\w)/u.test(text.slice(end, end + 5))) continue;
       const [organization, team] = mention.split("/");
