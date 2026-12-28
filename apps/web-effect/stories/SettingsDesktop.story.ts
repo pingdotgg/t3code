@@ -505,6 +505,30 @@ it.effect(
     ),
 );
 
+/** Codex installed, whose latest version the server could not look up. */
+const codexCheckFailed = {
+  primary: {
+    serverConfig: {
+      providers: [
+        provider({
+          ...CODEX_ENCODED,
+          version: "0.50.0",
+          versionAdvisory: {
+            status: "unknown",
+            currentVersion: "0.50.0",
+            latestVersion: null,
+            updateCommand: "npm install -g @openai/codex@latest",
+            canUpdate: true,
+            checkFailed: true,
+            checkedAt: null,
+            message: null,
+          },
+        }),
+      ],
+    },
+  },
+} as const;
+
 it.effect(
   "Settings → About's check names the machines that could not check provider updates, as apps/web",
   () =>
@@ -516,28 +540,23 @@ it.effect(
       yield* play.expect(toast).toHaveText(/: Codex/);
     }).pipe(
       Effect.provide(
-        desktopApp("/settings/about", updater([], IDLE_UPDATE_STATE), {
-          primary: {
-            serverConfig: {
-              providers: [
-                provider({
-                  ...CODEX_ENCODED,
-                  version: "0.50.0",
-                  versionAdvisory: {
-                    status: "unknown",
-                    currentVersion: "0.50.0",
-                    latestVersion: null,
-                    updateCommand: "npm install -g @openai/codex@latest",
-                    canUpdate: true,
-                    checkFailed: true,
-                    checkedAt: null,
-                    message: null,
-                  },
-                }),
-              ],
-            },
-          },
-        }),
+        desktopApp("/settings/about", updater([], IDLE_UPDATE_STATE), codexCheckFailed),
+      ),
+    ),
+);
+
+it.effect(
+  "the sidebar's Check for updates names the machines that could not check provider updates, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Check for updates" }));
+      const toast = Locator.attr("data-slot", "toast");
+      yield* play.expect(toast).toHaveText(/Could not check provider updates/);
+      yield* play.expect(toast).toHaveText(/: Codex/);
+    }).pipe(
+      Effect.provide(
+        desktopApp("/threads/thread-1", updater([], IDLE_UPDATE_STATE), codexCheckFailed),
       ),
     ),
 );
