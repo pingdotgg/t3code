@@ -366,18 +366,22 @@ const hubRowKey = (
   resolveKey(account) ??
   `${hubIdentity(environmentId, source)}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
 
-// Source ids are environment-local, so only a remote endpoint names the same hub across environments.
-function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnapshot): string {
-  // The server supplies canonical endpoints; native URL polyfills can misparse IPv6 hosts.
-  const endpoint = source.endpoint;
-  const host = endpoint?.match(/^https?:\/\/(\[[\da-f:.]+\]|[^:/?#@]+)(?::\d+)?(?:\/|$)/)?.[1];
-  const local =
+export function isLocalUsageEndpoint(endpoint: string): boolean {
+  // Native URL polyfills can misparse IPv6 hosts.
+  const host = endpoint.match(/^https?:\/\/(\[[\da-f:.]+\]|[^:/?#@]+)(?::\d+)?(?:[/?#]|$)/i)?.[1];
+  return (
     !host ||
     isLocalLoopbackHost(host) ||
     isWildcardHost(host) ||
     // Each machine resolves these to itself too; shared host classification leaves them out.
-    /\.localhost\.*$|^\[::ffff:(?:127\.|7f[\da-f]{2}:)/i.test(host);
-  return endpoint && !local ? endpoint : `${environmentId}:${source.id}`;
+    /\.localhost\.*$|^\[::ffff:(?:127\.|7f[\da-f]{2}:)/i.test(host)
+  );
+}
+
+// Source ids are environment-local, so only a remote endpoint names the same hub across environments.
+function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnapshot): string {
+  const { endpoint } = source;
+  return endpoint && !isLocalUsageEndpoint(endpoint) ? endpoint : `${environmentId}:${source.id}`;
 }
 
 export interface LimitAccount {

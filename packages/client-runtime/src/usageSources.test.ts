@@ -10,6 +10,7 @@ import {
   saveUsageSource,
   usageSourceForm,
   usageSourceId,
+  usageSourceSwitchTargets,
   usageSourceView,
 } from "./usageSources.ts";
 
@@ -46,7 +47,7 @@ describe("adding usage limit sources", () => {
 
 describe("editing a usage limit source", () => {
   const url = "https://hub.test";
-  const environment = (id: string, managementKey: string, enabled: boolean) =>
+  const environment = (id: string, managementKey: string, enabled: boolean, address = url) =>
     ({
       environmentId: EnvironmentId.make(id),
       label: id,
@@ -58,12 +59,30 @@ describe("editing a usage limit source", () => {
       config: {
         settings: {
           ...DEFAULT_SERVER_SETTINGS,
-          usageLimitSources: { [`${id}-hub`]: { kind: "http", url, managementKey, enabled } },
+          usageLimitSources: {
+            [`${id}-hub`]: { kind: "http", url: address, managementKey, enabled },
+          },
         },
       },
     }) as unknown as ProvidersEnvironment;
   const environments = [environment("a", "marker-a", false), environment("b", "marker-b", true)];
   const [row] = buildUsageSourceRows(environments);
+
+  it("keeps a local quota source's writes on its own machine", () => {
+    const local = "http://127.0.0.1:9000/quota";
+    const machines = [
+      environment("a", "", true, local),
+      environment("b", "", false, local),
+      environment("c", "", false, local),
+    ];
+    const rows = buildUsageSourceRows(machines);
+    const target = rows.find((entry) => entry.added.has(machines[1]!.environmentId))!;
+    expect(usageSourceSwitchTargets(target).map(({ environment }) => environment.label)).toEqual([
+      "b",
+    ]);
+    const form = usageSourceForm(machines, target);
+    expect(usageSourceView(form, machines).targets.chosen).toEqual([machines[1]]);
+  });
 
   it.each([
     { patch: { label: "Work" }, keys: ["marker-a", "marker-b"], asksAgain: false },

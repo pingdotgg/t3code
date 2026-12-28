@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { parseUrl } from "@t3tools/shared/url";
+import { isLocalUsageEndpoint } from "@t3tools/shared/usageLimits";
 import { type M, mSource, msg } from "gt-i18n";
 
 import {
@@ -141,8 +142,13 @@ export const usageSourceError = ({ environment, id, source }: UsageSourceCell) =
     ? environment.config?.usageLimitSources?.find((reading) => reading.id === id)?.error
     : undefined;
 
-const usageSourceKey = ({ kind, url }: Pick<UsageLimitSourceConfig, "kind" | "url">) =>
-  `${kind}:${url}`;
+const usageSourceKey = (
+  { kind, url }: Pick<UsageLimitSourceConfig, "kind" | "url">,
+  environmentId: EnvironmentId,
+) =>
+  kind === "http" && isLocalUsageEndpoint(url)
+    ? JSON.stringify([kind, url, environmentId])
+    : `${kind}:${url}`;
 
 export function buildUsageSourceRows(
   environments: ReadonlyArray<ProvidersEnvironment>,
@@ -152,7 +158,7 @@ export function buildUsageSourceRows(
     for (const [id, source] of Object.entries(
       environment.config?.settings.usageLimitSources ?? {},
     )) {
-      const key = usageSourceKey(source);
+      const key = usageSourceKey(source, environment.environmentId);
       const cells = found.get(key) ?? [];
       cells.push({ environment, id: UsageLimitSourceId.make(id), source });
       found.set(key, cells);
