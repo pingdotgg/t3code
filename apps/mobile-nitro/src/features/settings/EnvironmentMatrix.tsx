@@ -375,7 +375,7 @@ export function MatrixListRow(props: {
               </Text>
               {aside.notice === null ? null : (
                 <Icon
-                  name="arrow.up.circle"
+                  name={aside.notice.isUpdate ? "arrow.up.circle" : "info.circle"}
                   size={15}
                   color={
                     aside.notice.tone === "warning" ? theme.warningForeground : theme.iconMuted
