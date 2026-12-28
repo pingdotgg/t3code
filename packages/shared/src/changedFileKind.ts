@@ -67,7 +67,7 @@ const UNITY_META_PATH = /(^|\/)(Assets|Packages)\/.+\.meta$/;
 // people make.
 const YARN_DOWNLOAD_PATH = /(^|\/)\.yarn\/(?:(?:releases|plugins)\/.+\.[cm]?js|sdks\/.+)$/;
 const GENERATED_NAME =
-  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
+  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.tsbuildinfo$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
 // The schema state Entity Framework and Drizzle Kit write beside each migration, and the dump Rails
 // rewrites after one (`db/queue_schema.rb` for an extra database).
@@ -90,7 +90,9 @@ const JS_CAMEL_TEST_FIXTURE = /TestFixtures?\.(?:[cm]?[jt]s|[jt]sx)$/;
 const PLAYWRIGHT_SNAPSHOT_DIR = /\.(?:test|spec)\.[cm]?[jt]sx?-snapshots$/;
 const MOCK_DIRS = new Set([
   "__fixtures__",
+  "__image_snapshots__",
   "__mocks__",
+  "__screenshots__",
   "__snapshots__",
   "fakes",
   "fixture",
@@ -122,6 +124,8 @@ const PERL_TEST_PATH = /(^|\/)x?t\/(?:.+\/)?[^/]+\.t$/;
 const GRADLE_TEST_PATH =
   /(^|\/)src\/[a-z]\w*Test\/(?:(?:assets|groovy|java|kotlin|res|resources|scala)\/|AndroidManifest\.xml$)/;
 const TEST_DIRS = new Set(["__tests__", "__test__", "cypress", "e2e", "evals", "test", "tests"]);
+// Rails keeps the code that writes integration tests in `generators/rails/integration_test/`.
+const INTEGRATION_TEST_PATH = /^(?:(?!generators\/)[^/]+\/)*(?:e2e-tests|integration[-_]tests?)\//i;
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc)$/i;
@@ -216,5 +220,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   )
     return "docs";
   if (UNITY_META_PATH.test(path)) return "generated";
+  // After docs, so prose in these folders stays visible when tests are hidden.
+  if (INTEGRATION_TEST_PATH.test(path)) return "tests";
   return "code";
 }
