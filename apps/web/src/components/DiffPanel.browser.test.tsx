@@ -972,17 +972,22 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   await expect.element(draftBox).not.toBeInTheDocument();
 });
 
-it("hides Latest turn in the diff scope menu until a turn completes", async () => {
+it("offers Latest turn once a turn completes, then follows each new turn unless a comment is being written", async () => {
   using context = setup("origin/orphan");
+  state.checkpointDiff = {
+    diff: "diff --git a/first.txt b/first.txt\n--- a/first.txt\n+++ b/first.txt\n@@ -1 +1 @@\n-before\n+after\n",
+  };
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
-      <DiffPanel
-        threadRef={context.threadRef}
-        composerDraftTarget={context.threadRef}
-        workspaceMutationId={null}
-        visible
-      />
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
     </RegistryContext.Provider>,
   );
 
@@ -1009,12 +1014,14 @@ it("hides Latest turn in the diff scope menu until a turn completes", async () =
   ];
   await screen.rerender(
     <RegistryContext.Provider value={context.registry}>
-      <DiffPanel
-        threadRef={context.threadRef}
-        composerDraftTarget={context.threadRef}
-        workspaceMutationId={null}
-        visible
-      />
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
     </RegistryContext.Provider>,
   );
 
@@ -1025,6 +1032,88 @@ it("hides Latest turn in the diff scope menu until a turn completes", async () =
   await expect
     .element(screen.getByRole("button", { name: "Diff scope: Latest turn" }))
     .toBeVisible();
+
+  state.checkpoints = [
+    {
+      runId: RunId.make("run-2"),
+      checkpointTurnCount: 2,
+      checkpointRef: CheckpointRef.make("refs/t3/root-2"),
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:01:00Z",
+    },
+    ...state.checkpoints,
+  ];
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: Latest turn" }))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Diff scope: Latest turn" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Turn", exact: true }));
+  await expect
+    .element(page.getByRole("menuitemradio", { name: /Turn 2/ }))
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.keyboard("{Escape}{Escape}");
+
+  const addedLine = screen.getByText("after", { exact: true });
+  await expect.element(addedLine).toBeVisible();
+  await userEvent.hover(addedLine);
+  const gutterButton = await vi.waitFor(() => {
+    const button = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
+    expect(button).not.toBeNull();
+    return button!;
+  });
+  await userEvent.click(gutterButton);
+  const draftBox = screen.getByRole("textbox", { name: "Draft review comment", exact: true });
+  await userEvent.fill(draftBox, "Keep this unsaved comment");
+
+  state.checkpoints = [
+    {
+      runId: RunId.make("run-3"),
+      checkpointTurnCount: 3,
+      checkpointRef: CheckpointRef.make("refs/t3/root-3"),
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:02:00Z",
+    },
+    ...state.checkpoints,
+  ];
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "Diff scope: Turn 2" })).toBeVisible();
+  await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
+
+  await userEvent.click(screen.getByRole("button", { name: "Diff scope: Turn 2" }));
+  await userEvent.click(latestTurnItem);
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: Latest turn" }))
+    .toBeVisible();
+  await expect.element(draftBox).not.toBeInTheDocument();
 });
 
 it("reopens at the line it was left on in a file past the first batch", async () => {

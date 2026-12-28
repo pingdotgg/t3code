@@ -61,14 +61,16 @@ import {
 } from "./reviewCommentSelection.ts";
 import { type ReviewDiffHandle, ReviewDiffView } from "./ReviewDiffView.tsx";
 import {
+  resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
+} from "@t3tools/client-runtime/review-section-selection";
+import {
   applyReviewDiffMetadata,
   buildReviewSectionItems,
   getCachedReviewParsedDiff,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
   type ReviewGitSectionKind,
-  resolveReviewSelectedSectionId,
-  reviewDefaultSectionFor,
 } from "./reviewModel.ts";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";

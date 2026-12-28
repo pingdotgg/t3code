@@ -25,7 +25,7 @@ export type DiffPanelSelection =
   | { kind: "branch"; baseRef: string | null }
   | { kind: "unstaged" }
   /** Follows the thread's newest turn, falling back to the branch while it has none. */
-  | { kind: "latest-turn" }
+  | { kind: "latest-turn"; /** A turn diff section key to narrow to. */ repository?: string }
   | { kind: "commit"; sha: string; baseRef: string | null }
   | {
       kind: "turn";
@@ -53,6 +53,8 @@ interface DiffPanelStoreState {
   /** A tracked repository the Git scopes read instead of the thread's folder. */
   gitRepositoryPathByThreadKey: Record<string, string>;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
+  /** Without `repository`, the turn view keeps the one it was narrowed to; null clears it. */
+  selectLatestTurn: (ref: ScopedThreadRef, repository?: string | null) => void;
   selectDefaultScope: (ref: ScopedThreadRef) => void;
   setDefaultScope: (scope: DiffPanelDefaultScope) => void;
   selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
@@ -79,6 +81,12 @@ function branchBaseRef(
   return previous?.kind === "branch" || previous?.kind === "commit"
     ? previous.baseRef
     : (state.branchBaseRefByThreadKey[threadKey] ?? null);
+}
+
+function selectedTurnRepository(selection: DiffPanelSelection | undefined): string | null {
+  return selection?.kind === "turn" || selection?.kind === "latest-turn"
+    ? (selection.repository ?? null)
+    : null;
 }
 
 function withGitRepositoryPath(
@@ -120,6 +128,23 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
       selectGitScope: (ref, scope) => set((state) => withScope(state, ref, scope)),
+      selectLatestTurn: (ref, repository) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const next = withScope(state, ref, "latest-turn");
+          const narrowedTo =
+            repository === undefined
+              ? selectedTurnRepository(state.byThreadKey[threadKey])
+              : repository;
+          if (narrowedTo === null) return next;
+          return {
+            ...next,
+            byThreadKey: {
+              ...next.byThreadKey,
+              [threadKey]: { kind: "latest-turn", repository: narrowedTo },
+            },
+          };
+        }),
       selectDefaultScope: (ref) => set((state) => withScope(state, ref, state.defaultScope)),
       setDefaultScope: (defaultScope) => set({ defaultScope }),
       selectBranchBaseRef: (ref, baseRef) =>
@@ -150,6 +175,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           const previous = state.byThreadKey[threadKey];
           // Git reports paths with their edge whitespace; only a blank one means no file.
           const requestedPath = filePath !== undefined && filePath.trim() !== "" ? filePath : null;
+          const repository = selectedTurnRepository(previous);
           return {
             byThreadKey: {
               ...state.byThreadKey,
@@ -159,11 +185,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
                 filePath: requestedPath,
                 revealRequestId: previous?.kind === "turn" ? previous.revealRequestId + 1 : 1,
                 // A requested file may sit outside the repository the view was narrowed to.
-                ...(requestedPath === null &&
-                previous?.kind === "turn" &&
-                previous.repository !== undefined
-                  ? { repository: previous.repository }
-                  : {}),
+                ...(requestedPath === null && repository !== null ? { repository } : {}),
               },
             },
           };

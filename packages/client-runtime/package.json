@@ -274,6 +274,7 @@
     "./pull-request-review-drafts": "./src/pullRequestReviewDrafts.ts",
     "./review-diff-reuse": "./src/reviewDiffReuse.ts",
     "./review-guide-tour": "./src/reviewGuideTour.ts",
+    "./review-section-selection": "./src/reviewSectionSelection.ts",
     "./state/query-persistence": "./src/state/queryPersistence.ts",
     "./pull-request-markdown": "./src/pullRequestMarkdown.ts",
     "./pull-request-checks": "./src/pullRequestChecks.ts",

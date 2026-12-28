@@ -315,6 +315,7 @@ export default function DiffPanel({
   const [baseRefQuery, setBaseRefQuery] = useState("");
   const [baseRefPickerOpen, setBaseRefPickerOpen] = useState(false);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const [draftCommentSectionId, setDraftCommentSectionId] = useState<string | null>(null);
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
@@ -464,13 +465,31 @@ export default function DiffPanel({
   const rememberedBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, panelThreadRef),
   );
-  const diffSelection: DiffPanelSelection =
+  const followsLatestTurn =
     latestTurn !== undefined &&
     (storedDiffSelection.kind === "latest-turn" ||
       (turnDiffsOnly &&
         storedDiffSelection.kind !== "turn" &&
-        storedDiffSelection.kind !== "tool-call"))
-      ? { kind: "turn", turnId: latestTurn.runId, filePath: null, revealRequestId: 0 }
+        storedDiffSelection.kind !== "tool-call"));
+  // An unsaved comment belongs to the diff it was started on, so that turn stays until it is done.
+  const draftCommentTurn =
+    followsLatestTurn && draftCommentSectionId !== null
+      ? orderedTurnDiffSummaries.find((turn) => `turn:${turn.runId}` === draftCommentSectionId)
+      : undefined;
+  const followedTurn = draftCommentTurn ?? latestTurn;
+  const showsLatestTurn = followsLatestTurn && followedTurn === latestTurn;
+  const diffSelection: DiffPanelSelection =
+    followsLatestTurn && followedTurn !== undefined
+      ? {
+          kind: "turn",
+          turnId: followedTurn.runId,
+          filePath: null,
+          revealRequestId: 0,
+          ...(storedDiffSelection.kind === "latest-turn" &&
+          storedDiffSelection.repository !== undefined
+            ? { repository: storedDiffSelection.repository }
+            : {}),
+        }
       : storedDiffSelection.kind === "latest-turn"
         ? { kind: "branch", baseRef: rememberedBaseRef }
         : storedDiffSelection;
@@ -731,7 +750,7 @@ export default function DiffPanel({
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
-      : selectedTurn?.runId === latestTurn?.runId
+      : showsLatestTurn
         ? gt`Latest turn`
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
@@ -1315,14 +1334,17 @@ export default function DiffPanel({
     ? ""
     : selectedRunId === null
       ? selectedCommitValue || selectedGitScope
-      : selectedTurn?.runId === latestTurn?.runId
+      : showsLatestTurn
         ? "latest"
         : selectedTurnValue;
   const selectRepository = (key: string) => {
     if (!threadRef || !selectedTurn) return;
-    useDiffPanelStore
-      .getState()
-      .selectTurnRepository(threadRef, selectedTurn.runId, key === ALL_REPOSITORIES ? null : key);
+    const repository = key === ALL_REPOSITORIES ? null : key;
+    if (followsLatestTurn) {
+      useDiffPanelStore.getState().selectLatestTurn(threadRef, repository);
+      return;
+    }
+    useDiffPanelStore.getState().selectTurnRepository(threadRef, selectedTurn.runId, repository);
   };
   const selectScopeValue = (value: string) => {
     if (value === "unstaged" || value === "branch") {
@@ -1341,7 +1363,9 @@ export default function DiffPanel({
           );
       }
     } else if (value === "latest") {
-      if (latestTurn) selectTurn(latestTurn.runId);
+      // Picked while a draft holds an older turn, it moves on; a draft on the newest turn stays.
+      if (draftCommentSectionId !== `turn:${latestTurn?.runId}`) setDraftCommentSectionId(null);
+      if (panelThreadRef) useDiffPanelStore.getState().selectLatestTurn(panelThreadRef);
       useDiffPanelStore.getState().setDefaultScope("latest-turn");
     } else {
       const turn = orderedTurnDiffSummaries.find((summary) => `turn:${summary.runId}` === value);
@@ -2147,6 +2171,7 @@ export default function DiffPanel({
                         }
                       : {})}
                     onFileCollapsedChange={setDiffFileCollapsed}
+                    onDraftSectionChange={setDraftCommentSectionId}
                     imagePreviewPath={imagePreviewPath}
                     renderImagePreview={renderImagePreview}
                     renderHeaderPrefix={(fileDiff, fileKey, collapsed) => {
