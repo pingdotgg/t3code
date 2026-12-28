@@ -203,7 +203,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     // Not dev-only: the control-dev launcher isolates a packaged app's profile with it.
     userDataDirectoryOverride: Option.getOrUndefined(config.userDataDirectoryOverride),
     baseDir,
-    configuredT3Home: config.t3Home,
+    configuredT3Home: Option.as(config.t3Home, baseDir),
     stateDir,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
     clientSettingsPath: path.join(stateDir, CLIENT_SETTINGS_FILE_NAME),

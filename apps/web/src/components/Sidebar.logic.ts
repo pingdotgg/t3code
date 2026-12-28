@@ -17,7 +17,7 @@ import type { SandboxSleepState } from "@t3tools/client-runtime/state/sandbox-lo
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
-import { type M, mSource, msg, type Msg } from "gt-react";
+import { type M, type Msg, mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
@@ -34,7 +34,6 @@ import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   effectiveSnoozed,
   hasUnseenPermissionDenial,
-  hasUnseenRunFailure,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -875,7 +874,7 @@ export function buildBulkUnpinContextMenuItem(
 }
 
 export interface ThreadStatusPill {
-  /** A `msg()` string; render it through `useMessages()`. */
+  /** A `msg()` message; render it through `useMessages()`. */
   label: string | Msg;
   colorClass: string;
   dotClass: string;
@@ -892,6 +891,7 @@ type ThreadStatusInput = Pick<
   | "interactionMode"
   | "latestRun"
   | "runtime"
+  | "blockedOnThreadWait"
   | "connectionPhase"
   | "remoteWorking"
 > & {
@@ -903,7 +903,6 @@ type ThreadStatusInput = Pick<
         "pendingRuntimeRequest" | "latestRunQuiet" | "lastResultAt" | "latestRunPermissionDenied"
       >
     | undefined;
-  blockedOnThreadWait?: boolean | undefined;
   sandboxSleepState?: SandboxSleepState | null | undefined;
   sandboxSleepThread?: SandboxSleepThreadSnapshot | null | undefined;
 };
@@ -1272,8 +1271,9 @@ export function resolveWorkingStartedAt(
 
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
+  goal?: boolean | undefined;
 }): ThreadStatusPill | null {
-  const { thread } = input;
+  const { thread, goal } = input;
 
   if (isSandboxSleepStateSuppressingLiveWork(thread.sandboxSleepState, thread.connectionPhase)) {
     const status = resolveThreadListRowStatus(thread);
@@ -1306,8 +1306,14 @@ export function resolveThreadStatusPill(input: {
           dotClass: "bg-amber-500 dark:bg-amber-300/90",
           pulse: false,
         };
-      case "failed":
       case "limited":
+        return {
+          label: msg({ context: "thread status: usage limited" })`Limited`,
+          colorClass: "text-warning-foreground",
+          dotClass: "bg-warning",
+          pulse: false,
+        };
+      case "failed":
         return {
           label: msg("Failed"),
           colorClass: "text-red-600 dark:text-red-300/90",
@@ -1386,29 +1392,27 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (
-    thread.remoteWorking ||
-    (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
-    thread.runtime?.status === "waiting"
-  ) {
+  const status = resolveThreadListRowStatus(thread);
+  if (status === "preparing" || status === "working") {
     return {
-      label: msg("Working"),
+      label:
+        status === "preparing"
+          ? msg("Setting up")
+          : goal === true
+            ? msg({ context: "thread status: working on a goal" })`Goal`
+            : msg("Working"),
       colorClass: "text-sky-600 dark:text-sky-300/80",
       dotClass: "bg-sky-500 dark:bg-sky-300/80",
       pulse: true,
     };
   }
 
-  if (
-    thread.runtime?.status === "preparing" ||
-    thread.runtime?.status === "starting" ||
-    thread.runtime?.status === "queued"
-  ) {
+  if (status === "limited") {
     return {
-      label: msg("Connecting"),
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
-      pulse: true,
+      label: msg({ context: "thread status: usage limited" })`Limited`,
+      colorClass: "text-warning-foreground",
+      dotClass: "bg-warning",
+      pulse: false,
     };
   }
 
@@ -1418,10 +1422,9 @@ export function resolveThreadStatusPill(input: {
     dotClass: "bg-sidebar-muted-foreground",
     pulse: false,
   };
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
+  if (status === "waiting") return waiting;
 
-  // A failed run goes to the inbox even while background work holds the thread.
-  if (hasUnseenRunFailure(thread)) {
+  if (status === "failed") {
     return {
       label: msg("Failed"),
       colorClass: "text-red-600 dark:text-red-300/90",

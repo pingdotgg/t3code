@@ -3269,12 +3269,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 );
               pendingWake = null;
               const interrupted = state?.activeTurn?.interrupted === true;
+              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+              const exitMessage =
+                error?._tag === "PiRpcError" && error.exitHint !== undefined
+                  ? error.exitHint
+                  : "Pi process exited unexpectedly.";
               if (state?.activeTurn != null) {
                 state.activeTurn.failure = interrupted
                   ? null
                   : makeProviderFailure({
                       cause,
-                      message: "Pi process exited unexpectedly.",
+                      message: exitMessage,
                       class: "transport_error",
                     });
                 yield* finalizeTurn(state, false);
@@ -3290,7 +3295,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               } else {
                 yield* updateProviderSession(
                   "error",
-                  interrupted ? "Pi process was stopped." : "Pi process exited unexpectedly.",
+                  interrupted ? "Pi process was stopped." : exitMessage,
                 );
                 yield* Queue.fail(
                   events,

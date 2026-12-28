@@ -1316,6 +1316,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
       lastVisitedAt,
       ...(sandboxSleepState !== null ? { sandboxSleepState, sandboxSleepThread } : {}),
     },
+    goal: thread.goal?.status === "active",
   });
 
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);

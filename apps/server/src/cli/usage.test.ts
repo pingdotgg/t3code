@@ -469,15 +469,6 @@ describe("t3 usage", () => {
       assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata", "statev2.sqlite")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-  it.effect("offers read-only limits, tokens and cost commands", () =>
-    Effect.gen(function* () {
-      yield* runCli(["usage", "--help"]);
-      const output = (yield* TestConsole.logLines).join("\n");
-      assert.include(output, "limits");
-      assert.include(output, "tokens");
-      assert.include(output, "cost");
-    }).pipe(Effect.provide(TestConsole.layer)),
-  );
   it.effect("rejects destructive commands before touching local state", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -284,11 +284,11 @@ const make = Effect.gen(function* () {
         commit === null ? [] : [{ branch, commit }],
       );
       const lfsNotice = formatLfsNotice(packed?.lfs, extras);
-      const messages = yield* readHandoffConversation(
+      const messages = (yield* readHandoffConversation(
         threads,
         input.threadId,
         subagentReports(subagents, extras),
-      );
+      ))(true);
       return {
         handoffId,
         sourceEnvironmentId: hereId,

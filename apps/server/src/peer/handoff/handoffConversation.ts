@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { importableContext } from "../../orchestration-v2/importedHistory.ts";
 import type * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import type * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
@@ -300,10 +301,12 @@ const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
         item.text.trim() === ""
       )
         continue;
+      const context = item.type === "user_message" ? importableContext(item.context) : undefined;
       newestFirst.push({
         role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
         text: item.text.slice(0, 200_000),
         createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+        ...(context ? { context } : {}),
       });
     }
     if (!page.hasEarlier) break;
@@ -312,41 +315,49 @@ const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
   return newestFirst;
 });
 
+/** Picks the messages a move carries. Without context, its room goes to older messages. */
 export const readHandoffConversation = (
   threads: ThreadManagement.ThreadManagementService["Service"],
   threadId: ThreadId,
   reports: ReadonlyArray<string>,
 ) =>
   shownMessages(threads, threadId).pipe(
-    Effect.flatMap((items) =>
-      DateTime.now.pipe(
-        Effect.map((now) => {
-          const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-            role: "assistant",
-            text,
-            createdAt: DateTime.formatIso(now),
-          }));
-          const messages: Array<OrchestratorMcpImportedMessage> = [];
-          let bytes = chunks.reduce(
-            (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-            0,
-          );
-          for (const imported of items) {
-            if (messages.length + chunks.length === 2_000) break;
-            bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-            if (bytes > 4 * 1024 * 1024) break;
-            messages.push(imported);
-          }
-          if (chunks.length > 0) {
-            // Both import budgets favor recent messages. Keep the last exchange after the reports.
-            const user = messages.findIndex((message) => message.role === "user");
-            const assistant = messages.findIndex((message) => message.role === "assistant");
-            messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
-          }
-          return messages.reverse();
-        }),
-      ),
-    ),
+    Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
+      const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+        role: "assistant",
+        text,
+        createdAt: DateTime.formatIso(now),
+      }));
+      const sizeOf = (message: OrchestratorMcpImportedMessage) =>
+        Buffer.byteLength(JSON.stringify(message)) + 1;
+      let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+      // Newest first, so recent context outlasts old messages. The cap keeps it from
+      // taking the whole conversation's place.
+      let contextRoom = 2 * 1024 * 1024;
+      const messages: Array<OrchestratorMcpImportedMessage> = [];
+      for (const item of items) {
+        if (messages.length + chunks.length === 2_000) break;
+        const { context, ...textOnly } = item;
+        const textBytes = sizeOf(textOnly);
+        if (textBytes > room) break;
+        room -= textBytes;
+        const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
+        if (!withContext || contextBytes > Math.min(room, contextRoom)) {
+          messages.push(textOnly);
+          continue;
+        }
+        room -= contextBytes;
+        contextRoom -= contextBytes;
+        messages.push(item);
+      }
+      if (chunks.length > 0) {
+        // Both import budgets favor recent messages. Keep the last exchange after the reports.
+        const user = messages.findIndex((message) => message.role === "user");
+        const assistant = messages.findIndex((message) => message.role === "assistant");
+        messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+      }
+      return messages.reverse();
+    }),
     Effect.mapError(
       (cause) =>
         new ThreadHandoffError({
