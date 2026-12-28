@@ -370,8 +370,10 @@ export function QueuedRunsControl({
                               size="icon-xs"
                               variant="ghost-muted"
                               aria-label={title}
-                              disabled={busyRunId !== null || beforeRunId === undefined}
+                              aria-disabled={busyRunId !== null || beforeRunId === undefined}
+                              tabIndex={busyRunId !== null || beforeRunId === undefined ? -1 : 0}
                               onClick={() => {
+                                if (busyRunId !== null) return;
                                 if (item.runId === null || beforeRunId === undefined) return;
                                 void move(
                                   item.runId,
