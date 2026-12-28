@@ -20,6 +20,7 @@
 #import "ENRMTextRenderer.h"
 #import "ENRMVisibleArea.h"
 #import "EditMenuUtils.h"
+#import "ENRMDocumentSelection.h"
 #import "EnrichedMarkdownInternalText.h"
 #import "LinkTapUtils.h"
 #import "MarkdownASTNode.h"
@@ -492,7 +493,8 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 
 @end
 
-@interface T3NitroMarkdownView () <ENRMImageLayoutObserver, UITextViewDelegate, ENRMLinkContextMenuSource>
+@interface T3NitroMarkdownView () <ENRMImageLayoutObserver, UITextViewDelegate, ENRMLinkContextMenuSource,
+                                   ENRMDocumentSelectionHost>
 @end
 
 @implementation T3NitroMarkdownView {
@@ -539,6 +541,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   CGFloat _lastViewportScrollY;
   BOOL _viewportSettled;
   BOOL _needsSegmentViewportSync;
+  ENRMDocumentSelection *_documentSelection;
 }
 
 static void *kT3MarkdownGeometryContext = &kT3MarkdownGeometryContext;
@@ -680,6 +683,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _flags.preserveWindowsPaths = YES;
     _dynamicBlockProps = [[ENRMDynamicBlockProps alloc] init];
     _dynamicBlockProps.enableLinkPreview = YES;
+    _documentSelection = [[ENRMDocumentSelection alloc] initWithHost:self];
     _linkMenus = [[ENRMLinkContextMenus alloc] init];
     __weak T3NitroMarkdownView *weakSelf = self;
     _linkMenus.onPress = ^(NSString *url, NSString *pattern, NSString *itemText) {
@@ -1378,11 +1382,50 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
   return _linkMenus;
 }
 
-static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text, UITextView *selected, NSRange *selection)
+#pragma mark - Selection through tables
+
+- (NSArray<UIView *> *)selectionSegmentViews
+{
+  return _segmentViews;
+}
+
+- (void)attachSelectionView:(ENRMDocumentSelectionView *)view
+{
+  view.delegate = self;
+  __weak T3NitroMarkdownView *weakSelf = self;
+  __weak ENRMDocumentSelectionView *weakView = view;
+  view.copySelectionHandler = ^(NSRange range) {
+    T3NitroMarkdownView *owner = weakSelf;
+    ENRMDocumentSelectionView *selectionView = weakView;
+    if (owner && selectionView) {
+      ENRMCopySelection([selectionView sourceTextInRange:range], range, [selectionView markdownInRange:range],
+                        owner->_config, nil);
+    }
+  };
+  [self addSubview:view];
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+  if ([self pointInside:point withEvent:event]) {
+    [_documentSelection prepareForTouchAtPoint:point withEvent:event];
+  }
+  return [super hitTest:point withEvent:event];
+}
+
+/** An end of a selection that may run over several segments: its segment, and its place in `text`. */
+struct T3CitationEnd {
+  UIView *segment = nil;
+  NSUInteger offset = 0;
+  NSUInteger location = NSNotFound;
+};
+
+static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text, UITextView *selected, NSRange *selection,
+                                 T3CitationEnd *ends = nullptr)
 {
   for (UIView *view in views) {
     if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-      T3AppendCitationText(((ENRMBlockquoteContainerView *)view).segmentViews, text, selected, selection);
+      T3AppendCitationText(((ENRMBlockquoteContainerView *)view).segmentViews, text, selected, selection, ends);
       continue;
     }
     UITextView *leaf = [view isKindOfClass:[EnrichedMarkdownInternalText class]]
@@ -1397,6 +1440,9 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
     if (!part.length) continue;
     if (text.length) [text appendString:@"\n"];
     if (selected && leaf == selected) selection->location += text.length;
+    for (NSUInteger i = 0; ends && i < 2; i++) {
+      if (ends[i].segment == view) ends[i].location = text.length + ends[i].offset;
+    }
     [text appendString:part];
   }
 }
@@ -1428,9 +1474,24 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       .copyImageUrlsLabel = copyImageUrlsLabel,
       .copyImageUrlPluralTemplates = nil,
   };
-  NSString *markdown = extractMarkdownFromAttributedString(textView.attributedText, range);
-  UIMenu *menu = buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, nil,
-                                            menuConfig, nil);
+  ENRMDocumentSelectionView *selectionView = [textView isKindOfClass:[ENRMDocumentSelectionView class]]
+                                                 ? (ENRMDocumentSelectionView *)textView : nil;
+  NSAttributedString *source = textView.attributedText;
+  NSRange sourceRange = range;
+  NSString *markdown = nil;
+  if (selectionView) {
+    source = [selectionView sourceTextInRange:range];
+    sourceRange = NSMakeRange(0, source.length);
+    markdown = [selectionView markdownInRange:range];
+    _dynamicBlockProps.copyTableLabel = [_style label:@"copyTable" fallback:@"Copy Table"];
+    _dynamicBlockProps.copyTableAsMarkdownLabel = [_style label:@"copyTableAsMarkdown"
+                                                       fallback:@"Copy Table as Markdown"];
+    NSArray<UIAction *> *tableActions = [[selectionView tableContainingRange:range] tableCopyActions];
+    suggestedActions = [suggestedActions arrayByAddingObjectsFromArray:tableActions ?: @[]];
+  } else {
+    markdown = extractMarkdownFromAttributedString(source, range);
+  }
+  UIMenu *menu = buildEditMenuForSelection(source, sourceRange, markdown, _config, suggestedActions, nil, menuConfig, nil);
   if (_onCite && range.length > 0) {
     __weak UITextView *selected = textView;
     __weak T3NitroMarkdownView *weakSelf = self;
@@ -1441,7 +1502,18 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       if (!owner.onCite || !leaf || !NSEqualRanges(leaf.selectedRange, range)) return;
       NSMutableString *text = [NSMutableString string];
       NSRange selection = NSMakeRange(NSNotFound, 0);
-      T3AppendCitationText(owner->_segmentViews, text, leaf, &selection);
+      if ([leaf isKindOfClass:[ENRMDocumentSelectionView class]]) {
+        T3CitationEnd ends[2];
+        ends[0].segment = [(ENRMDocumentSelectionView *)leaf segmentAtIndex:range.location renderedOffset:&ends[0].offset];
+        ends[1].segment = [(ENRMDocumentSelectionView *)leaf segmentAtIndex:NSMaxRange(range)
+                                                             renderedOffset:&ends[1].offset];
+        T3AppendCitationText(owner->_segmentViews, text, nil, NULL, ends);
+        if (ends[0].location == NSNotFound || ends[1].location == NSNotFound) return;
+        NSUInteger end = MIN(ends[1].location, text.length);
+        if (end > ends[0].location) selection = NSMakeRange(ends[0].location, end - ends[0].location);
+      } else {
+        T3AppendCitationText(owner->_segmentViews, text, leaf, &selection);
+      }
       if (selection.length > 0) owner.onCite(text, selection.location, NSMaxRange(selection));
     }];
     // Enriched Markdown puts Copy in the standard edit group, or first at the root without that group.
@@ -1826,6 +1898,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
   _recreateSegments = NO;
   _segmentViews = result.views;
   _segmentSignatures = result.signatures;
+  [_documentSelection segmentsDidChange];
   _renderedDocKey = docKey;
   _renderedWasStreaming = _streaming || _pacedMarkdown != nil;
   _streamEnding = NO;
@@ -2013,6 +2086,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
         [segment setNeedsLayout];
       }
     }
+    [_documentSelection segmentsDidLayout];
     // Text draws only its on-screen part and starts following scrolling when it first works that
     // out while in a window. Expanding a clipped container also reveals previously hidden tiles.
     if (self.window != nil) {
@@ -2048,6 +2122,8 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
     [layer removeObserver:self forKeyPath:@"hidden" context:kT3MarkdownGeometryContext];
   }
   if (NSThread.isMainThread) {
+    // Before the tables go to the cache: it borrows their pans.
+    [_documentSelection reset];
     [self stashCurrentSegmentsInWarmCache];
   }
 }

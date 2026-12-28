@@ -264,6 +264,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         label: gt`Copy Image URL`,
         pluralLabels: { other: gt`Copy ${{ count: "{count}" }} Image URLs` },
       },
+      copyTable: { label: gt`Copy table` },
+      copyTableAsMarkdown: { label: gt`Copy table as Markdown` },
     }),
     [gt],
   );

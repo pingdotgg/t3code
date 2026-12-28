@@ -311,6 +311,8 @@ function buildStyleJson(
       copyAsMarkdown: resolve(msg("Copy as Markdown")),
       copyImageUrl: resolve(msg("Copy Image URL")),
       copyImageUrls: resolve(msg("Copy Image URLs")),
+      copyTable: resolve(msg("Copy table")),
+      copyTableAsMarkdown: resolve(msg("Copy table as Markdown")),
     },
   };
   for (const [group, values] of Object.entries(groups)) {
