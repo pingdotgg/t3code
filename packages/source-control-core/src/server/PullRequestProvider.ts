@@ -77,6 +77,8 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
 }
 
 export interface ProviderChangeRequestWatchFingerprint {
+  /** Time of the host read, retained across cache hits. */
+  readonly observedAt?: number;
   readonly status: string;
   readonly remarks: string;
   /** A retry outside the page of check IDs can leave the status unchanged. */

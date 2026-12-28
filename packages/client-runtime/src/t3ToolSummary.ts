@@ -872,11 +872,12 @@ export function summarizeT3ToolCalls(
       const ended = selected.filter((call) => call.output?.watchEnded === true).length;
       const watching = selected.length - unwatched - ended;
       if (done && watching === 0 && ended > 0) {
-        return summarizeT3ToolCalls(
+        label = summarizeT3ToolCalls(
           "unwatch-pr",
           calls.filter((call) => t3WatchCallEnded(call.output)),
           resolve,
-        );
+        ).label;
+        break;
       }
       label = !done
         ? resolve(

@@ -64,8 +64,8 @@ function applyReport(
     failure:
       failure !== undefined
         ? { ...failure, since: ongoing && last.failure ? last.failure.since : iso(now) }
-        : last.failure?.scope === "reviews" && report.reviewsReadAt === undefined
-          ? last.failure
+        : last.failure !== null && report.reviewsReadAt === undefined
+          ? { ...last.failure, scope: "reviews" }
           : null,
   };
 }

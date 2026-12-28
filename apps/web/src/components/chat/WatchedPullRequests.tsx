@@ -197,15 +197,14 @@ function useWatchedChecks(
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const shownReadAt = useRef(readAt);
-  const reread = useEffectEvent(() => {
-    if (!checksQuery.isPending()) checksQuery.refresh();
-  });
+  const pending = useEnvironmentQuerySelector(checksAtom, (result) => result.waiting);
+  const reread = useEffectEvent(() => checksQuery.refresh());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rereads when the server reports a new read
   useEffect(() => {
-    if (shownReadAt.current === readAt) return;
+    if (pending || checksAtom === null || shownReadAt.current === readAt) return;
     shownReadAt.current = readAt;
     reread();
-  }, [readAt]);
+  }, [readAt, pending, checksAtom]);
   return resolvePullRequestDetailChecks(detail, checks, checksAreNewer)?.checks;
 }
 

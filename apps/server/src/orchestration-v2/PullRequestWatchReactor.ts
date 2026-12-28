@@ -723,8 +723,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const plan = planRead(group, last, fingerprint, now);
     if (!plan.detail) {
       // An unchanged fingerprint is the host's answer for checks and remarks alike.
-      if (fingerprint !== null)
-        yield* reads.report(group.key, { checksReadAt: now, reviewsReadAt: now });
+      if (fingerprint !== null) {
+        const observedAt = fingerprint.observedAt ?? now;
+        yield* reads.report(group.key, { checksReadAt: observedAt, reviewsReadAt: observedAt });
+      }
       return;
     }
     const newWatch =
@@ -892,7 +894,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const reviewsRead = plan.activity ? remarks !== null && !reread : fingerprint !== null;
     yield* reads.report(group.key, {
       checksReadAt: detail.observedAt ?? now,
-      ...(reviewsRead && { reviewsReadAt: page?.remarksReadAt ?? now }),
+      ...(reviewsRead && {
+        reviewsReadAt:
+          page?.remarksReadAt ?? (plan.activity ? now : (fingerprint?.observedAt ?? now)),
+      }),
       failure: reviewsFailure,
     });
     // A fresh host read can still show the commit before the push. Leave those watches
@@ -989,7 +994,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       const fingerprint = yield* fingerprintOf(group);
       if (fingerprint === "paused") return;
       if (fingerprint?.status === last.status) {
-        const now = yield* Clock.currentTimeMillis;
+        const now = fingerprint.observedAt ?? (yield* Clock.currentTimeMillis);
         return yield* reads.report(group.key, {
           checksReadAt: now,
           ...(last.remarksComplete &&
@@ -999,7 +1004,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       if (fingerprint !== null) return yield* readGroup(group, fingerprint);
     }
     const reference = referenceOf(group);
-    const result = yield* pullRequests.checks(reference);
+    const result = yield* pullRequests.checks(reference).pipe(
+      Effect.tapError((error) =>
+        reads.report(group.key, {
+          failure: {
+            scope: "all",
+            reason:
+              providerFailureReason(Cause.fail(error)) === "rate-limited"
+                ? "rate-limited"
+                : "unreadable",
+          },
+        }),
+      ),
+    );
     if (!result) return;
     if (result.state === "open" && checksFingerprint(result.checks) === last.pendingChecks) {
       return yield* reads.report(group.key, {

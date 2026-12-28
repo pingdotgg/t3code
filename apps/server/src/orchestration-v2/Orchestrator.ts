@@ -5564,8 +5564,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (entry.watch !== null && entry.pushedAtBefore !== link.watch.pushedAt) ||
             // The agent narrowed or widened the watch during the read; the next one decides again.
             (wake !== undefined &&
-              entry.watch !== null &&
-              entry.watch.wakeOn !== link.watch.wakeOn),
+              (entry.watch ?? entry.endedWatch) !== undefined &&
+              (entry.watch ?? entry.endedWatch)?.wakeOn !== link.watch.wakeOn),
         ) ||
         (wake && (inactive || raced)) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.

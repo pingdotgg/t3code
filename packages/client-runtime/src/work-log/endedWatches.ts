@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
@@ -44,7 +45,11 @@ function isWatched(watch: StartedWatch, watched: ReadonlyArray<ThreadPullRequest
     watch.url === undefined ? null : sourceControlClients.parseChangeRequestUrl(watch.url);
   if (target !== null) {
     const key = threadPullRequestKeyOf(target.link);
-    return watched.some((link) => threadPullRequestKeyOf(link) === key);
+    return watched.some((link) => {
+      if (threadPullRequestKeyOf(link) === key) return true;
+      const canonical = sourceControlClients.parseChangeRequestUrl(link.url);
+      return canonical !== null && threadPullRequestKeyOf(canonical.link) === key;
+    });
   }
   return typeof watch.number === "number"
     ? watched.some((link) => link.number === watch.number)
@@ -67,7 +72,15 @@ export function presentEndedPullRequestWatches(
   let marked: Array<Row> | null = null;
   rows.forEach((row, index) => {
     const watch = startedWatchOf(row, threadId);
-    if (watch === null || row.item.type !== "dynamic_tool" || isWatched(watch, watched)) return;
+    if (watch === null || row.item.type !== "dynamic_tool") return;
+    const finished = DateTime.toEpochMillis(row.item.completedAt ?? row.item.updatedAt);
+    if (
+      isWatched(
+        watch,
+        watched.filter((link) => Date.parse(link.watch!.startedAt) <= finished),
+      )
+    )
+      return;
     let ended = endedRows.get(row);
     if (ended === undefined) {
       ended = { ...row, item: { ...row.item, output: watch.output } };

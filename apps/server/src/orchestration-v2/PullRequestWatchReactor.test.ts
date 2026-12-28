@@ -1542,7 +1542,27 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         },
       );
 
-      yield* watch({ watching: true, wakeOn: "checks" });
+      // The last allowed comment would end the old watch. It cannot end its replacement.
+      yield* watch({ watching: true, wakeOn: "reviews" });
+      yield* sweep;
+      const prior = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+      assert.isDefined(prior);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make("near-comment-limit"),
+        threadId,
+        ...key,
+        startedAt: prior.startedAt,
+        watch: { ...prior, wakes: 9 },
+      });
+      yield* comment;
+      duringRead = watch({ watching: true, wakeOn: "checks" }).pipe(Effect.orDie, Effect.asVoid);
+      yield* sweep;
+      duringRead = Effect.void;
+      assert.equal(
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.wakeOn,
+        "checks",
+      );
       yield* sweep;
       yield* comment;
       yield* sweep;
@@ -1653,6 +1673,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* sweep;
         assert.deepEqual(yield* read, failed);
 
+        yield* reads.report(PullRequestWatchReads.watchGroupKey(projectId, key), {
+          checksReadAt: Date.parse(since),
+        });
+        assert.deepEqual((yield* read).failure, { ...failed.failure, scope: "reviews" });
         broken = "activity";
         yield* sweep;
         const partial = yield* now;

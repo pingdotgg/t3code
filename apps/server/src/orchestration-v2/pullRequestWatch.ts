@@ -282,6 +282,11 @@ function withholdNews(
           told.awaitingApproval?.includes(key),
         ),
       }),
+      ...(withheld.has("no-checks") && {
+        checksAwaitedSince: watch.checksAwaitedSince,
+        checksExpected: watch.checksExpected,
+        checksPending: watch.checksPending,
+      }),
       ...(withheld.has("remarks") && {
         remarksThrough: watch.remarksThrough,
         remarkIds: watch.remarkIds,

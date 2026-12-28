@@ -4168,7 +4168,17 @@ const make = Effect.gen(function* () {
                   host: project.host,
                   number: input.number,
                 })
-                .pipe(Effect.mapError(toPullRequestError("watchFingerprint"))),
+                .pipe(
+                  Effect.map((value) =>
+                    value === null
+                      ? null
+                      : {
+                          ...value,
+                          observedAt: value.observedAt ?? clock.currentTimeMillisUnsafe(),
+                        },
+                  ),
+                  Effect.mapError(toPullRequestError("watchFingerprint")),
+                ),
         ),
       );
     },

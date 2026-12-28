@@ -1287,6 +1287,19 @@ The guide gains a section called Failed checks.
   };
 
   it("starts the no-checks clock while a fresh watch awaits its baseline", () => {
+    const empty = detail({ checks: [] });
+    const started = evaluate(
+      watch({ awaitingBaseline: "all", wakeOn: "reviews" }),
+      empty,
+      noRemarks,
+      0,
+    );
+    const delayed = evaluate(started.next, empty, noRemarks, 900000);
+    assert.deepEqual(delayed.changes, []);
+    assert.deepEqual(
+      kindsOf(evaluate({ ...delayed.next, wakeOn: "checks" }, empty, noRemarks, 960000)),
+      ["no-checks"],
+    );
     assert.deepEqual(
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
       ["no-checks"],
