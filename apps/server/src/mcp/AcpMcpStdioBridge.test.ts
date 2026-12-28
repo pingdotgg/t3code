@@ -203,9 +203,13 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
-  it.effect("forwards server requests and notices from the event stream", () =>
+  it.effect("uses a POST subscription instead of the unsupported GET event stream", () =>
     Effect.gen(function* () {
-      const streamOpened = Promise.withResolvers<void>();
+      const streamAttempted = Promise.withResolvers<{
+        readonly method: string;
+        readonly body: string;
+        readonly headers: Headers;
+      }>();
       const serverRequestWritten = Promise.withResolvers<void>();
       let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
       const input = new NodeStream.PassThrough();
@@ -223,12 +227,32 @@ describe("AcpMcpStdioBridge", () => {
         },
         fetchImplementation: async (_url, init) => {
           const request = new Request("http://127.0.0.1:1/mcp", init);
-          if (request.method === "GET") {
+          const message = (init?.body === undefined ? {} : JSON.parse(String(init.body))) as {
+            id?: unknown;
+            method?: string;
+          };
+          if (message.method === "initialize") {
+            return Response.json(
+              { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2026-07-28" } },
+              { headers: { "mcp-session-id": "session-42" } },
+            );
+          }
+          if (request.method === "GET" || message.method === "subscriptions/listen") {
+            streamAttempted.resolve({
+              method: request.method,
+              body: String(init?.body ?? ""),
+              headers: request.headers,
+            });
+            if (request.method === "GET") return new Response(null, { status: 405 });
             return new Response(
               new ReadableStream<Uint8Array>({
                 start: (controller) => {
                   streamController = controller;
-                  streamOpened.resolve();
+                  controller.enqueue(
+                    new TextEncoder().encode(
+                      'data: {"jsonrpc":"2.0","id":"t3-code-subscription-1","result":{"resultType":"complete"}}\n\n',
+                    ),
+                  );
                   controller.enqueue(
                     new TextEncoder().encode(
                       'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n',
@@ -244,20 +268,43 @@ describe("AcpMcpStdioBridge", () => {
               { headers: { "content-type": "text/event-stream" } },
             );
           }
-          const message = JSON.parse(String(init?.body)) as { id?: unknown; method?: string };
-          if (message.method === "initialize") {
-            return Response.json(
-              { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } },
-              { headers: { "mcp-session-id": "session-42" } },
-            );
-          }
           if (message.id === "root-1") streamController?.close();
           return new Response(null, { status: 202 });
         },
       });
       const fiber = yield* Effect.forkChild(bridge);
-      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
-      yield* Effect.promise(() => streamOpened.promise);
+      input.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2026-07-28",
+            capabilities: {},
+            clientInfo: { name: "agent", version: "1.0.0" },
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {},
+              "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+            },
+          },
+        })}\n`,
+      );
+      const stream = yield* Effect.promise(() => streamAttempted.promise);
+      expect(stream.method).toBe("POST");
+      expect(JSON.parse(stream.body)).toMatchObject({
+        method: "subscriptions/listen",
+        params: {
+          notifications: {
+            toolsListChanged: true,
+            promptsListChanged: true,
+            resourcesListChanged: true,
+          },
+        },
+      });
+      expect(stream.headers.get("mcp-method")).toBe("subscriptions/listen");
+      expect(stream.headers.get("mcp-session-id")).toBe("session-42");
+      expect(stream.headers.get("accept")).toBe("application/json, text/event-stream");
       yield* Effect.promise(() => serverRequestWritten.promise);
       input.write(`${JSON.stringify({ jsonrpc: "2.0", id: "root-1", result: { roots: [] } })}\n`);
       input.end();
@@ -267,6 +314,67 @@ describe("AcpMcpStdioBridge", () => {
         "notifications/tools/list_changed",
         "roots/list",
       ]);
+      expect(written).not.toContainEqual({
+        id: "t3-code-subscription-1",
+        result: { resultType: "complete" },
+      });
+    }),
+  );
+
+  it.effect("interrupts the scoped event stream when the bridge is stopped", () =>
+    Effect.gen(function* () {
+      const eventStreamStarted = Promise.withResolvers<void>();
+      let releaseEventStream: ((response: Response) => void) | undefined;
+      let eventStreamAborted = false;
+      const input = new NodeStream.PassThrough();
+      const bridge = runAcpMcpStdioBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        input,
+        output: { write: () => undefined },
+        fetchImplementation: async (_url, init) => {
+          const request = new Request("http://127.0.0.1:1/mcp", init);
+          const message = (init?.body === undefined ? {} : JSON.parse(String(init.body))) as {
+            method?: string;
+          };
+          if (message.method === "initialize") {
+            return Response.json(
+              { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2026-07-28" } },
+              { headers: { "mcp-session-id": "session-42" } },
+            );
+          }
+          if (request.method === "GET" || message.method === "subscriptions/listen") {
+            eventStreamStarted.resolve();
+            return new Promise<Response>((resolve, reject) => {
+              releaseEventStream = resolve;
+              request.signal.addEventListener("abort", () => {
+                eventStreamAborted = true;
+                reject(request.signal.reason);
+              });
+            });
+          }
+          return new Response(null, { status: 202 });
+        },
+      });
+      const fiber = yield* Effect.forkChild(bridge);
+      input.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {},
+            },
+          },
+        })}\n`,
+      );
+      yield* Effect.promise(() => eventStreamStarted.promise);
+      yield* Fiber.interrupt(fiber);
+      releaseEventStream?.(new Response(null, { status: 204 }));
+
+      expect(eventStreamAborted).toBe(true);
     }),
   );
 

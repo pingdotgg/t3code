@@ -90,6 +90,17 @@ function protocolVersionClaimOf(envelope: JsonRpcEnvelope): string | null {
   return typeof version === "string" && version.length > 0 ? version : null;
 }
 
+function protocolMetadataOf(envelope: JsonRpcEnvelope): Record<string, unknown> | null {
+  const params = envelope.params;
+  const metadata =
+    typeof params === "object" && params !== null
+      ? (params as { readonly _meta?: unknown })._meta
+      : undefined;
+  return typeof metadata === "object" && metadata !== null && !Array.isArray(metadata)
+    ? (metadata as Record<string, unknown>)
+    : null;
+}
+
 const BASE64_HEADER_PREFIX = "=?base64?";
 const BASE64_HEADER_SUFFIX = "?=";
 
@@ -255,8 +266,10 @@ function callAcpMcpTool(options: {
 export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.Effect<void> {
   const fetchImplementation = options.fetchImplementation ?? fetch;
   return Effect.gen(function* () {
+    const bridgeScope = yield* Effect.scope;
     let sessionId: string | null = null;
     let protocolVersion: string | null = null;
+    let protocolMetadata: Record<string, unknown> | null = null;
     let sessionGeneration = 0;
     const running = new Set<Fiber.Fiber<void>>();
     let eventStream: Fiber.Fiber<void> | undefined;
@@ -304,6 +317,9 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
           sessionGeneration += 1;
           sessionId = null;
           protocolVersion = null;
+          protocolMetadata = protocolMetadataOf(envelope);
+        } else if (envelope.method === "server/discover") {
+          protocolMetadata = protocolMetadataOf(envelope);
         }
         const requestGeneration = sessionGeneration;
         const requestProtocolVersion = protocolVersionClaimOf(envelope) ?? protocolVersion;
@@ -344,10 +360,22 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         yield* Stream.runForEach(responsePayloads(response, bridgeError), (payload) =>
           handleServerPayload(payload, requestGeneration),
         );
-        if (envelope.method === "initialize" && requestGeneration === sessionGeneration) {
-          const runFork = Effect.runForkWith(yield* Effect.context<never>());
-          eventStream = runFork(openEventStream(requestGeneration));
-          running.add(eventStream);
+        if (
+          (envelope.method === "initialize" || envelope.method === "server/discover") &&
+          requestGeneration === sessionGeneration &&
+          protocolVersion === "2026-07-28" &&
+          protocolMetadata !== null &&
+          eventStream === undefined
+        ) {
+          eventStream = yield* Effect.forkIn(
+            openEventStream(
+              requestGeneration,
+              `t3-code-subscription-${requestGeneration}`,
+              protocolMetadata,
+            ),
+            bridgeScope,
+            { startImmediately: true },
+          );
         }
       },
       (effect, _line, envelope) =>
@@ -386,20 +414,52 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       );
     });
 
-    const openEventStream = (requestGeneration: number) =>
+    const handleEventPayload = Effect.fn("AcpMcpStdioBridge.handleEventPayload")(function* (
+      payload: unknown,
+      requestGeneration: number,
+      subscriptionId: string,
+    ): Effect.fn.Return<void> {
+      for (const entry of Array.isArray(payload) ? payload : [payload]) {
+        const envelope = asEnvelope(entry);
+        if (envelope?.id === subscriptionId) continue;
+        yield* handleServerPayload(entry, requestGeneration);
+      }
+    });
+
+    const openEventStream = (
+      requestGeneration: number,
+      subscriptionId: string,
+      metadata: Record<string, unknown>,
+    ) =>
       Effect.tryPromise({
         try: (signal) => {
+          const message = {
+            jsonrpc: "2.0",
+            id: subscriptionId,
+            method: "subscriptions/listen",
+            params: {
+              _meta: metadata,
+              notifications: {
+                toolsListChanged: true,
+                promptsListChanged: true,
+                resourcesListChanged: true,
+              },
+            },
+          };
           return fetchImplementation(options.endpoint, {
-            method: "GET",
+            method: "POST",
             headers: {
-              accept: "text/event-stream",
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
               authorization: options.authorization,
               ...(options.toolExposure === undefined
                 ? {}
                 : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
               ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
               ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
+              ...routingHeadersOf(message),
             },
+            body: JSON.stringify(message),
             signal,
           });
         },
@@ -408,9 +468,13 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         Effect.flatMap((response) =>
           response.ok && response.headers.get("content-type")?.includes("text/event-stream")
             ? Stream.runForEach(responsePayloads(response, bridgeError), (payload) =>
-                handleServerPayload(payload, requestGeneration),
+                handleEventPayload(payload, requestGeneration, subscriptionId),
               )
-            : discardResponseBody(response),
+            : response.ok
+              ? Stream.runForEach(responsePayloads(response, bridgeError), (payload) =>
+                  handleEventPayload(payload, requestGeneration, subscriptionId),
+                )
+              : discardResponseBody(response),
         ),
         Effect.ignore,
       );
@@ -476,9 +540,13 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       Stream.runForEach(dispatch),
       Effect.ignoreCause,
     );
-    if (eventStream !== undefined) yield* Fiber.interrupt(eventStream);
+    if (eventStream !== undefined) {
+      const stream = eventStream;
+      eventStream = undefined;
+      yield* Fiber.interrupt(stream);
+    }
     yield* Fiber.awaitAll(running);
-  });
+  }).pipe(Effect.scoped);
 }
 
 async function readStdin(): Promise<string> {
