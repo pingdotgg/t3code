@@ -428,20 +428,18 @@ export function SourceControlWritingSettingsSection() {
                         updateSettings({ reviewGuideModelSelection: null });
                         return;
                       }
-                      const seedCandidates = [
-                        activeSelection,
-                        reviewGuideSelection,
-                        ...projectAgentProviders.map((provider) =>
-                          resolveAppModelSelectionState(settings, [provider]),
-                        ),
-                      ];
-                      const isUsableSeed = (candidate: typeof activeSelection) =>
-                        projectAgentProviders.some(
-                          (provider) => provider.instanceId === candidate.instanceId,
-                        ) &&
-                        reviewGuideModelDisabledReason(candidate.instanceId, candidate.model) ===
-                          null;
-                      const seed = seedCandidates.find(isUsableSeed) ?? reviewGuideSelection;
+                      const writerIsAgent = projectAgentProviders.some(
+                        (provider) => provider.instanceId === activeSelection.instanceId,
+                      );
+                      const seed = separateModelSeed({
+                        key: "reviewGuideModelSelection",
+                        targets,
+                        source: target,
+                        settings,
+                        providers: projectAgentProviders,
+                        entries: instanceEntries,
+                        preferred: writerIsAgent ? activeSelection : reviewGuideSelection,
+                      });
                       const reason = reviewGuideModelDisabledReason(seed.instanceId, seed.model);
                       if (reason) {
                         toastManager.add({
@@ -451,13 +449,7 @@ export function SourceControlWritingSettingsSection() {
                         });
                         return;
                       }
-                      updateSettings({
-                        reviewGuideModelSelection: createModelSelection(
-                          seed.instanceId,
-                          seed.model,
-                          seed.options,
-                        ),
-                      });
+                      updateSettings({ reviewGuideModelSelection: seed });
                     }}
                     aria-label={gt`Use a separate review guide model`}
                   />

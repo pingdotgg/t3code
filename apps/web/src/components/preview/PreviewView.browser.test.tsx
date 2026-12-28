@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   idleDesktopTab: false,
   idleDesktopOverlay: false,
   loading: false,
+  unreachableDesktopOverlay: false,
   nativeServerTab: false,
   streamedServerTab: false,
   serverEpoch: null as string | null,
@@ -116,7 +117,15 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
         hasWebContents: true,
         navStatus: mocks.idleDesktopOverlay
           ? { _tag: "Idle" }
-          : { _tag: "Success", url: "http://example.com/", title: "Example" },
+          : mocks.unreachableDesktopOverlay
+            ? {
+                _tag: "LoadFailed",
+                url: "http://example.com/",
+                title: "",
+                code: -2,
+                description: "ERR_FAILED",
+              }
+            : { _tag: "Success", url: "http://example.com/", title: "Example" },
         canGoBack: false,
         canGoForward: false,
         loading: mocks.loading,
@@ -253,6 +262,7 @@ function setup() {
   mocks.idleDesktopTab = false;
   mocks.idleDesktopOverlay = false;
   mocks.loading = false;
+  mocks.unreachableDesktopOverlay = false;
   mocks.nativeServerTab = false;
   mocks.streamedServerTab = false;
   mocks.serverEpoch = null;
@@ -364,5 +374,15 @@ describe("PreviewView", () => {
     const recentCard = page.getByRole("button", { name: /Example docs/ });
     await expect.element(recentCard).toBeDisabled();
     await expect.element(page.getByRole("button", { name: /Vite/ })).toBeDisabled();
+  });
+
+  it("keeps Stop recording enabled when the recorded page fails", async () => {
+    setup();
+    mocks.unreachableDesktopOverlay = true;
+    mocks.recordingRuntimeTabId = TEST_RUNTIME_TAB_ID;
+    mocks.recordingTabIds = new Set([TEST_RUNTIME_TAB_ID]);
+    await using _screen = await render(view());
+
+    await expect.element(page.getByRole("button", { name: "Stop recording" })).toBeEnabled();
   });
 });
