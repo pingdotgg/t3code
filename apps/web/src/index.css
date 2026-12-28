@@ -850,7 +850,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   [data-model-picker-keyboard] [data-slot="combobox-item"][data-highlighted] .model-picker-name {
     width: max-content;
     translate: min(0px, 100cqw - 100%);
-    transition: translate 900ms ease-in-out 250ms;
+    /* A steady reading speed: about 20 characters are in view, and each hidden one adds time. */
+    transition: translate max(600ms, (var(--name-length) - 20) * 75ms)
+      cubic-bezier(0.3, 0.1, 0.7, 0.9) 250ms;
   }
 }
 

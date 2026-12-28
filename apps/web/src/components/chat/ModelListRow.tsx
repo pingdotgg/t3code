@@ -1,6 +1,6 @@
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, type CSSProperties } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
@@ -54,6 +54,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
     name: props.name,
     subProvider: props.subProvider,
   };
+  const displayName = getDisplayModelName(model);
 
   const row = (
     <ComboboxItem
@@ -87,8 +88,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-2">
           <div className="@container min-w-0 flex-1 overflow-hidden text-sm font-normal leading-snug">
-            <span className="model-picker-name block truncate wrap-anywhere motion-reduce:whitespace-normal pointer-coarse:whitespace-normal">
-              {getDisplayModelName(model)}
+            <span
+              className="model-picker-name block truncate wrap-anywhere motion-reduce:whitespace-normal pointer-coarse:whitespace-normal"
+              style={{ "--name-length": displayName.length } as CSSProperties}
+            >
+              {displayName}
             </span>
             <span className="sr-only">
               , {props.providerDisplayName}
