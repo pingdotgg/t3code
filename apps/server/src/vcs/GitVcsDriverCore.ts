@@ -6393,7 +6393,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         () => releaseIndexLock(lockPath),
       ).pipe(Effect.ignore({ log: true }));
       return {
-        headMoved: readHead.pipe(Effect.map((current) => current !== head)),
+        // Like --only, hold the index lock: a commit or merge made meanwhile would be undone.
+        whileLocked: <A, E>(commit: Effect.Effect<A, E>) =>
+          Effect.acquireUseRelease(
+            fileSystem.writeFile(lockPath, new Uint8Array(), { flag: "wx" }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new GitCommandError({
+                    operation: "GitVcsDriver.commit.lockIndex",
+                    command: "git commit",
+                    cwd,
+                    detail: "Another Git process is using this repository. Try again.",
+                    cause,
+                  }),
+              ),
+            ),
+            () =>
+              Effect.gen(function* () {
+                const merge = yield* executeGit(
+                  "GitVcsDriver.commit.mergeHead",
+                  cwd,
+                  ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+                  { allowNonZeroExit: true },
+                );
+                if (merge.exitCode === 0 || (yield* readHead) !== head) {
+                  return yield* new GitCommandError({
+                    operation: "GitVcsDriver.commit",
+                    command: "git commit",
+                    cwd,
+                    detail: `Another commit or merge was made at ${cwd}. Nothing was committed. Try again.`,
+                  });
+                }
+                return yield* commit;
+              }),
+            () => releaseIndexLock(lockPath),
+          ),
         // Stages the selection on top of HEAD, away from what else is staged in the real index.
         stageSelection: Effect.fnUntraced(function* (filePaths: readonly string[]) {
           const env = { GIT_INDEX_FILE: path.join(directory, "selection") };
@@ -6603,13 +6637,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
-          // Unlike --only, committing this index would undo a commit made since HEAD was read.
-          if (snapshot && selectionEnv && (yield* snapshot.headMoved)) {
-            return yield* new GitCommandError({
-              ...gitCommandContext({ operation: "GitVcsDriver.commit", cwd, args: ["commit"] }),
-              detail: `Another commit was made at ${cwd}. Nothing was committed. Try again.`,
-            });
-          }
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
           const args = [
             ...(selection ? ["-c", "core.abbrev=no"] : []),
@@ -6642,13 +6669,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     options.progress?.onOutputLine?.({ stream: "stderr", text: line }) ??
                     Effect.void,
                 };
-          const result = yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
+          const runCommit = executeGit("GitVcsDriver.commit.commit", cwd, args, {
             maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
             env: selectionEnv,
             stdin: onlySelection?.stdin,
             ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
             ...(progress ? { progress } : {}),
           });
+          const result = yield* snapshot && selectionEnv
+            ? snapshot.whileLocked(runCommit)
+            : runCommit;
           return { selection, result };
         }).pipe(Effect.onError(() => snapshot?.restore ?? Effect.void));
       }),
