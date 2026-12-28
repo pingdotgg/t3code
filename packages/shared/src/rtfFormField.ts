@@ -10,7 +10,8 @@ const RTF_NAMED_CHARACTER = /^(?:e[mn]dash|bullet|[lr](?:dbl)?quote|e[mn]space|q
 // A drop-down form field keeps its choice in the instruction: \ffres indexes the {\*\ffl entry}
 // groups. Given the offset after a \fldinst word, the returned function answers with the offset
 // after the chosen entry's \ffl word, or nothing when the field caches result text to show instead.
-export function rtfDropDownChoices(source: string) {
+// A check box (\fftype1) keeps its state in the same words; the answer for one is its mark.
+export function rtfFormFieldChoices(source: string) {
   const token = new RegExp(RTF_FIELD_TOKEN);
   // An instruction is scanned once, however many \fldinst words it repeats.
   let scannedThrough = 0;
@@ -25,25 +26,28 @@ export function rtfDropDownChoices(source: string) {
     return match;
   };
 
-  return (instruction: number): number | undefined => {
+  return (instruction: number): number | "☒" | "☐" | undefined => {
     if (instruction < scannedThrough) return;
     token.lastIndex = instruction;
     scannedThrough = source.length;
     const entries: number[] = [];
     let chosen: number | undefined;
     let byDefault = 0;
+    let checkBox = false;
     let depth = 1;
     for (let match; depth > 0 && (match = next());) {
       if (match[0] === "{") depth++;
       else if (match[0] === "}") depth--;
       else if (match[1] === "ffl") entries.push(token.lastIndex);
+      else if (match[1] === "fftype") checkBox = match[2] === "1";
       else if (match[1] === "ffres") chosen = Number(match[2]);
       else if (match[1] === "ffdefres") byDefault = Number(match[2]);
     }
     if (depth > 0) return;
     scannedThrough = token.lastIndex;
-    const entry = entries[chosen === undefined || chosen === RTF_UNSET_CHOICE ? byDefault : chosen];
-    if (entry === undefined) return;
+    const choice = chosen === undefined || chosen === RTF_UNSET_CHOICE ? byDefault : chosen;
+    const shown = checkBox ? (choice ? "☒" : "☐") : entries[choice];
+    if (shown === undefined) return;
 
     // The rest of the field is its result. Text there is what the field shows, unless it sits in
     // an ignorable destination such as a bookmark. Stopping at a nested field keeps the scans of
@@ -63,6 +67,6 @@ export function rtfDropDownChoices(source: string) {
       )
         return;
     }
-    return depth < 0 ? entry : undefined;
+    return depth < 0 ? shown : undefined;
   };
 }
