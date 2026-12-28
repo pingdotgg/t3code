@@ -872,7 +872,9 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       aria-labelledby="publish-protocol-label"
                       disabled={publishRepositoryAction.isPending}
                     >
-                      <Toggle value="ssh">SSH</Toggle>
+                      <Toggle value="ssh">
+                        <T>SSH with HTTPS fallback</T>
+                      </Toggle>
                       <Toggle value="https">HTTPS</Toggle>
                     </ToggleGroup>
                   </div>

@@ -3407,6 +3407,7 @@
   "18c4c0ec6803e392": "Avancé",
   "3c6d1caef66f3135": "Remote",
   "3309a41a16389eaa": "Protocole",
+  "4dc23e7398b6bb84": "SSH avec basculement HTTPS",
   "52f7c129588fb5af": ["Publication du dépôt sur ", { "i": 1, "v": "v" }, "..."],
   "1f1233e893f475ff": "Échec de la publication",
   "e0903285cf8e1655": ["Ouvrir sur ", { "i": 1, "v": "v" }],

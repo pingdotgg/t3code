@@ -2899,6 +2899,7 @@
   "18c4c0ec6803e392": "Advanced",
   "3c6d1caef66f3135": "Remote",
   "3309a41a16389eaa": "Protocol",
+  "4dc23e7398b6bb84": "SSH with HTTPS fallback",
   "52f7c129588fb5af": ["Publishing repository to ", { "i": 1, "v": "v" }, "..."],
   "1f1233e893f475ff": "Publish failed",
   "e0903285cf8e1655": ["Open on ", { "i": 1, "v": "v" }],

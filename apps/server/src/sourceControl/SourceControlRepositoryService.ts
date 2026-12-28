@@ -661,7 +661,7 @@ export const make = Effect.gen(function* () {
       const remoteUrl = selectRemoteUrl(urls, input.protocol);
       // Git can refuse the remote's name, and the next try has to go on from here.
       unpushedRepositories.set(attemptKey, created);
-      const remoteName =
+      let remoteName =
         created.remoteName ??
         (yield* git.ensureRemote({
           cwd: input.cwd,
@@ -696,7 +696,14 @@ export const make = Effect.gen(function* () {
               env: { GIT_CONFIG: undefined },
               ...options,
             })
-            .pipe(Effect.mapError(notSet));
+            .pipe(
+              Effect.retry({
+                schedule: Schedule.spaced("50 millis"),
+                times: 10,
+                while: (error) => error.reason === "config_locked",
+              }),
+              Effect.mapError(notSet),
+            );
         // The repository key leaves these out, but another port can be another server, and Git
         // sends an ssh:// query or fragment as part of the path.
         const suffixOf = (address: string) => {
@@ -738,11 +745,41 @@ export const make = Effect.gen(function* () {
         const setUrl = (value: string) =>
           run(["remote", "set-url", "--", remoteName, value], { writesSharedConfig: true });
         yield* setUrl(url).pipe(
-          Effect.andThen(checkPushes),
-          Effect.onError(() => Effect.ignore(setUrl(previous.stdout.slice(0, -1)))),
+          Effect.andThen(
+            checkPushes.pipe(
+              Effect.tapError(() =>
+                setUrl(previous.stdout.slice(0, -1)).pipe(
+                  Effect.tapError((rollbackError) =>
+                    Effect.logError(
+                      "Failed to restore the publish remote after destination validation",
+                      {
+                        cause: rollbackError,
+                      },
+                    ),
+                  ),
+                  Effect.ignore,
+                ),
+              ),
+            ),
+          ),
         );
       });
-      if (unpushed !== undefined) yield* pointRemoteAt(remoteUrl, "Nothing was pushed");
+      if (unpushed !== undefined) {
+        if (
+          !(yield* git.remoteExists({
+            cwd: input.cwd,
+            remoteName,
+          }))
+        ) {
+          remoteName = yield* git.ensureRemote({
+            cwd: input.cwd,
+            preferredName: remoteName,
+            url: remoteUrl,
+          });
+          unpushedRepositories.set(attemptKey, { urls, remoteName });
+        }
+        yield* pointRemoteAt(remoteUrl, "Nothing was pushed");
+      }
 
       // Empty repos cannot push HEAD; report partial success because the remote already exists.
       const hasCommits = yield* git

@@ -3836,6 +3836,7 @@
   "18c4c0ec6803e392": "Zaawansowane",
   "3c6d1caef66f3135": "Remote",
   "3309a41a16389eaa": "Protokół",
+  "4dc23e7398b6bb84": "SSH z awaryjnym przejściem na HTTPS",
   "52f7c129588fb5af": ["Publikowanie repozytorium na ", { "i": 1, "v": "v" }, "..."],
   "1f1233e893f475ff": "Publikacja nie powiodła się",
   "e0903285cf8e1655": ["Otwórz na ", { "i": 1, "v": "v" }],

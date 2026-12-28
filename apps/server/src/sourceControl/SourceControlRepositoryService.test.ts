@@ -15,6 +15,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -610,6 +611,132 @@ it.effect("publishes to the remote name returned by ensureRemote", () => {
   );
 });
 
+it.effect("retries URL changes and rollback while the config is locked", () => {
+  let created = false;
+  let pushAttempts = 0;
+  let setUrlAttempts = 0;
+  let remoteUrl = CLONE_URLS.sshUrl;
+  const foreign = "https://evil.example/other.git";
+
+  return Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const error = yield* Effect.flip(
+      service.publishRepository({
+        cwd: "/workspace",
+        provider: SourceControlProviderKind.make("github"),
+        repository: "octocat/t3code",
+        visibility: "private",
+        protocol: "ssh",
+      }),
+    );
+
+    assert.include(error.detail, "SSH authentication was rejected");
+    assert.equal(setUrlAttempts, 0);
+
+    const retryError = yield* TestClock.withLive(
+      Effect.flip(
+        service.publishRepository({
+          cwd: "/workspace",
+          provider: SourceControlProviderKind.make("github"),
+          repository: "octocat/t3code",
+          visibility: "private",
+          protocol: "https",
+        }),
+      ),
+    );
+
+    assert.include(retryError.detail, "Nothing was pushed");
+    assert.strictEqual(remoteUrl, CLONE_URLS.sshUrl);
+    assert.equal(setUrlAttempts, 4);
+  }).pipe(
+    Effect.provide(
+      layer({
+        provider: makeProvider({
+          createRepository: () =>
+            Effect.suspend(() => {
+              if (!created) {
+                created = true;
+                return Effect.succeed(CLONE_URLS);
+              }
+              return Effect.fail(
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "createRepository",
+                  cwd: "/workspace",
+                  detail: "name already exists",
+                  cause: { userFacingDetail: "name already exists" },
+                }),
+              );
+            }),
+        }),
+        git: {
+          remoteExists: () => Effect.succeed(true),
+          ensureRemote: () => Effect.succeed("origin"),
+          execute: (input) => {
+            const [command, subcommand] = input.args;
+            if (command === "ls-remote") {
+              return Effect.succeed({ ...processOutput(), stdout: input.args.at(-1)! });
+            }
+            if (command === "remote" && subcommand === "get-url") {
+              return Effect.suspend(() =>
+                Effect.succeed({ ...processOutput(), stdout: `${remoteUrl}\n` }),
+              );
+            }
+            if (command === "config" && subcommand === "--get-all") {
+              return Effect.succeed({
+                ...processOutput(),
+                exitCode: ChildProcessSpawner.ExitCode(1),
+              });
+            }
+            if (command === "config" && subcommand === "-z") {
+              return Effect.succeed({ ...processOutput(), stdout: `${remoteUrl}\0` });
+            }
+            if (command === "remote" && subcommand === "set-url") {
+              return Effect.suspend(() => {
+                setUrlAttempts += 1;
+                if (setUrlAttempts === 1 || setUrlAttempts === 3) {
+                  return Effect.fail(
+                    new GitCommandError({
+                      operation: input.operation,
+                      command: "git remote set-url",
+                      cwd: input.cwd,
+                      reason: "config_locked",
+                      detail: "Another Git process kept the repository's config locked.",
+                    }),
+                  );
+                }
+                remoteUrl = input.args.at(-1)!;
+                if (setUrlAttempts === 2) remoteUrl = foreign;
+                return Effect.succeed(processOutput());
+              });
+            }
+            return Effect.succeed(processOutput());
+          },
+          pushCurrentBranch: () => {
+            pushAttempts += 1;
+            return pushAttempts === 1
+              ? Effect.fail(
+                  new GitCommandError({
+                    operation: "GitVcsDriver.pushCurrentBranch",
+                    command: "git push",
+                    cwd: "/workspace",
+                    reason: "authentication_failed",
+                    detail: "Git command exited with a non-zero status.",
+                  }),
+                )
+              : Effect.succeed({
+                  status: "pushed" as const,
+                  branch: "main",
+                  upstreamBranch: "origin/main",
+                  setUpstream: true,
+                });
+          },
+        },
+      }),
+    ),
+  );
+});
+
 interface PublishProject {
   readonly ours: string;
   readonly foreign: string;
@@ -720,6 +847,19 @@ it.effect("a retried publish pushes to the repository the first try created", ()
       [{ protocol: "ssh" }, { protocol: "https" }],
       // A host alias, as people with several accounts use it.
       () => [["config", "url.git@work.invalid:.insteadOf", "git@github.invalid:"]],
+    );
+
+    assert.strictEqual(result._tag, "Success");
+    assert.include(after, `remote.origin.url=${ours}`);
+    assert.strictEqual(received.ours, "refs/heads/main");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("recreates a remembered remote before retrying a failed publish", () =>
+  Effect.gen(function* () {
+    const { result, ours, after, received } = yield* publishFromProject(
+      [{ protocol: "ssh" }, { protocol: "https" }],
+      () => [["remote", "remove", "origin"]],
     );
 
     assert.strictEqual(result._tag, "Success");

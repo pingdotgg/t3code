@@ -3151,6 +3151,7 @@
   "18c4c0ec6803e392": "Avancerat",
   "3c6d1caef66f3135": "Remote",
   "3309a41a16389eaa": "Protokoll",
+  "4dc23e7398b6bb84": "SSH med HTTPS-reserv",
   "52f7c129588fb5af": ["Publicerar repot till ", { "i": 1, "v": "v" }, "..."],
   "1f1233e893f475ff": "Publiceringen misslyckades",
   "e0903285cf8e1655": ["Öppna på ", { "i": 1, "v": "v" }],

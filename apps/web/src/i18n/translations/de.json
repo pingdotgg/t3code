@@ -3537,6 +3537,7 @@
   "18c4c0ec6803e392": "Erweitert",
   "3c6d1caef66f3135": "Remote",
   "3309a41a16389eaa": "Protokoll",
+  "4dc23e7398b6bb84": "SSH mit HTTPS-Fallback",
   "52f7c129588fb5af": ["Repository wird auf ", { "i": 1, "v": "v" }, " veröffentlicht..."],
   "1f1233e893f475ff": "Veröffentlichen fehlgeschlagen",
   "e0903285cf8e1655": ["Auf ", { "i": 1, "v": "v" }, " öffnen"],

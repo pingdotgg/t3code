@@ -3381,6 +3381,7 @@
   "18c4c0ec6803e392": "Avanzado",
   "3c6d1caef66f3135": "Remoto",
   "3309a41a16389eaa": "Protocolo",
+  "4dc23e7398b6bb84": "SSH con fallback HTTPS",
   "52f7c129588fb5af": ["Publicando el repositorio en ", { "i": 1, "v": "v" }, "..."],
   "1f1233e893f475ff": "Falló la publicación",
   "e0903285cf8e1655": ["Abrir en ", { "i": 1, "v": "v" }],
