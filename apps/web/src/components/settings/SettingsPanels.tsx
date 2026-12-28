@@ -2204,7 +2204,8 @@ export function ThreadsSettingsPanel() {
     settings,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
-  const mixedTextGenerationModel = useScopedModelMixed("textGenerationModelSelection");
+  const mixedTextGenerationModel =
+    useScopedModelMixed("textGenerationModelSelection") && isTextGenerationModelDirty;
 
   return (
     <SettingsPageContainer>
@@ -2485,7 +2486,7 @@ export function ThreadsSettingsPanel() {
                         {
                           ...settings,
                           textGenerationModelSelection: pickModelSelection(
-                            textGenerationModelSelection,
+                            mixedTextGenerationModel ? null : textGenerationModelSelection,
                             instanceId,
                             model,
                           ),
@@ -2496,7 +2497,7 @@ export function ThreadsSettingsPanel() {
                     });
                   }}
                 />
-                {textGenInstanceEntry ? (
+                {textGenInstanceEntry && !mixedTextGenerationModel ? (
                   <TraitsPicker
                     provider={textGenProvider}
                     models={textGenInstanceEntry?.models ?? []}

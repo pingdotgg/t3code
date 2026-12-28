@@ -970,6 +970,55 @@ describe("model selections across environments", () => {
     ]);
   });
 
+  it("keeps an older server's matching ID without using its email to infer a different ID", () => {
+    const { subscriptionAccount: _flag, ...auth } = local.auth;
+    const patch = { defaultModelSelection: selection };
+    expect(
+      planScopedSettingsPatch(
+        all,
+        [configured[0]!, environment("Server", { settings: localSettings })],
+        patch,
+        options([{ ...local, auth }]),
+      ).serverWrites[1]?.patch,
+    ).toEqual(patch);
+    expect(
+      planScopedSettingsPatch(all, configured, patch, options([{ ...remote, auth }])).serverWrites,
+    ).toEqual([]);
+  });
+
+  it("matches the same Claude organization across plan label changes", () => {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const models = [{ ...local.models[0]!, slug: "claude-sonnet-4-6", name: "Sonnet" }];
+    const a = {
+      ...local,
+      driver,
+      models,
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      auth: { ...local.auth, type: "max" },
+    };
+    const b = {
+      ...remote,
+      driver,
+      models,
+      instanceId: ProviderInstanceId.make("claude_work"),
+      auth: { ...remote.auth, type: "maxplan" },
+    };
+    const choice = { instanceId: a.instanceId, model: models[0]!.slug };
+    const plan = planScopedSettingsPatch(
+      all,
+      [
+        environment("Laptop", { settings: accountSettings(a) }),
+        environment("Server", { settings: accountSettings(b) }),
+      ],
+      { defaultModelSelection: choice },
+      options([b], a),
+    );
+    expect(plan.serverWrites[1]?.patch.defaultModelSelection).toEqual({
+      ...choice,
+      instanceId: b.instanceId,
+    });
+  });
+
   it("requires a compatible text provider and never redirects to a shadowing API", () => {
     const patch = { textGenerationModelSelection: selection };
     expect(
@@ -1043,19 +1092,23 @@ describe("model selections across environments", () => {
     expect(mixed(laptopChoice, server(high))).toBe(true);
   });
 
-  it("reports conflicting aliases even when the first account matches both other servers", () => {
+  it("compares the saved account even when a new save would need to choose between aliases", () => {
     const server = modelTarget([remote], onServer);
     const both = modelTarget([local, remote], selection);
     expect(mixed(laptopChoice, both)).toBe(false);
-    expect(mixed(laptopChoice, server, both)).toBe(true);
-    expect(mixed(server, both, laptopChoice)).toBe(true);
+    expect(mixed(laptopChoice, server, both)).toBe(false);
+    expect(mixed(server, both, laptopChoice)).toBe(false);
   });
 
   it("does not send a queued model choice after the destination account disappears", async () => {
     const write = createScopedSettingsWriter((id) =>
       id === laptop.environmentId ? localSettings : remoteSettings,
     );
-    const providers = [remote];
+    // The local ID is occupied by a different credential on the destination.
+    const providers: ServerProvider[] = [
+      { ...local, auth: { status: "authenticated", type: "apiKey" } },
+      remote,
+    ];
     const patch = { defaultModelSelection: selection };
     const sent: EnvironmentId[] = [];
     const pending = write(
@@ -1068,7 +1121,7 @@ describe("model selections across environments", () => {
       vi.fn(),
     );
     // Server loses its account after planning, before either environment sends its write.
-    providers.length = 0;
+    providers.pop();
     const result = await pending;
     expect(sent).toEqual([laptop.environmentId]);
     expect(result.savedEnvironments).toMatchObject([{ environmentId: laptop.environmentId }]);

@@ -625,6 +625,7 @@ function CleanupModelRow() {
     settings,
   );
   const mixedCleanupModel = useScopedModelMixed("speechPostProcessingModelSelection");
+  const showPicker = dedicated || mixedCleanupModel;
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
@@ -652,12 +653,12 @@ function CleanupModelRow() {
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
-            {dedicated && (!hasProvider || !instanceEntry) ? (
+            {showPicker && (!hasProvider || !instanceEntry) ? (
               <span className="text-sm text-muted-foreground">
                 <T>No text generation providers available.</T>
               </span>
             ) : null}
-            {dedicated && hasProvider && instanceEntry ? (
+            {showPicker && hasProvider && instanceEntry ? (
               <>
                 <ProviderModelPicker
                   environmentId={environment?.environmentId ?? null}
@@ -668,26 +669,32 @@ function CleanupModelRow() {
                   modelOptionsByInstance={modelOptionsByInstance}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                   settingLabel={gt`Cleanup model`}
+                  {...(mixedCleanupModel ? { triggerLabel: gt`Mixed` } : {})}
                   getModelDisabledReason={modelDisabledReason}
                   onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
+                    setModel(
+                      pickModelSelection(mixedCleanupModel ? null : selection, instanceId, model),
+                    )
                   }
                 />
-                <TraitsPicker
-                  provider={instanceEntry.driverKind}
-                  models={instanceEntry.models}
-                  model={selection.model}
-                  modelOptions={selection.options ?? []}
-                  allowPromptInjectedEffort={false}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  onModelOptionsChange={(options) =>
-                    setModel(createModelSelection(selection.instanceId, selection.model, options))
-                  }
-                />
+                {!mixedCleanupModel ? (
+                  <TraitsPicker
+                    provider={instanceEntry.driverKind}
+                    models={instanceEntry.models}
+                    model={selection.model}
+                    modelOptions={selection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                    onModelOptionsChange={(options) =>
+                      setModel(createModelSelection(selection.instanceId, selection.model, options))
+                    }
+                  />
+                ) : null}
               </>
             ) : null}
             <Switch
-              checked={dedicated}
+              mixed={mixedCleanupModel}
+              checked={dedicated && !mixedCleanupModel}
               disabled={!dedicated && !hasProvider}
               onCheckedChange={(checked) =>
                 updateSettings({

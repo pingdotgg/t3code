@@ -36,18 +36,30 @@ export interface ScopedModelTarget {
   readonly settings: ServerSettings;
 }
 
-// Only accounts the provider declares as subscriptions, with a known workspace,
-// establish that two different local instance IDs refer to the same account.
-function subscriptionEmail({ auth }: ServerProvider) {
+function subscriptionEmail({ auth }: ServerProvider, sameSlot: boolean) {
   if (
     auth.status !== "authenticated" ||
-    auth.subscriptionAccount !== true ||
+    (!auth.subscriptionAccount && !sameSlot) ||
     auth.endpoint ||
     auth.endpointUnknown ||
     !auth.workspaceId?.trim()
   )
     return undefined;
   return auth.email?.trim().toLowerCase() || undefined;
+}
+
+// A plan label can change without changing the account. Never fall back from a verified
+// subscription to a different credential just because it has the same local ID.
+function sameAccount(a: ServerProvider, b: ServerProvider) {
+  if (a.driver !== b.driver) return false;
+  const sameId = a.instanceId === b.instanceId;
+  if (!a.auth.subscriptionAccount && !b.auth.subscriptionAccount) return sameId;
+  // Older servers omit the marker. They may confirm the same slot, never a different ID.
+  const sameSlot = sameId && a.auth.type === b.auth.type;
+  const email = subscriptionEmail(a, sameSlot);
+  const other = subscriptionEmail(b, sameSlot);
+  if (!email && !other) return sameId;
+  return email === other && a.auth.workspaceId === b.auth.workspaceId;
 }
 
 // Settings and provider snapshots can arrive separately when an ID changes drivers.
@@ -63,44 +75,28 @@ function matchingProviderInstance(
 ): ServerProvider | undefined {
   const source = from.providers.find((provider) => provider.instanceId === instanceId);
   if (!source || !currentDriver(source, from)) return undefined;
-  const found = to.providers.find((provider) => provider.instanceId === instanceId);
-  // Another driver can own the same ID on the destination; a verified account can still match elsewhere.
-  const exact =
-    found && found.driver === source.driver && currentDriver(found, to) ? found : undefined;
-  const email = subscriptionEmail(source);
-  if (!email) return exact;
-  const matches = (provider: ServerProvider) =>
-    provider.driver === source.driver &&
-    provider.auth.type === source.auth.type &&
-    provider.auth.workspaceId === source.auth.workspaceId &&
-    subscriptionEmail(provider) === email;
-  const candidates = to.providers.filter(matches);
-  // A verified account on another workspace cannot stand in for the selected one.
-  if (!candidates.length) return exact && !subscriptionEmail(exact) ? exact : undefined;
-  // A lone disabled account is still the same saved choice. Only disambiguate duplicates.
-  const eligible =
-    candidates.length === 1
-      ? candidates
-      : candidates.filter((provider) => {
-          if (provider.availability === "unavailable") return false;
-          const { instanceId, driver } = provider;
-          const { settings, projectId } = to;
-          // A named instance's settings can arrive after its catalog. Unknown is not disabled.
-          if (
-            !settings.providerInstances[instanceId] &&
-            instanceId !== defaultInstanceIdForDriver(driver)
-          ) {
-            return (
-              projectId === null ||
-              settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]
-                ?.enabled !== false
-            );
-          }
-          return resolveReportedProviderEnabled(settings, projectId, provider);
-        });
-  if (exact && eligible.includes(exact)) return exact;
-  const [match] = eligible;
-  return eligible.length === 1 && match && currentDriver(match, to) ? match : undefined;
+  const candidates = to.providers.filter((provider) => sameAccount(source, provider));
+  // An exact ID only wins among enabled instances of the selected account.
+  const eligible = candidates.filter((provider) => {
+    if (provider.availability === "unavailable") return false;
+    const { instanceId, driver } = provider;
+    const { settings, projectId } = to;
+    // A named instance's settings can arrive after its catalog. Unknown is not disabled.
+    if (
+      !settings.providerInstances[instanceId] &&
+      instanceId !== defaultInstanceIdForDriver(driver)
+    ) {
+      return (
+        projectId === null ||
+        settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]?.enabled !==
+          false
+      );
+    }
+    return resolveReportedProviderEnabled(settings, projectId, provider);
+  });
+  const match =
+    eligible.length === 1 ? eligible[0] : eligible.find((p) => p.instanceId === instanceId);
+  return match && currentDriver(match, to) ? match : undefined;
 }
 
 /** Compare the model and all options in the destination's instance namespace. */
@@ -119,33 +115,29 @@ function sameScopedModelSelection(
       return a?.kind === b?.kind && a?.baseUrl === b?.baseUrl && Equal.equals(selection, other);
     }
   }
-  // Preserve exact comparisons while provider snapshots are loading.
-  if (
-    !from.providers.some((provider) => provider.instanceId === selection.instanceId) ||
-    !to.providers.some((provider) => provider.instanceId === other.instanceId)
-  ) {
-    return Equal.equals(selection, other);
-  }
-  const local = matchingProviderInstance(selection.instanceId, from, to);
+  const a = from.providers.find((p) => p.instanceId === selection.instanceId);
+  const b = to.providers.find((p) => p.instanceId === other.instanceId);
+  // A saved choice names a specific instance. Only a new save needs to disambiguate aliases.
+  if (!a || !b) return Equal.equals(selection, other);
   return (
-    local?.instanceId === other.instanceId &&
-    Equal.equals({ ...selection, instanceId: local.instanceId }, other)
+    currentDriver(a, from) &&
+    currentDriver(b, to) &&
+    sameAccount(a, b) &&
+    Equal.equals({ ...selection, instanceId: other.instanceId }, other)
   );
 }
 
-// An exact ID can win one way while the reverse lookup is ambiguous. Check
-// every direction so the displayed environment cannot change the result.
 export function scopedModelSelectionsAreMixed<T extends ScopedModelTarget>(
   targets: readonly T[],
   selection: (target: T) => ModelSelection | null,
   textGeneration = false,
 ): boolean {
-  return targets.some((from) =>
-    targets.some(
-      (to) =>
-        from !== to &&
-        !sameScopedModelSelection(selection(from), from, selection(to), to, textGeneration),
-    ),
+  const first = targets[0];
+  if (!first) return false;
+  const value = selection(first);
+  return targets.some(
+    (to) =>
+      to !== first && !sameScopedModelSelection(value, first, selection(to), to, textGeneration),
   );
 }
 
@@ -195,7 +187,6 @@ export function resolveScopedModelPatch(
     });
     if (
       !local ||
-      local.availability === "unavailable" ||
       !resolveReportedProviderEnabled(settings, projectId, local) ||
       (textGeneration && textGeneratorForSelection(settings, local.instanceId)) ||
       (key === "reviewGuideModelSelection" && !isProviderCheckoutInvestigationCapable(local)) ||
