@@ -46,7 +46,7 @@ import {
   ComboboxItem,
   ComboboxListVirtualized,
 } from "../ui/combobox";
-import { ModelEsque } from "./providerIconUtils";
+import { getDisplayModelName, ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
@@ -792,6 +792,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }),
     };
   })();
+  // Rows show their backend only when another backend offers a model with the same name.
+  const subProvidersByModelName = new Map<string, Set<string | undefined>>();
+  const modelNameKey = (model: ModelPickerItem) =>
+    `${model.instanceId}:${getDisplayModelName(model)}`;
+  for (const model of flatModels) {
+    const key = modelNameKey(model);
+    const subProviders = subProvidersByModelName.get(key);
+    if (subProviders) subProviders.add(model.subProvider);
+    else subProvidersByModelName.set(key, new Set([model.subProvider]));
+  }
   const subProviderSectionByKey = new Map(
     subProviderSections?.sections.map((section) => [section.key, section] as const),
   );
@@ -1245,6 +1255,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     slug={model.slug}
                     name={model.name}
                     subProvider={model.subProvider}
+                    showSubProvider={
+                      !subProviderSections &&
+                      (subProvidersByModelName.get(modelNameKey(model))?.size ?? 0) > 1
+                    }
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}

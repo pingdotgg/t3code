@@ -18,6 +18,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   slug: string;
   name: string;
   subProvider?: string | undefined;
+  /** Set when the name alone does not say which backend runs the model. */
+  showSubProvider: boolean;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
@@ -80,12 +82,19 @@ export const ModelListRow = memo(function ModelListRow(props: {
             </span>
             <span className="sr-only">
               , {props.providerDisplayName}
-              {props.subProvider && props.subProvider !== props.providerDisplayName
+              {props.subProvider &&
+              !props.showSubProvider &&
+              props.subProvider !== props.providerDisplayName
                 ? `, ${props.subProvider}`
                 : null}
             </span>
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+          {props.subProvider && props.showSubProvider ? (
+            <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground/70">
+              {props.subProvider}
+            </span>
+          ) : null}
           {props.showNewBadge ? (
             <span
               className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
