@@ -6,6 +6,14 @@ import {
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
+  it("keeps pending no-link PR work from enabling a watch", () => {
+    const noLinks = PULL_REQUEST_LINKING_INSTRUCTIONS.slice(
+      0,
+      PULL_REQUEST_LINKING_INSTRUCTIONS.indexOf("Otherwise link"),
+    );
+    assert.include(noLinks, "do not call watch_pull_request for pending checks or reviews");
+  });
+
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });
