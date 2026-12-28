@@ -14,14 +14,16 @@ function Composer({
   dialog = false,
   disabled = false,
   initialOpen = true,
+  entryIds = ["first", "second"],
 }: {
   dialog?: boolean;
   disabled?: boolean;
   initialOpen?: boolean;
+  entryIds?: readonly string[];
 }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
   const [entries, setEntries] = useState(
-    ["first", "second"].map((id) => ({
+    entryIds.map((id) => ({
       id,
       createdAt: "2026-10-01T00:00:00.000Z",
       prompt: `${id} prompt`,
@@ -137,6 +139,26 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
 
   await press("{Meta>}{Backspace}{/Meta}");
   await expect.element(stash()).not.toBeInTheDocument();
+});
+
+it("moves the highlight to the next stashed prompt after keyboard deletion", async () => {
+  await using _screen = await render(
+    <Composer entryIds={["newest", "second", "old A", "old B", "old C"]} />,
+  );
+  await focus(editor().element());
+
+  await press("{ArrowDown}{ArrowDown}{Control>}{Backspace}{/Control}");
+  await expect.element(stash().getByText("newest prompt")).toBeVisible();
+  await expect.element(stash().getByText("second prompt")).toBeVisible();
+  await expect.element(stash().getByText("old A prompt")).not.toBeInTheDocument();
+  await expect.element(stash().getByText("old B prompt")).toBeVisible();
+  await expect.element(stash().getByText("old C prompt")).toBeVisible();
+
+  await press("{Control>}{Backspace}{/Control}");
+  await expect.element(stash().getByText("newest prompt")).toBeVisible();
+  await expect.element(stash().getByText("second prompt")).toBeVisible();
+  await expect.element(stash().getByText("old B prompt")).not.toBeInTheDocument();
+  await expect.element(stash().getByText("old C prompt")).toBeVisible();
 });
 
 it("keeps a stashed Arabic prompt right-to-left when it holds a tilde-fenced code block", () => {

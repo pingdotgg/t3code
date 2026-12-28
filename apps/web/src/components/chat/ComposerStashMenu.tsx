@@ -249,6 +249,9 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       event.stopPropagation();
       if (event.repeat) return;
       suppressHeldKey("Backspace", composerFormRef.current);
+      const highlightedIndex = entries.findIndex((entry) => entry.id === highlightedEntry.id);
+      const nextEntry = entries[highlightedIndex + 1] ?? entries[highlightedIndex - 1] ?? undefined;
+      setHighlightedId(nextEntry?.id ?? null);
       onDelete(highlightedEntry);
     }
   });
