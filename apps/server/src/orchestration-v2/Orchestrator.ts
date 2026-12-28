@@ -9250,6 +9250,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const destination =
       command.modelSelection ?? askingModelSelection ?? projection.thread.modelSelection;
+    // Refusing an answer keeps its question open.
+    if (
+      options !== undefined &&
+      !resolveProjectProviderInstanceEnabled(
+        yield* serverSettings.getSettings.pipe(Effect.orDie),
+        projection.thread.projectId,
+        destination.instanceId,
+      )
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The provider for this project is disabled.",
+      });
+    }
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
     // The client chose this /compact from its own copy of the thread, which can be behind while
@@ -14414,20 +14429,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command));
         yield* refuseMovedThread(command, thread.handoff);
         if (runs.length === 0) answerModel = command.modelSelection;
-        const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-        if (
-          !resolveProjectProviderInstanceEnabled(
-            settings,
-            thread.projectId,
-            answerModel?.instanceId ?? thread.providerInstanceId,
-          )
-        ) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "The provider for this project is disabled.",
-          });
-        }
         const questionIds = new Set(approvalTurnItem.questions.map((question) => question.id));
         if (
           !Object.entries(answers ?? {}).every(
