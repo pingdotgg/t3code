@@ -6,7 +6,12 @@ import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
 // Null while no width is saved, so an unsaved width survives a responsive default changing.
-const StoredWidthSchema = Schema.NullOr(Schema.Finite);
+// `overshoot` is how far past `softMaxWidth` the user dragged; a bare number is a width within it.
+const StoredWidthSchema = Schema.NullOr(
+  Schema.Union([Schema.Finite, Schema.Struct({ width: Schema.Finite, overshoot: Schema.Finite })]),
+);
+
+const UNSAVED_WIDTH = { width: null, overshoot: 0 };
 
 /** The host must size itself from this custom property. */
 export const RESIZABLE_WIDTH_PROPERTY = "--resizable-width";
@@ -16,6 +21,8 @@ export interface UseResizableWidthOptions {
   readonly defaultWidth: number;
   readonly minWidth: number;
   readonly maxWidth: number;
+  /** Caps a saved width when space shrinks. A drag may pass it, up to `maxWidth`. */
+  readonly softMaxWidth?: number | undefined;
   readonly edge: "left" | "right";
 }
 
@@ -34,7 +41,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   readonly setWidth: (width: number) => void;
   readonly handlers: ResizableWidthHandlers;
 } {
-  const { storageKey, defaultWidth, minWidth, maxWidth, edge } = options;
+  const { storageKey, defaultWidth, minWidth, maxWidth, softMaxWidth = Infinity, edge } = options;
 
   const clamp = (value: number): number => {
     if (!Number.isFinite(value)) return defaultWidth;
@@ -42,18 +49,25 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   };
 
   // Panels that share a key follow each other's drags, in this tab and in others.
-  const [storedWidth] = useLocalStorage(storageKey, null, StoredWidthSchema);
-  const clampedWidth = clamp(storedWidth ?? defaultWidth);
+  const [stored] = useLocalStorage(storageKey, null, StoredWidthSchema);
+  const { width: storedWidth, overshoot } =
+    typeof stored === "number" ? { width: stored, overshoot: 0 } : (stored ?? UNSAVED_WIDTH);
+  const clampedWidth = clamp(Math.min(storedWidth ?? defaultWidth, softMaxWidth + overshoot));
   const restoreWidth = useStableCallback((host: HTMLElement | null) => {
     host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${clampedWidth}px`);
   });
   const currentStorageKey = useStableCallback(() => storageKey);
 
-  const commitWidth = (nextStorageKey: string, nextWidth: number) =>
+  const commitWidth = useStableCallback((nextStorageKey: string, nextWidth: number) => {
+    const nextStored =
+      nextWidth > softMaxWidth
+        ? { width: nextWidth, overshoot: nextWidth - softMaxWidth }
+        : nextWidth;
     // A width storage rejects still applies for this session.
-    writeLocalStorageValue(nextStorageKey, nextWidth, null, StoredWidthSchema, {
+    writeLocalStorageValue(nextStorageKey, nextStored, null, StoredWidthSchema, {
       keepRejected: true,
     });
+  });
 
   const drag = useResizeDrag<HTMLElement>((event) => {
     const host = event.currentTarget.parentElement;
