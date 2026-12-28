@@ -376,6 +376,10 @@ export function ThemeEditorPanel({
   const [simpleColorsDirtyByAppearance, setSimpleColorsDirtyByAppearance] = useState<
     Record<ThemeAppearance, boolean>
   >({ light: false, dark: false });
+  const [editedAppearances, setEditedAppearances] = useState<Record<ThemeAppearance, boolean>>({
+    light: false,
+    dark: false,
+  });
   const [shouldRegenerateGuidedColors, setShouldRegenerateGuidedColors] = useState(false);
   const [css, setCss] = useState("");
   const [cssOpen, setCssOpen] = useState(false);
@@ -393,6 +397,7 @@ export function ThemeEditorPanel({
   const colorEditSnapshotRef = useRef<{
     colorsByAppearance: ThemeEditorColorsByAppearance;
     simpleColorsDirtyByAppearance: Record<ThemeAppearance, boolean>;
+    editedAppearances: Record<ThemeAppearance, boolean>;
     shouldRegenerateGuidedColors: boolean;
   } | null>(null);
   const dragOffsetRef = useRef<{
@@ -439,6 +444,7 @@ export function ThemeEditorPanel({
       // Open unmanaged themes in advanced mode to preserve imported or hand-tuned colors.
       setIsAdvanced(sourceTheme !== null && sourceTheme.managed !== true);
       setSimpleColorsDirtyByAppearance({ light: false, dark: false });
+      setEditedAppearances({ light: false, dark: false });
       setShouldRegenerateGuidedColors(sourceTheme !== null && sourceTheme.managed !== true);
       setColorsByAppearance(nextColors);
       setCss(sourceTheme?.css ?? "");
@@ -470,6 +476,18 @@ export function ThemeEditorPanel({
   // A merge keeps the target's CSS when this draft has none.
   const cssForSave = css.trim() ? css : (mergeTarget?.css ?? "");
   const editableAppearances = editingTheme ? getThemeModes(editingTheme) : null;
+  // A duplicate of the standard theme has a seed name but no definition; it has both palettes.
+  const sourceAppearances: ReadonlyArray<ThemeAppearance> = sourceTheme
+    ? getThemeModes(sourceTheme)
+    : seedName
+      ? ["light", "dark"]
+      : [];
+  const appearancesToSave = (["light", "dark"] as const).filter(
+    (appearance) =>
+      appearance === activeAppearance ||
+      sourceAppearances.includes(appearance) ||
+      editedAppearances[appearance],
+  );
 
   const appearanceLockReason = (appearance: ThemeAppearance): string | null => {
     if (editableAppearances && !editableAppearances.includes(appearance)) {
@@ -546,6 +564,7 @@ export function ThemeEditorPanel({
             : nextColors,
       };
     });
+    setEditedAppearances((current) => ({ ...current, [activeAppearance]: true }));
     if (!isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value)) {
       setSimpleColorsDirtyByAppearance((current) => ({
         ...current,
@@ -561,6 +580,7 @@ export function ThemeEditorPanel({
     colorEditSnapshotRef.current = {
       colorsByAppearance,
       simpleColorsDirtyByAppearance,
+      editedAppearances,
       shouldRegenerateGuidedColors,
     };
   };
@@ -571,6 +591,7 @@ export function ThemeEditorPanel({
     if (!snapshot) return;
     setColorsByAppearance(snapshot.colorsByAppearance);
     setSimpleColorsDirtyByAppearance(snapshot.simpleColorsDirtyByAppearance);
+    setEditedAppearances(snapshot.editedAppearances);
     setShouldRegenerateGuidedColors(snapshot.shouldRegenerateGuidedColors);
   };
 
@@ -806,18 +827,14 @@ export function ThemeEditorPanel({
     }
     if (!shouldRegenerateGuidedColors) return;
 
-    const managedAppearances: ReadonlyArray<ThemeAppearance> =
-      editingTheme && getThemeModes(editingTheme).length > 1
-        ? ["light", "dark"]
-        : [activeAppearance];
     setSimpleColorsDirtyByAppearance((current) => {
       const next = { ...current };
-      for (const appearance of managedAppearances) next[appearance] = true;
+      for (const appearance of appearancesToSave) next[appearance] = true;
       return next;
     });
     setColorsByAppearance((current) => {
       const next = { ...current };
-      for (const appearance of managedAppearances) {
+      for (const appearance of appearancesToSave) {
         next[appearance] = getManagedEditorColors(appearance, current[appearance]);
       }
       return next;
@@ -948,6 +965,7 @@ export function ThemeEditorPanel({
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
       } else {
+        const otherAppearance = activeAppearance === "light" ? "dark" : "light";
         savedTheme = installCustomTheme(
           parseThemeFile(
             {
@@ -955,9 +973,12 @@ export function ThemeEditorPanel({
               name,
               appearance: activeAppearance,
               colors: colorsForSave[activeAppearance],
+              ...(appearancesToSave.includes(otherAppearance)
+                ? { variants: { [otherAppearance]: colorsForSave[otherAppearance] } }
+                : {}),
               ...(isAdvanced ? {} : { managed: true }),
               ...(cssForSave ? { css: cssForSave } : {}),
-              syntax: seedSyntax,
+              syntax: sourceTheme?.syntax,
             },
             messages,
           ),

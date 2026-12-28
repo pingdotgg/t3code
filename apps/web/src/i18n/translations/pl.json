@@ -11227,7 +11227,6 @@
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
-  "7d79f3ae32610465": [{ "i": 1, "v": "v" }, " z ", { "i": 2, "v": "v" }, " włączonych"],
   "0e3278a840d97202": "Wiersze wątków",
   "bbd8042fad5d2515": "Co każdy wątek pokazuje w pasku bocznym i gdzie.",
   "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
@@ -11557,8 +11556,6 @@
   "d2ec244eb75fd586": "Artefakty przeglądarki",
   "a799e6d770a336e4": ["zwolniono ", ["size"]],
   "13e7faef464f6529": [["omitted", "plural", { "few": [["environment"], ": jeszcze ", ["count"], " wyniki."], "many": [["environment"], ": jeszcze ", ["count"], " wyników."], "one": [["environment"], ": jeszcze ", ["count"], " wynik."], "other": [["environment"], ": jeszcze ", ["count"], " wyników."] }]],
-  "6281b40ab653c771": [["removed"], " usunięte, ", ["kept"], " zachowane, ", ["failed"], " nieudane"],
-  "4892f236ea587340": [["removed"], " usunięte, ", ["kept"], " zachowane"],
   "a34c210fdd0ac8e8": [
     [
       "count",
@@ -11897,7 +11894,7 @@
   "86fd18fbe466175a": ["Usunąć „", ["label"], "”?"],
   "1c457f9779c49456": "Wybierz, które usunąć. Ponowne dodanie motywu je przywróci.",
   "20077a29941e67ad": "Aby go później odzyskać, najpierw go wyeksportuj.",
-  "1f359038826418ff": ["Usuń zaznaczone (", ["count"], ")"],
+  "1f359038826418ff": [["count", "plural", { "=1": "Usuń zaznaczony", "other": "Usuń zaznaczone" }], " (", ["count"], ")"],
   "e5d2c41a59c3848f": "Usuń zaznaczone",
   "924e03e2b25540c1": "Zresetuj szczegóły wątku do domyślnych",
   "6376ba05eace0f70": ["Szczegóły wątku: włączone ", ["enabled"], " z ", ["total"]],
@@ -14209,5 +14206,18 @@
   "1cf144084d6e7b8d": "Gdzie otwiera się plik kliknięty na czacie.",
   "a948c2b775f1ab70": ["Użyj ", ["environment"], " w innej aplikacji"],
   "7fdd7dc2322ac708": "Używany, gdy nie ma bieżącego wątku ani ostatniego wyboru.",
-  "474db3fce8eb73f9": "Aktualizacje"
+  "474db3fce8eb73f9": "Aktualizacje",
+  "951641cc8515a07a": [["enabled"], " z ", ["total"], " włączonych"],
+  "99c7db649ad351d3": [
+    ["removed", "plural", { "few": [["removed"], " usunięte"], "many": [["removed"], " usuniętych"], "one": [["removed"], " usunięty"], "other": [["removed"], " usuniętych"] }],
+    ", ",
+    ["kept", "plural", { "few": [["kept"], " zachowane"], "many": [["kept"], " zachowanych"], "one": [["kept"], " zachowany"], "other": [["kept"], " zachowanych"] }],
+    ", ",
+    ["failed", "plural", { "few": [["failed"], " nieudane"], "many": [["failed"], " nieudanych"], "one": [["failed"], " nieudany"], "other": [["failed"], " nieudanych"] }]
+  ],
+  "4005eb60365acc88": [
+    ["removed", "plural", { "few": [["removed"], " usunięte"], "many": [["removed"], " usuniętych"], "one": [["removed"], " usunięty"], "other": [["removed"], " usuniętych"] }],
+    ", ",
+    ["kept", "plural", { "few": [["kept"], " zachowane"], "many": [["kept"], " zachowanych"], "one": [["kept"], " zachowany"], "other": [["kept"], " zachowanych"] }]
+  ]
 }

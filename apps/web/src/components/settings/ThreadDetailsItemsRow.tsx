@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { useGT } from "gt-react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { ThreadDetailsItemsMenuItems } from "../chat/ThreadDetailsItemsMenu";
@@ -45,9 +45,7 @@ export function ThreadDetailsItemsRow() {
               />
             }
           >
-            <T>
-              <Var>{enabled}</Var> of <Var>{THREAD_DETAILS_ITEMS.length}</Var> on
-            </T>
+            {gt`${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`}
           </MenuTrigger>
           <MenuPopup align="end">
             <ThreadDetailsItemsMenuItems />

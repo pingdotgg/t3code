@@ -14,6 +14,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadPendingBackgroundTasks,
   deriveThreadStructureRuntime,
+  makeBackgroundWorkTurnItemsSelector,
   type ProviderDrivers,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
@@ -103,6 +104,27 @@ export const selectHasLiveSubagents = (structure: ThreadStructure | null) =>
   structure?.turnItems.some(
     (item) => item.type === "subagent" && isOrchestrationV2WorkActive(item.status),
   ) ?? false;
+
+/**
+ * The pill also lists a live run's subagents, and finds that run by the last item that has one.
+ * The run's first item stands in for it, since the last changes with every tool call.
+ */
+export function makeDockTurnItemsSelector(
+  tasks: Parameters<typeof makeBackgroundWorkTurnItemsSelector>[0],
+) {
+  const selectTaskItems = makeBackgroundWorkTurnItemsSelector(tasks);
+  return (structure: ThreadStructure | null): ThreadStructure["turnItems"] => {
+    if (structure === null) return [];
+    const { turnItems } = structure;
+    const taskItems = new Set(selectTaskItems(structure));
+    const lastRunId = turnItems.findLast((item) => item.runId !== null)?.runId;
+    const runItem = turnItems.find((item) => item.runId === lastRunId);
+    return [
+      ...turnItems.filter((item) => item.type === "subagent" || taskItems.has(item)),
+      ...(lastRunId != null && runItem ? [runItem] : []),
+    ];
+  };
+}
 
 export const selectRetryableWorkspacePreparationRunIds = (structure: ThreadStructure | null) =>
   [...workspacePreparationRetryRunIds(structure?.runs ?? [], structure?.turnItems ?? [])].join(

@@ -217,6 +217,7 @@
     "./projectScriptsCopy": "./src/projectScriptsCopy.ts",
     "./orchestrationTimingCopy": "./src/orchestrationTimingCopy.ts",
     "./codexArtifactTemplatesCopy": "./src/codexArtifactTemplatesCopy.ts",
+    "./codexArtifactTemplatesMarkdown": "./src/codexArtifactTemplatesMarkdown.ts",
     "./toolActivityCopy": "./src/toolActivityCopy.ts",
     "./promptLinksCopy": "./src/promptLinksCopy.ts",
     "./paletteSearchCopy": "./src/paletteSearchCopy.ts",

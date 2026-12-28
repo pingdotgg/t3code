@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SelectButton } from "../ui/select";
@@ -15,17 +15,13 @@ export function SettingsCheckboxMenu<Key extends string>({
   const gt = useGT();
   const selected = options.filter((option) => option.checked);
   const summary =
-    selected.length === 0 ? (
-      gt`None`
-    ) : selected.length === options.length ? (
-      gt`All`
-    ) : selected.length === 1 ? (
-      selected[0]?.label
-    ) : (
-      <T>
-        <Var>{selected.length}</Var> of <Var>{options.length}</Var> on
-      </T>
-    );
+    selected.length === 0
+      ? gt`None`
+      : selected.length === options.length
+        ? gt`All`
+        : selected.length === 1
+          ? selected[0]?.label
+          : gt`${{ enabled: selected.length }} of ${{ total: options.length }} on`;
   return (
     <Menu>
       <MenuTrigger

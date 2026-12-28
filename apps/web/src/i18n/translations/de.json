@@ -10792,7 +10792,6 @@
   "df39fd80b3b9e7e7": "Suchergebnisse in den Einstellungen",
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
   "6dc60d2bf74253b3": "Alle Navigationseinträge anzeigen",
-  "7d79f3ae32610465": [{ "i": 1, "v": "v" }, " von ", { "i": 2, "v": "v" }, " an"],
   "0e3278a840d97202": "Thread rows",
   "bbd8042fad5d2515": "What each thread shows in the sidebar, and where.",
   "333f3ccf5decfe2b": "Thread-Zeilen der Seitenleiste auf Standard zurücksetzen",
@@ -11122,8 +11121,6 @@
   "d2ec244eb75fd586": "Browser-Artefakte",
   "a799e6d770a336e4": [["size"], " freigegeben"],
   "13e7faef464f6529": [["omitted", "plural", { "one": [["environment"], ": ", ["count"], " weiteres Ergebnis."], "other": [["environment"], ": ", ["count"], " weitere Ergebnisse."] }]],
-  "6281b40ab653c771": [["removed"], " entfernt, ", ["kept"], " behalten, ", ["failed"], " fehlgeschlagen"],
-  "4892f236ea587340": [["removed"], " entfernt, ", ["kept"], " behalten"],
   "a34c210fdd0ac8e8": [["count", "plural", { "one": ["Letzte Ausführung ", ["when"], ". ", ["bytes"], " freigegeben. ", ["count"], " Element konnte nicht entfernt werden."], "other": ["Letzte Ausführung ", ["when"], ". ", ["bytes"], " freigegeben. ", ["count"], " Elemente konnten nicht entfernt werden."] }]],
   "25e962f28e8be4fb": ["Letzte Ausführung ", ["when"], ". ", ["bytes"], " freigegeben."],
   "04c843c8b869cb4d": "Die letzte Ausführung konnte nicht geladen werden.",
@@ -13604,5 +13601,8 @@
   "38c40ee9443ff5c8": "Wer dir deine Nachrichten vorliest.",
   "18f6e636dfb70f56": "1× ist das normale Tempo der Stimme.",
   "1cf144084d6e7b8d": "Wo ein Klick auf eine Datei im Chat sie öffnet.",
-  "a948c2b775f1ab70": [["environment"], " in einer anderen App verwenden"]
+  "a948c2b775f1ab70": [["environment"], " in einer anderen App verwenden"],
+  "951641cc8515a07a": [["enabled"], " von ", ["total"], " an"],
+  "99c7db649ad351d3": [["removed"], " entfernt, ", ["kept"], " behalten, ", ["failed"], " fehlgeschlagen"],
+  "4005eb60365acc88": [["removed"], " entfernt, ", ["kept"], " behalten"]
 }

@@ -298,32 +298,37 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       }
     >
       {/* A new question starts at the top, not at the previous question's scroll offset. */}
-      <ComposerBanner.Scroll key={activeQuestion.id}>
-        <div className="p-3 text-sm wrap-anywhere">
-          <div className="px-1.5 pt-1">
-            {activeQuestion.header ? (
-              <p
-                className={cn("text-xs text-muted-foreground", questionTextAlign)}
-                dir={textDirection(activeQuestion.header)}
-              >
-                {activeQuestion.header}
-              </p>
-            ) : null}
-            <div id={questionTextId}>
-              <ChatMarkdown
-                text={activeQuestion.question}
-                cwd={cwd}
-                threadRef={threadRef}
-                lineBreaks
-                className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
-              />
+      <ComposerBanner.ScrollGroup key={activeQuestion.id}>
+        {/* The options get their room first. A longer question shrinks to this height, at most half of the group, and scrolls; `basis-[content]` keeps a shorter one at its own. */}
+        <div className="flex h-[min(5rem,20dvh)] shrink-999 basis-[content] flex-col">
+          <ComposerBanner.Scroll className="flex flex-col">
+            <div className="px-4.5 pt-4 text-sm wrap-anywhere">
+              {activeQuestion.header ? (
+                <p
+                  className={cn("text-xs text-muted-foreground", questionTextAlign)}
+                  dir={textDirection(activeQuestion.header)}
+                >
+                  {activeQuestion.header}
+                </p>
+              ) : null}
+              <div id={questionTextId}>
+                <ChatMarkdown
+                  text={activeQuestion.question}
+                  cwd={cwd}
+                  threadRef={threadRef}
+                  lineBreaks
+                  className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
+                />
+              </div>
             </div>
-          </div>
+          </ComposerBanner.Scroll>
+        </div>
+        <ComposerBanner.Scroll className="flex flex-col">
           <div
             ref={optionsRef}
             role="group"
             aria-labelledby={questionTextId}
-            className={cn("mt-2.5", asButtons && "flex gap-1.5")}
+            className={cn("px-3 pt-2.5 pb-3 text-sm wrap-anywhere", asButtons && "flex gap-1.5")}
           >
             {activeQuestion.options.map((option, index) => {
               const optionValue = option.value ?? option.label;
@@ -405,8 +410,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               );
             })}
           </div>
-        </div>
-      </ComposerBanner.Scroll>
+        </ComposerBanner.Scroll>
+      </ComposerBanner.ScrollGroup>
     </StatusDockCard>
   );
 });

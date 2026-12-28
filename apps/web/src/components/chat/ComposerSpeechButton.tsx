@@ -87,7 +87,8 @@ type SpeechControlsProps = {
   size?: "default" | "compact" | undefined;
   /**
    * Errors, a model download and transcript cleanup report in `ComposerSpeechStatus`, above
-   * the composer, so the control keeps one size in every state.
+   * the composer, so the control keeps one size in every state:
+   * the size of the Send button it sits next to.
    */
   floatingStatus?: boolean | undefined;
   /** A first-use model download in progress: the mic waits as a spinner until it ends. */
@@ -141,7 +142,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         <Button
           type="button"
           size={props.size === "compact" ? "icon-xs" : "icon-sm"}
-          variant="ghost"
+          variant={recording ? "secondary" : "ghost"}
           aria-label={label}
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording ? true : undefined}
