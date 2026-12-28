@@ -1577,10 +1577,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     }
     const sideChat = props.onOpenAsThread ? sideChatOfTab(props.environmentId, surface) : null;
     if (sideChat !== null) {
+      // The menu is too narrow for the blocker's full sentence, so it shows the side chat's state.
+      const state =
+        sideChat.latestRun === null
+          ? msg("No messages yet")
+          : SIDE_CHAT_STATE_LABELS[sideChatTabState(sideChat) ?? "running"];
       items.push({
         id: "open-as-thread",
         label: gt`Open as thread`,
-        disabled: openAsThreadBlocker(sideChat) !== null,
+        ...(openAsThreadBlocker(sideChat) === null
+          ? {}
+          : { disabled: true, detail: messages(state) }),
       });
     }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
