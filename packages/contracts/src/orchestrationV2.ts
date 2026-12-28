@@ -991,6 +991,8 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   /** A client is editing this queued message; the queue waits at it until the edit ends. */
   editHeld: Schema.optional(Schema.Boolean),
+  /** The connection whose edit set `editHeld`. */
+  editHolder: Schema.optional(Schema.String),
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
@@ -4152,6 +4154,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     held: Schema.Boolean,
+    /** Set by the server: the sender's connection. A release that names one ends only its hold. */
+    holder: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),

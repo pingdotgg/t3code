@@ -458,6 +458,29 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect("a connection that already saved its edit cannot release a later editor's hold", () => {
+    const story = Story.make({ name: "queue-edit-hold-stale-holder" });
+    const t1 = Thread.ref("edit-hold-stale-holder");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "original"),
+        Thread.holdQueued(t1, 0, true, "tab-a"),
+        Thread.editQueued(t1, 0, { text: "saved by A" }),
+        Thread.holdQueued(t1, 0, true, "tab-b"),
+        // Closing tab A releases every hold it took, including the one its save already ended.
+        Thread.holdQueued(t1, 0, false, "tab-a"),
+      ),
+      Story.rejected("OrchestratorDispatchError", /produced no domain events/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "queued"]),
+      Story.projection(t1, (p) => assert.isTrue(p.runs[1]?.editHeld)),
+
+      Story.when(Thread.holdQueued(t1, 0, false, "tab-b")),
+      Story.turnStarts(t1, "saved by A"),
+    );
+  });
+
   it.effect("Send now and a server start release a queued command held for editing", () => {
     const story = Story.make({ name: "queue-edit-hold-release" });
     const t1 = Thread.ref("edit-hold-release");

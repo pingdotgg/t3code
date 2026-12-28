@@ -3279,6 +3279,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       // An edit hold lasts only while the socket that set it is open: a client that reloads, quits
       // or loses its connection mid-edit must not leave the queue waiting.
       const editHolds = yield* Ref.make(new Map<RunId, ThreadId>());
+      const editHolder = yield* random.uuidV4();
       yield* Effect.addFinalizer(() =>
         Ref.get(editHolds).pipe(
           Effect.flatMap((holds) =>
@@ -3295,6 +3296,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                       threadId,
                       runId,
                       held: false,
+                      holder: editHolder,
                     }),
                   ),
                   Effect.ignore,
@@ -3346,12 +3348,17 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
+                        ThreadManagementService.withCreationProvenance(
+                          command.type === "queued-run.edit-hold"
+                            ? { ...command, holder: editHolder }
+                            : command,
+                          {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          },
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),

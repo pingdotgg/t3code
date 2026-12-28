@@ -423,6 +423,7 @@ export const Thread = {
     threadId: ThreadId,
     indexOrRunId: number | RunId = 0,
     held = true,
+    holder?: string,
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-run.edit-hold ${held ? "on" : "off"} (${String(indexOrRunId)})`,
@@ -438,6 +439,7 @@ export const Thread = {
         threadId: tid,
         runId,
         held,
+        ...(holder === undefined ? {} : { holder }),
       };
     }),
   }),

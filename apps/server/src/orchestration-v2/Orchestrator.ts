@@ -14877,7 +14877,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // Send now releases a hold for editing, so the run never stays held after it.
-    const { editHeld: _editHeld, ...queuedRun } = storedQueuedRun;
+    const { editHeld: _editHeld, editHolder: _editHolder, ...queuedRun } = storedQueuedRun;
     const queuedRootNode =
       queuedRun.rootNodeId === null
         ? undefined
@@ -15425,7 +15425,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (!command.held && queuedRun.editHeld !== true) return;
-    const { editHeld: _, ...released } = queuedRun;
+    // Saving or Send now ends a hold without its connection releasing it, so a later release from
+    // that connection may find another editor's hold.
+    if (!command.held && command.holder !== undefined && command.holder !== queuedRun.editHolder)
+      return;
+    const { editHeld: _editHeld, editHolder: _editHolder, ...released } = queuedRun;
     yield* emit(
       events,
       command,
@@ -15436,7 +15440,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: yield* DateTime.now,
-      payload: command.held ? { ...queuedRun, editHeld: true } : released,
+      payload: command.held
+        ? {
+            ...released,
+            editHeld: true,
+            ...(command.holder === undefined ? {} : { editHolder: command.holder }),
+          }
+        : released,
     });
   });
 
@@ -15525,7 +15535,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // Saving ends the edit, so it releases the edit's hold.
-    const { editHeld: _editHeld, ...releasedRun } = queuedRun;
+    const { editHeld: _editHeld, editHolder: _editHolder, ...releasedRun } = queuedRun;
     let updatedRun =
       command.modelSelection === undefined
         ? queuedRun.editHeld === undefined
