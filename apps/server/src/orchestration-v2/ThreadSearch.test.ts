@@ -393,7 +393,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
-  it.effect("keeps exact phrase search within its whitespace gap", () =>
+  it.effect("keeps exact phrase search within its whitespace and formatting gaps", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const search = yield* ThreadSearch.ThreadSearch;
@@ -401,6 +401,8 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const matching = ThreadId.make("thread:search-phrase-gap-matching");
       const punctuation = ThreadId.make("thread:search-phrase-gap-punctuation");
       const distant = ThreadId.make("thread:search-phrase-gap-distant");
+      const formatted = ThreadId.make("thread:search-phrase-gap-formatted");
+      const formattedDistant = ThreadId.make("thread:search-phrase-gap-formatted-distant");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -425,15 +427,29 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             "assistant",
             `Then alpha${" ".repeat(17)}beta before you push`,
           ),
+          thread(formatted, project),
+          message(
+            formatted,
+            "phrase-gap-formatted",
+            "assistant",
+            `Then alpha${"*".repeat(16)} beta before you push`,
+          ),
+          thread(formattedDistant, project),
+          message(
+            formattedDistant,
+            "phrase-gap-formatted-distant",
+            "assistant",
+            `Then alpha${"*".repeat(17)} beta before you push`,
+          ),
         ],
         projections.apply,
         { discard: true },
       );
 
       const result = yield* search.search({ query: '"alpha beta"' });
-      assert.deepEqual(
+      assert.sameMembers(
         result.matches.map((match) => match.threadId),
-        [matching],
+        [matching, formatted],
       );
     }),
   );

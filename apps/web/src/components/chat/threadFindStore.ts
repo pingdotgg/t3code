@@ -237,7 +237,8 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
 /**
  * The find a message search result opens, on the snippet's hit: the whole query
  * when the snippet holds it as typed ("vp run dev"), else its longest word in the snippet
- * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café").
+ * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café"). A phrase split by
+ * retained formatting uses its longest range, following the same longest-word rule.
  */
 export function findForMessageMatch(
   match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality">,
@@ -250,9 +251,20 @@ export function findForMessageMatch(
   const long = tokens.long.toSorted((a, b) => b.length - a.length);
   const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
   const words = findSearchTokenRanges(snippet, word, true);
+  const phrase = together ? findMessagePhrase(snippet, query) : null;
+  const phraseRanges = tokens.exact ? findSearchTokenRanges(snippet, query) : [];
+  const firstPhraseRanges = phrase
+    ? phraseRanges.filter((range) => range.start >= phrase.start && range.end <= phrase.end)
+    : phraseRanges.slice(0, tokens.words.length);
   const shown =
-    (tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
-    (together ? findMessagePhrase(snippet, query) : null) ??
+    (tokens.exact
+      ? firstPhraseRanges.length > 1
+        ? firstPhraseRanges.reduce((longest, range) =>
+            range.end - range.start > longest.end - longest.start ? range : longest,
+          )
+        : firstPhraseRanges[0]
+      : undefined) ??
+    phrase ??
     // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
     words.find((range) => isMessageWordAt(snippet, range)) ??
     words.find((range) => isMessageWordStartAt(snippet, range)) ??

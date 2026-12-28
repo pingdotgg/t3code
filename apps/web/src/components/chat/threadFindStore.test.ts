@@ -156,6 +156,13 @@ describe("findForMessageMatch", () => {
     expect(findForMessageMatch({ snippet: cut }, "fix sidebar").query).toBe("sidebar");
   });
 
+  it("opens on the longest range when retained formatting splits an exact phrase", () => {
+    for (const mark of ["_", "*", "~~"]) {
+      const snippet = `Then run ${mark}vp${mark} test before you push`;
+      expect(findForMessageMatch({ snippet }, '"run vp test"').query).toBe("test");
+    }
+  });
+
   it("keeps touching hits of an unquoted query apart, so find keeps the query as typed", () => {
     for (const [snippet, query, occurrences] of [
       ["errorerror, then error.", "error", 3],

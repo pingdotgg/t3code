@@ -930,6 +930,9 @@ describe("scoreMessageMatch", () => {
     expect(findSearchTokenRanges("Then run vp test before you push", '"run vp test"')).toEqual([
       { start: 5, end: 16 },
     ]);
+    expect(
+      scoreMessageMatch(`Then run ${"*".repeat(17)} vp test before you push`, '"run vp test"'),
+    ).toBeNull();
     // Find searches each paragraph apart, so a blank line parts the words.
     expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);
     expect(scoreMessageMatch("The alpha\nbravo update", "alpha bravo")?.quality).toBe(1.25);

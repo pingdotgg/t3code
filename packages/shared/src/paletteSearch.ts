@@ -1350,8 +1350,8 @@ export function messageSearchTokens(query: string): {
 
 /**
  * The most whitespace between two words of an exact query in a message: a line
- * break and its indentation. The server's index reads only hits that close, so
- * the matcher must not accept more.
+ * break and its indentation. Formatting marks use this same bound around a word.
+ * The server's index reads only hits that close, so the matcher must not accept more.
  */
 export const EXACT_PHRASE_GAP = 16;
 /** The most decomposed accents on the last letter of a phrase's word: "ệ" is two. */
@@ -1398,7 +1398,7 @@ function wordsTogether(
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
   const escaped = words.map((word) => accentedWordPattern(word, voiced));
-  const formatting = String.raw`[*_~\x60]*`;
+  const formatting = String.raw`[*_~\x60]{0,${EXACT_PHRASE_GAP}}`;
   return exact
     ? new RegExp(
         `${escaped.join(`${between}${formatting}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}${formatting}`)}${accents("")}`,
