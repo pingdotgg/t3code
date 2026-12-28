@@ -86,7 +86,6 @@ export function ModelRowContent(props: ModelRowProps & RowSelectionProps) {
                 "min-w-0 shrink text-base text-foreground",
                 props.selected ? "font-t3-semibold" : "font-t3-medium",
               )}
-              numberOfLines={2}
             >
               {props.option.label}
             </Text>

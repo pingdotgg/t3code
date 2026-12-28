@@ -389,9 +389,8 @@ function ModelRowView(props: MainRowMap["model"]) {
                 fontSize={16}
                 fontWeight={props.selected ? "semibold" : "medium"}
                 color={theme.foreground}
-                numberOfLines={2}
+                numberOfLines={0}
                 iosRenderer="label"
-                ellipsizeMode="tail"
                 layout={{ flexShrink: 1 }}
               >
                 {props.option.label}
@@ -785,7 +784,6 @@ function ModelPickerContent() {
         name: option.label,
         slug: option.selection.model,
         shortName: option.shortName,
-        ...(option.subProvider ? { subProvider: option.subProvider } : {}),
         isFavorite: favoriteKeys.has(option.key),
       }))
     : filtered;
