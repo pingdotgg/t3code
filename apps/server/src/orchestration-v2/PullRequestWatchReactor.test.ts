@@ -1636,6 +1636,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal((yield* runOf("later"))?.status, "starting");
 
       yield* end("later");
+      // Settling would cancel the wake, and the watch never tells the same news twice.
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`${threadId}-settle`),
+          threadId,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(refused.cause), "pull request update");
+      assert.equal((yield* runOf("wake"))?.status, "queued");
       // A read that started before the push reports the old head, so its wake never starts.
       yield* Effect.flip(read("aaaaaaaaaa", "raced", false));
       assert.equal(yield* runOf("raced"), undefined);

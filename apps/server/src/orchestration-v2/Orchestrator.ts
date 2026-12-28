@@ -6096,6 +6096,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const automaticQueuedRuns = projection.runs.filter(
         (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
       );
+      // The watch already counts this news as told, so cancelling its wake would lose it for good.
+      const watchNewsQueued = [...queuedMessages.values()].some((message) =>
+        monitorPullRequestStamps(message.notification?.source).some(
+          (stamp) =>
+            stamp.watchEnded !== true &&
+            !isStalePullRequestWatchStamp(
+              { thread, messages: [...queuedMessages.values()] },
+              stamp,
+            ),
+        ),
+      );
       const runningRunExists = projection.runs.some((run) =>
         ["preparing", "starting", "running", "waiting"].includes(run.status),
       );
@@ -6129,9 +6140,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? "is still running. Stop it before settling."
           : queuedMessageExists
             ? "has a queued message. Send it or remove it from the queue before settling."
-            : awaitedSessionWorkExists
-              ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
-              : null;
+            : watchNewsQueued
+              ? "has a pull request update its agent has not read yet. Let the agent read it, or stop watching the pull request, before settling."
+              : awaitedSessionWorkExists
+                ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
+                : null;
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
