@@ -101,6 +101,7 @@ import {
 import {
   dispatchingQueuedMessageIdsAtom,
   editingQueuedMessageIdsAtom,
+  onQueuedMessageHeld,
   retryingQueuedMessageIdsAtom,
   threadOutboxShellStatusesAtom,
 } from "./use-thread-outbox";
@@ -304,36 +305,48 @@ export const prepareQueuedMessageAttachments = Effect.fn("ThreadOutbox.prepareAt
   },
 );
 
+/** A healthy upload ends well inside this; `uploadFileBytes` checks for a stall on the same beat. */
+const UPLOAD_WAIT_EDITABLE_AFTER_MS = 10_000;
+
 /**
- * Waits for the message's uploads. Nothing has been sent until they finish, and a native transfer
- * can stall without failing, so the message stays editable through the wait and the wait ends
- * as soon as an editor or a deletion holds the message.
+ * Waits for the message's uploads. A native transfer can stall without failing and nothing has
+ * been sent yet, so the wait ends as soon as an editor or a deletion holds the message, and a
+ * wait that runs long stops marking the message as sending, which is what offers Edit.
  */
-const awaitQueuedMessageUploads = (queuedMessage: QueuedThreadMessage) => {
+const awaitQueuedMessageUploads = Effect.fn("ThreadOutbox.awaitUploads")(function* (
+  queuedMessage: QueuedThreadMessage,
+) {
   const { messageId } = queuedMessage;
   const prepare = prepareQueuedMessageAttachments(queuedMessage);
-  if (queuedMessage.attachments.length === 0) return Effect.exit(Effect.interruptible(prepare));
+  if (queuedMessage.attachments.length === 0) {
+    return yield* Effect.exit(Effect.interruptible(prepare));
+  }
+  let offeredForEdit = false;
   const held = Effect.callback<typeof abandoned>((resume) => {
-    const unsubscribe = appAtomRegistry.subscribe(
-      editingQueuedMessageIdsAtom,
-      (editing) => {
-        if (editing[messageId]) resume(Effect.succeed(abandoned));
-      },
-      { immediate: true },
-    );
-    return Effect.sync(unsubscribe);
+    const onHeld = () => resume(Effect.succeed(abandoned));
+    if (isEditingQueuedMessage(messageId)) {
+      onHeld();
+      return Effect.void;
+    }
+    return Effect.sync(onQueuedMessageHeld(messageId, onHeld));
   });
-  return Effect.suspend(() => {
-    finishDispatchingQueuedMessage(messageId);
-    return Effect.exit(Effect.interruptible(Effect.raceFirst(prepare, held)));
-  }).pipe(
-    Effect.tap(() =>
+  const offerForEdit = Effect.sleep(UPLOAD_WAIT_EDITABLE_AFTER_MS).pipe(
+    Effect.andThen(
       Effect.sync(() => {
-        if (!isEditingQueuedMessage(messageId)) beginDispatchingQueuedMessage(messageId);
+        offeredForEdit = true;
+        finishDispatchingQueuedMessage(messageId);
       }),
     ),
+    Effect.andThen(Effect.never),
   );
-};
+  const exit = yield* Effect.exit(
+    Effect.interruptible(Effect.raceFirst(prepare, Effect.raceFirst(held, offerForEdit))),
+  );
+  if (offeredForEdit && !isEditingQueuedMessage(messageId)) {
+    beginDispatchingQueuedMessage(messageId);
+  }
+  return exit;
+});
 
 function isQueuedMessagePayloadCurrent(
   message: QueuedThreadMessage,

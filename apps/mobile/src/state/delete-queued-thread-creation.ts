@@ -53,13 +53,45 @@ function setDeleting(messageId: MessageId, deleting: boolean): void {
   );
 }
 
+const holds = new Map<MessageId, { count: number; readonly heldByEditor: boolean }>();
+
+/**
+ * Keeps a queued creation from sending while its thread is being deleted, and ends its wait on a
+ * stalled upload. Take it before any await: a send that starts cannot be undone. Returns the release.
+ */
+export function holdQueuedThreadCreation(creation: QueuedThreadMessage): () => void {
+  const { messageId } = creation;
+  let hold = holds.get(messageId);
+  if (hold === undefined) {
+    hold = {
+      count: 0,
+      heldByEditor: appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId] === true,
+    };
+    holds.set(messageId, hold);
+    setDeleting(messageId, true);
+    holdEditingQueuedMessage(messageId);
+  }
+  hold.count += 1;
+  const held = hold;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    held.count -= 1;
+    if (held.count > 0) return;
+    holds.delete(messageId);
+    if (!held.heldByEditor) releaseEditingQueuedMessage(messageId);
+    setDeleting(messageId, false);
+  };
+}
+
 const deletions = new Map<MessageId, Promise<void>>();
 
 /**
- * Deletes a thread whose creation is still queued: holds the creation so a stalled upload lets go
- * of it and no send starts, then drops it and its follow-ups from the outbox, deleting the thread
- * on the server too when a send had already created it. Rejects with the reason when it could not,
- * and the launch goes on. A second delete of the same thread joins the first.
+ * Deletes a thread whose creation is still queued: waits out a send in flight, then drops the
+ * creation and its follow-ups from the outbox, deleting the thread on the server too when a send
+ * had already created it. Rejects with the reason when it could not, and the launch goes on.
+ * A second delete of the same thread joins the first.
  */
 export function deleteQueuedThreadCreation(
   creation: QueuedThreadMessage,
@@ -68,9 +100,7 @@ export function deleteQueuedThreadCreation(
   const { environmentId, threadId, messageId } = creation;
   const running = deletions.get(messageId);
   if (running !== undefined) return running;
-  const heldByEditor = appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId] === true;
-  setDeleting(messageId, true);
-  holdEditingQueuedMessage(messageId);
+  const release = holdQueuedThreadCreation(creation);
   const deletion = sendSettled(messageId)
     .then(() =>
       deleteQueuedCreation({
@@ -95,8 +125,7 @@ export function deleteQueuedThreadCreation(
     )
     .finally(() => {
       deletions.delete(messageId);
-      if (!heldByEditor) releaseEditingQueuedMessage(messageId);
-      setDeleting(messageId, false);
+      release();
     });
   deletions.set(messageId, deletion);
   return deletion;

@@ -654,9 +654,13 @@ describe("queued delivery timing", () => {
     await state.manager.enqueue(
       message({ messageId: MessageId.make("next"), commandId: CommandId.make("next-command") }),
     );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    state.cleanups.push(() => vi.useRealTimers());
     startDelivery();
     await uploading.promise;
-    // Nothing has been sent, so the message is not marked as sending and Edit can still take it.
+    expect(sendingMessageIds()).toEqual(["message"]);
+    // Nothing has been sent, so a wait this long stops marking it as sending and Edit can take it.
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(sendingMessageIds()).toEqual([]);
     const allDelivered = Promise.withResolvers<void>();
     const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {

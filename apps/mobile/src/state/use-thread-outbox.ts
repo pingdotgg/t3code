@@ -44,12 +44,25 @@ export const retryingQueuedMessageIdsAtom = Atom.make<Readonly<Partial<Record<Me
   {},
 ).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:retrying-message-ids"));
 
+const heldListeners = new Map<MessageId, () => void>();
+
+/** Calls `onHeld` once, when the message is next held; returns the cancel. Delivery's upload wait uses it. */
+export function onQueuedMessageHeld(messageId: MessageId, onHeld: () => void): () => void {
+  heldListeners.set(messageId, onHeld);
+  return () => {
+    if (heldListeners.get(messageId) === onHeld) heldListeners.delete(messageId);
+  };
+}
+
 export function holdEditingQueuedMessage(messageId: MessageId): void {
   const current = appAtomRegistry.get(editingQueuedMessageIdsAtom);
   if (current[messageId]) {
     return;
   }
   appAtomRegistry.set(editingQueuedMessageIdsAtom, { ...current, [messageId]: true });
+  const onHeld = heldListeners.get(messageId);
+  heldListeners.delete(messageId);
+  onHeld?.();
 }
 
 export function releaseEditingQueuedMessage(messageId: MessageId): void {

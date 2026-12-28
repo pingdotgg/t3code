@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   queuedCreation: undefined as { messageId: string } | undefined,
   launchReachedServer: false,
   withdrawnLaunches: [] as string[],
+  heldLaunches: [] as string[],
 }));
 
 vi.mock("gt-react-native", async (importOriginal) => {
@@ -135,6 +136,12 @@ vi.mock("../../state/atom-registry", async () => {
 });
 vi.mock("../../state/delete-queued-thread-creation", () => ({
   queuedThreadCreation: () => state.queuedCreation,
+  holdQueuedThreadCreation: (creation: { messageId: string }) => {
+    state.heldLaunches.push(creation.messageId);
+    return () => {
+      state.heldLaunches = state.heldLaunches.filter((id) => id !== creation.messageId);
+    };
+  },
   deleteQueuedThreadCreation: async (
     creation: { messageId: string },
     deleteOnServer: () => Promise<void>,
@@ -219,6 +226,7 @@ vi.mock("../../state/threads", () => ({
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
+import { registerThreadDismissal } from "./thread-dismissal";
 import { useThreadListActions } from "./useThreadListActions";
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
@@ -265,6 +273,7 @@ beforeEach(() => {
   state.queuedCreation = undefined;
   state.launchReachedServer = false;
   state.withdrawnLaunches = [];
+  state.heldLaunches = [];
   state.shells = [];
   state.dialogs = [];
   state.alerts = [];
@@ -331,6 +340,26 @@ describe("deleting a thread whose launch is still queued", () => {
     expect(state.withdrawnLaunches).toEqual(["launch"]);
     expect(state.requests).toEqual([]);
     expect(appAtomRegistry.get(composerDraftsAtom)).toEqual({});
+  });
+
+  it("holds the launch from the confirmation on, before the row has finished dismissing", async () => {
+    state.queuedCreation = { messageId: "launch" };
+    const dismissed = Promise.withResolvers<void>();
+    const unregister = registerThreadDismissal("primary:thread", () => ({
+      finished: dismissed.promise,
+      restore: () => {},
+    }));
+    const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
+
+    void confirmDeletion();
+
+    expect(state.heldLaunches).toEqual(["launch"]);
+    expect(state.withdrawnLaunches).toEqual([]);
+    dismissed.resolve();
+    await deleted;
+    unregister();
+    expect(state.withdrawnLaunches).toEqual(["launch"]);
+    expect(state.heldLaunches).toEqual([]);
   });
 
   it("keeps the launch and says why when the server has the thread and refuses", async () => {

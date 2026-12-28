@@ -28,6 +28,7 @@ import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/se
 import { clearComposerDraft } from "../../state/use-composer-drafts";
 import {
   deleteQueuedThreadCreation,
+  holdQueuedThreadCreation,
   queuedThreadCreation,
 } from "../../state/delete-queued-thread-creation";
 import {
@@ -230,6 +231,11 @@ function useThreadActionExecutor(
       }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
+      // Held before the row's dismissal animation, which delivery would otherwise send during.
+      const queuedCreation =
+        action === "delete" ? queuedThreadCreation(thread.environmentId, thread.id) : undefined;
+      const releaseQueuedCreation =
+        queuedCreation === undefined ? undefined : holdQueuedThreadCreation(queuedCreation);
       const result = await withThreadDismissal(
         key,
         async () =>
@@ -257,7 +263,7 @@ function useThreadActionExecutor(
                   input: { threadId: thread.id },
                 }),
         (result) => result._tag === "Success",
-      );
+      ).finally(releaseQueuedCreation);
       if (result._tag === "Failure") {
         Dialog.alert(actionFailureTitle(m, action), actionFailureMessage(action, result.cause, m));
         return false;
