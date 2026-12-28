@@ -72,9 +72,11 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import {
   OrchestratorDispatchError,
   OrchestratorThreadMovedError,
+  OrchestratorUsageLimitedError,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -129,6 +131,7 @@ const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
+const isOrchestratorUsageLimitedError = Schema.is(OrchestratorUsageLimitedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const GATE_TIMEOUT = "60 seconds";
 const WEBHOOK_DELIVERY_RETENTION = 50;
@@ -473,6 +476,17 @@ function threadMovedAway(cause: Cause.Cause<unknown>): boolean {
   return isOrchestratorThreadMovedError(failure) && failure.state === "departed";
 }
 
+/** Stored like every next run: provider reset times come in other ISO spellings. */
+function resetSlot(resetAt: string): string | null {
+  return Option.match(DateTime.make(resetAt), { onNone: () => null, onSome: iso });
+}
+
+/** When the limit that refused this send resets, as a next run. */
+function usageLimitedUntil(cause: Cause.Cause<unknown>): string | null {
+  const failure = Cause.squash(cause);
+  return isOrchestratorUsageLimitedError(failure) ? resetSlot(failure.resetAt) : null;
+}
+
 function webhookPath(taskId: string, token: string): string {
   return `${WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(taskId)}/${token}`;
 }
@@ -597,6 +611,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
     // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -1391,7 +1406,7 @@ export const layer = Layer.effect(
             ? afterRuns
             : [...afterRuns, run];
           if (followContinuation(run, mergedRuns).id !== run.id) continue;
-          if (latestExecutedRun(mergedRuns)?.id !== run.id) return yield* finished;
+          const superseded = latestExecutedRun(mergedRuns)?.id !== run.id;
           const chain = usageLimitContinuationChain(run, mergedRuns);
           const chainItems =
             chain.length <= 1
@@ -1405,12 +1420,40 @@ export const layer = Layer.effect(
           const armed =
             latestShell.limitRecovery?.runId === run.id &&
             latestShell.limitRecovery.autoResume === true;
+          const nowMs = yield* Clock.currentTimeMillis;
+          const untilResetMs = resetAt === null ? Infinity : Date.parse(resetAt) - nowMs;
+          // Recovery continues only the thread's latest run, on the provider that refused it,
+          // when the thread's resume is on or, with none decided yet, the setting is.
+          // Otherwise nothing sends a spent one-time prompt again, so it runs again at the reset.
+          const recovers =
+            !superseded &&
+            latestShell.providerInstanceId === run.providerInstanceId &&
+            (latestShell.limitRecovery?.runId === run.id
+              ? armed
+              : untilResetMs <= 0 &&
+                (yield* serverSettings.getSettings.pipe(
+                  Effect.map((settings) => settings.autoResumeLimitedThreads),
+                  Effect.orElseSucceed(() => false),
+                )));
+          if (resetAt !== null && !recovers && (superseded || untilResetMs <= 0)) {
+            const retried = yield* sql`
+              UPDATE scheduled_tasks
+              SET next_run_at = ${resetSlot(resetAt)},
+                  pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL
+              WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+                AND pending_outcome_message_id = ${messageId}
+                AND enabled = 1 AND next_run_at IS NULL
+                AND json_extract(schedule_json, '$.type') = 'once'
+              RETURNING task_id
+            `;
+            if (retried.length > 0) return yield* notifyChanged;
+          }
+          if (superseded) return yield* finished;
           const graceAnchorMs =
             resetAt !== null
               ? Date.parse(resetAt)
               : DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
-          const remainingGraceMs =
-            graceAnchorMs + MAX_OVERDUE_ARM_MS - (yield* Clock.currentTimeMillis);
+          const remainingGraceMs = graceAnchorMs + MAX_OVERDUE_ARM_MS - nowMs;
           if (armed || remainingGraceMs >= 0) {
             yield* threadManagement
               .streamStoredEventsFrom({ threadId, afterSequence: waitFromSequence })
@@ -1425,7 +1468,12 @@ export const layer = Layer.effect(
                 ),
                 Stream.runHead,
                 Effect.timeoutOption(
-                  armed ? RUN_OUTCOME_WAIT_MS : Math.min(RUN_OUTCOME_WAIT_MS, remainingGraceMs + 1),
+                  Math.min(
+                    armed ? RUN_OUTCOME_WAIT_MS : remainingGraceMs + 1,
+                    RUN_OUTCOME_WAIT_MS,
+                    // Wake at the reset to decide who sends the prompt again.
+                    untilResetMs > 0 ? untilResetMs : Infinity,
+                  ),
                 ),
               );
             continue;
@@ -1719,6 +1767,10 @@ export const layer = Layer.effect(
               text: prompt,
               attachments: [],
               mode: boundMode,
+              // Sent to a provider that is out of usage, a one-time run fails and is spent.
+              ...(trigger === "scheduled" && active.schedule.type === "once"
+                ? { holdForUsageLimit: true }
+                : {}),
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
               createdBy: active.createdBy,
               creationSource: active.creationSource,
@@ -1803,6 +1855,7 @@ export const layer = Layer.effect(
         const threadId = runSucceeded ? result.value.threadId : null;
         const lastRunQueued = runSucceeded && result.value.queued;
         const moved = result._tag === "Failure" && threadMovedAway(result.cause);
+        const limitedUntil = result._tag === "Failure" ? usageLimitedUntil(result.cause) : null;
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.
@@ -1834,11 +1887,15 @@ export const layer = Layer.effect(
             lastRunAt: startedAtIso,
             nextRunAt: movedOff
               ? null
-              : nextRunAfterRun(
-                  { ...scheduleSource, lastRunAt: startedAtIso },
-                  completedAt,
-                  keepIntervalSlot ? scheduleSource.nextRunAt : null,
-                ),
+              : limitedUntil !== null &&
+                  scheduleSource.enabled &&
+                  scheduleSource.schedule.type === "once"
+                ? limitedUntil
+                : nextRunAfterRun(
+                    { ...scheduleSource, lastRunAt: startedAtIso },
+                    completedAt,
+                    keepIntervalSlot ? scheduleSource.nextRunAt : null,
+                  ),
             lastRunStatus,
             lastRunError,
             lastRunQueued,

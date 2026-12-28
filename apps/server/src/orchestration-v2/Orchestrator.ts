@@ -14,6 +14,7 @@ import {
   ThreadId,
   TurnItemId,
   TrimmedNonEmptyString,
+  IsoDateTime,
 } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
@@ -445,6 +446,20 @@ export class OrchestratorThreadMovedError extends Schema.TaggedError<Orchestrato
   }
 }
 
+/** The send asked to wait for the provider's usage limit, which resets at `resetAt`. */
+export class OrchestratorUsageLimitedError extends Schema.TaggedError<OrchestratorUsageLimitedError>()(
+  "OrchestratorUsageLimitedError",
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    resetAt: IsoDateTime,
+  },
+) {
+  override get message(): string {
+    return "The thread's provider is out of usage. This runs again when the limit resets.";
+  }
+}
+
 export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<OrchestratorThreadAboveModeLimitError>()(
   "OrchestratorThreadAboveModeLimitError",
   {
@@ -555,6 +570,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
   OrchestratorThreadMovedError,
+  OrchestratorUsageLimitedError,
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
@@ -1469,6 +1485,27 @@ function usageLimitHoldsQueue(
   if (now === undefined) return false;
   const resetAt = latestRootProviderFailure(limited, projection.turnItems)?.resetAt;
   return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
+}
+
+/**
+ * The reported reset, while still ahead, of the usage limit that ended this provider's latest
+ * run. A limit on another model is not this one's: Claude reports model-only weekly limits.
+ */
+function usageLimitResetAhead(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  selection: ModelSelection,
+  now: DateTime.Utc,
+): string | null {
+  const limited = latestExecutedRun(
+    projection.runs.filter((run) => run.providerInstanceId === selection.instanceId),
+  );
+  if (limited === null || limited.modelSelection.model !== selection.model) return null;
+  const failure = latestRootProviderFailure(limited, projection.turnItems);
+  return failure?.class === "usage_limit" &&
+    failure.resetAt != null &&
+    Date.parse(failure.resetAt) > DateTime.toEpochMillis(now)
+    ? failure.resetAt
+    : null;
 }
 
 function pullRequestSnapshotEndsWatch(
@@ -10193,6 +10230,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    // Started now it would fail and be spent. Read from records this dispatch already loaded.
+    if (
+      command.holdForUsageLimit === true &&
+      queueBehindRun === undefined &&
+      (dispatchMode.type === "start_immediately" || dispatchMode.type === "queue_after_active")
+    ) {
+      const resetAt = usageLimitResetAhead(projection, modelSelection, yield* DateTime.now);
+      if (resetAt !== null) {
+        return yield* new OrchestratorUsageLimitedError({
+          commandId: command.commandId,
+          threadId: command.threadId,
+          resetAt,
+        });
+      }
+    }
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||

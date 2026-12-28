@@ -22,6 +22,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -1281,6 +1282,250 @@ it.effect("a one-time run due while its thread waits for a usage limit runs afte
       assert.lengthOf(yield* Ref.get(turns), 1);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a one-time run due on a model its thread's usage limit does not cover is sent", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:limited-model");
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const instanceId = ProviderInstanceId.make("codex");
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      adapters: [
+        makeCapturingCodexAdapter(turns, {
+          response: "ok",
+          modelSelection: { instanceId, model: "gpt-5.4" },
+        }),
+      ],
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      const limitedAt = yield* DateTime.now;
+      const runId = RunId.make("run:limited");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:limited-model:run"),
+            type: "run.created",
+            threadId,
+            occurredAt: limitedAt,
+            payload: makeRun(threadId, runId, limitedAt, {
+              status: "failed",
+              completedAt: limitedAt,
+              modelSelection: { instanceId, model: "gpt-5.4-weekly-limited" },
+            }),
+          },
+          {
+            id: EventId.make("seed:limited-model:error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: limitedAt,
+            payload: {
+              id: TurnItemId.make("item:limited-model"),
+              threadId,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 100,
+              status: "failed",
+              title: null,
+              startedAt: limitedAt,
+              completedAt: limitedAt,
+              updatedAt: limitedAt,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                message: "Weekly usage limit reached",
+                code: null,
+                retryable: true,
+                resetAt: "2026-11-05T07:00:00.000Z",
+              },
+            },
+          },
+        ],
+      });
+      yield* service.upsert({
+        id: ScheduledTaskId.make("task:limited-model"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId, model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+
+      yield* TestClock.adjust("2 minutes");
+      yield* effectWorker.drain();
+      assert.lengthOf(yield* Ref.get(turns), 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  { laterRun: false, autoResume: false },
+  { laterRun: true, autoResume: false },
+  { laterRun: false, autoResume: true },
+] as const)(
+  "a one-time run its provider refuses for a usage limit runs again at the reset (later run: $laterRun, resume setting: $autoResume)",
+  ({ laterRun, autoResume }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:test");
+      const threadId = ThreadId.make("thread:refused-once");
+      const resetAt = "2026-11-01T08:00:00.000Z";
+      const layer = makeScheduledTaskServiceLayer({ sql });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ autoResumeLimitedThreads: autoResume });
+        yield* seedThread(threadId, projectId);
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:refused-once"),
+          title: "Release notes",
+          prompt: "Draft the release notes",
+          enabled: true,
+          schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+          projectId,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        const taskWhen = (matches: (current: typeof task) => boolean) =>
+          service.subscribeList().pipe(
+            Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+            Stream.filter((current) => current !== undefined && matches(current)),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        const dispatched = yield* taskWhen((current) => current.lastRunStatus === "succeeded");
+        yield* TestClock.adjust("2 minutes");
+        yield* Fiber.join(dispatched);
+        const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+        const run = runs[0]!;
+        const failedAt = yield* DateTime.now;
+        const refused = yield* taskWhen((current) => current.lastRunStatus === "failed");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:refused:error"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: failedAt,
+              payload: {
+                id: TurnItemId.make("item:refused"),
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: run.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 100,
+                status: "failed",
+                title: null,
+                startedAt: failedAt,
+                completedAt: failedAt,
+                updatedAt: failedAt,
+                type: "error",
+                failure: {
+                  class: "usage_limit",
+                  message: "Usage limit reached",
+                  code: null,
+                  retryable: true,
+                  resetAt,
+                },
+              },
+            },
+            {
+              id: EventId.make("seed:refused:failed"),
+              type: "run.updated",
+              threadId,
+              occurredAt: failedAt,
+              payload: { ...run, status: "failed", completedAt: failedAt },
+            },
+          ],
+        });
+        yield* Fiber.join(refused);
+        if (laterRun) {
+          // Recovery continues only the latest run, so nothing would resume the task's.
+          const waiting = yield* taskWhen((current) => current.nextRunAt === resetAt);
+          const laterAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("seed:refused:later"),
+                type: "run.created",
+                threadId,
+                occurredAt: laterAt,
+                payload: makeRun(threadId, RunId.make("run:later"), laterAt, {
+                  ordinal: run.ordinal + 1,
+                  status: "failed",
+                  completedAt: laterAt,
+                  userMessageId: MessageId.make("message:later"),
+                }),
+              },
+            ],
+          });
+          assert.equal(Option.getOrThrow(yield* Fiber.join(waiting))?.lastRunStatus, "failed");
+        }
+        if (autoResume) {
+          // Recovery resumes the run at the reset, so the prompt is not sent a second time.
+          const removed = yield* service.subscribeList().pipe(
+            Stream.filter(({ tasks }) => tasks.length === 0),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust("1 hour");
+          const resumedAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("seed:refused:resumed"),
+                type: "run.created",
+                threadId,
+                occurredAt: resumedAt,
+                payload: makeRun(threadId, RunId.make("run:resumed"), resumedAt, {
+                  ordinal: run.ordinal + 1,
+                  status: "completed",
+                  completedAt: resumedAt,
+                  userMessageId: MessageId.make("message:resumed"),
+                  usageLimitContinuationOfRunId: run.id,
+                }),
+              },
+            ],
+          });
+          yield* Fiber.join(removed);
+        } else {
+          const rerun = yield* taskWhen((current) => current.runCount === 2);
+          yield* TestClock.adjust("1 hour");
+          yield* TestClock.adjust("1 minute");
+          yield* Fiber.join(rerun);
+        }
+        const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"]);
+        assert.lengthOf(
+          messages.filter((message) => message.scheduledTaskId === task.id),
+          autoResume ? 1 : 2,
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>

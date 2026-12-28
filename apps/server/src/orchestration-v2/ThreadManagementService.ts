@@ -226,6 +226,8 @@ export interface ThreadManagementSendInput {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
+  /** Refuse a start on a provider whose usage limit has a reported reset still ahead. */
+  readonly holdForUsageLimit?: boolean;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
@@ -1183,6 +1185,7 @@ const make = Effect.gen(function* () {
       dispatchMode,
       ...(deliveryIntent === "auto" || deliveryIntent === "steer" ? { deliveryIntent } : {}),
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
+      ...(input.holdForUsageLimit ? { holdForUsageLimit: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     });
