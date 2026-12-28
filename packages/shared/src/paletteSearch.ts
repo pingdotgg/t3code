@@ -1390,6 +1390,15 @@ function accentedWordPattern(word: string, voiced = false): string {
 // Whitespace without a blank line: find in thread searches each paragraph apart.
 const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:\n[^\S\n]*)?`;
 const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
+const FORMATTING_MARKS = ["*", "_", "~", "`"];
+
+function formattingPattern(nextWord?: string): string {
+  const marks = FORMATTING_MARKS.filter((mark) => mark !== nextWord?.[0]);
+  return marks.length === 0
+    ? ""
+    : `[${marks.map((mark) => (mark === "`" ? "\\x60" : mark)).join("")}]` +
+        `{0,${PHRASE_FORMATTING_GAP}}`;
+}
 
 // An exact pattern leaves word boundaries to `findPhrase`.
 function wordsTogether(
@@ -1400,10 +1409,16 @@ function wordsTogether(
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
   const escaped = words.map((word) => accentedWordPattern(word, voiced));
-  const formatting = String.raw`[*_~\x60]{0,${PHRASE_FORMATTING_GAP}}`;
+  const formatting = formattingPattern();
   return exact
     ? new RegExp(
-        `${escaped.join(`${between}${formatting}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}${formatting}`)}${accents("")}`,
+        `${escaped[0]}${words
+          .slice(1)
+          .map(
+            (word, index) =>
+              `${between}${formatting}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}${formattingPattern(word)}${escaped[index + 1]}`,
+          )
+          .join("")}${accents("")}`,
         "giu",
       )
     : new RegExp(
@@ -1427,17 +1442,18 @@ function messagePhraseFinder(query: string) {
     exact,
     true,
   );
+  const foldedWords = words.map((word) => stripCombiningAccents(foldInPlace(word)));
   const queryNonAscii = NON_ASCII.test(query);
   // Apostrophes are straight in the query, and straightening keeps offsets.
   const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
   return (text: string, plain: string, folded: () => string): SearchRange | null =>
     (phrase &&
       (exact
-        ? findExactPhrase(text, straight(plain), phrase)
+        ? findExactPhrase(text, straight(plain), phrase, words, false)
         : findPhrase(text, straight(plain), phrase))) ??
     (foldedPhrase && (queryNonAscii || NON_ASCII.test(text))
       ? exact
-        ? findExactPhrase(text, straight(folded()), foldedPhrase)
+        ? findExactPhrase(text, straight(folded()), foldedPhrase, foldedWords, true)
         : findPhrase(text, straight(folded()), foldedPhrase)
       : null);
 }
@@ -1593,20 +1609,56 @@ function findPhrase(text: string, searched: string, pattern: RegExp, from = 0): 
   return null;
 }
 
-/** An exact phrase may cross formatting marks, but a symbol run opening a word must close it. */
-function hasLiteralExactPhraseDelimiter(text: string, range: SearchRange): boolean {
+/** The query's words in an exact match, including literal symbols held by those words. */
+function exactPhraseWordRanges(
+  searched: string,
+  phraseWords: ReadonlyArray<string>,
+  range: SearchRange,
+  voiced: boolean,
+): SearchRange[] | null {
+  const wordRanges: SearchRange[] = [];
+  let wordCursor = range.start;
+  for (const word of phraseWords) {
+    const wordPattern = new RegExp(accentedWordPattern(word, voiced), "gu");
+    const hit = tokenHits(searched.slice(wordCursor, range.end), wordPattern).next().value;
+    if (hit === undefined) return null;
+    const start = wordCursor + hit.start;
+    const end = wordCursor + hit.end;
+    wordRanges.push({ start, end });
+    wordCursor = end;
+  }
+  return wordRanges;
+}
+
+/** An exact phrase may cross formatting marks, but a skipped opening run must close. */
+function hasLiteralExactPhraseDelimiter(
+  text: string,
+  range: SearchRange,
+  wordRanges: ReadonlyArray<SearchRange>,
+): boolean {
   const excerpt = text.slice(range.start, range.end);
   const marks = /(\*+|_+|~+|`+)/g;
   for (const match of excerpt.matchAll(marks)) {
     const marker = match[0]!;
+    const markerStart = range.start + match.index!;
+    const markerEnd = markerStart + marker.length;
+    if (wordRanges.some(({ start, end }) => markerStart >= start && markerEnd <= end)) {
+      continue;
+    }
     const before = range.start + match.index! - 1;
-    const after = range.start + match.index! + marker.length;
+    const after = markerEnd;
     if (!ALPHANUMERIC.test(text[after] ?? "")) continue;
     if (ALPHANUMERIC.test(text[before] ?? "")) continue;
     // Double underscores are identifier delimiters in names such as __init__, not phrase marks.
     if (marker[0] === "_" && marker.length > 1) return true;
-    const close = text.indexOf(marker, after);
-    if (close === -1 || close > range.end) return true;
+    let close = text.indexOf(marker, after);
+    while (close !== -1) {
+      const closeBefore = text[close - 1] ?? "";
+      const closeAfter = text[close + marker.length] ?? "";
+      if (ALPHANUMERIC.test(closeBefore) && !ALPHANUMERIC.test(closeAfter)) break;
+      close = text.indexOf(marker, close + marker.length);
+    }
+    if (close === -1) return true;
   }
   return false;
 }
@@ -1615,14 +1667,20 @@ function findExactPhrase(
   text: string,
   searched: string,
   pattern: RegExp,
+  phraseWords: ReadonlyArray<string>,
+  voiced: boolean,
   from = 0,
 ): SearchRange | null {
-  for (
-    let found = findPhrase(text, searched, pattern, from);
-    found !== null;
-    found = findPhrase(text, searched, pattern, found.end)
-  ) {
-    if (!hasLiteralExactPhraseDelimiter(text, found)) return found;
+  let found = findPhrase(text, searched, pattern, from);
+  while (found !== null) {
+    const wordRanges = exactPhraseWordRanges(searched, phraseWords, found, voiced);
+    if (wordRanges !== null && !hasLiteralExactPhraseDelimiter(text, found, wordRanges)) {
+      return found;
+    }
+    // A rejected candidate may contain a valid overlapping match. Resume after its start,
+    // while accepted matches keep the existing non-overlapping `found.end` behavior.
+    const next = found.start + (searched.codePointAt(found.start)! > 0xffff ? 2 : 1);
+    found = findPhrase(text, searched, pattern, next);
   }
   return null;
 }
@@ -1848,22 +1906,12 @@ export function findSearchTokenRanges(
       const phrase = wordsTogether(phraseWords, true, voiced);
       if (phrase === null) continue;
       for (
-        let found = findExactPhrase(text, searched, phrase);
+        let found = findExactPhrase(text, searched, phrase, phraseWords, voiced);
         found !== null;
-        found = findExactPhrase(text, searched, phrase, found.end)
+        found = findExactPhrase(text, searched, phrase, phraseWords, voiced, found.end)
       ) {
-        const wordRanges: SearchRange[] = [];
-        let wordCursor = found.start;
-        for (const word of phraseWords) {
-          const wordPattern = new RegExp(accentedWordPattern(word, voiced), "gu");
-          const hit = tokenHits(searched.slice(wordCursor, found.end), wordPattern).next().value;
-          if (hit === undefined) break;
-          const start = wordCursor + hit.start;
-          const end = wordCursor + hit.end;
-          wordRanges.push({ start, end });
-          wordCursor = end;
-        }
-        if (wordRanges.length !== phraseWords.length) continue;
+        const wordRanges = exactPhraseWordRanges(searched, phraseWords, found, voiced);
+        if (wordRanges === null) continue;
         let formattingOutsideWords = false;
         for (let position = found.start; position < found.end; position++) {
           if (!/[*_~`]/.test(text[position] ?? "")) continue;

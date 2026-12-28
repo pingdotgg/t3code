@@ -942,6 +942,28 @@ describe("scoreMessageMatch", () => {
     expect(
       scoreMessageMatch(`Then run ${"*".repeat(17)} vp test before you push`, '"run vp test"'),
     ).toBeNull();
+    expect(
+      scoreMessageMatch(
+        `needle ${Array(6).fill("*".repeat(16)).join(" ")} wrong`,
+        '"* * * * * * needle"',
+      ),
+    ).toBeNull();
+    expect(scoreMessageMatch("Use __init__ now", '"use __init__"')).toMatchObject({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(scoreMessageMatch("call **kwargs and f(**opts)", '"call **kwargs"')).toMatchObject({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(scoreMessageMatch("Then run **vp test now**", '"run vp test"')).toEqual({
+      quality: 1.25,
+      offset: 5,
+    });
+    expect(scoreMessageMatch("alpha *alpha alpha", '"alpha alpha"')).toEqual({
+      quality: 1.25,
+      offset: 7,
+    });
     // Find searches each paragraph apart, so a blank line parts the words.
     expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);
     expect(scoreMessageMatch("The alpha\nbravo update", "alpha bravo")?.quality).toBe(1.25);
