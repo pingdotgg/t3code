@@ -296,6 +296,15 @@ function submenuOrSingle<A extends ThreadListMenuAction>(
   return children.length <= 1 ? [...children] : [{ ...group, subactions: [...children] }];
 }
 
+const READ_ONLY_ROW_ACTION_IDS = new Set([
+  "select",
+  "arrange",
+  "new-thread-on-branch",
+  "share-guest",
+  "copy-thread",
+  "copy-thread-id",
+]);
+
 // Keeps row menus short on both platforms; on iOS a taller menu scrolls and
 // cancels press-drag-release selection, and on Android it covers the screen.
 export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
@@ -306,11 +315,17 @@ export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
     readonly handOff?: readonly A[];
     readonly trailing?: readonly A[];
     readonly destructive?: readonly A[];
+    /** Keeps only the actions that work without `orchestration:operate`. */
+    readonly operateDenied?: boolean;
   },
   resolve: M = mSource,
 ): ThreadListMenuGroup<A>[] {
+  const permitted = (actions: readonly A[] = []) =>
+    input.operateDenied === true
+      ? actions.filter(({ id }) => id !== undefined && READ_ONLY_ROW_ACTION_IDS.has(id))
+      : actions;
   const moreSubactions: ThreadListMenuGroup<A>[] = [
-    ...(input.secondary ?? []),
+    ...permitted(input.secondary),
     ...submenuOrSingle(
       {
         id: "organize-menu",
@@ -319,7 +334,7 @@ export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
         ),
         image: "folder",
       },
-      input.organize ?? [],
+      permitted(input.organize),
     ),
     ...submenuOrSingle(
       {
@@ -329,12 +344,12 @@ export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
         ),
         image: "arrow.up.right",
       },
-      input.handOff ?? [],
+      permitted(input.handOff),
     ),
-    ...(input.trailing ?? []),
+    ...permitted(input.trailing),
   ];
   return [
-    ...input.direct,
+    ...permitted(input.direct),
     ...submenuOrSingle(
       {
         id: "more",
@@ -343,7 +358,7 @@ export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
       },
       moreSubactions,
     ),
-    ...(input.destructive ?? []),
+    ...permitted(input.destructive),
   ];
 }
 
