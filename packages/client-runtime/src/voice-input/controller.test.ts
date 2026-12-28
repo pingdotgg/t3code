@@ -150,31 +150,39 @@ describe("environment voice input", () => {
     await next.controller.stop();
   });
 
-  it("keeps read aloud held until recorder shutdown and audio cleanup finish", async () => {
-    const stopping = deferred<void>();
-    const releasing = deferred<void>();
-    const releasePlayback = vi.fn();
-    const releaseRecording = vi.fn(() => releasing.promise);
+  it("releases read aloud after recording cleanup before transcription", async () => {
+    const transcription = deferred<string>();
+    const transcriptionEntered = deferred<void>();
+    const events: string[] = [];
+    const releasePlayback = vi.fn(() => {
+      events.push("playback release");
+    });
+    const releaseRecording = vi.fn(async () => {
+      events.push("recording cleanup");
+    });
     const harness = createHarness({
       holdPlayback: () => releasePlayback,
-      getRecordingHandler: () => async () => undefined,
       releaseRecording,
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedTranscription(async () => {
+            events.push("transcription");
+            transcriptionEntered.resolve();
+            return transcription.promise;
+          }),
+      }),
     });
-    harness.recorder.stop.mockImplementation(() => stopping.promise.then(() => undefined));
 
     await harness.controller.start();
     const finishing = harness.controller.stop();
     expect(harness.controller.currentState.phase).toBe("transcribing");
     expect(releasePlayback).not.toHaveBeenCalled();
 
-    stopping.resolve();
-    await vi.waitFor(() => expect(harness.recorder.stop).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(releaseRecording).toHaveBeenCalledOnce());
-    expect(releasePlayback).not.toHaveBeenCalled();
-
-    releasing.resolve();
-    await finishing;
+    await transcriptionEntered.promise;
+    expect(events).toEqual(["recording cleanup", "playback release", "transcription"]);
     expect(releasePlayback).toHaveBeenCalledExactlyOnceWith(false);
+    transcription.resolve("new text");
+    await finishing;
   });
 
   it.each([

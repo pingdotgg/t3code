@@ -80,7 +80,8 @@ export type SpokenWord = { readonly start: number; readonly end: number };
 
 export type SpeechPlayback = {
   play: () => Promise<void>;
-  pause: () => void;
+  /** Pauses speech. `deactivateSession` is used while a dictation hold owns audio focus. */
+  pause: (deactivateSession?: boolean) => void;
   stop: () => void;
   finished: Promise<void>;
   /** Reports each word as it is spoken, and null when none is; returns the unsubscribe. */
@@ -649,7 +650,7 @@ export function createReadAloudController(
     if (offset === undefined) return;
     // Read after the wait, so a pause or resume made meanwhile is kept.
     const keepPaused = resumeAt !== undefined && paused;
-    const startHeld = holds > 0 && (pausedByHold || !keepPaused);
+    const startHeld = holds > 0 && (pausedByHold || (!keepPaused && request > silencedRequest));
     release();
     if (settings.provider === "off" || !speech.text.slice(offset).trim()) return;
     reading = { id, markdown, settings, words, speech };
@@ -775,8 +776,10 @@ export function createReadAloudController(
     },
     stop,
     pause() {
-      if (disposing || !active || (state.status !== "playing" && state.status !== "loading"))
-        return;
+      if (disposing || !active) return;
+      // An explicit pause, such as a page media start, takes over from the hold's pause.
+      pausedByHold = false;
+      if (state.status !== "playing" && state.status !== "loading") return;
       paused = true;
       publish({ ...state, status: "paused" });
       if (!starting) playback?.pause();
@@ -825,6 +828,7 @@ export function createReadAloudController(
       holds++;
       if (state.status === "playing" || state.status === "loading") {
         controller.pause();
+        playback?.pause(true);
         pausedByHold = true;
       } else publish(state);
       let released = false;

@@ -78,8 +78,18 @@ vi.mock("../../components/ui/ListSection", () => ({
   ListSection: (props: { children?: ReactNode }) => <section>{props.children}</section>,
 }));
 vi.mock("../../components/ui/ListActionRow", () => ({
-  ListActionRow: ({ label, onPress }: { label: string; onPress(): void }) => (
-    <button onClick={onPress}>{label}</button>
+  ListActionRow: ({
+    label,
+    disabled,
+    onPress,
+  }: {
+    label: string;
+    disabled?: boolean;
+    onPress(): void;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
   ),
 }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({

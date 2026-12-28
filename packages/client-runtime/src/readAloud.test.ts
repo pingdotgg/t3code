@@ -793,6 +793,63 @@ it("stays silent while held, even for a reply whose formulas were still loading"
   await late;
 });
 
+it("keeps a completed recording's pause through a later held preparation", async () => {
+  const math = deferred<(tex: string) => string>();
+  const play = vi.fn(async () => {});
+  const controller = createReadAloudController(
+    async () => {
+      const finished = deferred<void>();
+      return { play, pause: () => {}, stop: () => finished.resolve(), finished: finished.promise };
+    },
+    undefined,
+    () => math.promise,
+  );
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const paused = deferred<void>();
+  const unsubscribe = controller.subscribe(() => {
+    if (controller.getSnapshot().status === "paused") paused.resolve();
+  });
+  const run = controller.start("1", "Formula: $x$.", settings);
+  controller.hold()(false);
+  const second = controller.hold();
+  math.resolve((tex) => tex);
+  await paused.promise;
+
+  second(true);
+  expect(controller.getSnapshot().status).toBe("paused");
+  expect(play).not.toHaveBeenCalled();
+  controller.stop();
+  await run;
+  unsubscribe();
+});
+
+it("does not resume a hold-paused reading after an explicit pause", async () => {
+  const finished = deferred<void>();
+  const play = vi.fn(async () => {});
+  const controller = createReadAloudController(async () => ({
+    play,
+    pause: vi.fn(),
+    stop: () => finished.resolve(),
+    finished: finished.promise,
+  }));
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const playing = deferred<void>();
+  const unsubscribe = controller.subscribe(() => {
+    if (controller.getSnapshot().status === "playing") playing.resolve();
+  });
+  const run = controller.start("1", "Reply.", settings);
+  await playing.promise;
+
+  const release = controller.hold();
+  controller.pause();
+  release(true);
+  expect(controller.getSnapshot().status).toBe("paused");
+  expect(play).toHaveBeenCalledOnce();
+  controller.stop();
+  await run;
+  unsubscribe();
+});
+
 it("publishes an idle held state while dictation is preparing", () => {
   const controller = createReadAloudController(async () => {
     const finished = deferred<void>();

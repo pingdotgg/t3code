@@ -222,6 +222,54 @@ it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) =
   }
 });
 
+it("disables native play while a read-aloud hold is active", async () => {
+  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("ios");
+  const player = {
+    play: vi.fn(),
+    pause: vi.fn(),
+    release: vi.fn(),
+    setPlaybackRate: vi.fn(),
+    setActiveForLockScreen: vi.fn(),
+    addListener: vi.fn(),
+  };
+  vi.mocked(createAudioPlayer).mockReturnValue(
+    player as unknown as ReturnType<typeof createAudioPlayer>,
+  );
+  const playing = Promise.withResolvers<void>();
+  const resumed = Promise.withResolvers<void>();
+  const resumedAgain = Promise.withResolvers<void>();
+  const unsubscribe = readAloudController.subscribe(() => {
+    if (readAloudController.getSnapshot().status === "playing") {
+      if (player.play.mock.calls.length === 1) playing.resolve();
+      else if (player.play.mock.calls.length === 2) resumed.resolve();
+      else resumedAgain.resolve();
+    }
+  });
+  const run = readAloudController.start("hold", "reply", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "xai",
+    environmentId: EnvironmentId.make("host"),
+    backgroundPlayback: true,
+  });
+  try {
+    await playing.promise;
+    readAloudController.pause();
+    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
+    await readAloudController.resume();
+    await resumed.promise;
+
+    const release = readAloudController.hold();
+    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
+    release(true);
+    await resumedAgain.promise;
+    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
+  } finally {
+    readAloudController.stop();
+    await run;
+    unsubscribe();
+  }
+});
+
 it("keeps a reply resumable when recording takes focus while playback activates", async () => {
   // Android changes the rate of a stream; an iOS stream reads again instead.
   using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
