@@ -6,7 +6,9 @@ import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/co
 import {
   EnvironmentId,
   EventId,
+  NodeId,
   ProjectId,
+  RuntimeRequestId,
   ThreadId,
   type ProviderSessionId,
 } from "@t3tools/contracts/baseSchemas";
@@ -3844,6 +3846,99 @@ it.effect(
             unloads,
             hasPendingBackgroundWork: Ref.getAndSet(deferOnce, false),
             releaseRecorded,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps an idle thread loaded while a runtime request is pending",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      const deferrals = yield* Ref.make(2);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-pending-request");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-pending-request",
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          Effect.void,
+        );
+        const request = {
+          id: RuntimeRequestId.make("request-pending-approval"),
+          nodeId: NodeId.make("node-pending-approval"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId },
+          createdAt: now,
+          resolvedAt: null,
+        } as const;
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+              type: "runtime-request.updated",
+              threadId,
+              nodeId: request.nodeId,
+              driver: runtime.driver,
+              occurredAt: now,
+              payload: request,
+            },
+          ],
+        });
+        // The approval is still answerable through this session, so idle unload must wait.
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(yield* Queue.clear(unloads), []);
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+              type: "runtime-request.updated",
+              threadId,
+              nodeId: request.nodeId,
+              driver: runtime.driver,
+              occurredAt: now,
+              payload: { ...request, status: "resolved", resolvedAt: now },
+            },
+          ],
+        });
+        yield* TestClock.adjust("1 second");
+        assert.equal(yield* Queue.take(unloads), "unload:native-pending-request");
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            unloads,
+            hasPendingBackgroundWork: Ref.modify(deferrals, (n) => [n > 0, n - 1]),
           }),
         ),
         Effect.scoped,

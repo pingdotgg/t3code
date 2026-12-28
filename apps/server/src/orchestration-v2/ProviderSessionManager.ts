@@ -2931,6 +2931,26 @@ export const layerWithOptions = (
               ) {
                 return "retry" as const;
               }
+              // Detaching would strand approvals only this session can answer: the
+              // requests stay pending, but responding fails once the thread is gone.
+              const hasPendingRuntimeRequest = yield* projectionStore
+                .getThreadRecords(input.threadId, ["runtimeRequests"], {
+                  runtimeRequestStatuses: ["pending"],
+                })
+                .pipe(
+                  Effect.map((projection) =>
+                    projection.runtimeRequests.some(
+                      (request) =>
+                        request.status === "pending" &&
+                        request.responseCapability.type === "live" &&
+                        request.responseCapability.providerSessionId === input.providerSessionId,
+                    ),
+                  ),
+                  Effect.catchCause(() => Effect.succeed(false)),
+                );
+              if (hasPendingRuntimeRequest) {
+                return "retry" as const;
+              }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
