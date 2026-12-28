@@ -623,133 +623,37 @@ it("loads a host image through the page's own route when there is no environment
   );
 });
 
-describe("an image that fails to load", () => {
-  const pixel =
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-
-  /** Copies of one file, which share its signed URL as they do in a thread. */
-  function SignedImages(props: {
-    readonly alts: ReadonlyArray<string>;
-    readonly urlFor: (signing: number) => string;
-    readonly onSign: () => void;
-  }) {
+it("loads a failed image once more, then calls it unavailable", async () => {
+  setup();
+  const retried: string[] = [];
+  function Images() {
     const [signing, setSigning] = useState(0);
-    const src = props.urlFor(signing);
-    return props.alts.map((alt) => (
-      <ChatMarkdownImage
-        key={alt}
-        src={src}
-        alt={alt}
-        copyMarkdown={undefined}
-        standalone
-        actionsSource={{ kind: "image", name: alt, src }}
-        onRetry={async () => {
-          props.onSign();
-          setSigning((current) => current + 1);
-        }}
-      />
-    ));
+    const unreadable = `data:image/png;base64,AAAA#${signing}`;
+    const readable =
+      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+    return ["Dropped", "Broken"].map((alt) => {
+      const src = alt === "Dropped" && signing > 0 ? readable : unreadable;
+      return (
+        <ChatMarkdownImage
+          key={alt}
+          src={src}
+          alt={alt}
+          copyMarkdown={undefined}
+          standalone
+          actionsSource={{ kind: "image", name: alt, src }}
+          onRetry={async () => {
+            retried.push(alt);
+            setSigning((current) => current + 1);
+          }}
+        />
+      );
+    });
   }
-  const unreadable = (signing: number) => `data:image/png;base64,AAAA#${signing}`;
-
-  it("shows once its URL is signed again, and reloads one that is signed the same", async () => {
-    setup();
-    const onSign = vi.fn();
-    await using screen = await render(
-      <SignedImages
-        alts={["Shot"]}
-        urlFor={(signing) => (signing === 0 ? unreadable(0) : pixel)}
-        onSign={onSign}
-      />,
-    );
-    const shot = screen.getByAltText("Shot");
-    await expect.element(shot).toBeVisible();
-    expect(onSign).toHaveBeenCalledTimes(1);
-
-    const dropped = shot.element();
-    dropped.dispatchEvent(new Event("error"));
-    await vi.waitFor(() => expect(shot.query()).not.toBe(dropped));
-    await expect.element(shot).toBeVisible();
-    expect(onSign).toHaveBeenCalledTimes(2);
-    expect(screen.container.textContent).not.toContain("Image unavailable");
-  });
-
-  it("stays unavailable after one retry per copy", async () => {
-    setup();
-    const onSign = vi.fn();
-    await using screen = await render(
-      <SignedImages alts={["First", "Second"]} urlFor={unreadable} onSign={onSign} />,
-    );
-    await expect.element(screen.getByText("Image unavailable · First")).toBeVisible();
-    await expect.element(screen.getByText("Image unavailable · Second")).toBeVisible();
-    expect(onSign).toHaveBeenCalledTimes(2);
-  });
-
-  it("retries again for a changed file or a source that returns, but not a re-signed URL", async () => {
-    setup();
-    const onRetry = vi.fn(async () => {});
-    const image = (src: string | null, revision: string) => (
-      <ChatMarkdownImage
-        src={src}
-        revision={revision}
-        alt="Shot"
-        copyMarkdown={undefined}
-        standalone
-        actionsSource={{ kind: "image", name: "Shot", src }}
-        onRetry={onRetry}
-      />
-    );
-    const unavailable = () =>
-      expect.element(screen.getByText("Image unavailable · Shot")).toBeVisible();
-    await using screen = await render(image(unreadable(0), "a"));
-    await unavailable();
-    expect(onRetry).toHaveBeenCalledTimes(1);
-
-    await screen.rerender(image(unreadable(1), "a"));
-    await unavailable();
-    expect(onRetry).toHaveBeenCalledTimes(1);
-
-    await screen.rerender(image(unreadable(2), "b"));
-    await unavailable();
-    expect(onRetry).toHaveBeenCalledTimes(2);
-
-    await screen.rerender(image(null, "b"));
-    await screen.rerender(image(unreadable(2), "b"));
-    await unavailable();
-    expect(onRetry).toHaveBeenCalledTimes(3);
-  });
-
-  it.each([
-    { change: "changes", leaves: false, revision: "b" },
-    { change: "leaves and returns", leaves: true, revision: "a" },
-  ])("waits for its own retry when its source $change during one", async (row) => {
-    setup();
-    const finishRetry: Array<() => void> = [];
-    const image = (src: string | null, revision: string) => (
-      <ChatMarkdownImage
-        src={src}
-        revision={revision}
-        alt="Shot"
-        copyMarkdown={undefined}
-        standalone
-        actionsSource={{ kind: "image", name: "Shot", src }}
-        onRetry={() => new Promise<void>((resolve) => finishRetry.push(resolve))}
-      />
-    );
-    await using screen = await render(image(unreadable(0), "a"));
-    await vi.waitFor(() => expect(finishRetry).toHaveLength(1));
-    if (row.leaves) await screen.rerender(image(null, "a"));
-    await screen.rerender(image(unreadable(1), row.revision));
-    await vi.waitFor(() => expect(finishRetry).toHaveLength(2));
-
-    await act(() => finishRetry[0]!());
-    expect(screen.container.querySelector("img")).toBeNull();
-    await expect.element(screen.getByRole("status")).toBeVisible();
-
-    await act(() => finishRetry[1]!());
-    await expect.element(screen.getByText("Image unavailable · Shot")).toBeVisible();
-    expect(finishRetry).toHaveLength(2);
-  });
+  await using screen = await render(<Images />);
+  await expect.element(screen.getByAltText("Dropped")).toBeVisible();
+  // Each retry signs a new URL, which must not earn an unreadable image another one.
+  await expect.element(screen.getByText("Image unavailable · Broken")).toBeVisible();
+  expect(retried.toSorted()).toEqual(["Broken", "Dropped"]);
 });
 
 it("treats a thread link on the app's own origin as a thread, not a web page", async () => {

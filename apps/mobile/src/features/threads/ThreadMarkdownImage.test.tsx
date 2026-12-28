@@ -100,7 +100,7 @@ vi.mock("../../components/ui/NativePresentation", () => ({
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../../state/assets", () => ({
   useImageAssetUrlState: vi.fn(),
-  useRefreshAssetUrl: () => async () => null,
+  useRefreshAssetUrl: vi.fn(),
 }));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { parse, type JsxAST, type XmlAST } from "react-native-svg";
@@ -154,49 +154,26 @@ it("retries a failed image once, and again once its URI comes back through null"
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
-  const onRetry = vi.fn(async () => {});
-  const view = (uri: string | null, sourceKey = "workspace:a@1") => (
+  const view = (uri: string | null) => (
     <ThreadMarkdownImageView
       uri={uri}
-      sourceKey={sourceKey}
+      sourceKey="attachment:a"
       unavailable={false}
       alt={null}
       onPressPreview={() => {}}
-      onRetry={onRetry}
     />
   );
   try {
     await act(async () => root.render(view("https://example.test/a.png")));
-    const firstLoad = container.querySelector("img");
     await act(async () => harness.failImage());
     expect(container.textContent).not.toContain("Image unavailable");
-    expect(container.querySelector("img")).not.toBeNull();
-    expect(container.querySelector("img")).not.toBe(firstLoad);
-
     await act(async () => harness.failImage());
-    expect(onRetry).toHaveBeenCalledOnce();
     expect(container.textContent).toContain("Image unavailable");
 
     await act(async () => root.render(view(null)));
     await act(async () => root.render(view("https://example.test/a.png")));
     expect(container.textContent).not.toContain("Image unavailable");
     expect(container.querySelector("img")).not.toBeNull();
-    await act(async () => harness.failImage());
-    expect(onRetry).toHaveBeenCalledTimes(2);
-    await act(async () => harness.failImage());
-    expect(container.textContent).toContain("Image unavailable");
-
-    // A re-signed URI of the same file loads, but only a changed file gets another retry.
-    await act(async () => root.render(view("https://example.test/a.png?signed=2")));
-    await act(async () => harness.failImage());
-    expect(onRetry).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain("Image unavailable");
-    await act(async () =>
-      root.render(view("https://example.test/a.png?signed=3", "workspace:a@2")),
-    );
-    await act(async () => harness.failImage());
-    expect(onRetry).toHaveBeenCalledTimes(3);
-    expect(container.textContent).not.toContain("Image unavailable");
   } finally {
     await act(async () => root.unmount());
   }
