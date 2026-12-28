@@ -392,7 +392,7 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     threadFindActive: false,
     composerRef: {
       current: {
-        insertTextAtEnd: (key: string) => {
+        insertTypedTextAtEnd: (key: string) => {
           props.ran.push(`typed ${key}`);
           return true;
         },
