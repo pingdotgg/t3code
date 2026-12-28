@@ -265,19 +265,21 @@ function Count({
   dur = 950,
   ease = easeOut,
   fmt,
+  align = "right",
 }: {
   readonly to: number;
   readonly ms?: number;
   readonly dur?: number;
   readonly ease?: (t: number) => number;
   readonly fmt?: (v: number) => string;
+  readonly align?: "center" | "right";
 }) {
   const spanRef = useRef<HTMLSpanElement>(null);
-  const formatValue = useStableCallback((value: number) =>
-    fmt ? fmt(value) : Math.round(value).toLocaleString("en-US"),
-  );
-  const initialVal = prefersReducedMotion() ? to : 0;
-  const initialText = fmt ? fmt(initialVal) : Math.round(initialVal).toLocaleString("en-US");
+  const formatText = (value: number) =>
+    fmt ? fmt(value) : Math.round(value).toLocaleString("en-US");
+  const formatValue = useStableCallback(formatText);
+  const endText = formatText(to);
+  const initialText = prefersReducedMotion() ? endText : formatText(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drive one-shot 120fps requestAnimationFrame count-up directly on the DOM text node without React re-renders
   useEffect(() => {
@@ -304,30 +306,25 @@ function Count({
     return () => cancelAnimationFrame(raf);
   }, [to, ms, dur, ease, formatValue]);
 
-  return <span ref={spanRef}>{initialText}</span>;
-}
-
-/** A total that counts up inside a sentence. The final number holds the width. */
-function Total({ value }: { readonly value: number }) {
-  const locale = useLocale();
-  const shown = Math.round(value);
+  // The final number holds the width, so the words around it stay put. A count that starts wider
+  // needs its room reserved by the sentence: here it would leave a hole beside the final number.
   return (
-    <span
-      style={{
-        position: "relative",
-        display: "inline-block",
-        whiteSpace: "nowrap",
-        fontVariantNumeric: "tabular-nums",
-      }}
-    >
-      <span aria-hidden="true" style={{ visibility: "hidden" }}>
-        {format.count(shown, locale)}
+    <span className="inline-grid whitespace-nowrap tabular-nums">
+      <span aria-hidden="true" className="invisible [grid-area:1/1]">
+        {endText}
       </span>
-      <span style={{ position: "absolute", inset: 0, textAlign: "right" }}>
-        <Count to={shown} ms={300} dur={1500} fmt={(n) => format.count(Math.round(n), locale)} />
+      <span ref={spanRef} className="[grid-area:1/1]" style={{ textAlign: align }}>
+        {initialText}
       </span>
     </span>
   );
+}
+
+/** A total that counts up inside a sentence. */
+function Total({ value }: { readonly value: number }) {
+  const locale = useLocale();
+  const shown = Math.round(value);
+  return <Count to={shown} ms={300} dur={1500} fmt={(n) => format.count(Math.round(n), locale)} />;
 }
 
 /** How long the ranking slide takes to rule everyone else out. */
@@ -399,6 +396,35 @@ const headlineSize = ({ w, h, portrait }: Vp) =>
     ? clamp(36, Math.min(w * 0.122, h * 0.066), 84)
     : clamp(40, Math.min(w * 0.063, h * 0.112), 132);
 
+/** "Top 3%.", which can count down from 100%. */
+function Place({
+  rank,
+  countdown = false,
+}: {
+  readonly rank: number;
+  readonly countdown?: boolean;
+}) {
+  const locale = useLocale();
+  return (
+    <T>
+      Top{" "}
+      <Var>
+        {countdown ? (
+          <Count
+            to={100 - rank}
+            ms={OUT_DELAY}
+            dur={OUT_DURATION}
+            fmt={(out) => format.topPercent(100 - out, locale)}
+          />
+        ) : (
+          format.topPercent(rank, locale)
+        )}
+      </Var>
+      .
+    </T>
+  );
+}
+
 /** One sentence on top and one chart that takes all the room left above the controls. */
 function Slide({
   vp,
@@ -419,7 +445,6 @@ function Slide({
   readonly bleed?: boolean;
   readonly children: ReactNode;
 }) {
-  const locale = useLocale();
   const { h, m, portrait } = vp;
   return (
     <div
@@ -464,23 +489,19 @@ function Slide({
             <p className="hz-statement">
               {rank === undefined ? null : (
                 <>
-                  <b style={{ color: "var(--hg-accent)" }}>
-                    <T>
-                      Top{" "}
-                      <Var>
-                        {countdown ? (
-                          <Count
-                            to={100 - rank}
-                            ms={OUT_DELAY}
-                            dur={OUT_DURATION}
-                            fmt={(out) => format.topPercent(100 - out, locale)}
-                          />
-                        ) : (
-                          format.topPercent(rank, locale)
-                        )}
-                      </Var>
-                      .
-                    </T>
+                  <b
+                    className={countdown ? "inline-grid tabular-nums" : undefined}
+                    style={{ color: "var(--hg-accent)" }}
+                  >
+                    {/* "Top 100%." holds the room, so the next sentence stays put as digits go. */}
+                    {countdown && !prefersReducedMotion() ? (
+                      <span aria-hidden="true" className="invisible [grid-area:1/1]">
+                        <Place rank={100} />
+                      </span>
+                    ) : null}
+                    <span className="[grid-area:1/1]">
+                      <Place rank={rank} countdown={countdown} />
+                    </span>
                   </b>{" "}
                 </>
               )}
@@ -3559,10 +3580,6 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
     const text = textRef.current!;
     const title = text.querySelector("h2")!;
     const words = title.firstElementChild!;
-    // The number still counts up, but its room is that of the last one.
-    const number = title.querySelector("[data-hours]")!.firstElementChild!;
-    const counted = number.textContent;
-    number.textContent = format.count(Math.round(agentHours), locale);
     const least = headlineSize(vp);
     const linesAt = (size: number) => {
       title.style.fontSize = `${size}px`;
@@ -3576,8 +3593,7 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
       text.offsetHeight <= h - top - bottom - 48;
     while (next > least && !fits()) next = Math.max(least, next - 2);
     title.style.fontSize = `${next}px`;
-    number.textContent = counted;
-  }, [vp, portrait, h, top, bottom, agentHours, locale]);
+  }, [vp, portrait, h, top, bottom]);
 
   const read = (event: { clientX: number; clientY: number; currentTarget: Element }) => {
     // Nothing can be read while the clock still runs.
@@ -3613,15 +3629,13 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
                 Your agents worked{" "}
                 <span style={{ display: "block", color: "var(--hg-accent)" }}>
                   <Var>
-                    <span data-hours>
-                      <Count
-                        to={agentHours}
-                        ms={LAPS_START}
-                        dur={LAPS_TIME}
-                        ease={easeInOut}
-                        fmt={(value) => format.count(Math.max(1, Math.round(value)), locale)}
-                      />
-                    </span>
+                    <Count
+                      to={agentHours}
+                      ms={LAPS_START}
+                      dur={LAPS_TIME}
+                      ease={easeInOut}
+                      fmt={(value) => format.count(Math.max(1, Math.round(value)), locale)}
+                    />
                   </Var>{" "}
                   hours
                 </span>
@@ -3671,6 +3685,7 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
               ms={LAPS_START}
               dur={LAPS_TIME}
               ease={easeInOut}
+              align="center"
               fmt={(value) =>
                 value.toLocaleString(locale, {
                   minimumFractionDigits: 1,
