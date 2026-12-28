@@ -274,9 +274,10 @@ function ProjectDetail({
   );
   // `group` is also its preferred checkout; its members can start with another machine.
   const filePickerProject =
-    [group, ...group.memberProjects].find(
-      (checkout) => environmentById.get(checkout.environmentId)?.serverConfig != null,
-    ) ?? group;
+    [group, ...group.memberProjects].find((checkout) => {
+      const environment = environmentById.get(checkout.environmentId);
+      return environment?.connection.phase === "connected" && environment.serverConfig !== null;
+    }) ?? group;
   const removeProjectMembers = useRemoveProjectMembers();
   const projectNameEditedRef = useRef(false);
 
