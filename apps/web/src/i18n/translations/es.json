@@ -5307,7 +5307,6 @@
   "025c75fcb9076e04": ["Subagents, ", ["runningCount"], " running"],
   "e9cc11706d0f04d4": "Más acciones del hilo",
   "f3867dc4375508d8": "Chats laterales",
-  "3d310d3cd4e3036c": ["Finalizados: ", { "i": 1, "v": "v" }],
   "89dbdb4e59a009c0": [{ "i": 1, "v": "v" }, " falló"],
   "df5fdc7a4d8c2be3": ["en ", { "i": 1, "v": "v" }],
   "3237699bd13dd4bb": "Detener subagente",

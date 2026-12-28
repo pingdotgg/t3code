@@ -483,23 +483,23 @@ it("folds the finished agents apart from the ones at work", async () => {
     />,
   );
   const header = screen.getByRole("button", { name: /Subagents, 2 running/ });
-  const divider = screen.getByRole("button", { name: "4 finished" });
+  const finishedLine = screen.getByRole("button", { name: "Finished 4" });
   const running = screen.getByRole("button", { name: /^Review/ });
   const finished = screen.getByRole("button", { name: /^Website/ });
   await expect.element(finished).toBeVisible();
 
-  await divider.click();
+  await finishedLine.click();
   await expect.element(finished).not.toBeInTheDocument();
   await expect.element(running).toBeVisible();
 
   await header.click();
   await expect.element(running).not.toBeInTheDocument();
-  await expect.element(divider).not.toBeInTheDocument();
+  await expect.element(finishedLine).not.toBeInTheDocument();
 
   // The header brings back what was open before it closed.
   await header.click();
   await expect.element(running).toBeVisible();
-  await expect.element(divider).toHaveAttribute("aria-expanded", "false");
-  await divider.click();
+  await expect.element(finishedLine).toHaveAttribute("aria-expanded", "false");
+  await finishedLine.click();
   await expect.element(finished).toBeVisible();
 });
