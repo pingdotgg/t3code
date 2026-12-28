@@ -2692,6 +2692,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* report;
         yield* agy.send(u.msg("The researcher found it."));
         yield* agy.send(AGY_USAGE);
+        yield* Queue.take(agy.scheduledFinalizes);
         yield* TestClock.adjust("3 seconds");
       }
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
@@ -2753,6 +2754,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
         yield* agy.send(u.msg("The researcher finished."));
         yield* agy.send(AGY_USAGE);
+        yield* Queue.take(agy.scheduledFinalizes);
         yield* TestClock.adjust("3 seconds");
         yield* turn.awaitTerminal();
 
@@ -2981,7 +2983,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* agy.harness.awaitEventOf("message.updated", (e) =>
           e.message.text.includes("Waiting on @author for round 2."),
         );
-        const reactivated = agy.harness.eventsOf("subagent.updated").at(-1)?.subagent;
+        const reactivated = (yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.status === "running" && e.subagent.runId === turn2.runId,
+        )).subagent;
         assert.deepEqual([reactivated?.status, reactivated?.runId], ["running", turn2.runId]);
         assert.notDeepEqual(reactivated?.startedAt, idleStartedAt);
 
@@ -3245,62 +3250,146 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("drops a follower's roster read that a reconcile under the permit outdated", () =>
+  const child = (id: string) => ({
+    nativeTaskId: id,
+    childSessionId: `session-${id}`,
+    title: id,
+    prompt: "Work",
+    parked: false,
+  });
+
+  it.effect("answers a permission while a usage update's roster scan is slow", () =>
     Effect.gen(function* () {
-      const heldScan = yield* Deferred.make<void>();
-      const scanHeld = yield* Deferred.make<void>();
-      const reports = yield* Queue.unbounded<boolean>();
-      let holdNextScan = false;
-      let working = true;
+      const slow = yield* Deferred.make<void>();
+      const scanning = yield* Deferred.make<void>();
+      let holdScans = false;
       const agy = yield* openAgyHarness({
         flavorOverrides: {
           outlivingSubagentsAtWork: () =>
-            Effect.suspend(() => {
-              if (!holdNextScan) return Effect.void;
-              holdNextScan = false;
-              return Deferred.succeed(scanHeld, undefined).pipe(
-                Effect.andThen(Deferred.await(heldScan)),
-              );
-            }).pipe(
-              Effect.as([
-                {
-                  nativeTaskId: "call_a",
-                  childSessionId: "session-call_a",
-                  title: "call_a",
-                  prompt: "Work",
-                  parked: false,
-                },
-              ]),
-            ),
-          subagentsOutlivingPrompt: () =>
             Effect.suspend(() =>
-              Queue.offer(reports, working).pipe(
-                Effect.as({ atWork: working ? ["call_a"] : [], parked: [], ended: [] }),
-              ),
-            ),
+              holdScans
+                ? Deferred.succeed(scanning, undefined).pipe(Effect.andThen(Deferred.await(slow)))
+                : Effect.void,
+            ).pipe(Effect.as([child("call_a")])),
+          subagentsOutlivingPrompt: () =>
+            Effect.succeed({ atWork: ["call_a"], parked: [], ended: [] }),
           readSubagentTranscript: () => Effect.succeed({ entries: [] }),
         },
       });
       yield* agy.thread.startTurn("work");
       yield* Queue.take(agy.promptSettledWithBackgroundWork);
-      yield* Queue.clear(reports);
-      yield* Queue.clear(agy.scheduledFinalizes);
+      holdScans = true;
+      yield* agy.send(AGY_USAGE);
+      yield* Deferred.await(scanning);
+      const reply = yield* agy.controller().requestPermission({
+        sessionId: SESSION_ID,
+        toolCall: { toolCallId: "call_ls", kind: "execute", title: "ls", status: "pending" },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "deny", name: "Deny", kind: "reject_once" },
+        ],
+      });
+      assert.deepEqual(reply, { outcome: { outcome: "selected", optionId: "allow" } });
+      yield* Deferred.succeed(slow, undefined);
+    }).pipe(Effect.provide(layerSession)),
+  );
 
-      // A usage update's reconcile is held in its first scan, under the permit.
-      holdNextScan = true;
-      yield* agy.send(AGY_USAGE).pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.await(scanHeld);
-      // The follower's poll overtakes it and reads the worker as done.
+  it.effect("drops a roster read that a reconcile under the permit outdated", () =>
+    Effect.gen(function* () {
+      const promptHeld = yield* Deferred.make<void>();
+      const reportHeld = yield* Deferred.make<void>();
+      const reportReading = yield* Deferred.make<void>();
+      let holdNextReport = false;
+      let working = true;
+      const agy = yield* openAgyHarness({
+        runtime: { onPrompt: () => Deferred.await(promptHeld).pipe(Effect.as(END_TURN)) },
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () => Effect.succeed([child("call_a")]),
+          subagentsOutlivingPrompt: () =>
+            Effect.suspend(() => {
+              const report = { atWork: working ? ["call_a"] : [], parked: [], ended: [] };
+              if (!holdNextReport) return Effect.succeed(report);
+              holdNextReport = false;
+              return Deferred.succeed(reportReading, undefined).pipe(
+                Effect.andThen(Deferred.await(reportHeld)),
+                Effect.as(report),
+              );
+            }),
+          readSubagentTranscript: () => Effect.succeed({ entries: [] }),
+        },
+      });
+      yield* agy.thread.startTurn("work");
+      // The first usage update's read finds the worker and tracks it.
+      yield* agy.send(AGY_USAGE);
+      yield* agy.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "running");
+      yield* TestClock.adjust("1 millis");
+
+      // A usage update's read off the permit sees the worker as done and is held there.
       working = false;
-      yield* TestClock.adjust("5 seconds");
-      assert.isFalse(yield* Queue.take(reports));
-      // The worker resumes before the held reconcile reads its report.
+      holdNextReport = true;
+      yield* agy.send(AGY_USAGE);
+      yield* Deferred.await(reportReading);
+      // The worker resumes, and the prompt's settlement reads it at work under the permit.
       working = true;
-      yield* Deferred.succeed(heldScan, undefined);
-      assert.deepEqual(yield* Queue.takeN(reports, 2), [true, true]);
+      yield* Deferred.succeed(promptHeld, undefined);
+      yield* Queue.take(agy.promptSettledWithBackgroundWork);
+      yield* Deferred.succeed(reportHeld, undefined);
       yield* TestClock.adjust("1 millis");
       assert.equal(agy.harness.subagents().at(-1)?.status, "running");
       assert.equal(yield* Queue.size(agy.scheduledFinalizes), 0);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("stops asking about a worker the roster reported ended until it is listed again", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = [];
+      let listed = true;
+      let state: "work" | "done" | "ended" = "work";
+      const agy = yield* openAgyHarness({
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () => Effect.sync(() => (listed ? [child("call_a")] : [])),
+          subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
+            Effect.sync(() => {
+              asked.push(nativeTaskIds);
+              return {
+                atWork: state === "work" ? ["call_a"] : [],
+                parked: [],
+                ended: state === "ended" ? ["call_a"] : [],
+              };
+            }),
+          readSubagentTranscript: () => Effect.succeed({ entries: [] }),
+        },
+      });
+      const turn1 = yield* agy.thread.startTurn("work");
+      yield* Queue.take(agy.promptSettledWithBackgroundWork);
+      listed = false;
+      state = "done";
+      yield* TestClock.adjust("5 seconds");
+      yield* Queue.take(agy.scheduledFinalizes);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+
+      state = "ended";
+      const turn2 = yield* agy.thread.startTurn("again");
+      yield* TestClock.adjust("3 seconds");
+      yield* turn2.awaitTerminal();
+      assert.isTrue(asked.at(-1)?.includes("call_a") ?? false);
+      const afterKill = asked.length;
+      const turn3 = yield* agy.thread.startTurn("and again");
+      yield* TestClock.adjust("3 seconds");
+      yield* turn3.awaitTerminal();
+      assert.isFalse(asked.slice(afterKill).some((ids) => ids.includes("call_a")));
+
+      // A stopped worker can be resumed: once it is listed at work again, it is asked about.
+      listed = true;
+      state = "work";
+      const turn4 = yield* agy.thread.startTurn("resume");
+      const woken = yield* agy.harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.status === "running" && e.subagent.runId === turn4.runId,
+      );
+      assert.equal(woken.subagent.title, "call_a");
     }).pipe(Effect.provide(layerSession)),
   );
 
