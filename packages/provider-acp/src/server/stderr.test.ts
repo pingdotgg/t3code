@@ -85,6 +85,19 @@ describe("AcpStderr", () => {
     expect(excerpt).toBe("anthropic=[redacted]\nopenai=[redacted]");
   });
 
+  it("redacts a leading credential when the retained tail is exactly full", () => {
+    const signInUrl = `https://accounts.google.com/?state=${"a".repeat(200)}\n`;
+    const end = "\nError: failed";
+    const raw =
+      `x-api-key: made-up-secret\n${signInUrl.repeat(69)}`.padEnd(16_384 - end.length, "\n") + end;
+
+    const excerpt = excerptOf([raw]);
+
+    expect(excerpt).toContain("x-api-key: [redacted]");
+    expect(excerpt).toContain("Error: failed");
+    expect(excerpt).not.toContain("made-up-secret");
+  });
+
   it.each([
     `x-api-key: made"',up-key-value`,
     `["x-api-key: made-up","Authorization: Token key-value"]`,
@@ -154,6 +167,12 @@ describe("AcpStderr", () => {
     expect(excerptOf(["starting".repeat(2_000), "\n".repeat(8_192 - end.length) + end])).toBe(
       "Error: could not start",
     );
+  });
+
+  it("keeps the first complete line when the excerpt starts at a line boundary", () => {
+    const excerpt = excerptOf([`p\nError: failed\n${"x".repeat(4_082)}`]);
+
+    expect(excerpt).toContain("Error: failed");
   });
 
   it("keeps the end of a long line without blanks", () => {
