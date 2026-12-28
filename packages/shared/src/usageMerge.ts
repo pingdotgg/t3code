@@ -1,13 +1,13 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
   type UsageBucket,
   type UsageProviderKind,
   type UsageSource,
   type UsageSourceFingerprint,
   type UsageSummary,
   type UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;
@@ -209,73 +209,75 @@ function claimSources(
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
 } {
-  const ownerScanByFingerprint = new Map<
-    string,
-    { environment: EnvironmentUsage; source: UsageSource }
-  >();
+  // One response can mix retained history with newly scanned directories.
+  const ordered = environments.flatMap((environment) => {
+    const readAt = Date.parse(environment.summary.readAt) || 0;
+    return environment.summary.sources.map((source) => ({
+      environment,
+      source,
+      scannedAtMs: source.scannedAtMs ?? readAt,
+    }));
+  });
+  ordered.sort(
+    (a, b) =>
+      b.scannedAtMs - a.scannedAtMs ||
+      a.environment.environmentId.localeCompare(b.environment.environmentId),
+  );
+  const ownerScanByFingerprint = new Map<string, (typeof ordered)[number]>();
   const seenBucketKeysByFingerprint = new Map<string, Set<string>>();
   const supplementalBucketsByEnvironment = new Map<EnvironmentId, Set<UsageBucket>>();
   const sessionsByFingerprint = new Map<string, number>();
   const duplicates: string[] = [];
 
-  const ordered = [...environments].sort(
-    (a, b) =>
-      (Date.parse(b.summary.readAt) || 0) - (Date.parse(a.summary.readAt) || 0) ||
-      a.environmentId.localeCompare(b.environmentId),
-  );
-
   for (const status of ["ok", "partial", "failed"] as const) {
-    for (const environment of ordered) {
-      for (const source of environment.summary.sources) {
-        if (source.status !== status) continue;
-        const key = sourceKey(source.fingerprint);
-        if (ownerScanByFingerprint.has(key)) {
-          duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
-          continue;
-        }
-        ownerScanByFingerprint.set(key, { environment, source });
-        sessionsByFingerprint.set(key, source.distinctSessions);
+    for (const scan of ordered) {
+      const { environment, source } = scan;
+      if (source.status !== status) continue;
+      const key = sourceKey(source.fingerprint);
+      if (ownerScanByFingerprint.has(key)) {
+        duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
+        continue;
       }
+      ownerScanByFingerprint.set(key, scan);
+      sessionsByFingerprint.set(key, source.distinctSessions);
     }
   }
 
   // Keep cells unique to newer partial scans; aggregates cannot reconcile overlapping records without double-counting.
-  for (const environment of ordered) {
-    for (const source of environment.summary.sources) {
-      if (source.status !== "partial") continue;
-      const key = sourceKey(source.fingerprint);
-      const owner = ownerScanByFingerprint.get(key);
-      // A scan under another model filter counts different records, so its cells are not missing ones.
-      if (
-        owner?.source.status !== "ok" ||
-        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
-        JSON.stringify(environment.summary.modelFilter) !==
-          JSON.stringify(owner.environment.summary.modelFilter)
-      ) {
-        continue;
-      }
-      let seen = seenBucketKeysByFingerprint.get(key);
-      if (seen === undefined) {
-        seen = new Set(bucketsForSource(owner.environment.summary, owner.source).map(bucketKey));
-        seenBucketKeysByFingerprint.set(key, seen);
-      }
-      const supplemental =
-        supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
-      let added = false;
-      for (const bucket of bucketsForSource(environment.summary, source)) {
-        const cell = bucketKey(bucket);
-        if (seen.has(cell)) continue;
-        seen.add(cell);
-        supplemental.add(bucket);
-        added = true;
-      }
-      if (!added) continue;
-      supplementalBucketsByEnvironment.set(environment.environmentId, supplemental);
-      sessionsByFingerprint.set(
-        key,
-        Math.max(sessionsByFingerprint.get(key) ?? 0, source.distinctSessions),
-      );
+  for (const { environment, source, scannedAtMs } of ordered) {
+    if (source.status !== "partial") continue;
+    const key = sourceKey(source.fingerprint);
+    const owner = ownerScanByFingerprint.get(key);
+    // A scan under another model filter counts different records, so its cells are not missing ones.
+    if (
+      owner?.source.status !== "ok" ||
+      scannedAtMs <= owner.scannedAtMs ||
+      JSON.stringify(environment.summary.modelFilter) !==
+        JSON.stringify(owner.environment.summary.modelFilter)
+    ) {
+      continue;
     }
+    let seen = seenBucketKeysByFingerprint.get(key);
+    if (seen === undefined) {
+      seen = new Set(bucketsForSource(owner.environment.summary, owner.source).map(bucketKey));
+      seenBucketKeysByFingerprint.set(key, seen);
+    }
+    const supplemental =
+      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
+    let added = false;
+    for (const bucket of bucketsForSource(environment.summary, source)) {
+      const cell = bucketKey(bucket);
+      if (seen.has(cell)) continue;
+      seen.add(cell);
+      supplemental.add(bucket);
+      added = true;
+    }
+    if (!added) continue;
+    supplementalBucketsByEnvironment.set(environment.environmentId, supplemental);
+    sessionsByFingerprint.set(
+      key,
+      Math.max(sessionsByFingerprint.get(key) ?? 0, source.distinctSessions),
+    );
   }
 
   return {
@@ -340,6 +342,82 @@ function bucketTokens(bucket: UsageBucket): number {
 
 export function isCompatibleUsageContractVersion(version: number, expected: number): boolean {
   return version >= USAGE_MERGE_COMPATIBLE_SINCE && version <= expected;
+}
+
+interface ProviderSpend {
+  readonly usd: number;
+  readonly t3Usd: number;
+}
+
+/** What one computer's own history adds up to. Environments that read the same folder are one. */
+export interface ComputerUsage {
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** Only providers whose history could be read, even if there was none, and the part T3 Code ran. */
+  readonly spend: ReadonlyMap<UsageProviderKind, ProviderSpend>;
+}
+
+/** Each computer's cost by provider, counting every folder once as `mergeUsage` does. */
+export function usageByComputer(
+  environments: readonly EnvironmentUsage[],
+  expectedContractVersion: number,
+): ReadonlyArray<ComputerUsage> {
+  const current = environments.filter(({ summary }) =>
+    isCompatibleUsageContractVersion(summary.contractVersion, expectedContractVersion),
+  );
+  const sourceKey = sourceIdentity(
+    current.flatMap(({ summary }) => summary.sources.map(({ fingerprint }) => fingerprint)),
+  );
+  const { ownerScanByFingerprint, supplementalBucketsByEnvironment, sessionsByFingerprint } =
+    claimSources(current, sourceKey);
+  let computers: Array<{
+    readonly environmentIds: EnvironmentId[];
+    readonly folders: Set<string>;
+    readonly spend: Map<UsageProviderKind, ProviderSpend>;
+  }> = [];
+  const add = (
+    spend: Map<UsageProviderKind, ProviderSpend>,
+    provider: UsageProviderKind,
+    more: ProviderSpend,
+  ) => {
+    const known = spend.get(provider) ?? { usd: 0, t3Usd: 0 };
+    spend.set(provider, { usd: known.usd + more.usd, t3Usd: known.t3Usd + more.t3Usd });
+  };
+  for (const environment of current) {
+    const read = environment.summary.sources.filter(({ status }) => status !== "failed");
+    const computer = {
+      environmentIds: [environment.environmentId],
+      // Cursor's usage belongs to an account, which several computers can share.
+      folders: new Set(
+        read.flatMap(({ fingerprint }) =>
+          fingerprint.provider === "cursor" ? [] : [sourceKey(fingerprint)],
+        ),
+      ),
+      spend: new Map<UsageProviderKind, ProviderSpend>(
+        read.map(({ fingerprint }) => [fingerprint.provider, { usd: 0, t3Usd: 0 }]),
+      ),
+    };
+    const { buckets } = ownedContribution(
+      environment,
+      ownerScanByFingerprint,
+      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+      sessionsByFingerprint,
+      sourceKey,
+    );
+    for (const { provider, costUsd, t3CostUsd = 0 } of buckets) {
+      add(computer.spend, provider, { usd: costUsd, t3Usd: t3CostUsd });
+    }
+    const shared = computers.filter(({ folders }) =>
+      [...folders].some((folder) => computer.folders.has(folder)),
+    );
+    computers = computers.filter((known) => !shared.includes(known));
+    for (const known of shared) {
+      computer.environmentIds.unshift(...known.environmentIds);
+      for (const folder of known.folders) computer.folders.add(folder);
+      for (const [provider, spend] of known.spend) add(computer.spend, provider, spend);
+    }
+    computers.push(computer);
+  }
+  return computers;
 }
 
 const EMPTY_MERGED: MergedUsage = {

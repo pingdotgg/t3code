@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "@t3tools/contracts";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  SPEECH_MAX_OPTIONS_BYTES,
+} from "@t3tools/contracts/speech";
 
 import {
   chooseSetupSpeechModel,
+  m4aRecordingName,
+  type SelectableAudioModel,
+  voiceMessageDuration,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
   encodeSpeechPcm16,
@@ -224,4 +230,29 @@ describe("recommendSpeechModels", () => {
       "within",
     );
   });
+});
+
+it("keeps a voice draft playable when switching from Codex to a WAV-only agent", () => {
+  const name = (mode: string, models: SelectableAudioModel[]) =>
+    m4aRecordingName("clip.m4a", "codex", 51408, 1734300000000, { voiceM4a: mode }, models);
+  const codex = { driver: "codex", supportsAudioInput: true };
+  // An ACP registry agent that has not started yet has not reported audio support.
+  const unstartedAcp = { driver: "acpRegistry" };
+  expect(name("passthrough", [codex, unstartedAcp])).toBeNull();
+  expect(
+    name("passthrough", [codex, { driver: "antigravity" }, { driver: "claudeAgent" }]),
+  ).toMatch(/\.m4a$/);
+  const recording = name("decode", [codex, unstartedAcp]);
+  expect(voiceMessageDuration({ name: recording!, mimeType: "audio/mp4", sizeBytes: 436537 })).toBe(
+    51.408,
+  );
+});
+
+it("marks compressed dictation separately from both PCM encodings", () => {
+  const bytes = new Uint8Array([3, 2, 1]);
+  const body = encodeSpeechPcmRequest({ m4a: bytes }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+  const metadataBytes = body.byteLength - 4 - bytes.byteLength;
+  expect(new DataView(body.buffer).getUint32(0, true)).toBe(0x4000_0000 + metadataBytes);
+  expect(body.subarray(4 + metadataBytes)).toEqual(bytes);
+  expect(() => decodeSpeechPcmRequest(body)).toThrow();
 });

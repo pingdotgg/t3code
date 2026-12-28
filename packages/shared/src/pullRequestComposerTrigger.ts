@@ -2,9 +2,10 @@ import type {
   PullRequestActor,
   PullRequestCapabilities,
   PullRequestFilterOptions,
+  PullRequestListEntry,
   PullRequestReferenceCandidate,
   PullRequestReferenceSigil,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 import { replaceTextRange } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
@@ -116,6 +117,10 @@ export function pullRequestCompletionKey(
   return `${trigger.sigil}${query.slice(0, end)}`;
 }
 
+function canonicalReferenceQuery(query: string): string {
+  return /^\d+$/u.test(query) ? query.replace(/^0+(?=\d)/u, "") : query;
+}
+
 /**
  * The search to send for `trigger` given a debounced key. Until a key for this sigil settles, the
  * host is asked for its unsearched list, which narrows locally, so a burst of typing sends one query.
@@ -124,14 +129,25 @@ export function debouncedPullRequestCompletionSearch(
   trigger: Pick<PullRequestComposerTrigger, "sigil">,
   debouncedKey: string | null,
 ): string | undefined {
-  return debouncedKey?.startsWith(trigger.sigil)
-    ? debouncedKey.slice(trigger.sigil.length) || undefined
-    : undefined;
+  if (!debouncedKey?.startsWith(trigger.sigil)) return undefined;
+  const query = debouncedKey.slice(trigger.sigil.length);
+  if (!query) return undefined;
+  return trigger.sigil === "@" ? query : canonicalReferenceQuery(query);
 }
 
 /** Search folding plus final sigma "ς", which lowercases apart from "σ". */
 export function foldPullRequestCompletionSearch(text: string): string {
   return foldSearchText(text).replace(/ς/g, "σ");
+}
+
+/** Whether a listed pull request matches free text, for a host that cannot search. */
+export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
+  const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
+  if (normalizedQuery.length === 0) return true;
+  const haystack = foldPullRequestCompletionSearch(
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+  );
+  return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
@@ -158,11 +174,12 @@ export function narrowPullRequestReferences<
   limit: number,
 ): A[] {
   const needle = foldPullRequestCompletionSearch(trigger.query);
+  const numberNeedle = canonicalReferenceQuery(needle);
   return candidates
     .filter(
       (candidate) =>
         candidate.reference.startsWith(trigger.sigil) &&
-        (String(candidate.number).startsWith(needle) ||
+        (String(candidate.number).startsWith(numberNeedle) ||
           foldPullRequestCompletionSearch(candidate.title).includes(needle)),
     )
     .slice(0, limit);

@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
+  UsageSummary,
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
-  UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
@@ -271,6 +271,12 @@ describe("mergeUsage", () => {
       );
       expect(merged.duplicateSources).toEqual(["new: /home/theo/.claude"]);
     }
+
+    const stale = environment("stale", {
+      ...partial.summary,
+      sources: partial.summary.sources.map((entry) => ({ ...entry, scannedAtMs: 0 })),
+    });
+    expect(mergeUsage([complete, stale], USAGE_CONTRACT_VERSION).costUsd).toBe(10);
 
     const filtered = environment("new", {
       ...partial.summary,
