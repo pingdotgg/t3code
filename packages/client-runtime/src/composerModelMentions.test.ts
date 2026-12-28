@@ -108,6 +108,8 @@ describe("collectComposerModelMentions", () => {
     ["“model:codex/gpt-6.1”", ["codex/gpt-6.1"]],
     ["model:codex/gpt-6.1’s answer", ["codex/gpt-6.1"]],
     ["model:codex/team’s-model ", ["codex/team’s-model"]],
+    ["model:codex/team’-v2 please", ["codex/team’-v2"]],
+    ["“model:codex/gpt-6.1”和“model:codex/gpt-5.4”", ["codex/gpt-6.1", "codex/gpt-5.4"]],
   ])("bounds the reference in %s", (text, expected) => {
     const { mentions, rescans } = (() => {
       using split = vi.spyOn(String.prototype, "split");
@@ -125,7 +127,8 @@ describe("modelMentionLinkPattern", () => {
     ["“model:codex/team”", "model:codex/team"],
     ["“model:codex/team.”", "model:codex/team"],
     ["model:codex/team’s answer", "model:codex/team"],
-    ["model:codex/team’s-model answer", undefined],
+    ["“model:codex/team”和", "model:codex/team"],
+    ["model:codex/team’-v2 answer", undefined],
   ])("links the known model in %s", (text, expected) => {
     const pattern = new RegExp(modelMentionLinkPattern(["model:codex/team"]), "u");
     expect(pattern.exec(text)?.[0]).toBe(expected);
