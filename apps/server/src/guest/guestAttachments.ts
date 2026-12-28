@@ -64,7 +64,7 @@ const REPLY_IMAGE_SIGNATURES: typeof IMAGE_SIGNATURES = {
     startsWith(header, [0x49, 0x49, 0x2a, 0]) || startsWith(header, [0x4d, 0x4d, 0, 0x2a]),
 };
 
-export const matchesImageSignature = (mimeType: string, header: Uint8Array) =>
+const matchesImageSignature = (mimeType: string, header: Uint8Array) =>
   IMAGE_SIGNATURES[mimeType]?.(header) === true;
 
 export const matchesReplyImageSignature = (mimeType: string, header: Uint8Array) =>
