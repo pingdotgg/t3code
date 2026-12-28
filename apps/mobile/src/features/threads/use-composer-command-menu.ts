@@ -72,6 +72,7 @@ import {
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import {
+  composerModelMentionDescription,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
@@ -295,9 +296,7 @@ export function buildComposerModelItems(
     type: "model",
     option,
     label: option.label,
-    description: option.subtitle
-      ? `${option.providerLabel} · ${option.subtitle}`
-      : option.providerLabel,
+    description: composerModelMentionDescription(option.providerLabel, option.subtitle),
     modelSearchText: searchText,
   }));
 }

@@ -60,6 +60,13 @@ export function rankComposerModelMentions<T>(
   return [];
 }
 
+export function composerModelMentionDescription(
+  providerLabel: string,
+  subProvider: string | undefined,
+): string {
+  return subProvider ? `${providerLabel} · ${subProvider}` : providerLabel;
+}
+
 /** Prompt text naming a provider instance and model for the agent. No `@`, which the editor would turn into a file chip. */
 export function formatComposerModelMention(instanceId: string, model: string): string {
   return `model:${instanceId}/${model}`;

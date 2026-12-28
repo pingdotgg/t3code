@@ -16,6 +16,7 @@ import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  composerModelMentionDescription,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
@@ -491,9 +492,7 @@ function modelItems(
     type: "model",
     option,
     label: option.label,
-    description: option.subProvider
-      ? `${option.providerLabel} · ${option.subProvider}`
-      : option.providerLabel,
+    description: composerModelMentionDescription(option.providerLabel, option.subProvider),
     modelSearchText: searchText,
   }));
 }
