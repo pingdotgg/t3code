@@ -4106,82 +4106,94 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect("archives an agent's own thread when Stop ends its last subagent", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("archive-after-stop");
-      const run = makeRun(threadId, RunId.make("archive-after-stop"), now, { status: "running" });
-      const item = makeTurnItem(threadId, TurnItemId.make("archive-after-stop"), now, {
-        type: "subagent",
-        runId: run.id,
-        status: "running",
-        subagentId: NodeId.make("archive-after-stop"),
-        origin: "provider_native",
-        driver,
-        providerInstanceId: run.providerInstanceId,
-        childThreadId: null,
-        prompt: "Review the change.",
-        result: null,
-      });
-      yield* eventSink.write({
-        events: [
-          threadCreatedEvent("archive-thread", makeThread(threadId, now)),
-          runEvent("archive-run", "run.created", run),
-          turnItemUpdatedEvent("archive-subagent", item),
-        ],
-      });
+  it.effect.each(["after its run's checkpoint", "before its run's checkpoint"] as const)(
+    "archives an agent's own thread when Stop ends its last subagent %s",
+    (stopped) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const now = yield* DateTime.now;
+        const key = `archive-after-stop:${stopped}`;
+        const threadId = ThreadId.make(key);
+        const run = makeRun(threadId, RunId.make(key), now, { status: "running" });
+        const item = makeTurnItem(threadId, TurnItemId.make(key), now, {
+          type: "subagent",
+          runId: run.id,
+          status: "running",
+          subagentId: NodeId.make(key),
+          origin: "provider_native",
+          driver,
+          providerInstanceId: run.providerInstanceId,
+          childThreadId: null,
+          prompt: "Review the change.",
+          result: null,
+        });
+        yield* eventSink.write({
+          events: [
+            threadCreatedEvent(`${key}-thread`, makeThread(threadId, now)),
+            runEvent(`${key}-run`, "run.created", run),
+            turnItemUpdatedEvent(`${key}-subagent`, item),
+          ],
+        });
 
-      const attempted = yield* Deferred.make<void>();
-      const close = orchestrator.closeThreadIfUnchanged;
-      using _close = vi
-        .spyOn(orchestrator, "closeThreadIfUnchanged")
-        .mockImplementationOnce((input) =>
-          close(input).pipe(Effect.ensuring(Deferred.succeed(attempted, undefined))),
-        );
-      const result = yield* threadManagement.closeThread({
-        action: "archive",
-        threadId,
-        commandId: CommandId.make("archive-after-stop"),
-        byOwnAgent: true,
-      });
-      assert.deepEqual(result, { archivesWhenTurnEnds: true });
-      yield* eventSink.write({
-        events: [
-          runEvent("archive-completed", "run.updated", {
-            ...run,
-            status: "completed",
-            completedAt: now,
-          }),
-        ],
-      });
-      yield* Deferred.await(attempted);
-      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
-
-      yield* eventSink.write({
-        events: [
-          turnItemUpdatedEvent(
-            "archive-stop-request",
-            makeTurnItem(threadId, TurnItemId.make("archive-stop-request"), now, {
-              type: "run_interrupt_request",
-              runId: run.id,
-              message: "Stopped by user",
+        const attempted = yield* Deferred.make<void>();
+        const close = orchestrator.closeThreadIfUnchanged;
+        using _close = vi
+          .spyOn(orchestrator, "closeThreadIfUnchanged")
+          .mockImplementationOnce((input) =>
+            close(input).pipe(Effect.ensuring(Deferred.succeed(attempted, undefined))),
+          );
+        const result = yield* threadManagement.closeThread({
+          action: "archive",
+          threadId,
+          commandId: CommandId.make(key),
+          byOwnAgent: true,
+        });
+        assert.deepEqual(result, { archivesWhenTurnEnds: true });
+        yield* eventSink.write({
+          events: [
+            runEvent(`${key}-completed`, "run.updated", {
+              ...run,
+              status: "completed",
+              completedAt: now,
             }),
-          ),
-          turnItemUpdatedEvent("archive-stop", {
-            ...item,
-            status: "interrupted",
-            completedAt: now,
-          }),
-        ],
-      });
-      yield* orchestrator
-        .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.archived" })
-        .pipe(Stream.runHead);
-      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
-    }),
+          ],
+        });
+        yield* Deferred.await(attempted);
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+
+        yield* eventSink.write({
+          events: [
+            turnItemUpdatedEvent(
+              `${key}-stop-request`,
+              makeTurnItem(threadId, TurnItemId.make(`${key}-stop-request`), now, {
+                type: "run_interrupt_request",
+                runId: run.id,
+                message: "Stopped by user",
+              }),
+            ),
+            ...(stopped === "before its run's checkpoint"
+              ? [
+                  runEvent(`${key}-checkpoint`, "run.updated", {
+                    ...run,
+                    status: "interrupted" as const,
+                    completedAt: now,
+                  }),
+                ]
+              : []),
+            turnItemUpdatedEvent(`${key}-stop`, {
+              ...item,
+              status: "interrupted",
+              completedAt: now,
+            }),
+          ],
+        });
+        yield* orchestrator
+          .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.archived" })
+          .pipe(Stream.runHead);
+        assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+      }),
   );
 
   it.effect.each([

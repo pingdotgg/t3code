@@ -785,6 +785,8 @@ interface CloseRequest {
   readonly runId: RunId;
   readonly requestedAt: DateTime.Utc;
   readonly requestedSequence: number;
+  /** The run the wait saw complete; a Stop before its checkpoint still rewrites it to interrupted. */
+  completedRunId?: RunId;
 }
 
 /** Whether the agent goes on in `run` with `turn`, which something other than the user cut short. */
@@ -2100,7 +2102,11 @@ const make = Effect.gen(function* () {
     const compactions = others.filter((run) => isPlacementCompactionMessage(run.userMessageId));
     // A message steered into the turn and read after the request supersedes it, as a user's Stop
     // does. One that came after its run completed only ended the work left in the background.
-    const completed = new Set(runs.flatMap((run) => (run.status === "completed" ? [run.id] : [])));
+    const completed = new Set(
+      runs.flatMap(({ id, status }) =>
+        status === "completed" || id === request.completedRunId ? [id] : [],
+      ),
+    );
     const { turnItems } = yield* getProjectThreadRecords(request, ["turnItems"], {
       turnItemRunIds: [...turn, ...compactions.map((run) => run.id)],
       turnItemTypes: ["user_message", "run_interrupt_request"],
@@ -2148,7 +2154,7 @@ const make = Effect.gen(function* () {
     )
       return waiting;
     if (following.some((run) => run.status !== "queued" && run.status !== "completed")) return over;
-    if (last.status !== "completed") {
+    if (!completed.has(last.id)) {
       // The agent may still go on, on another account or machine, unless the thread leaves idle.
       return thread.handoff?.state === "departing" && thread.handoff.idle === true ? over : waiting;
     }
@@ -2204,8 +2210,9 @@ const make = Effect.gen(function* () {
       // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
       // Stop drops those, so only after it does an ended item leave nothing to wait for.
       let stopRequested = false;
-      const { timedOut } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
+      const { timedOut, run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
       if (timedOut) return;
+      if (run?.status === "completed") request.completedRunId = run.id;
       const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       yield* Stream.fromEffect(tryAction).pipe(
         Stream.concat(
