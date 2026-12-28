@@ -199,9 +199,14 @@ export class HostRequestStore extends Context.Service<
 const ACTIVE_ADDRESSES_TTL_MS = 15_000;
 // Anyone can file requests, so the read is bounded. Above it, polls read their own rows instead.
 const ACTIVE_ADDRESSES_LIMIT = 2_000;
-let isolateActiveAddresses:
-  | { readonly digests: ReadonlySet<string> | "too_many"; readonly expiresAt: number }
-  | undefined;
+// How long one poll may take to refresh the memory before another tries.
+const ACTIVE_ADDRESSES_REFRESH_MS = 2_000;
+interface ActiveAddresses {
+  /** `unknown` while a refresh runs or above the limit: each poll then reads its own rows. */
+  readonly digests: ReadonlySet<string> | "unknown";
+  readonly expiresAt: number;
+}
+let isolateActiveAddresses: ActiveAddresses | undefined;
 
 export function __resetActiveAddressesForTest(): void {
   isolateActiveAddresses = undefined;
@@ -224,6 +229,13 @@ export const layerStore = Layer.effect(
       const nowMs = yield* Clock.currentTimeMillis;
       let active = isolateActiveAddresses;
       if (active === undefined || active.expiresAt <= nowMs) {
+        // One poll refreshes. The others don't wait for it: a Worker request that ends early takes
+        // its query with it, and would leave them hanging.
+        const refreshing: ActiveAddresses = {
+          digests: "unknown",
+          expiresAt: nowMs + ACTIVE_ADDRESSES_REFRESH_MS,
+        };
+        isolateActiveAddresses = refreshing;
         const rows = yield* db
           .select({ digest: t.addressDigest })
           .from(t)
@@ -235,14 +247,15 @@ export const layerStore = Layer.effect(
         active = {
           digests:
             rows.length > ACTIVE_ADDRESSES_LIMIT
-              ? "too_many"
+              ? "unknown"
               : new Set(rows.map((row) => row.digest)),
           expiresAt: nowMs + ttl,
         };
-        isolateActiveAddresses = active;
+        // A request created meanwhile cleared the memory, and this read may have missed it.
+        if (isolateActiveAddresses === refreshing) isolateActiveAddresses = active;
       }
       const { digests } = active;
-      return digests === "too_many" || addressDigests.some((digest) => digests.has(digest));
+      return digests === "unknown" || addressDigests.some((digest) => digests.has(digest));
     });
     return HostRequestStore.of({
       create: Effect.fn("HostRequestStore.create")(function* ({ row, windowStart }) {

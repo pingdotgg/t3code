@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
@@ -582,4 +583,49 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
       );
     },
   );
+
+  it.effect("lets one cold poll refresh the waiting addresses without failing the others", () => {
+    const address = "owner@example.test";
+    const box = Story.Host.ref("env-cold-polls");
+    const waiting = HostRequests.hostRequestAddressDigest(address);
+    const listActive = Effect.fnUntraced(
+      function* (digest: string) {
+        const store = yield* HostRequests.HostRequestStore;
+        const rows = yield* store.listActive([digest], DateTime.formatIso(yield* DateTime.now));
+        return rows.length;
+      },
+      Effect.orElseSucceed(() => "failed" as const),
+    );
+    return story(
+      Story.Host.requestEnrollment(box, { address }),
+      Story.ok(),
+      Story.do("poll at once, with the first refresh failing", ({ ctx }) =>
+        Effect.gen(function* () {
+          const query = ctx.pg.query.bind(ctx.pg);
+          let refreshes = 0;
+          let failing = true;
+          ctx.pg.query = (text, ...rest) => {
+            if (!text.startsWith('select "address_digest" from "relay_host_requests"')) {
+              return query(text, ...rest);
+            }
+            refreshes += 1;
+            return failing ? Promise.reject(new Error("connection lost")) : query(text, ...rest);
+          };
+          const pollAtOnce = ctx.run(
+            Effect.forEach([waiting, waiting, "someone else", waiting], listActive, {
+              concurrency: "unbounded",
+            }),
+          );
+          expect(yield* pollAtOnce).toEqual(["failed", 1, 0, 1]);
+          expect(refreshes).toBe(1);
+
+          // Once the failed attempt's time is up, one poll refreshes again.
+          failing = false;
+          yield* TestClock.adjust("2 seconds");
+          expect(yield* pollAtOnce).toEqual([1, 1, 0, 1]);
+          expect(refreshes).toBe(2);
+        }),
+      ),
+    );
+  });
 });
