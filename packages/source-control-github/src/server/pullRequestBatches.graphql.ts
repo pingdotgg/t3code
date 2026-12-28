@@ -791,5 +791,89 @@ export declare namespace PullRequestWatchFingerprintLegacy {
   export type Result = typeof PullRequestWatchFingerprintLegacy.result.Type
 }
 
+/** Represents a Git blob. */
+export const Blob = Schema.Struct({
+  __typename: Schema.Literal("Blob"),
+  /** Byte size of Blob object */
+  byteSize: Shared.Int,
+  /** Indicates whether the Blob is binary or text. Returns null if unable to determine the encoding. */
+  isBinary: Schema.NullOr(Schema.Boolean)
+})
+export interface Blob extends Schema.Struct.Type<typeof Blob.fields> {}
+
+/** Represents a Git object. */
+export const FileObjectGitObjectOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.GitObject>()(["Blob"])
+})
+export interface FileObjectGitObjectOther extends Schema.Struct.Type<typeof FileObjectGitObjectOther.fields> {}
+
+/** Represents a Git tree entry. */
+export const TreeEntry = Schema.Struct({
+  /** Entry file mode. */
+  mode: Shared.Int,
+  /** Entry file Git object ID. */
+  oid: Shared.GitObjectID,
+  /** Entry file object. */
+  object: Schema.NullOr(Schema.Union([
+    Blob,
+    FileObjectGitObjectOther
+  ]))
+})
+export interface TreeEntry extends Schema.Struct.Type<typeof TreeEntry.fields> {}
+
+/** Represents a Git commit. */
+export const ObjectCommit = Schema.Struct({
+  __typename: Schema.Literal("Commit"),
+  /** The tree entry representing the file located at the given path. */
+  file: Schema.NullOr(TreeEntry)
+})
+export interface ObjectCommit extends Schema.Struct.Type<typeof ObjectCommit.fields> {}
+
+/** Represents a Git object. */
+export const RepositoryObjectGitObjectOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.GitObject>()(["Commit"])
+})
+export interface RepositoryObjectGitObjectOther extends Schema.Struct.Type<typeof RepositoryObjectGitObjectOther.fields> {}
+
+/** A repository contains the content for a project. */
+export const DiffFileEntryRepositoryRepository = Schema.Struct({
+  /** A Git object in the repository */
+  object: Schema.NullOr(Schema.Union([
+    ObjectCommit,
+    RepositoryObjectGitObjectOther
+  ]))
+})
+export interface DiffFileEntryRepositoryRepository extends Schema.Struct.Type<typeof DiffFileEntryRepositoryRepository.fields> {}
+
+/** `query DiffFileEntry` */
+export const DiffFileEntry = GraphQL.query("DiffFileEntry", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "revision", body: "GitObjectID!" },
+      { name: "path", body: "String!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){object(oid:$", "revision", "){__typename...on Commit{file(path:$", "path", "){mode oid object{__typename...on Blob{byteSize isBinary}}}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    revision: Shared.GitObjectID,
+    path: Schema.String
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(DiffFileEntryRepositoryRepository)
+  })
+})
+export declare namespace DiffFileEntry {
+  export type Variables = typeof DiffFileEntry.variables.Type
+  export type Result = typeof DiffFileEntry.result.Type
+}
+
 /** Every operation in pullRequestBatches.graphql. */
-export const PullRequestBatchesGraphQLGroup = GraphQLGroup.make(PullRequestSummary, PullRequestSummaryLegacy, PullRequestSummaryWithStacks, PullRequestMergeability, PullRequestStats, PullRequestStackMembership, PullRequestWatchFingerprint, PullRequestWatchFingerprintLegacy)
+export const PullRequestBatchesGraphQLGroup = GraphQLGroup.make(PullRequestSummary, PullRequestSummaryLegacy, PullRequestSummaryWithStacks, PullRequestMergeability, PullRequestStats, PullRequestStackMembership, PullRequestWatchFingerprint, PullRequestWatchFingerprintLegacy, DiffFileEntry)

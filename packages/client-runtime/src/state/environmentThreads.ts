@@ -1982,8 +1982,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
   {
-    /** The thread's state, then each change, for as long as the stream runs. */
-    readonly changes: (ref: ScopedThreadRef) => Stream.Stream<EnvironmentThreadState>;
+    /** With onlyIfOpen, leave an unopened thread alone and return an empty stream. */
+    readonly changes: (
+      ref: ScopedThreadRef,
+      options?: { readonly onlyIfOpen: boolean },
+    ) => Stream.Stream<EnvironmentThreadState>;
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
      * pages; through `throughEntryId`, loads until that entry. `detach` takes a far-back target's
@@ -2114,8 +2117,20 @@ const make = Effect.gen(function* () {
     idleTimeToLive: 0,
   });
   return EnvironmentThreads.of({
-    changes: (ref) =>
-      Stream.unwrap(Effect.map(RcMap.get(states, threadKey(ref)), SubscriptionRef.changes)),
+    changes: (ref, options) => {
+      const key = threadKey(ref);
+      if (!options?.onlyIfOpen)
+        return Stream.unwrap(Effect.map(RcMap.get(states, key), SubscriptionRef.changes));
+      return Stream.unwrap(
+        Effect.map(
+          RcMap.getOption(states, key),
+          Option.match({
+            onNone: () => Stream.empty,
+            onSome: (state) => SubscriptionRef.changes(state),
+          }),
+        ),
+      );
+    },
     loadEarlier: Effect.fn("EnvironmentThreads.loadEarlier")(function* (ref, options) {
       if (Option.isNone(historyController)) return { _tag: "noop" } as const;
       return yield* historyController.value.loadEarlier(
