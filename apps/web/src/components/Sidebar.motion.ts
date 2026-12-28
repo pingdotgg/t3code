@@ -210,6 +210,31 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   const needsBranch = (row: HTMLElement, last: HTMLElement) =>
     row === last || row.dataset.openThread !== undefined;
 
+  const isRow = (node: HTMLElement) =>
+    node.dataset.threadItem !== undefined || node.dataset.threadGroupHeading !== undefined;
+
+  /**
+   * By heading: the rows of each shelf that opened or closed. A shelf that keeps the open thread's
+   * row is left out, because its rows would slide over that one.
+   */
+  const shelfRows = (from: ReadonlyMap<HTMLElement, RowPosition>, to: typeof from) => {
+    const shelves = new Map<HTMLElement, HTMLElement[]>();
+    const order = [...from.keys()];
+    for (const [index, heading] of order.entries()) {
+      if (heading.dataset.shelfHeading === undefined || !to.has(heading)) continue;
+      const rows: HTMLElement[] = [];
+      let keepsRow = false;
+      for (const node of order.slice(index + 1)) {
+        if (!to.has(node)) rows.push(node);
+        else if (isRow(node)) keepsRow = true;
+        else if (from.get(node)!.height > 0) break;
+        if (keepsRow) break;
+      }
+      if (rows.length > 0 && !keepsRow) shelves.set(heading, rows);
+    }
+    return shelves;
+  };
+
   /**
    * A group opened or closed. With a row that stays, the others move behind its card. Without one,
    * the rows slide behind the heading as one sheet. Returns the rows it moved.
@@ -219,6 +244,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     after: ReadonlyMap<HTMLElement, RowPosition>,
     shift: number,
     inView: (top: number, offset: number, height: number) => boolean,
+    folds: { readonly groups: boolean; readonly shelves: boolean },
   ) => {
     const folded = new Set<HTMLElement>();
     const document = parent.ownerDocument;
@@ -229,13 +255,22 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       );
     const kept = [...after.keys()].filter((node) => before.has(node));
     const topNow = (node: HTMLElement) => before.get(node)!.top + remainingOffset(node) + shift;
-    for (const [direction, groups, places] of [
-      ["in", changed(before, after), before],
-      ["out", changed(after, before), after],
+    for (const [direction, from, to] of [
+      ["in", before, after],
+      ["out", after, before],
     ] as const) {
-      for (const [group, rows] of groups) {
-        const heading = kept.find((node) => node.dataset.threadGroupHeading === group);
-        if (!heading) continue;
+      const places = from;
+      const sheets = [
+        ...(folds.shelves ? shelfRows(from, to) : []),
+        ...(folds.groups ? changed(from, to) : []),
+      ];
+      for (const [owner, rows] of sheets) {
+        const shelf = typeof owner !== "string";
+        const group = shelf ? `shelf ${owner.dataset.shelfHeading}` : owner;
+        const heading = shelf
+          ? owner
+          : kept.find((node) => node.dataset.threadGroupHeading === group);
+        if (!heading || rows.every((row) => folded.has(row))) continue;
         const front = kept.find((node) => node.dataset.threadGroup === group);
         const { top, left, width, height } = after.get(heading)!;
         const edge = top + height;
@@ -275,7 +310,9 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
 
         if (!front) {
           const start = direction === "in" ? before.get(heading)!.top + height : edge;
-          const reach = places.get(last)!.top + places.get(last)!.height - start;
+          const length = places.get(last)!.top + places.get(last)!.height - start;
+          // A long shelf folds one screen of rows, so they can still be followed.
+          const reach = shelf ? Math.min(length, scroller?.clientHeight ?? length) : length;
           const from = blockAt ?? (direction === "in" ? 0 : -reach);
           const layer = addLayer(reach, 1);
           const sheet = document.createElement("div");
@@ -284,7 +321,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           for (const row of listed) {
             const place = places.get(row)!;
             const rowTop = place.top - start;
-            if (!inView(edge + rowTop, -reach, place.height)) continue;
+            if (rowTop >= reach || !inView(edge + rowTop, ride - reach, place.height)) continue;
             sheet.append(cloneRow(row, { ...place, top: rowTop, left: place.left - left }));
             // The sheet shows this row until it lands. The row itself keeps its focus and clicks.
             if (direction === "out")
@@ -618,8 +655,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       following!.layout();
       following!.sync(drag.target);
     },
-    /** `folds` marks a pass where a group opened or closed. */
-    update(animate: boolean, folds = false) {
+    /** `folds` marks a pass where groups or shelves opened or closed. */
+    update(animate: boolean, folds = { groups: false, shelves: false }) {
       if (disposed) return;
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
@@ -667,12 +704,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           if ((!positions.has(node) || crossed.has(node)) && position.height > 0) fadeCount++;
         }
       }
+      if (positions !== null && folds.shelves) {
+        for (const shelves of [shelfRows(positions, next), shelfRows(next, positions)])
+          for (const rows of shelves.values()) fadeCount -= rows.length;
+      }
       const kept = (node: HTMLElement) => next.has(node) && !crossed.has(node);
       const shouldAnimate =
         animate &&
         positions !== null &&
         !reducedMotion?.matches &&
-        (folds || fadeCount <= MAX_FADED_ROWS_PER_UPDATE);
+        (folds.groups || fadeCount <= MAX_FADED_ROWS_PER_UPDATE);
       // A removal near the bottom shrinks the list and the browser clamps scrollTop, moving
       // every row on screen; offsets include that shift so those rows slide instead of jump.
       let shift = 0;
@@ -691,7 +732,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         top + Math.max(offset, 0) + height >= visibleTop - VIEWPORT_ANIMATION_OVERSCAN_PX &&
         top + Math.min(offset, 0) <= visibleBottom + VIEWPORT_ANIMATION_OVERSCAN_PX;
       const movedDelta = new Map<HTMLElement, number>();
-      const folded = shouldAnimate && folds ? fold(positions!, next, shift, passesViewport) : null;
+      const folded =
+        shouldAnimate && (folds.groups || folds.shelves)
+          ? fold(positions!, next, shift, passesViewport, folds)
+          : null;
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
       /**

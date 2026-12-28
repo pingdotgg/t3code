@@ -2,6 +2,7 @@ import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/
 import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
   resolveSidebarDropTarget,
+  resolveSnoozedGroupDrop,
   sidebarListItemId,
   sidebarMarkerId,
   type SidebarListItem,
@@ -30,6 +31,8 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
     item.marker === "snoozed-header" ||
     item.marker === "settled-header");
 
+const awakeSection = (section: SidebarSection) => section === "pinned" || section === "active";
+
 const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" &&
   (item.marker === "pinned-divider" || item.marker === "idle-header" || isShelfHeader(item));
@@ -46,10 +49,8 @@ function isEndShelf(items: readonly SidebarListItem[]) {
 }
 
 /**
- * The row a dragged group is over. A heading and its member rows move as one block, which can be
- * taller than the room it has to travel. So its leading edge picks the slot: the top edge on the
- * way up, the bottom edge on the way down. Crossing the middle of a row moves the block past it.
- * The block moves between Pinned and Active only, and its own members are not targets.
+ * The row a dragged group is over. The block can be taller than the room it has to travel, so its
+ * leading edge picks the slot. Out of Snoozed it wakes at the end of the groups until it passes one.
  */
 function groupDragOver(
   items: readonly SidebarListItem[],
@@ -68,21 +69,45 @@ function groupDragOver(
   }
   const up = collisionRect.top < home.top;
   const edge = collisionRect.top + (up ? 0 : height);
+  const snoozed = heading.section === "snoozed";
+  if (snoozed && !up) return heading.key;
+  // Its awake half, which it joins wherever it leaves the shelf.
+  const half = snoozed
+    ? items.find(
+        (item) =>
+          item.kind === "group" && item.group === heading.group && awakeSection(item.section),
+      )
+    : undefined;
+  const groupsEnd = snoozed
+    ? items.findIndex(
+        (item) =>
+          item.kind === "marker" &&
+          (item.marker === "working-header" || item.marker === "idle-header"),
+      )
+    : -1;
+  let woken = false;
   // The rows whose middle the edge crossed, nearest first.
   const crossed: string[] = [];
   for (let index = up ? start - 1 : end; index >= 0 && index < items.length; index += up ? -1 : 1) {
     const item = items[index]!;
     const divider = item.kind === "marker" && item.marker === "pinned-divider";
-    if (endsSection(item) && !divider) break;
+    if (!snoozed && endsSection(item) && !divider) break;
     const id = sidebarListItemId(item);
     const rect = rects.get(id);
-    if (!rect) continue;
+    // A heading that is not shown has no width, and measures as if it were at the window's top.
+    if (!rect || rect.width === 0) continue;
     // The divider follows right under a group that is last in Pinned, so leaving takes all of it.
     const middle = divider && !up ? rect.bottom : rect.top + rect.height / 2;
     if (up ? middle < edge : middle > edge) break;
-    crossed.push(id);
+    woken ||= item.kind === "marker" && item.marker === "snoozed-header";
+    if (!snoozed || index <= groupsEnd) crossed.push(id);
   }
-  return crossed.findLast(valid) ?? heading.key;
+  if (woken && half) return sidebarListItemId(half);
+  const shelfExit = woken && groupsEnd >= 0 ? sidebarListItemId(items[groupsEnd]!) : undefined;
+  return (
+    crossed.findLast(valid) ??
+    (shelfExit !== undefined && valid(shelfExit) ? shelfExit : heading.key)
+  );
 }
 
 export function restrictBelowSidebarLabel(
@@ -117,6 +142,23 @@ export function restrictCarriedRowsToScrollContent(
 }
 
 type Rects = Parameters<CollisionDetection>[0]["droppableRects"];
+
+/** The heading of the snoozed group at `y`, where the list rests before rows make room. */
+function snoozedGroupAt(items: readonly SidebarListItem[], rects: Rects, y: number) {
+  for (const [index, item] of items.entries()) {
+    if (item.kind !== "group" || item.section !== "snoozed") continue;
+    const heading = rects.get(item.key);
+    if (!heading || y < heading.top) continue;
+    let { bottom } = heading;
+    for (let next = index + 1; ; next += 1) {
+      const member = items[next];
+      if (member?.kind !== "thread" || member.group !== item.group) break;
+      bottom = Math.max(bottom, rects.get(member.key)?.bottom ?? bottom);
+    }
+    if (y <= bottom) return item.key;
+  }
+  return null;
+}
 
 /** The list as a stack drag shows it: only the lifted row of the selection keeps a place. */
 const withoutStacked = (
@@ -178,10 +220,12 @@ export function createSidebarCollisionDetection(
     activationY?: number | null;
     /** The dragged selection. Its other rows leave the list, so the rows under them move up. */
     stacked?: ReadonlySet<string> | undefined;
+    /** Whether the snoozed group under this heading takes the drag. */
+    joins?: (headingId: string) => boolean;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
-  const { items, activationY, stacked } = options;
+  const { items, activationY, stacked, joins } = options;
   const dividerId = sidebarMarkerId("pinned-divider");
   const divider = items?.findIndex((item) => sidebarListItemId(item) === dividerId) ?? -1;
   const shelf = items?.findIndex(isEndShelf(items)) ?? -1;
@@ -232,6 +276,8 @@ export function createSidebarCollisionDetection(
       validity.set(id, known);
       return known;
     };
+    const joined = items && pointer && joins ? snoozedGroupAt(items, rects, pointer.y) : null;
+    if (joined !== null && joins?.(joined)) return [{ id: joined }];
     if (items && source?.kind === "group")
       return [{ id: groupDragOver(items, source, args, valid) }];
     if (items && pointer && boundary && source && divider >= 0) {
@@ -290,6 +336,7 @@ export function createSidebarSortingStrategy(input: {
   stacked?: ReadonlySet<string> | undefined;
   settledOrder: readonly string[];
   settledExpanded: boolean;
+  threadOrder?: readonly string[];
   settledVisibleCount?: number;
   routeThreadKey?: string | null;
   snoozedThreadCount?: number;
@@ -303,17 +350,40 @@ export function createSidebarSortingStrategy(input: {
   let previous: Pick<Layout, "rects" | "activeIndex" | "overIndex"> | undefined;
   let transforms: ReturnType<SortingStrategy>[] = [];
 
+  /** Threads that wake together list in the order the threads came in. */
+  function snoozedSlot(rows: readonly Row[], group: string | null, key: string) {
+    const heading = rows.findIndex((item) => item.kind === "group" && item.group === group);
+    const own = input.threadOrder?.indexOf(key) ?? -1;
+    let slot = heading + 1;
+    for (let item = rows[slot]; item?.kind === "thread" && item.group === group;) {
+      if (own >= 0 && input.threadOrder!.indexOf(item.key) > own) break;
+      item = rows[++slot];
+    }
+    return slot;
+  }
+
   function project({ rects, activeIndex, overIndex }: Layout) {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
     const { stacked } = input;
-    const target = resolveSidebarDropTarget(
-      stacked ? withoutStacked(items, stacked, active.key) : items,
-      active.key,
-      sidebarListItemId(over),
-      stacked !== undefined,
-    );
+    const joined = resolveSnoozedGroupDrop(items, active.key, sidebarListItemId(over));
+    // A group that joins its other half lands in rows that are there already.
+    if (
+      active.kind === "group" &&
+      over.kind === "group" &&
+      over !== active &&
+      over.group === active.group
+    )
+      return [];
+    const target = joined
+      ? { ...joined, rows: [] }
+      : resolveSidebarDropTarget(
+          stacked ? withoutStacked(items, stacked, active.key) : items,
+          active.key,
+          sidebarListItemId(over),
+          stacked !== undefined,
+        );
     if (!target) return [];
     // A heading drags its members with it.
     const block: Row[] = [active];
@@ -377,6 +447,7 @@ export function createSidebarSortingStrategy(input: {
       (item) =>
         (ranks.get(item.key) ?? (item.kind === "group" ? -1 : Number.POSITIVE_INFINITY)) > rank,
     );
+    if (target.section === "snoozed") index = snoozedSlot(group, target.group, active.key);
     const heading = group[index - 1];
     if (target.section === "settled" && heading?.kind === "group" && heading.group !== target.group)
       index -= 1;
@@ -439,7 +510,8 @@ export function createSidebarSortingStrategy(input: {
     }
     if (
       groups.snoozed.length > 0 ||
-      ((active.section !== "snoozed" || (input.snoozedThreadCount ?? 0) > 1) &&
+      ((active.section !== "snoozed" ||
+        (input.snoozedThreadCount ?? 0) > Math.max(1, block.length - 1)) &&
         items.some((item) => item.kind === "marker" && item.marker === "snoozed-header"))
     ) {
       marker("snoozed-header");

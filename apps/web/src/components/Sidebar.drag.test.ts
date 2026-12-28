@@ -165,6 +165,42 @@ describe("sidebar collision detection", () => {
     expect(checked).not.toContain("g1");
   });
 
+  // regression: the unshown Idle heading has no box and measures at the window's top, which ended
+  // the search for a slot there, so a snoozed group could never reach Pinned.
+  it("takes a snoozed group past an unshown heading to Pinned", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      marker("idle-header"),
+      marker("snoozed-header"),
+      { kind: "group", key: "heading", section: "snoozed", group: "G" },
+      settledHeader,
+    ];
+    const { rects, activeIndex } = layout(items, "heading", "heading");
+    const home = rects[activeIndex]!;
+    const droppableRects = new Map(items.map((item, i) => [sidebarListItemId(item), rects[i]!]));
+    const hidden = { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+    droppableRects.set(sidebarMarkerId("idle-header"), hidden);
+    const detect = createSidebarCollisionDetection(() => true, { items });
+    const over = (top: number) => {
+      const collisionRect = { ...home, top, bottom: top + home.height };
+      return detect({
+        active: {
+          id: "heading",
+          data: { current: {} },
+          rect: { current: { initial: home, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects,
+        droppableContainers: [],
+        pointerCoordinates: null,
+      })[0]?.id;
+    };
+    expect(over(home.top + 20)).toBe("heading");
+    expect(over(rects[1]!.bottom + 4)).toBe(sidebarMarkerId("idle-header"));
+    expect(over(rects[1]!.top)).toBe(sidebarMarkerId("pinned-divider"));
+  });
+
   // The shelves sit at the end of the list, where the lifted card stops with its middle nearer to
   // Snoozed than to Settled. Snoozed takes no drops, so the card could not be settled.
   it("settles by the pointer where the lifted card cannot reach, except over its own place", () => {
