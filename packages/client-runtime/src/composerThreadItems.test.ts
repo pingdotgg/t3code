@@ -164,6 +164,23 @@ it("also offers threads on linked machines, naming the machine, but no other mac
   ]);
 });
 
+it("marks threads that match only by allowing for a typo", () => {
+  const typoMatches = (query: string) =>
+    matchComposerThreadItems({
+      threadOpens: makeThreadOpenLedger(),
+      shells: [shell("attract", "Trial attract demos"), shell("remodel", "Remodel settings")],
+      environmentId,
+      linkedEnvironments: new Map(),
+      excludeThreadId: null,
+      query,
+      now: Date.parse("2026-10-23T00:00:00.000Z"),
+    }).map((item) => [item.label, item.matchedByTypo]);
+  expect(typoMatches("astra")).toEqual([["Trial attract demos", true]]);
+  expect(typoMatches("attract")).toEqual([["Trial attract demos", false]]);
+  // A match inside a word also comes from the typo pass, but it holds the typed text.
+  expect(typoMatches("model")).toEqual([["Remodel settings", false]]);
+});
+
 describe("matchComposerEnvironmentItems", () => {
   const environments = [
     { environmentId: EnvironmentId.make("env-here"), label: "Laptop", machine: "laptop" },
