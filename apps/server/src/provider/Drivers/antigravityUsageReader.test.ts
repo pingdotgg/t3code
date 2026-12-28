@@ -843,12 +843,54 @@ describe("readAntigravityUsage", () => {
             ]);
           }),
         );
+        // Intervening partial-overlap row between an unnamed row and a later named row on the
+        // same key must keep the intervening row's model instead of advancing the later row.
+        const interveningFile = path.join(dir, "intervening.db");
+        yield* seedDatabase(interveningFile, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, [...protoNumber(2, 20), ...protoText(11, "int-a")]),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "Gemini 3 Pro"),
+                  ...protoBytes(4, [
+                    ...protoNumber(2, 20),
+                    ...protoText(11, "int-a"),
+                    ...protoText(12, "int-b"),
+                  ]),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              2,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "Claude Opus 4.6"),
+                  ...protoBytes(4, [...protoNumber(2, 20), ...protoText(11, "int-a")]),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
 
         const cache = makeAntigravityUsageCache();
         const first = yield* readAntigravityUsage(dir, 0, cache);
         assert.strictEqual(cache.databases.get(dupFile)?.data?.candidates.length, 1);
         assert.strictEqual(cache.databases.get(splitFile)?.data?.candidates.length, 2);
         assert.strictEqual(cache.databases.get(bridgeSecondFile)?.data?.candidates.length, 2);
+        assert.strictEqual(cache.databases.get(interveningFile)?.data?.candidates.length, 3);
 
         const encoded = JSON.parse(encodeAntigravityUsageCache(cache)) as {
           readonly version: number;
@@ -874,6 +916,10 @@ describe("readAntigravityUsage", () => {
           records(fromCache).find((record) => record.dedupeKey === "antigravity:11:bridge-a")
             ?.model,
           "claude-opus-4-6",
+        );
+        assert.strictEqual(
+          records(fromCache).find((record) => record.dedupeKey === "antigravity:11:int-a")?.model,
+          "gemini-3-pro",
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );

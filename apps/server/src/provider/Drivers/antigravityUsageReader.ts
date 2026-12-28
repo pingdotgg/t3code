@@ -570,13 +570,17 @@ function mergeCandidateFields<T extends UsageCandidate & { owner: number }>(
   return first;
 }
 
-// Collapse candidates sharing the exact same key set per database before caching.
-// Partial-overlap bridge rows and distinct unlearned `modelId`s stay separate so
-// `resolveCandidates` preserves cross-database merge order and model resolution.
+// Collapse isolated exact-key-set buckets per database before caching.
+// Any key shared across distinct key sets stays unfolded so `resolveCandidates`
+// preserves cross-database merge order and intervening model upgrades.
 function deduplicateDatabaseCandidates(candidates: readonly UsageCandidate[]): UsageCandidate[] {
   if (candidates.length < 2) return [...candidates];
   type IndexedCandidate = UsageCandidate & { owner: number };
-  const buckets = new Map<string, IndexedCandidate[]>();
+  const buckets = new Map<
+    string,
+    { readonly keys: readonly string[]; items: IndexedCandidate[] }
+  >();
+  const keyOwnerSignature = new Map<string, string | null>();
   const kept: IndexedCandidate[] = [];
 
   for (const [owner, candidate] of candidates.entries()) {
@@ -585,13 +589,17 @@ function deduplicateDatabaseCandidates(candidates: readonly UsageCandidate[]): U
       kept.push(indexed);
       continue;
     }
-    const signature =
-      candidate.keys.length === 1
-        ? candidate.keys[0]!
-        : [...new Set(candidate.keys)].sort().join("\0");
+    const uniqueKeys =
+      candidate.keys.length === 1 ? candidate.keys : [...new Set(candidate.keys)].sort();
+    const signature = JSON.stringify(uniqueKeys);
+    for (const key of uniqueKeys) {
+      const existing = keyOwnerSignature.get(key);
+      if (existing === undefined) keyOwnerSignature.set(key, signature);
+      else if (existing !== signature) keyOwnerSignature.set(key, null);
+    }
     const bucket = buckets.get(signature);
-    if (bucket === undefined) buckets.set(signature, [indexed]);
-    else bucket.push(indexed);
+    if (bucket === undefined) buckets.set(signature, { keys: uniqueKeys, items: [indexed] });
+    else bucket.items.push(indexed);
   }
 
   const foldGroup = (group: readonly IndexedCandidate[]): IndexedCandidate => {
@@ -602,17 +610,17 @@ function deduplicateDatabaseCandidates(candidates: readonly UsageCandidate[]): U
     return target;
   };
 
-  for (const bucket of buckets.values()) {
-    if (bucket.length === 1) {
-      kept.push(bucket[0]!);
+  for (const [signature, { keys, items }] of buckets) {
+    if (items.length === 1 || keys.some((key) => keyOwnerSignature.get(key) !== signature)) {
+      kept.push(...items);
       continue;
     }
-    if (bucket.some((candidate) => candidate.modelQuality === 4)) {
-      kept.push(foldGroup(bucket));
+    if (items.some((candidate) => candidate.modelQuality === 4)) {
+      kept.push(foldGroup(items));
       continue;
     }
     const byModelId = new Map<number, IndexedCandidate[]>();
-    for (const candidate of bucket) {
+    for (const candidate of items) {
       const group = byModelId.get(candidate.modelId);
       if (group === undefined) byModelId.set(candidate.modelId, [candidate]);
       else group.push(candidate);
