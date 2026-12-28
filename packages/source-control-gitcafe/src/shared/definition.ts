@@ -24,7 +24,10 @@ const GITCAFE_HOSTS = new Set(["git.cafe", "staging.git.cafe"]);
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pulls?\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob|pulls?|issues)\/[^/]/u;
+const RESERVED_TOP_LEVEL_PATH =
+  /^\/(?:settings|api|docs|pricing|admin|new|orgs|users|auth|login|signup)\//iu;
+const REPOSITORY_PAGE_PATH =
+  /^\/([^/]+\/[^/]+)\/(?:(?:tree|blob|pull)\/[^/]|(?:pulls|issues|commits|releases|branches|tags|ci|actions|stacks)(?:\/|$))/u;
 const CHECKOUT_COMMAND = /^cafe\s+pr\s+checkout\s+(\S.*)$/iu;
 
 function parseChangeRequestUrl(url: URL) {
@@ -98,6 +101,7 @@ export const definition = defineSourceControl({
     GITCAFE_HOSTS.has(url.hostname.toLowerCase()) ? parseCommitPath(url, COMMIT_PATH) : null,
   repositoryUrlFromPage: (url) => {
     if (!GITCAFE_HOSTS.has(url.hostname.toLowerCase())) return null;
+    if (RESERVED_TOP_LEVEL_PATH.test(url.pathname)) return null;
     // Prompt links also use this fallback, so only a full-SHA commit page names a repository.
     if (parseCommitPath(url, COMMIT_PATH)) return repositoryUrlFromPagePath(url, COMMIT_PATH);
     return repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH);

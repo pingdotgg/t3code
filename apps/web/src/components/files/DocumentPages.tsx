@@ -59,6 +59,7 @@ export function sanitizeDocumentHtml(source: string): string {
     ALLOWED_ATTR: [
       "src",
       "alt",
+      "style",
       "colspan",
       "rowspan",
       "start",
@@ -83,6 +84,11 @@ export function sanitizeDocumentHtml(source: string): string {
       )
     )
       image.remove();
+  }
+  // Authored styles are dropped, but what they hide stays hidden, such as xarray's styled view.
+  for (const element of fragment.querySelectorAll<HTMLElement>("[style]")) {
+    if (element.style.display === "none") element.hidden = true;
+    element.removeAttribute("style");
   }
   const container = document.createElement("div");
   container.append(fragment);
