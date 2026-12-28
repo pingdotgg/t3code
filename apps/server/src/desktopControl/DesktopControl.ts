@@ -50,13 +50,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import { contextEpoch } from "./ContextEpoch.ts";
-import {
-  ANSWER_CALLOUT,
-  capPillReply,
-  classifyPillRequest,
-  PILL_REPLY_MAX_CHARS,
-  pillTitle,
-} from "./PillAnswer.ts";
+import { ANSWER_CALLOUT, classifyPillRequest, pillTitle } from "./PillAnswer.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -505,7 +499,10 @@ const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 // may have lost them, never with every utterance or turn: copies grow the conversation.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then call tandem_speak_reply: its text fills that card.`;
 
-const LEDGER_RULES = ` Keep tandem_speak_reply under ${PILL_REPLY_MAX_CHARS} characters. Send any longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
+/** The longest reply tandem_speak_reply takes; the callout or bubble shows all of it. */
+const SPOKEN_REPLY_MAX_LENGTH = 600;
+
+const LEDGER_RULES = ` Put your answer in tandem_speak_reply (up to ${SPOKEN_REPLY_MAX_LENGTH} characters): it shows in full on the callout or bubble, never cut. Send only a longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
 
 const openTasks = (summary: string) => `[Open Tandem tasks:\n${summary}]`;
 
@@ -959,7 +956,6 @@ const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
 const HELPER_RESTART = Duration.seconds(1);
 /** Quiet from the pill, after a turn that waited for more, before the agent is asked to clarify. */
 const CLARIFY_AFTER = Duration.seconds(4);
-const SPOKEN_REPLY_MAX_LENGTH = 240;
 
 const decodeActiveDisplay = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -980,8 +976,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.map((current) => current.tandemTaskLedgerEnabled),
     Effect.orElseSucceed(() => false),
   );
-  // Per thread, the run that last used the reader card.
-  const readerRuns = yield* Ref.make(new Map<ThreadId, RunId | null>());
   const permissionHolder =
     config.mode === "desktop"
       ? INSTALL_IDENTITY.productName
@@ -1265,7 +1259,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const showAnswer = Effect.fn("DesktopControl.showAnswer")(function* (
     input: TandemShowInput,
-    caller: Caller,
+    _caller: Caller,
   ) {
     if (!(yield* ledgerOn)) {
       return yield* unavailable(
@@ -1291,11 +1285,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ? `answer-${yield* Clock.currentTimeMillis}`
         : `answer-${input.idempotencyKey}`);
     yield* helper.reader({ id, title: heading, text: dismiss ? "" : input.text });
-    const threadId = caller.threadId;
-    if (threadId !== undefined && !dismiss) {
-      const run = (yield* turns.current(threadId))?.run ?? null;
-      yield* Ref.update(readerRuns, (all) => bounded(all, threadId, run));
-    }
     return { shown: !dismiss, id };
   }, TandemTaskLedger.logged("tandem_show_answer"));
 
@@ -2095,7 +2084,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const text = input.text.trim();
     if (text === "" || text.length > SPOKEN_REPLY_MAX_LENGTH) {
       return yield* unavailable(
-        `Give text of 1 to ${SPOKEN_REPLY_MAX_LENGTH} characters; this one has ${text.length}. Say it in one or two short sentences and call again.`,
+        `Give text of 1 to ${SPOKEN_REPLY_MAX_LENGTH} characters; this one has ${text.length}. Shorten it and call again, or send it through tandem_show_answer.`,
       );
     }
     yield* ready;
@@ -2106,24 +2095,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const before = key === undefined ? undefined : (yield* Ref.get(spokenReplies)).get(key);
     const aloud = input.aloud === true;
     if (before === undefined) {
-      const ledgerEnabled = yield* ledgerOn;
-      yield* helper.answer(ledgerEnabled ? capPillReply(text) : text);
-      if (ledgerEnabled && text.length > PILL_REPLY_MAX_CHARS) {
-        const threadId = caller.threadId;
-        const run =
-          threadId === undefined ? undefined : ((yield* turns.current(threadId))?.run ?? null);
-        const alreadyShown =
-          threadId !== undefined && (yield* Ref.get(readerRuns)).get(threadId) === run;
-        if (!alreadyShown) {
-          yield* helper
-            .reader({
-              id: "reply",
-              title: (yield* Ref.get(title)) || "Tandem",
-              text,
-            })
-            .pipe(Effect.ignore);
-        }
-      }
+      // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
+      yield* helper.answer(text);
       if (aloud) yield* helper.speak(text);
       // Words the user can read end any wait for the rest of their request.
       if (caller.threadId !== undefined) yield* setWait(caller.threadId, () => undefined);

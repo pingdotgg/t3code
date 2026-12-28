@@ -31,15 +31,3 @@ export const classifyPillRequest = (text: string): "quick" | "research" =>
   RESEARCH.test(text) || (text.length > LONG_QUESTION_CHARS && QUESTION.test(text))
     ? "research"
     : "quick";
-
-export const PILL_REPLY_MAX_CHARS = 100;
-
-/** A pill bubble reply cut on a word boundary, ellipsis included, to at most `maxChars`. */
-export const capPillReply = (text: string, maxChars = PILL_REPLY_MAX_CHARS) => {
-  if (text.length <= maxChars) return text;
-  const cut = text.slice(0, maxChars);
-  const space = cut.search(/\s+\S*$/);
-  const kept = space > maxChars / 2 ? cut.slice(0, space) : cut.slice(0, maxChars - 1);
-  // Never leave half of a surrogate pair behind.
-  return `${kept.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s,.;:]+$/, "")}…`;
-};

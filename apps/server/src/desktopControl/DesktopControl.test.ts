@@ -16,7 +16,7 @@ import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
-import { capPillReply, classifyPillRequest } from "./PillAnswer.ts";
+import { classifyPillRequest } from "./PillAnswer.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 const info: DesktopControl.HelperInfo = {
@@ -1087,10 +1087,10 @@ describe("DesktopControl", () => {
         expect(answered).toEqual(["Sent to Bryant.", "Which calendar?"]);
         expect(spoken).toEqual(["Which calendar?"]);
 
-        for (const text of ["  ", "x".repeat(241)]) {
+        for (const text of ["  ", "x".repeat(601)]) {
           const error = yield* Effect.flip(desktop.speakReply({ text }, thread));
           expect(error._tag).toBe("DesktopControlUnavailableError");
-          expect(error.message).toContain("1 to 240 characters");
+          expect(error.message).toContain("1 to 600 characters");
         }
         expect(answered).toHaveLength(2);
       }).pipe(Effect.provide(layer));
@@ -1307,11 +1307,10 @@ describe("DesktopControl", () => {
         expect(answered).toEqual([]);
         expect(readers).toEqual([]);
 
-        // A long tandem_speak_reply caps the bubble and opens the full text in the reader card.
+        // A long tandem_speak_reply shows in full on the callout or bubble, with no reader card.
         yield* desktop.speakReply({ text: long }, { threadId: session });
-        yield* called(calls, "reader");
-        expect(answered).toEqual([capPillReply(long)]);
-        expect(readers).toEqual([{ id: "reply", title: "Summarize this", text: long }]);
+        expect(answered).toEqual([long]);
+        expect(readers).toEqual([]);
 
         shell.run = RunId.make("run-2");
         const shown = yield* desktop.show(
@@ -1320,9 +1319,7 @@ describe("DesktopControl", () => {
         );
         expect(shown).toEqual({ shown: true, id: "answer-k1" });
         yield* called(calls, "reader");
-        // Once tandem_show_answer opened a card in this run, tandem_speak_reply leaves it alone.
-        yield* desktop.speakReply({ text: long }, { threadId: session });
-        expect(readers.map((card) => card.id)).toEqual(["reply", "answer-k1"]);
+        expect(readers.map((card) => card.id)).toEqual(["answer-k1"]);
 
         const tooLong = yield* desktop
           .show({ title: "Summary", text: "x".repeat(16_001) }, thread)
