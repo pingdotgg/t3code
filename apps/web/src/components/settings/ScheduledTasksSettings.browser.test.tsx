@@ -367,6 +367,25 @@ describe("ScheduledTasksSettings", () => {
       .toBeVisible();
   });
 
+  it("keeps changes another client saved while the form was open", async () => {
+    setupEffortTask();
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "New title");
+    const live = { ...state.tasks[0]!, prompt: "Prompt from another client", enabled: false };
+    state.tasks = [live];
+    await screen.rerender(
+      <ScheduledTasksSettings environmentId={environmentId} taskId={task.id} />,
+    );
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    // Fields left out of the request keep their stored value.
+    expect({ ...live, ...state.upsert.mock.lastCall?.[1].input }).toMatchObject({
+      title: "New title",
+      prompt: live.prompt,
+      enabled: false,
+    });
+  });
+
   it("shows loading instead of disconnected while a machine's config is pending", async () => {
     setup();
     state.connected = false;
