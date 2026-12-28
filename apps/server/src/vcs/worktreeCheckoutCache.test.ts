@@ -241,7 +241,10 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
         const fixture = yield* setup;
         const { repo, root } = fixture;
         const ignore = NodePath.join(repo, ".gitignore");
-        NodeFS.writeFileSync(ignore, "node_modules/\nbuild/\ntarget/\ndist/*\n!dist/output\n");
+        NodeFS.writeFileSync(
+          ignore,
+          "node_modules\n!/node_modules/\nbuild/\ntarget\ndist/*\n!dist/output\n",
+        );
         NodeFS.symlinkSync(root, NodePath.join(repo, "pkg"));
         sh(repo, ["add", "."]);
         sh(repo, ["commit", "-qm", "destination"]);
@@ -249,10 +252,10 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
         NodeFS.unlinkSync(NodePath.join(repo, "pkg"));
         NodeFS.mkdirSync(NodePath.join(repo, "pkg"));
         NodeFS.writeFileSync(NodePath.join(repo, "pkg/manifest"), "tracked");
-        NodeFS.appendFileSync(ignore, "dist/\n");
+        NodeFS.appendFileSync(ignore, "node_modules/\ndist/\n");
         sh(repo, ["add", "-A"]);
         sh(repo, ["commit", "-qm", "source"]);
-        for (const dir of ["pkg/node_modules", "build", "target", "dist"]) {
+        for (const dir of ["pkg/node_modules", "node_modules", "build", "target", "dist"]) {
           NodeFS.mkdirSync(NodePath.join(repo, dir), { recursive: true });
           NodeFS.writeFileSync(NodePath.join(repo, dir, "output"), "source");
         }
@@ -262,6 +265,7 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
         });
         const next = yield* fixture.create("next", "destination");
         assert.isFalse(NodeFS.existsSync(NodePath.join(root, "node_modules")));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(next, "node_modules")));
         assert.isFalse(NodeFS.existsSync(NodePath.join(next, "dist")));
         assert.equal(NodeFS.readFileSync(NodePath.join(next, "build/output"), "utf8"), "hook\n");
         assert.equal(NodeFS.readFileSync(NodePath.join(next, "target/output"), "utf8"), "source");

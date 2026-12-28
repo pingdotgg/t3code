@@ -244,15 +244,18 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       stdin: names.map((name) => `${name}\0${name}/\0`).join(""),
     });
     const fields = output?.split("\0") ?? [];
-    const ignored = new Set<string>();
+    const matches = new Map<string, string>();
     for (let i = 0; i + 3 < fields.length; i += 4) {
       const pattern = fields[i + 2]!;
       const name = fields[i + 3]!;
-      if (pattern.startsWith("!")) continue;
-      if (!name.endsWith("/")) ignored.add(name);
-      else if (pattern.endsWith("/")) ignored.add(name.slice(0, -1));
+      if (!pattern.startsWith("!")) matches.set(name, pattern);
     }
-    return [...ignored];
+    return names.filter((name) => {
+      const directoryPattern = matches.get(`${name}/`);
+      return (
+        directoryPattern !== undefined && (directoryPattern.endsWith("/") || matches.has(name))
+      );
+    });
   });
 
   const cloneDirectory = Effect.fn("WorktreeCheckoutCache.cloneDirectory")(
