@@ -199,17 +199,27 @@ export class HostRequestStore extends Context.Service<
 const ACTIVE_ADDRESSES_TTL_MS = 15_000;
 // Anyone can file requests, so the read is bounded. Above it, polls read their own rows instead.
 const ACTIVE_ADDRESSES_LIMIT = 2_000;
-// How long one poll may take to refresh the memory before another tries.
-const ACTIVE_ADDRESSES_REFRESH_MS = 2_000;
+// Frees the next refresh if a Worker stops one before it can end. Longer than a poll can run, so a
+// slow database doesn't get a second read on top of the first.
+const ACTIVE_ADDRESSES_REFRESH_LEASE_MS = 15_000;
 interface ActiveAddresses {
-  /** `unknown` while a refresh runs or above the limit: each poll then reads its own rows. */
+  /** `unknown` above the limit: each poll then reads its own rows. */
   readonly digests: ReadonlySet<string> | "unknown";
   readonly expiresAt: number;
 }
 let isolateActiveAddresses: ActiveAddresses | undefined;
+/** The shared read in flight. It is `stale` once it may have missed a new request. */
+let isolateRefresh: { readonly leaseUntil: number; stale: boolean } | undefined;
+
+/** A refresh already in flight keeps its lease, so frequent requests cannot start a second one. */
+function forgetActiveAddresses(): void {
+  isolateActiveAddresses = undefined;
+  if (isolateRefresh !== undefined) isolateRefresh.stale = true;
+}
 
 export function __resetActiveAddressesForTest(): void {
   isolateActiveAddresses = undefined;
+  isolateRefresh = undefined;
 }
 
 const persistence =
@@ -222,39 +232,56 @@ export const layerStore = Layer.effect(
   Effect.gen(function* () {
     const db = yield* RelayDb.RelayDb;
     const t = relayHostRequests;
+    const readActiveDigests = (now: string) =>
+      db
+        .select({ digest: t.addressDigest })
+        .from(t)
+        .where(and(inArray(t.status, [...ACTIVE]), gt(t.expiresAt, now)))
+        .limit(ACTIVE_ADDRESSES_LIMIT + 1)
+        .pipe(
+          persistence("list-active-addresses"),
+          Effect.map((rows): ActiveAddresses["digests"] =>
+            rows.length > ACTIVE_ADDRESSES_LIMIT
+              ? "unknown"
+              : new Set(rows.map((row) => row.digest)),
+          ),
+        );
+    const activeDigests = Effect.fnUntraced(function* (now: string) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      // Jitter keeps isolates started by one deploy from all refreshing together.
+      const ttl = ACTIVE_ADDRESSES_TTL_MS * (1 - (yield* Random.next) / 3);
+      return yield* Effect.uninterruptibleMask((restore) => {
+        if (isolateActiveAddresses !== undefined && isolateActiveAddresses.expiresAt > nowMs) {
+          return Effect.succeed(isolateActiveAddresses.digests);
+        }
+        // One poll refreshes. The others don't wait for it: a Worker request that ends early takes
+        // its query with it, and would leave them hanging.
+        if (isolateRefresh !== undefined && isolateRefresh.leaseUntil > nowMs) {
+          return Effect.succeed("unknown" as const);
+        }
+        const refresh = { leaseUntil: nowMs + ACTIVE_ADDRESSES_REFRESH_LEASE_MS, stale: false };
+        isolateRefresh = refresh;
+        return restore(readActiveDigests(now)).pipe(
+          Effect.tap((digests) =>
+            Effect.sync(() => {
+              if (isolateRefresh === refresh && !refresh.stale) {
+                isolateActiveAddresses = { digests, expiresAt: nowMs + ttl };
+              }
+            }),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (isolateRefresh === refresh) isolateRefresh = undefined;
+            }),
+          ),
+        );
+      });
+    });
     const mayHaveActive = Effect.fnUntraced(function* (
       addressDigests: ReadonlyArray<string>,
       now: string,
     ) {
-      const nowMs = yield* Clock.currentTimeMillis;
-      let active = isolateActiveAddresses;
-      if (active === undefined || active.expiresAt <= nowMs) {
-        // One poll refreshes. The others don't wait for it: a Worker request that ends early takes
-        // its query with it, and would leave them hanging.
-        const refreshing: ActiveAddresses = {
-          digests: "unknown",
-          expiresAt: nowMs + ACTIVE_ADDRESSES_REFRESH_MS,
-        };
-        isolateActiveAddresses = refreshing;
-        const rows = yield* db
-          .select({ digest: t.addressDigest })
-          .from(t)
-          .where(and(inArray(t.status, [...ACTIVE]), gt(t.expiresAt, now)))
-          .limit(ACTIVE_ADDRESSES_LIMIT + 1)
-          .pipe(persistence("list-active-addresses"));
-        // Jitter keeps isolates started by one deploy from all refreshing together.
-        const ttl = ACTIVE_ADDRESSES_TTL_MS * (1 - (yield* Random.next) / 3);
-        active = {
-          digests:
-            rows.length > ACTIVE_ADDRESSES_LIMIT
-              ? "unknown"
-              : new Set(rows.map((row) => row.digest)),
-          expiresAt: nowMs + ttl,
-        };
-        // A request created meanwhile cleared the memory, and this read may have missed it.
-        if (isolateActiveAddresses === refreshing) isolateActiveAddresses = active;
-      }
-      const { digests } = active;
+      const digests = yield* activeDigests(now);
       return digests === "unknown" || addressDigests.some((digest) => digests.has(digest));
     });
     return HostRequestStore.of({
@@ -349,11 +376,7 @@ export const layerStore = Layer.effect(
             }),
           )
           .pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                isolateActiveAddresses = undefined;
-              }),
-            ),
+            Effect.tap(() => Effect.sync(forgetActiveAddresses)),
             persistence("create"),
           );
       }),

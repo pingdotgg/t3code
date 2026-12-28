@@ -3,13 +3,14 @@ import { eq, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
+import * as PGliteRelayDb from "../testkit/PGliteRelayDb.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -605,9 +606,8 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     );
   });
 
-  it.effect("lets one cold poll refresh the waiting addresses without failing the others", () => {
+  describe("remembering which addresses have requests", () => {
     const address = "owner@example.test";
-    const box = Story.Host.ref("env-cold-polls");
     const waiting = HostRequests.hostRequestAddressDigest(address);
     const listActive = Effect.fnUntraced(
       function* (digest: string) {
@@ -617,36 +617,131 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
       },
       Effect.orElseSucceed(() => "failed" as const),
     );
-    return story(
-      Story.Host.requestEnrollment(box, { address }),
-      Story.ok(),
-      Story.do("poll at once, with the first refresh failing", ({ ctx }) =>
-        Effect.gen(function* () {
-          const query = ctx.pg.query.bind(ctx.pg);
-          let refreshes = 0;
-          let failing = true;
-          ctx.pg.query = (text, ...rest) => {
-            if (!text.startsWith('select "address_digest" from "relay_host_requests"')) {
-              return query(text, ...rest);
-            }
-            refreshes += 1;
-            return failing ? Promise.reject(new Error("connection lost")) : query(text, ...rest);
-          };
-          const pollAtOnce = ctx.run(
-            Effect.forEach([waiting, waiting, "someone else", waiting], listActive, {
-              concurrency: "unbounded",
+    /** Counts the shared reads, and lets a story fail or hold them. */
+    const interceptRefreshes = (
+      ctx: Story.StoryState["ctx"],
+      before: (refresh: number) => Promise<unknown>,
+    ) => {
+      const query = ctx.pg.query.bind(ctx.pg);
+      const seen = { refreshes: 0 };
+      ctx.pg.query = async (text, ...rest) => {
+        if (text.startsWith('select "address_digest" from "relay_host_requests"')) {
+          seen.refreshes += 1;
+          await before(seen.refreshes);
+        }
+        return query(text, ...rest);
+      };
+      return seen;
+    };
+
+    it.effect("lets one cold poll refresh without failing the others", () =>
+      story(
+        Story.Host.requestEnrollment(Story.Host.ref("env-cold-polls"), { address }),
+        Story.ok(),
+        Story.do("poll at once, with the first refresh failing", ({ ctx }) =>
+          Effect.gen(function* () {
+            const seen = interceptRefreshes(ctx, async (refresh) => {
+              if (refresh === 1) throw new Error("connection lost");
+            });
+            const pollAtOnce = ctx.run(
+              Effect.forEach([waiting, waiting, "someone else", waiting], listActive, {
+                concurrency: "unbounded",
+              }),
+            );
+            expect(yield* pollAtOnce).toEqual(["failed", 1, 0, 1]);
+            expect(seen.refreshes).toBe(1);
+            expect(yield* pollAtOnce).toEqual([1, 1, 0, 1]);
+            expect(seen.refreshes).toBe(2);
+          }),
+        ),
+      ),
+    );
+
+    it.effect(
+      "never runs two refreshes at once, however slow one is or how many requests come",
+      () => {
+        const box = Story.Host.ref("env-slow-refresh");
+        const signal = () => {
+          let fire!: () => void;
+          const fired = new Promise<void>((resolve) => {
+            fire = resolve;
+          });
+          return { fire, fired };
+        };
+        let seen = { refreshes: 0 };
+        let hold:
+          | { started: ReturnType<typeof signal>; finish: ReturnType<typeof signal> }
+          | undefined;
+        let slowPoll: Fiber.Fiber<number | "failed"> | undefined;
+        let finishSlowPoll = () => {};
+
+        const startSlowPoll = Story.do("start a poll whose refresh hangs", ({ ctx }) =>
+          Effect.gen(function* () {
+            const { started, finish } = (hold = { started: signal(), finish: signal() });
+            finishSlowPoll = finish.fire;
+            slowPoll = yield* ctx
+              .run(listActive(waiting))
+              .pipe(PGliteRelayDb.onSeparateConnection, Effect.forkDetach);
+            yield* Effect.promise(() => started.fired);
+          }),
+        );
+        const pollExpecting = (refreshes: number) =>
+          Story.do(`poll, expecting ${refreshes} refreshes so far`, ({ ctx }) =>
+            Effect.gen(function* () {
+              expect(yield* ctx.run(listActive(waiting))).toBe(1);
+              expect(seen.refreshes).toBe(refreshes);
             }),
           );
-          expect(yield* pollAtOnce).toEqual(["failed", 1, 0, 1]);
-          expect(refreshes).toBe(1);
+        const requestAgainWhileSlow = [
+          Story.Host.requestEnrollment(box, { address }),
+          Story.ok(),
+          pollExpecting(1),
+          Story.advance("4 seconds"),
+          pollExpecting(1),
+        ];
+        return story(
+          Story.Host.requestEnrollment(box, { address }),
+          Story.ok(),
+          Story.do("watch refreshes", ({ ctx }) =>
+            Effect.sync(() => {
+              seen = interceptRefreshes(ctx, async () => {
+                const held = hold;
+                hold = undefined;
+                held?.started.fire();
+                await held?.finish.fired;
+              });
+            }),
+          ),
+          startSlowPoll,
+          ...requestAgainWhileSlow,
+          ...requestAgainWhileSlow,
+          ...requestAgainWhileSlow,
 
-          // Once the failed attempt's time is up, one poll refreshes again.
-          failing = false;
-          yield* TestClock.adjust("2 seconds");
-          expect(yield* pollAtOnce).toEqual([1, 1, 0, 1]);
-          expect(refreshes).toBe(2);
-        }),
-      ),
+          // It may have missed those requests, so the next poll reads again. That result is kept.
+          Story.do("let it finish", () =>
+            Effect.gen(function* () {
+              finishSlowPoll();
+              expect(yield* Fiber.join(slowPoll!)).toBe(1);
+            }),
+          ),
+          pollExpecting(2),
+          pollExpecting(2),
+
+          Story.advance("15 seconds"),
+          startSlowPoll,
+          pollExpecting(3),
+          Story.do("cancel it", () => Fiber.interrupt(slowPoll!)),
+          pollExpecting(4),
+
+          // A stopped Worker request never releases, so its turn runs out.
+          Story.advance("15 seconds"),
+          startSlowPoll,
+          pollExpecting(5),
+          Story.advance("15 seconds"),
+          pollExpecting(6),
+          Story.do("end the stopped poll", () => Fiber.interrupt(slowPoll!)),
+        );
+      },
     );
   });
 });
