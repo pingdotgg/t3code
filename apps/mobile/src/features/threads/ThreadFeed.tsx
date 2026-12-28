@@ -3958,20 +3958,32 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     target: FileChipTarget,
     ref: ScopedThreadRef | null,
     checkpoints?: ReadonlyArray<ThreadCheckpointSummary>,
+    href?: string,
   ) => {
-    const path = target.relativePath ?? target.fullPath;
+    const presentation = href === undefined ? undefined : resolveMarkdownLinkPresentation(href);
+    const sourcePath = presentation?.kind === "file" ? presentation.path : undefined;
+    const path =
+      sourcePath !== undefined && isAbsolutePath(sourcePath)
+        ? target.fullPath
+        : (target.relativePath ?? target.fullPath);
+    const folders = [props.detailRef, ref]
+      .map(
+        (folderRef) =>
+          folderRef &&
+          appAtomRegistry.get(environmentThreadDetails.threadAtom(folderRef))?.projection.thread,
+      )
+      .filter(
+        (thread): thread is NonNullable<typeof thread> => thread !== null && thread !== undefined,
+      );
+    const folder =
+      folders.find((thread) => thread.workingDirectory !== undefined) ??
+      folders.find((thread) => thread.worktreePath !== null && thread.worktreePath !== undefined) ??
+      (props.workspaceRoot ? { worktreePath: props.workspaceRoot } : undefined);
     return ref && path
       ? findLatestTurnChangingFile(
           checkpoints ?? appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref)),
           path,
-          [props.detailRef, ref]
-            .map(
-              (folderRef) =>
-                folderRef &&
-                appAtomRegistry.get(environmentThreadDetails.threadAtom(folderRef))?.projection
-                  .thread,
-            )
-            .find((thread) => thread?.workingDirectory !== undefined),
+          folder,
         )
       : null;
   };
@@ -4331,7 +4343,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             target,
             m,
             mediaLibraryKind,
-            latestTurnChangingFile(target, diffThreadRef(reply), checkpoints) !== null,
+            latestTurnChangingFile(target, diffThreadRef(reply), checkpoints, href) !== null,
           )
         : undefined;
     },
@@ -4409,7 +4421,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         }
         case "open-in-diff": {
           const ref = diffThreadRef(reply);
-          const found = latestTurnChangingFile(target, ref);
+          const found = latestTurnChangingFile(target, ref, undefined, href);
           if (!found || !ref) return;
           markdownLinkRequest.current?.abort();
           void Haptics.selectionAsync();

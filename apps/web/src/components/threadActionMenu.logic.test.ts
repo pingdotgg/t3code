@@ -100,6 +100,14 @@ describe("buildDraftActionMenuItems", () => {
       { id: "copy-path", label: "Path", icon: "folder", disabled: true },
       { id: "copy-branch", label: "Branch", icon: "git-branch" },
     ]);
+    expect(
+      buildDraftActionMenuItems({
+        hasPath: false,
+        hasPathPending: true,
+        hasBranch: false,
+        hasProject: false,
+      })[0]?.disabled,
+    ).toBe(false);
   });
 });
 

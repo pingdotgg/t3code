@@ -781,7 +781,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             : yield* worktreeWorkingDirectory({
                 projectRoot: project.workspaceRoot,
                 worktreePath,
-              }).pipe(Effect.orElseSucceed(() => undefined));
+              }).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: error.message,
+                    }),
+                ),
+              );
         const cwd = workingDirectory ?? worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const { instanceId, options } = input.modelSelection;

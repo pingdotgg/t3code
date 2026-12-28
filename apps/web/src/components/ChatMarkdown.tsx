@@ -1243,12 +1243,14 @@ function useChatMarkdownState(
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
     if (!threadRef || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
+    const shell = readThreadShell(threadRef);
+    const folder = shell?.worktreePath === null ? { ...shell, worktreePath: cwd } : shell;
     const found = findLatestTurnChangingFile(
       readThreadCheckpointSummaries(threadRef),
       isAbsolutePath(fileLinkMeta.sourcePath)
         ? fileLinkMeta.filePath
         : (fileLinkMeta.workspaceRelativePath ?? fileLinkMeta.filePath),
-      readThreadShell(threadRef),
+      folder,
     );
     if (found === null) return null;
     return () => {

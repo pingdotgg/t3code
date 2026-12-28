@@ -63,7 +63,7 @@ export function buildDraftActionMenuItems(
       id: "copy",
       label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
       icon: "copy",
-      disabled: !options.hasPath && !options.hasBranch,
+      disabled: !options.hasPath && !options.hasPathPending && !options.hasBranch,
       children: [
         ...(options.hasPathPending
           ? [

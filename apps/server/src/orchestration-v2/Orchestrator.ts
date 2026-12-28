@@ -21127,32 +21127,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (requested: DispatchCommand) {
-    const command = yield* withWorkingDirectory(requested);
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
-      (command.type === "thread.fork" || command.type === "thread.merge_back") &&
-      command.sourcePoint.type === "latest_stable"
+      (requested.type === "thread.fork" || requested.type === "thread.merge_back") &&
+      requested.sourcePoint.type === "latest_stable"
     ) {
-      yield* awaitLatestRunCapture(command.sourceThreadId);
+      yield* awaitLatestRunCapture(requested.sourceThreadId);
     }
     if (
-      command.type === "message.dispatch" &&
-      (command.dispatchMode.type === "start_immediately" ||
-        command.dispatchMode.type === "queue_after_active")
+      requested.type === "message.dispatch" &&
+      (requested.dispatchMode.type === "start_immediately" ||
+        requested.dispatchMode.type === "queue_after_active")
     ) {
-      yield* ensureLaunchWorktree(command);
+      yield* ensureLaunchWorktree(requested);
     }
     const dispatch = threadDispatch.withLock(
-      commandThreadId(command),
+      commandThreadId(requested),
       withWorkingDirectory(requested).pipe(Effect.flatMap(dispatchWithReceiptEffect)),
     );
-    if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
+    if (requested.type === "thread.create" && requested.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
         nativeImportProviderThreadId(
-          command.modelSelection.instanceId,
-          command.importedNativeThread.ref,
+          requested.modelSelection.instanceId,
+          requested.importedNativeThread.ref,
         ),
         dispatch,
       );
@@ -21160,32 +21159,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
     // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.
-    if (command.type === "thread.fork" && command.sourceThreadId !== command.targetThreadId) {
-      const source = yield* findThread(command.sourceThreadId);
-      const target = yield* findThread(command.targetThreadId);
+    if (requested.type === "thread.fork" && requested.sourceThreadId !== requested.targetThreadId) {
+      const source = yield* findThread(requested.sourceThreadId);
+      const target = yield* findThread(requested.targetThreadId);
       const skipsSourceLock =
         source === null ||
         target !== null ||
-        (command.sideChat === true && source.lineage.sideChat === true);
+        (requested.sideChat === true && source.lineage.sideChat === true);
       if (skipsSourceLock) return yield* dispatch;
-      const locked = threadDispatch.withLock(command.sourceThreadId, dispatch);
+      const locked = threadDispatch.withLock(requested.sourceThreadId, dispatch);
       // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
-      return yield* command.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
+      return yield* requested.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
     }
     if (
-      command.type === "thread.delete" ||
-      command.type === "thread.archive" ||
-      command.type === "thread.unarchive"
+      requested.type === "thread.delete" ||
+      requested.type === "thread.archive" ||
+      requested.type === "thread.unarchive"
     ) {
-      const cascade = threadDispatch.withLock(command.threadId, dispatchCascade(command));
-      return yield* command.type === "thread.delete"
+      const cascade = threadDispatch.withLock(requested.threadId, dispatchCascade(requested));
+      return yield* requested.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;
     }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.
     const message =
-      command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
+      requested.type === "thread.metadata.update"
+        ? metadataUpdateContinuation(requested)
+        : requested;
     if (message?.type === "message.dispatch")
       return yield* messageIntake.withLock(
         message.threadId,
@@ -21194,8 +21195,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : dispatch,
       );
     // Answering a message-mode question can also start a follow-up.
-    return yield* command.type === "runtime-request.respond"
-      ? withSubagentParentLock(command.threadId, dispatch)
+    return yield* requested.type === "runtime-request.respond"
+      ? withSubagentParentLock(requested.threadId, dispatch)
       : dispatch;
   });
 

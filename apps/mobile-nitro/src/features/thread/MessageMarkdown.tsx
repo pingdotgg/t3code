@@ -265,6 +265,7 @@ function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
     .thread.projectId;
   return (
     appAtomRegistry.get(environmentThreadDetails.workingDirectoryAtom(threadRef)) ??
+    appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null
   );
@@ -580,24 +581,17 @@ function latestTurnChangingLinkedFile(
     target.kind === "file" && isAbsolutePath(target.path)
       ? paths?.fullPath
       : (paths?.relativePath ?? paths?.fullPath);
-  return path == null
-    ? null
-    : findLatestTurnChangingFile(
-        checkpoints,
-        path,
-        [threadRef, diffRef]
-          .map(
-            (ref) =>
-              appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread,
-          )
-          .find((thread) => thread?.workingDirectory !== undefined) ??
-          [threadRef, diffRef]
-            .map(
-              (ref) =>
-                appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread,
-            )
-            .find((thread) => thread?.worktreePath !== null && thread?.worktreePath !== undefined),
-      );
+  const folders = [threadRef, diffRef].map(
+    (ref) => appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread,
+  );
+  const folder =
+    folders.find((thread) => thread?.workingDirectory !== undefined) ??
+    folders.find((thread) => thread?.worktreePath !== null && thread?.worktreePath !== undefined) ??
+    (() => {
+      const root = threadWorkspaceRoot(threadRef);
+      return root === null ? undefined : { worktreePath: root };
+    })();
+  return path == null ? null : findLatestTurnChangingFile(checkpoints, path, folder);
 }
 
 /**
@@ -783,7 +777,8 @@ function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   );
   const workingDirectory = useAtomValue(environmentThreadDetails.workingDirectoryAtom(threadRef));
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
-  return workingDirectory ?? project?.workspaceRoot ?? null;
+  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  return workingDirectory ?? worktreePath ?? project?.workspaceRoot ?? null;
 }
 
 function openImageInPreview(

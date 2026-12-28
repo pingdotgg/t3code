@@ -3350,6 +3350,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Asked for while the menu is open: Safari refuses a copy that waits for the server.
         const taskFolder = draftTaskFolderAtom(session, draftProject);
         const releaseTaskFolder = taskFolder && appAtomRegistry.mount(taskFolder);
+        const taskFolderState = taskFolder ? appAtomRegistry.get(taskFolder) : null;
+        const draftPath =
+          taskFolder === null
+            ? workspacePath
+            : taskFolderState?._tag === "Success"
+              ? (taskFolderState.value.workingDirectory ?? workspacePath)
+              : taskFolderState?._tag === "Failure"
+                ? workspacePath
+                : undefined;
+        const pathPending =
+          taskFolder !== null &&
+          taskFolderState?._tag !== "Success" &&
+          taskFolderState?._tag !== "Failure";
         if (taskFolder) {
           void executeAtomQuery(appAtomRegistry, taskFolder, {
             reportFailure: false,
@@ -3360,8 +3373,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             buildDraftActionMenuItems(
               {
-                hasPath: taskFolder === null && Boolean(workspacePath),
-                hasPathPending: taskFolder !== null,
+                hasPath: Boolean(draftPath),
+                hasPathPending: pathPending,
                 hasBranch: Boolean(session.branch),
                 hasProject: projectGroup != null,
               },
@@ -3382,8 +3395,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               });
             return;
           case "copy-path":
-            if (workspacePath && taskFolder === null)
-              copyPathToClipboard(workspacePath, { path: workspacePath });
+            if (draftPath) copyPathToClipboard(draftPath, { path: draftPath });
             return;
           case "copy-branch":
             if (session.branch) copyBranchToClipboard(session.branch, { branch: session.branch });

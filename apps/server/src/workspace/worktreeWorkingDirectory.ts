@@ -6,26 +6,29 @@ import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 
 // A repository has a gitfile, or a `.git` directory containing HEAD. Partial directories are skipped.
+const isMissingFolderError = (error: {
+  readonly reason: { readonly _tag: string; readonly cause?: unknown };
+}) => {
+  if (error.reason._tag === "NotFound") return true;
+  if (error.reason._tag !== "BadResource") return false;
+  const cause = error.reason.cause;
+  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOTDIR";
+};
+
 const findRepository = Effect.fnUntraced(function* (projectRoot: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   let folder = projectRoot;
   while (true) {
-    const gitEntry = yield* fileSystem.stat(path.join(folder, ".git")).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(null),
-      ),
-    );
+    const gitEntry = yield* fileSystem
+      .stat(path.join(folder, ".git"))
+      .pipe(Effect.catchIf(isMissingFolderError, () => Effect.succeed(null)));
     if (
       gitEntry !== null &&
       (gitEntry.type !== "Directory" ||
-        (yield* fileSystem.stat(path.join(folder, ".git", "HEAD")).pipe(
-          Effect.catchIf(
-            (error) => error.reason._tag === "NotFound",
-            () => Effect.succeed(null),
-          ),
-        )))
+        (yield* fileSystem
+          .stat(path.join(folder, ".git", "HEAD"))
+          .pipe(Effect.catchIf(isMissingFolderError, () => Effect.succeed(null)))))
     ) {
       return folder;
     }
@@ -47,13 +50,7 @@ const isFolderInWorktree = Effect.fnUntraced(
       yield* fileSystem.realPath(worktreePath),
     );
   },
-  (effect) =>
-    effect.pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(false),
-      ),
-    ),
+  (effect) => effect.pipe(Effect.catchIf(isMissingFolderError, () => Effect.succeed(false))),
 );
 
 /** The project's place in its repository; undefined for a repository's root, or outside one. */
@@ -61,12 +58,9 @@ export const projectSubfolder = Effect.fn("projectSubfolder")(function* (root: s
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // Git makes the worktree of the repository a linked project folder really is in.
-  const projectRoot = yield* fileSystem.realPath(root).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed(path.resolve(root)),
-    ),
-  );
+  const projectRoot = yield* fileSystem
+    .realPath(root)
+    .pipe(Effect.catchIf(isMissingFolderError, () => Effect.succeed(path.resolve(root))));
   const repository = yield* findRepository(projectRoot);
   return repository === undefined || repository === projectRoot
     ? undefined
