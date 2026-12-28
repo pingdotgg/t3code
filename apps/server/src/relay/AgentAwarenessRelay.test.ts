@@ -6,22 +6,25 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  type Project,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -33,6 +36,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -162,7 +166,7 @@ describe("startup agent activity", () => {
 
 const makeTestRelay = Effect.fnUntraced(function* (
   options: {
-    readonly respond?: (attempt: number) => Response;
+    readonly respond?: (attempt: number) => Response | Promise<Response>;
     readonly linked?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
@@ -221,7 +225,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
             Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
             Effect.map((thread) => ({ threads: thread === null ? [] : [thread] })),
           ),
-    streamDomainEvents: options.domainEvents ?? Stream.empty,
+    streamReactorEvents: () => options.domainEvents ?? Stream.empty,
   };
   const publications: Array<{
     readonly url: string;
@@ -810,6 +814,50 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("publishes a side chat's result but not its running state", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const sideChat = (overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
+        shell({
+          lineage: {
+            rootThreadId: SECOND_THREAD_ID,
+            parentThreadId: SECOND_THREAD_ID,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+          ...overrides,
+        });
+      const latestRunCompletedAt = DateTime.makeUnsafe(NOW);
+      const publish = Effect.fnUntraced(function* (next: OrchestrationV2ThreadShell) {
+        yield* Ref.set(currentShell, next);
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      });
+      const completed = sideChat({ status: "completed", latestRunCompletedAt });
+      const resumed = sideChat({ activeRunId: RunId.make("next-run") });
+      const resumeDuringHold = Effect.gen(function* () {
+        yield* Ref.set(currentShell, completed);
+        yield* relay.publishThread(THREAD_ID);
+        yield* publish(resumed);
+      });
+      yield* publish(sideChat());
+      // The relay never saw a result that is still held, so its next run has nothing to clear.
+      yield* resumeDuringHold;
+      assert.equal(publications.length, 0);
+      yield* publish(completed);
+      // Its next run clears the result at once, so even a quick one alerts again.
+      yield* Ref.set(currentShell, resumed);
+      yield* relay.publishThread(THREAD_ID);
+      yield* resumeDuringHold;
+      yield* publish(sideChat({ status: "failed", latestRunCompletedAt }));
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase ?? null),
+        ["completed", null, "failed"],
+      );
+    }),
+  );
+
   it.effect("still publishes a completion when the thread settles during the hold", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
@@ -1033,6 +1081,201 @@ it.effect("sends a deleted thread's failed removal after a restart", () =>
     yield* again.relay.drain;
     assert.equal(again.publications.length, 0);
   }),
+);
+
+it.effect.each([
+  { removal: "rate limited", status: 429 },
+  { removal: "failed", status: 503 },
+  { removal: "unconfirmed", status: null },
+] as const)("does not send an unlinked link's $removal removal to the next link", ({ status }) =>
+  Effect.gen(function* () {
+    let relayAccepts = true;
+    const { relay, secrets, currentShell, publications } = yield* makeTestRelay({
+      respond: () =>
+        relayAccepts
+          ? Response.json({ ok: true, deliveries: [] })
+          : status === 429
+            ? Response.json(
+                {
+                  _tag: "RelayAgentActivityPublishRateLimitedError",
+                  code: "agent_activity_publish_rate_limited",
+                  retryAfterSeconds: 60,
+                  traceId: "trace",
+                },
+                { status },
+              )
+            : new Response("unavailable", { status: 503 }),
+    });
+    yield* relay.publishThread(THREAD_ID);
+    relayAccepts = false;
+    yield* Ref.set(currentShell, null);
+    yield* relay.publishThread(THREAD_ID);
+    if (status !== null) {
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+    }
+    assert.deepEqual(
+      publications.map((publication) => publication.state?.phase ?? null),
+      status === null ? ["running"] : ["running", null],
+    );
+
+    yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+    yield* relay.forgetLink;
+    assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
+    yield* secrets.set(
+      RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+      new TextEncoder().encode("credential-2"),
+    );
+    relayAccepts = true;
+    yield* relay.start();
+    // Past the catch-up, the rate limit, every retry delay and the confirmation that follows.
+    for (const step of ["1 second", "60 seconds", "5 seconds"] as const) {
+      yield* TestClock.adjust(step);
+      yield* relay.drain;
+    }
+    assert.equal(publications.length, status === null ? 1 : 2);
+    assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
+  }),
+);
+
+it.effect.each([429, 503] as const)(
+  "forgets the link without waiting for a publish the relay answers later with %i",
+  (status) =>
+    Effect.gen(function* () {
+      let answer = (_response: Response) => {};
+      let reached = () => {};
+      const held = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const { relay, secrets, currentShell, publications } = yield* makeTestRelay({
+        respond: (attempt) => {
+          if (attempt !== 2) return Response.json({ ok: true, deliveries: [] });
+          reached();
+          return new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+        },
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, null);
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* Effect.promise(() => held);
+
+      yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+      yield* relay.forgetLink;
+      yield* secrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-2"),
+      );
+      answer(
+        status === 429
+          ? Response.json(
+              {
+                _tag: "RelayAgentActivityPublishRateLimitedError",
+                code: "agent_activity_publish_rate_limited",
+                retryAfterSeconds: 60,
+                traceId: "trace",
+              },
+              { status },
+            )
+          : new Response("unavailable", { status }),
+      );
+      yield* relay.drain;
+      yield* relay.start();
+      for (const step of ["1 second", "60 seconds", "5 seconds"] as const) {
+        yield* TestClock.adjust(step);
+        yield* relay.drain;
+      }
+      assert.equal(publications.length, 2);
+      assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
+    }),
+);
+
+const runTerminalRestartCase = (phase: "completed" | "failed") =>
+  Effect.gen(function* () {
+    let relayReachable = true;
+    const respond = () =>
+      relayReachable
+        ? Response.json({ ok: true, deliveries: [] })
+        : new Response("unavailable", { status: 503 });
+    const sharedConfigContext = yield* Layer.build(
+      ServerConfig.layerTest(process.cwd(), {
+        prefix: `t3code-agent-awareness-${phase}-restart-test-`,
+      }).pipe(Layer.provide(NodeServices.layer)),
+    );
+    const sharedSecrets = yield* ServerSecretStore.ServerSecretStore.pipe(
+      Effect.provide(
+        ServerSecretStore.layer.pipe(
+          Layer.provide(Layer.succeedContext(sharedConfigContext)),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+    yield* sharedSecrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true"));
+    yield* sharedSecrets.set(
+      RELAY_URL_SECRET,
+      new TextEncoder().encode("https://relay.example.test"),
+    );
+    yield* sharedSecrets.set(
+      RELAY_ISSUER_SECRET,
+      new TextEncoder().encode("https://relay.example.test"),
+    );
+    yield* sharedSecrets.set(
+      RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+      new TextEncoder().encode("credential-1"),
+    );
+    const completedAt = yield* DateTime.now;
+    const terminalShell = shell({
+      status: phase,
+      latestRunId: RunId.make("run-1"),
+      latestRunCompletedAt: completedAt,
+      updatedAt: completedAt,
+    });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const before = yield* makeTestRelay({ respond, sharedSecrets });
+        yield* before.relay.publishThread(THREAD_ID);
+        relayReachable = false;
+        yield* Ref.set(before.currentShell, terminalShell);
+        yield* before.relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* before.relay.drain;
+        assert.equal(before.publications[0]?.state?.phase, "running");
+        assert.equal(before.publications.at(-1)?.state?.phase, phase);
+      }),
+    );
+
+    // Ensure the restarted relay initializes with startedAt > completedAt so startup
+    // cannot rely on terminalWorkSinceStart and must reconcile from persisted state.
+    yield* TestClock.adjust("1 second");
+    relayReachable = true;
+    const after = yield* makeTestRelay({ respond, sharedSecrets });
+    yield* Ref.set(after.currentShell, terminalShell);
+    yield* after.relay.start();
+    yield* TestClock.adjust("1 second");
+    yield* after.relay.drain;
+    yield* TestClock.adjust("5 seconds");
+    yield* after.relay.drain;
+    assert.deepEqual(
+      after.publications.map((publication) => publication.state?.phase ?? null),
+      [phase],
+    );
+
+    const again = yield* makeTestRelay({ respond, sharedSecrets });
+    yield* Ref.set(again.currentShell, terminalShell);
+    yield* again.relay.start();
+    yield* TestClock.adjust("6 seconds");
+    yield* again.relay.drain;
+    assert.equal(again.publications.length, 0);
+  });
+
+it.effect("sends an unconfirmed completed update after a restart", () =>
+  runTerminalRestartCase("completed"),
+);
+
+it.effect("sends an unconfirmed failed update after a restart", () =>
+  runTerminalRestartCase("failed"),
 );
 
 it.effect("catches up after startup without polling after success", () =>

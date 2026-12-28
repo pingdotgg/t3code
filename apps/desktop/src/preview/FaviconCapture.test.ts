@@ -198,6 +198,38 @@ describe("captureFavicon", () => {
     expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(2);
   });
 
+  it("matches Chromium handling of wrapped base64, parameter spaces, fragments, and padding", async () => {
+    const { webContents, fetch, executeJavaScriptInIsolatedWorld } = makeWebContents();
+    const run = (candidate: string) =>
+      captureFavicon({
+        webContents,
+        pageUrl: "https://example.com/page",
+        candidates: [candidate],
+        signal: new AbortController().signal,
+      });
+    const twoPadBase64 = Buffer.concat([SOURCE_PNG, Buffer.from([0])]).toString("base64");
+    const accepted = [
+      `data:image/png;base64,%0A      ${twoPadBase64.slice(0, 12)}\r\n\t\f ${twoPadBase64.slice(12)}`,
+      `data:image/png; base64 ,${twoPadBase64}`,
+      `data:image/png;base64,${twoPadBase64}#icon`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -2)}= =`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -2)}`,
+    ];
+    for (const candidate of accepted) {
+      expect(await run(candidate)).toEqual({ kind: "captured", dataUrl: PNG });
+    }
+    for (const candidate of [
+      `data:image/png;base64,\v${twoPadBase64}`,
+      `data:image/png;base64,%ZZ${twoPadBase64}`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -1)}`,
+      "data:image/png;base64,AQ=",
+    ]) {
+      expect(await run(candidate)).toEqual({ kind: "none" });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(accepted.length);
+  });
+
   it("rejects and cancels an oversized streamed response", async () => {
     const cancel = vi.fn();
     const body = new ReadableStream<Uint8Array>({

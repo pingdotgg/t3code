@@ -1,6 +1,7 @@
 import { mSource, msg, plural, part as gtPart, select } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { AgentFeedbackPreview, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
 export type FeedbackRequestItem = Extract<
   OrchestrationV2TurnItem,

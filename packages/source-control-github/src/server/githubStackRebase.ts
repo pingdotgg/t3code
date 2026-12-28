@@ -67,13 +67,16 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
   const authorization = `AUTHORIZATION: basic ${Base64.encode(`x-access-token:${Redacted.value(token)}`)}`;
   const env = {
     GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_COUNT: "4",
     GIT_CONFIG_KEY_0: `http.${remote}.extraheader`,
     GIT_CONFIG_VALUE_0: authorization,
     GIT_CONFIG_KEY_1: "user.name",
     GIT_CONFIG_VALUE_1: "T3 Code",
     GIT_CONFIG_KEY_2: "user.email",
     GIT_CONFIG_VALUE_2: "noreply@t3.codes",
+    // Commits are made as T3 Code, which the user's signing key cannot sign for.
+    GIT_CONFIG_KEY_3: "commit.gpgsign",
+    GIT_CONFIG_VALUE_3: "false",
   };
   const git = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
     process.run({
@@ -129,8 +132,17 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
       Effect.mapError(failed("rebasing", layer.number, index)),
     );
     if (rebase.exitCode !== 0) {
+      const unmerged = yield* git(["ls-files", "--unmerged"], true).pipe(
+        Effect.map((result) => result.stdout.trim() !== ""),
+        Effect.orElseSucceed(() => false),
+      );
       yield* git(["rebase", "--abort"], true).pipe(Effect.ignore);
-      return yield* new GitHubStackRebaseConflictError({ number: layer.number, completed: index });
+      if (unmerged)
+        return yield* new GitHubStackRebaseConflictError({
+          number: layer.number,
+          completed: index,
+        });
+      return yield* failed("rebasing", layer.number, index)(rebase);
     }
     const rebased = (yield* git(["rev-parse", "HEAD"]).pipe(
       Effect.mapError(failed("rebasing", layer.number, index)),

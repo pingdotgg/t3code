@@ -4,13 +4,17 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
@@ -22,7 +26,7 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -551,6 +555,52 @@ describe("v2 thread shell lists", () => {
     expect(resolveThreadListStatus(done)).toBe("ready");
   });
 
+  // regression: #18386
+  it("needs the user after the provider blocked tool calls, until they open the thread", () => {
+    const shell = {
+      ...v2ThreadShell,
+      status: "completed" as const,
+      latestRunId: RunId.make("denied-run"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
+      latestRunPermissionDenied: true,
+    };
+    // Neither background work nor a delegate on another machine hides it, and both show once seen.
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const pendingBackgroundTasks = [{ taskId: "build", kind: "subagent" as const }];
+    for (const [thread, seen] of [
+      [shell, "working"],
+      [{ ...shell, pendingBackgroundTasks }, "waiting"],
+    ] as const) {
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [
+          {
+            ...v2ThreadShell,
+            id: ThreadId.make("remote-child"),
+            status: "running",
+            latestRunId: RunId.make("remote-run"),
+            activityRunStatus: "running",
+            delegatedFrom: { environmentId, threadId: shell.id, title: "Parent" },
+          },
+        ],
+      });
+      for (const [visited, status] of [
+        [null, "action"],
+        ["2026-12-07T11:00:00.000Z", "action"],
+        ["2026-12-07T12:00:00.000Z", seen],
+      ] as const) {
+        const lastVisitedAt = visited === null ? null : DateTime.makeUnsafe(visited);
+        registry.set(snapshotAtom(environmentId), {
+          ...v2ShellSnapshot,
+          threads: [{ ...thread, lastVisitedAt }],
+        });
+        const row = registry.get(threads.threadShellAtom({ environmentId, threadId: shell.id }))!;
+        expect(resolveThreadListRowStatus(row)).toBe(status);
+        expect(isThreadWorking(row)).toBe(status !== "action");
+      }
+    }
+  });
+
   it("asks for input while the agent waits on work only the user can finish", () => {
     const waiting = (task: { readonly needsUserAction?: true }) =>
       presentThreadShell(environmentId, {
@@ -714,6 +764,24 @@ describe("v2 thread shell lists", () => {
     const asking = registry.get(inputs);
     expect(asking.map((thread) => thread.id)).toEqual([grandchild.id]);
     expect(childThreadInputsTitle(asking)).toBe("Subagent needs approval");
+
+    // Its own background agent can ask after the helper's run ended.
+    const ended = {
+      ...grandchild,
+      status: "completed" as const,
+      activityRunStatus: null,
+      pendingRuntimeRequest: approval,
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, child, { ...ended, runningSubagentCount: 1 }],
+    });
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([grandchild.id]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, child, ended],
+    });
+    expect(registry.get(inputs)).toEqual([]);
 
     // A question stops at the running reviewer and reaches the root once the reviewer stops.
     const question = {
@@ -1050,6 +1118,52 @@ describe("v2 thread shell lists", () => {
     }
   });
 
+  it("follows recorded opens in a list that ranks by them, and still holds through ticks", () => {
+    const harness = makeHarness();
+    const setThread = (thread: OrchestrationV2ThreadShell, sequence: number) =>
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: [thread],
+      });
+    const idle: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      activeRunId: null,
+      status: "completed",
+      lastVisitedAt: v2Now,
+    };
+    setThread(idle, 1);
+    const ranked = quietThreadShellList(harness.threads.visibleThreadShellsAtom, {
+      followOpens: true,
+    });
+    const unranked = quietThreadShellList(harness.threads.visibleThreadShellsAtom);
+    const dispose = [harness.registry.mount(ranked), harness.registry.mount(unranked)];
+    try {
+      const unrankedBefore = harness.registry.get(unranked);
+      setThread({ ...idle, opens: { openedAt: 1_000, score: 1, picks: [] } }, 2);
+      expect(harness.registry.get(ranked)[0]?.opens?.openedAt).toBe(1_000);
+      expect(harness.registry.get(unranked)).toBe(unrankedBefore);
+
+      const runId = RunId.make("ranked-run");
+      const running: OrchestrationV2ThreadShell = {
+        ...idle,
+        opens: { openedAt: 1_000, score: 1, picks: [] },
+        latestRunId: runId,
+        activeRunId: runId,
+        status: "running",
+        itemCount: 1,
+        visibleItemCount: 1,
+      };
+      setThread(running, 3);
+      const rankedRunning = harness.registry.get(ranked);
+      setThread({ ...running, updatedAt: DateTime.add(v2Now, { seconds: 1 }), itemCount: 2 }, 4);
+      expect(harness.registry.get(ranked)).toBe(rankedRunning);
+    } finally {
+      for (const stop of dispose) stop();
+      harness.registry.dispose();
+    }
+  });
+
   it("keeps a thread's workspace through runs and visits and follows a move", () => {
     const harness = makeHarness();
     const runId = RunId.make("workspace-run");
@@ -1241,6 +1355,17 @@ describe("filterVisibleThreadListThreads", () => {
       thread(there, "thread-continues"),
     ]);
     expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+
+    // The source went offline before this client heard of the move, so only the continuation tells.
+    const stale = thread(here, "thread-stale");
+    const continued = {
+      ...thread(there, "thread-continued"),
+      movedFrom: { environmentId: here, threadId: stale.id },
+    };
+    const ids = (environmentId?: EnvironmentId) =>
+      filterVisibleThreadListThreads([stale, continued], { environmentId }).map(({ id }) => id);
+    expect(ids()).toEqual(["thread-continued"]);
+    expect(ids(here)).toEqual(["thread-stale"]);
 
     // Without the destination's live list, an archived continuation is indistinguishable from an
     // offline one, so the copy left behind stays; display shell lists drop it when the destination

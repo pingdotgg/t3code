@@ -3,8 +3,9 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { speechModelMatchesSearch } from "@t3tools/client-runtime/speech-model-search";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import { Platform, View } from "react-native";
 
@@ -15,12 +16,7 @@ import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { voiceSpeechBenchmarksAtom } from "../voice-input/voiceDestination";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
-import {
-  deviceSpeechLanguage,
-  languageLabel,
-  useVoiceModels,
-  VoiceModelRow,
-} from "./VoiceModelSection";
+import { deviceSpeechLanguage, useVoiceModels, VoiceModelRow } from "./VoiceModelSection";
 
 export function SettingsVoiceModelsRouteScreen({
   route,
@@ -42,23 +38,14 @@ export function SettingsVoiceModelsRouteScreen({
   );
   const language = deviceSpeechLanguage();
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const searching = query.trim() !== "";
   // Catalog order, not state order: re-sorting when a download finishes would move rows under a tap.
   const models = voice.models
     .map((model) => {
       const benchmark = benchmarks.get(model.id);
       return benchmark ? { ...model, benchmark } : model;
     })
-    .filter((model) =>
-      [
-        model.name,
-        model.description,
-        ...model.languages.flatMap((code) => [code, languageLabel(code, locale)]),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
-    );
+    .filter((model) => speechModelMatchesSearch(model, query, locale));
   return (
     <PullRequestSearchSheet
       title={gt`Transcription models`}
@@ -116,9 +103,9 @@ export function SettingsVoiceModelsRouteScreen({
               />
             ) : (
               <EmptyState
-                title={needle ? gt`No models match` : gt`No transcription models`}
+                title={searching ? gt`No models match` : gt`No transcription models`}
                 detail={
-                  needle
+                  searching
                     ? gt`Try another name or language.`
                     : gt`${{ environment: label }} has no models to list.`
                 }

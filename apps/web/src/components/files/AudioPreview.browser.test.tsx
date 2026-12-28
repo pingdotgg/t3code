@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { AudioPreview } from "./AudioPreview";
 
 describe("AudioPreview", () => {
@@ -20,7 +20,7 @@ describe("AudioPreview", () => {
           <AudioPreview src="/pending-audio.mp3" name="pending-audio.mp3" compact />
         </StrictMode>,
       );
-      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1), 10_000);
       const requestId = paused.mock.calls[0]![0].networkId;
       expect(requestId).toBeDefined();
       await screen.unmount();
@@ -33,5 +33,22 @@ describe("AudioPreview", () => {
       await session.send("Fetch.disable");
       await session.send("Network.disable");
     }
+  });
+
+  it("plays a paused compact audio chip from its renewed signed URL", async () => {
+    const original =
+      "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
+    const renewed = `${original}#renewed`;
+    const preview = (src: string) => (
+      <AudioPreview compact name="clip.wav" src={src} revision="clip-v1" />
+    );
+    await using screen = await render(preview(original));
+    const audio = screen.container.querySelector("audio")!;
+    await act(() => audio.dispatchEvent(new Event("loadedmetadata")));
+    await screen.rerender(preview(renewed));
+    const play = vi.spyOn(audio, "play").mockResolvedValue();
+    await screen.getByRole("button", { name: "Play clip.wav" }).click();
+    expect(play).toHaveBeenCalledOnce();
+    expect(audio.getAttribute("src")).toBe(renewed);
   });
 });

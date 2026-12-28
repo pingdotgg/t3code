@@ -1,7 +1,5 @@
 import type { CSSProperties } from "react";
 import { useState } from "react";
-import { isElectron } from "~/env";
-import { useMinimapAudioSync } from "../chat/minimapAudioSync";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
@@ -35,7 +33,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
@@ -96,8 +94,8 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
 };
 
 export function AppearanceSettingsPanel() {
+  const subsection = useSettingsSubsection();
   const searchableSetting = useSearchableSetting();
-  const [syncAudio, setSyncAudio] = useMinimapAudioSync();
   const {
     appearanceMode,
     refreshTheme,
@@ -160,7 +158,7 @@ export function AppearanceSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
+      <SettingsSection {...subsection("appearance")} variant="plain" hideTitle>
         <div id={searchableSetting("theme").id}>
           <ThemeLibrary
             appearanceMode={appearanceMode}
@@ -178,7 +176,7 @@ export function AppearanceSettingsPanel() {
         </div>
       </SettingsSection>
 
-      <SettingsSection id="appearance-interface" title={gt`Interface`}>
+      <SettingsSection {...subsection("appearance-interface")}>
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt`Adjust the contrast of colors and borders across the interface.`}
@@ -270,6 +268,28 @@ export function AppearanceSettingsPanel() {
                 value={settings.glassOpacity}
               />
             </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("shared-panel-width")}
+          description={gt`Use one right panel width in every thread. When off, each thread keeps its own width.`}
+          resetAction={
+            settings.sharedPanelWidth !== DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset shared panel width to default`}
+                onClick={() =>
+                  updateSettings({ sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sharedPanelWidth}
+              onCheckedChange={(checked) => updateSettings({ sharedPanelWidth: Boolean(checked) })}
+              aria-label={gt`Use the same right panel width in every thread`}
+            />
           }
         />
 
@@ -405,19 +425,6 @@ export function AppearanceSettingsPanel() {
             />
           }
         />
-        {isElectron ? (
-          <SettingsRow
-            {...searchableSetting("minimap-system-audio")}
-            description={gt`When the minimap is in view, automatically follow all audio on this device, including calls and alerts. Screen access is required to start. Video stops immediately. Audio stays on this device and is never saved.`}
-            control={
-              <Switch
-                checked={syncAudio}
-                onCheckedChange={setSyncAudio}
-                aria-label={searchableSetting("minimap-system-audio").title}
-              />
-            }
-          />
-        ) : null}
         <AdvancedSettings
           targetIds={[
             searchableSetting("panel-animations").id,

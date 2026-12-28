@@ -1,4 +1,5 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 import { ZapIcon } from "lucide-react";
 
 import type { ComposerControlSize } from "./ComposerControl";
@@ -11,15 +12,23 @@ const BASELINE_INSET = 2;
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
 // Older servers offer Ultracode as a level. It changes the workflow, so it keeps its name.
-// Max and Ultra sit above the bar scale. Default leaves the level to the agent.
-const NAMED_LEVELS = new Set(["ultracode", "max", "default", "ultra", "persistent"]);
+// Max and Ultra sit above the bar scale. Default and Auto leave the level to the agent.
+const NAMED_LEVELS = new Set([
+  "ultracode",
+  "max",
+  "default",
+  "auto",
+  DEFAULT_VARIANT_CHOICE_ID,
+  "ultra",
+  "persistent",
+]);
 const OFF_LEVELS = new Set(["off", "none"]);
 // More bars than this no longer fit the glyph's height in whole pixels.
 const MAX_BARS = 7;
 
 /**
  * Maps a reasoning select to bars: one per ordinary level, filled up to the current one, with an
- * off level as none filled. Max, Default, Ultra, prompt-injected and workflow levels keep their names.
+ * off level as none filled. Max, Default, Auto, Ultra, prompt-injected and workflow levels keep their names.
  */
 export function resolveEffortGlyph(descriptor: SelectDescriptor, current: string | null) {
   const special = new Set([...(descriptor.promptInjectedValues ?? []), ...NAMED_LEVELS]);

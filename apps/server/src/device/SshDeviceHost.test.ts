@@ -5,11 +5,13 @@ import * as Net from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
@@ -26,7 +28,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     const modes: string[] = [];
     const owners: string[] = [];
     const tunnelArgs: string[][] = [];
-    const tunnelStdins: unknown[] = [];
+    const tunnelStdins: ChildProcess.CommandOptions["stdin"][] = [];
     const commandArgs: string[][] = [];
     let forwards = 0;
     let failForward = true;
@@ -190,13 +192,18 @@ it.effect("preserves installed status after probes and cleans failed agent activ
       }
       // The tunnel lives only as long as the server holds the write end of its stdin.
       expect(args).not.toContain("-N");
-      expect(args.slice(args.indexOf("test.example") + 1)).toEqual([
-        "sh",
-        "-c",
-        "'echo t3-device-forwards-held; exec cat >/dev/null'",
-      ]);
+      const remote = args.slice(args.indexOf("test.example") + 1);
+      expect(remote.slice(0, 3)).toEqual(["exec", "sh", "-c"]);
+      expect(remote[3]).toContain("echo t3-device-forwards-held;");
+      // Without heartbeats the host ends its own sshd connection, which a lost link never closes.
+      expect(remote[3]).toMatch(/kill \$PPID'$/);
     }
-    expect(tunnelStdins).toEqual(tunnelArgs.map(() => "pipe"));
+    expect(tunnelStdins).toHaveLength(tunnelArgs.length);
+    for (const stdin of tunnelStdins) {
+      if (!Stream.isStream(stdin)) return yield* Effect.die("Missing heartbeat");
+      const beat = yield* stdin.pipe(Stream.decodeText(), Stream.runHead);
+      expect(Option.getOrNull(beat)).toBe("\n");
+    }
     expect(commandArgs.length).toBeGreaterThan(0);
     for (const args of commandArgs) {
       for (const option of multiplexingOff) expect(args).not.toContain(option);

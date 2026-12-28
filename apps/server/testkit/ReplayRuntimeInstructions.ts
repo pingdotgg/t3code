@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ProviderReplayTranscript } from "@t3tools/contracts";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
@@ -17,13 +18,20 @@ export function materializeReplayTranscriptRuntimeInstructions(
             ? "fx"
             : undefined;
   if (harness === undefined) return transcript;
-  const instructions = buildRuntimeInstructions({ harness, model: runtime.model });
-  // The notes name the model, so each prompt expects the ones for its session's current model.
+  // The notes name the model and effort, so each prompt expects the ones its session runs with.
   const sessionModels = new Map<unknown, string>();
-  const notesFor = (sessionId: unknown) => {
-    const model = sessionModels.get(sessionId) ?? runtime.model;
-    return model === runtime.model ? instructions : buildRuntimeInstructions({ harness, model });
-  };
+  // ACP sessions report effort as the current value of their thought-level config option.
+  const sessionEfforts = new Map<unknown, string>();
+  let lastRequestSessionId: unknown;
+  // The runtime drops a config write's result when the agent pushed an update while it was in flight.
+  let configUpdates = 0;
+  let configUpdatesAtWrite: number | undefined;
+  const notesFor = (sessionId: unknown) =>
+    buildRuntimeInstructions({
+      harness,
+      model: sessionModels.get(sessionId) ?? runtime.model,
+      reasoningEffort: sessionEfforts.get(sessionId),
+    });
   // Like the adapter: notes go out until a prompt carrying that text succeeds, and a new runtime
   // or compaction resets that. Not mirrored, as no recording has them: Copilot compaction events,
   // child-session compactions, and ACP v2 prompts that settle through an idle `state_update`.
@@ -152,6 +160,41 @@ export function materializeReplayTranscriptRuntimeInstructions(
           frame?.method === "session/update" && isRecord(frame.params)
             ? frame.params.update
             : undefined;
+        if (isRecord(update) && update.sessionUpdate === "config_option_update") configUpdates++;
+        const isConfigWriteResult =
+          frame?.kind === "response" && frame.method === "session/set_config_option";
+        const supersededWrite = isConfigWriteResult && configUpdatesAtWrite !== configUpdates;
+        if (isConfigWriteResult) configUpdatesAtWrite = undefined;
+        // Like the runtime, a setup or config response without options leaves the session none.
+        const configOptions =
+          frame?.kind === "response" &&
+          !supersededWrite &&
+          isRecord(frame.result) &&
+          typeof frame.method === "string" &&
+          CONFIG_RESPONSE_METHODS.has(frame.method)
+            ? {
+                sessionId: frame.result.sessionId ?? lastRequestSessionId,
+                options: Array.isArray(frame.result.configOptions)
+                  ? frame.result.configOptions
+                  : [],
+              }
+            : isRecord(update) &&
+                update.sessionUpdate === "config_option_update" &&
+                Array.isArray(update.configOptions) &&
+                isRecord(frame?.params)
+              ? { sessionId: frame.params.sessionId, options: update.configOptions }
+              : undefined;
+        if (configOptions !== undefined) {
+          const thoughtLevel = configOptions.options.find(
+            (option: unknown) =>
+              isRecord(option) && option.type === "select" && option.category === "thought_level",
+          );
+          if (isRecord(thoughtLevel) && typeof thoughtLevel.currentValue === "string") {
+            sessionEfforts.set(configOptions.sessionId, thoughtLevel.currentValue);
+          } else {
+            sessionEfforts.delete(configOptions.sessionId);
+          }
+        }
         if (
           isRecord(update) &&
           update.sessionUpdate === "compaction_update" &&
@@ -209,8 +252,23 @@ export function materializeReplayTranscriptRuntimeInstructions(
               isRecord(options?.model) && typeof options.model.id === "string"
                 ? options.model.id
                 : runtime.model;
-            const expected =
-              model === runtime.model ? instructions : buildRuntimeInstructions({ harness, model });
+            const params = isRecord(options?.model) ? options.model.params : undefined;
+            const effortParam = Array.isArray(params)
+              ? params.find(
+                  (param) =>
+                    isRecord(param) &&
+                    typeof param.id === "string" &&
+                    ["effort", "reasoning", "reasoning_effort"].includes(param.id),
+                )
+              : undefined;
+            const expected = buildRuntimeInstructions({
+              harness,
+              model,
+              reasoningEffort:
+                isRecord(effortParam) && typeof effortParam.value === "string"
+                  ? effortParam.value
+                  : undefined,
+            });
             const recorded = frame.message.endsWith(expected);
             const resend = !recorded && deliveredNotes.get(cursorSessionKey) !== expected;
             interruptedCursorNotes = undefined;
@@ -244,6 +302,10 @@ export function materializeReplayTranscriptRuntimeInstructions(
         return entry;
       }
       const params = "params" in frame && isRecord(frame.params) ? frame.params : undefined;
+      if (params !== undefined && "sessionId" in params) lastRequestSessionId = params.sessionId;
+      if ("method" in frame && frame.method === "session/set_config_option") {
+        configUpdatesAtWrite = configUpdates;
+      }
       const selectedModel =
         "method" in frame && frame.method === "session/set_config_option"
           ? params?.configId === "model"
@@ -318,6 +380,14 @@ export function materializeReplayTranscriptRuntimeInstructions(
     }),
   };
 }
+
+const CONFIG_RESPONSE_METHODS = new Set([
+  "session/new",
+  "session/load",
+  "session/resume",
+  "session/fork",
+  "session/set_config_option",
+]);
 
 function promptPartText(part: unknown): string | undefined {
   return typeof part === "object" &&

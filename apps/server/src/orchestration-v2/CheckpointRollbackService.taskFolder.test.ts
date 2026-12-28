@@ -6,16 +6,15 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -66,6 +65,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  onRollbackThread?: () => Effect.Effect<void>;
 }
 
 const layerFor = (state: State) => {
@@ -97,7 +97,11 @@ const layerFor = (state: State) => {
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
     ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
+      makeRollbackAdapter({
+        instanceId: providerInstanceId,
+        driver,
+        onRollbackThread: () => state.onRollbackThread?.() ?? Effect.void,
+      }),
     ]),
     {
       databaseLayer: layerDatabase,
@@ -439,6 +443,9 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    onRollbackThread: (hook: () => Effect.Effect<void>) => {
+      state.onRollbackThread = hook;
+    },
     recorded,
     records,
     apply,
@@ -609,10 +616,30 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         last,
         yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
       );
-      yield* write(lock, "");
+      // Staged for a commit, then edited again.
+      for (const cwd of Object.values(folders)) {
+        yield* write(path.join(cwd, "staged.txt"), "staged");
+        yield* thread.run(cwd, "add", "a.txt", "staged.txt");
+        yield* write(path.join(cwd, "staged.txt"), "edited");
+      }
+      const staging = Effect.forEach(Object.values(folders), (cwd) =>
+        Effect.all([
+          thread.run(cwd, "ls-files", "--stage"),
+          thread.run(cwd, "status", "--porcelain"),
+        ]),
+      );
+      const before = yield* staging;
+      // Inject the lock after preflight validation passes so checkpoints.restore hits it partway.
+      let rollbackRan = false;
+      thread.onRollbackThread(() =>
+        Effect.sync(() => {
+          rollbackRan = true;
+        }).pipe(Effect.andThen(write(lock, ""))),
+      );
 
       const failed = yield* thread.rewind(1).pipe(Effect.flip);
 
+      assert.isTrue(rollbackRan);
       assert.equal(failed.reason, "unexpected-failure");
       assert.deepEqual(
         yield* Effect.all([
@@ -622,6 +649,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ]),
         ["2", "2", "2"],
       );
+      assert.deepEqual(yield* staging, before);
       const recorded = yield* thread.recorded;
       assert.deepEqual(recorded.runs, ["completed", "completed"]);
       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });
@@ -661,6 +689,76 @@ it.live("restores a task folder storage cleanup removed before rewinding it", ()
         ["rules\n", "1", "1"],
       );
       assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), branch);
+    }),
+  ),
+);
+
+it.live("a second rewind does not name a repository the first rewind already restored", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.web, "a.txt"), "2"));
+      yield* thread.rewind(0, CommandId.make("command:rewind:first"));
+      assert.isUndefined((yield* store.getThread(threadId)).rollbackUnrestored);
+      yield* thread.turn(3, write(path.join(folders.api, "a.txt"), "3"));
+
+      yield* thread.rewind(0, CommandId.make("command:rewind:second"));
+
+      assert.deepEqual(
+        yield* Effect.all([
+          read(path.join(folders.api, "a.txt")),
+          read(path.join(folders.web, "a.txt")),
+        ]),
+        [null, null],
+      );
+      assert.isUndefined((yield* store.getThread(threadId)).rollbackUnrestored);
+    }),
+  ),
+);
+
+it.live("a rewind marks a discarded turn's failed repository snapshot stale", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write } = thread;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.web, "a.txt"), "2"));
+      // web's snapshot of turn 2 failed to capture.
+      const { checkpoints, checkpointScopes } = yield* thread.records;
+      const web = checkpointScopes.find((scope) => scope.label === "web")!;
+      const ran = checkpoints.find(
+        (checkpoint) => checkpoint.scopeId === web.id && checkpoint.runId !== null,
+      )!;
+      yield* thread.apply({
+        type: "checkpoint.captured",
+        nodeId: ran.nodeId,
+        payload: { ...ran, status: "error" },
+      });
+
+      yield* thread.rewind(1);
+
+      assert.equal((yield* thread.recorded).checkpoints.web?.[2], "stale");
+    }),
+  ),
+);
+
+it.live("a rewind marks a linked project folder's discarded root checkpoints stale", () =>
+  withThread({ projectIsRepository: false }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write } = thread;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+      yield* thread.turn(3, write(path.join(folders.api, "a.txt"), "3"));
+
+      yield* thread.rewind(1);
+
+      assert.deepEqual((yield* thread.recorded).checkpoints.shop, {
+        0: "missing",
+        1: "missing",
+        2: "stale",
+        3: "stale",
+      });
     }),
   ),
 );
