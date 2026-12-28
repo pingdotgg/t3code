@@ -118,7 +118,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       })(
         // DPoP-only headers leave a Bearer pairing on tickets, which a proxy that drops
         // upgrade headers lets through.
-        Connection.setEndpoint(bearer, { rejectSocketHeaders: true }),
+        Connection.setEndpoint(bearer, { headerSockets: "refused" }),
         Story.Client.registerBearer(bearer),
         Story.Client.awaitConnected(bearer, { minGeneration: 1 }),
         Connection.expectTransport(bearer, { socketCount: 1, ...tickets(1) }),
@@ -127,7 +127,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitConnected(paired, { minGeneration: 1 }),
         Connection.expectTransport(paired, { socketCount: 1, ...tickets(0) }),
 
-        Connection.setEndpoint(paired, { rejectSocketHeaders: true }),
+        Connection.setEndpoint(paired, { headerSockets: "refused" }),
         Auth.setHostFault(paired, { wsTicket: { status: 503, once: true } }),
         Story.Host.dropSockets(paired, { code: 1012 }),
         Story.Client.awaitPhase(paired, "backoff"),
@@ -143,7 +143,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.expectTransport(paired, { socketCount: 3, ...tickets(2) }),
 
         // An hour later the reason may have passed, so headers are tried again.
-        Connection.setEndpoint(paired, { rejectSocketHeaders: false }),
+        Connection.setEndpoint(paired, { headerSockets: "ok" }),
         Story.advance("1 hour"),
         Story.Host.dropSockets(paired, { code: 1012 }),
         Story.Client.awaitPhase(paired, "backoff"),
@@ -154,27 +154,32 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  // Whatever a host does with header upgrades, they may cost a connect about a second at most.
-  it.effect("a host that ignores header upgrades connects with a ticket a second later", () => {
-    const box = Story.Host.define("env-ignores-headers", {
-      label: "Ignores Headers",
-      httpBaseUrl: "http://192.168.1.61:3773",
-      dpopEnabled: true,
-    });
-    return Story.make({
-      name: "ignored-header-upgrade",
-      connection: { directWebSocketHeaders: "dpop" },
-      hosts: [box],
-    })(
-      Story.Client.pair(box),
-      Story.Client.awaitConnected(box, { minGeneration: 1 }),
-      Connection.setEndpoint(box, { ignoreSocketHeaders: true }),
-      Story.Host.dropSockets(box, { code: 1012 }),
-      Story.Client.awaitPhase(box, "backoff"),
-      Connection.stepUntil(box, { step: "100 millis", maxSteps: 20, connected: true }),
-      Connection.expectState(box, { phase: "connected" }),
+  // Whatever a host does with header sockets, they may only cost a connect a few seconds.
+  for (const headerSockets of ["ignored", "closed", "silent"] as const) {
+    it.effect(
+      `a host with ${headerSockets} header sockets connects with a ticket soon after`,
+      () => {
+        const box = Story.Host.define(`env-${headerSockets}-headers`, {
+          label: "No Headers",
+          httpBaseUrl: "http://192.168.1.61:3773",
+          dpopEnabled: true,
+        });
+        return Story.make({
+          name: `header-sockets-${headerSockets}`,
+          connection: { directWebSocketHeaders: "dpop" },
+          hosts: [box],
+        })(
+          Story.Client.pair(box),
+          Story.Client.awaitConnected(box, { minGeneration: 1 }),
+          Connection.setEndpoint(box, { headerSockets }),
+          Story.Host.dropSockets(box, { code: 1012 }),
+          Story.Client.awaitPhase(box, "backoff"),
+          Connection.stepUntil(box, { step: "100 millis", maxSteps: 30, connected: true }),
+          Connection.expectState(box, { phase: "connected" }),
+        );
+      },
     );
-  });
+  }
 
   // A ticket for a new token has 10 s, one for a cached token 3 s. The header socket mints the
   // token, and its ticket must not count that as cached.
@@ -204,7 +209,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Auth.setRelayDpop(box, null),
         Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "4 seconds" } }),
         Connection.setEndpoint(box, { origin: relay, failSocketOpen: true }),
-        Connection.setEndpoint(box, { origin: lan, ignoreSocketHeaders: true }),
+        Connection.setEndpoint(box, { origin: lan, headerSockets: "ignored" }),
         Story.Host.dropSockets(box, { code: 1012 }),
         Story.Client.awaitPhase(box, "backoff"),
         Connection.stepUntil(box, { step: "100 millis", maxSteps: 70, connected: true }),

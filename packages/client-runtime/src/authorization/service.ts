@@ -62,7 +62,7 @@ export interface AuthorizedRemoteEnvironment {
   readonly descriptor?: ExecutionEnvironmentDescriptor;
   /**
    * With `socketHeaders`: goes on with a ticket for the same token instead, with the limits it
-   * would have had from the start. Checks the address again first, because a token follows.
+   * would have had from the start.
    */
   readonly withTicket?: Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
 }
@@ -152,6 +152,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
+const SECOND_LOOK_TIMEOUT_MS = 1_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
@@ -281,6 +282,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       return descriptor;
     },
   );
+
+  /**
+   * Looks at an address again before a token follows a while after the first look. Only another
+   * machine stops the connect: a look that fails or is slow must not cost one that would work.
+   */
+  const stillThere = (input: {
+    readonly expectedEnvironmentId: EnvironmentId;
+    readonly httpBaseUrl: string;
+  }) =>
+    verifyDirectEndpoint({ ...input, connectionMethod: "direct" }).pipe(
+      Effect.timeoutOption(SECOND_LOOK_TIMEOUT_MS),
+      Effect.catchTags({ ConnectionTransientError: () => Effect.void }),
+    );
 
   const authorizeBearer = Effect.fn("clientRuntime.connection.remote.authorizeBearer")(
     function* (input: {
@@ -767,9 +781,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       if (!dpopSocketHeaders || input.socketTicket === true) return yield* withTicket;
       return {
         ...authorized(yield* dpopHeaderSocket(input.wsBaseUrl, credential.accessToken)),
-        withTicket: verifyDirectEndpoint({ ...input, connectionMethod: "direct" }).pipe(
-          Effect.andThen(withTicket),
-        ),
+        withTicket: stillThere(input).pipe(Effect.andThen(withTicket)),
       };
     },
   );
@@ -898,10 +910,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       ...httpAuthorization(selected.token, endpoint.httpBaseUrl),
       ...socket,
       descriptor: selected.descriptor ?? directDescriptor,
-      withTicket: verifyDirectEndpoint({
+      withTicket: stillThere({
         expectedEnvironmentId: input.expectedEnvironmentId,
         httpBaseUrl: endpoint.httpBaseUrl,
-        connectionMethod: "direct",
       }).pipe(Effect.andThen(withTicket)),
     };
   });
