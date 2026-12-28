@@ -258,10 +258,10 @@ function UsageScreen(props: {
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
   const providerGroup = {
     id: "providers",
-    title: gt`Harnesses`,
+    title: gt`Providers`,
     items: [null, ...PROVIDER_ORDER].map((provider) => ({
       id: `provider:${provider ?? "all"}`,
-      title: provider === null ? gt`All harnesses` : PROVIDER_LABEL[provider],
+      title: provider === null ? gt`All providers` : PROVIDER_LABEL[provider],
       selected: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
       onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
     })),

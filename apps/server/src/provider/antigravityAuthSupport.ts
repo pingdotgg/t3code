@@ -148,7 +148,7 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  */
 const ANTIGRAVITY_ENTERPRISE_SIGN_IN_MOVED_MESSAGE =
   "This Antigravity runtime no longer offers a separate Gemini Enterprise sign-in. " +
-  "In Settings > Harnesses > Antigravity, set Sign-in method to Google account, " +
+  "In Settings > Providers > Antigravity, set Sign-in method to Google account, " +
   "then sign in with your Workspace account and choose your Gemini Enterprise plan.";
 
 export type AntigravityAuthenticateMethod =
@@ -183,7 +183,7 @@ export function resolveAntigravityAuthenticateMethod(
     _tag: "Unsupported",
     detail:
       `This Antigravity runtime does not offer ${antigravityAuthLabel(configured)} sign-in. ` +
-      `In Settings > Harnesses > Antigravity, choose another Sign-in method` +
+      `In Settings > Providers > Antigravity, choose another Sign-in method` +
       (offered.length > 0 ? ` (${offered.join(", ")}).` : "."),
   };
 }
@@ -211,7 +211,7 @@ export function antigravityAuthenticateErrorDetail(
   return configured === "oauth-business"
     ? ANTIGRAVITY_ENTERPRISE_SIGN_IN_MOVED_MESSAGE
     : `This Antigravity runtime does not offer ${antigravityAuthLabel(configured)} sign-in. ` +
-        "In Settings > Harnesses > Antigravity, choose another Sign-in method.";
+        "In Settings > Providers > Antigravity, choose another Sign-in method.";
 }
 
 /**

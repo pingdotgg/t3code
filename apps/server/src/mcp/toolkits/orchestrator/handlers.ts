@@ -100,7 +100,7 @@ const handlers = {
             if (isPinnedPrivate && provider.authStatus !== "authenticated") {
               if (!constraints.some((entry) => /auth|sign in/iu.test(entry))) {
                 constraints.push(
-                  "Provider sign-in is not confirmed on this private machine. Sign in under Settings → Harnesses on that machine.",
+                  "Provider sign-in is not confirmed on this private machine. Sign in under Settings → Providers on that machine.",
                 );
               }
             } else if (provider.authStatus === "unauthenticated") {

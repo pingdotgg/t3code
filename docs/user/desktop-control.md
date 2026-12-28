@@ -42,7 +42,7 @@ The note is shown right under the switch: read it, fix it or delete lines there.
 
 Looking at screenshots is the slow, costly part of Tandem. With an **Actor model** set in **Settings → Labs → Tandem**, the thread's agent describes simple steps, such as "click Sam Rivera in the sidebar" or "type in the message composer", and a fast vision model finds them on screen, does them, and checks they worked. The agent still decides what to do. The actor hands back to it only when it can't find something or the screen doesn't show what the agent expected.
 
-The actor must be a model API you add in **Settings → Harnesses**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
+The actor must be a model API you add in **Settings → Providers**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
 
 ## Real-time voice (experimental)
 

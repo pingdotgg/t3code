@@ -6,7 +6,7 @@ By default, a coding agent handles these tasks by starting a session per request
 
 ## Add a text generator
 
-Open **Settings → Harnesses → Text generators → Add generator** (stored per environment; API keys support [Secrets](./secrets.md)):
+Open **Settings → Providers → Text generators → Add generator** (stored per environment; API keys support [Secrets](./secrets.md)):
 
 - **OpenAI** or **Anthropic**: Enter an API key.
 - **OpenRouter**: Enter an OpenRouter API key to use any model it serves.

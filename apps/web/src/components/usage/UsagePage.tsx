@@ -1413,7 +1413,7 @@ function UsageProviderFilter({
   const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
   const label =
     visible.length === PROVIDER_ORDER.length
-      ? gt`All harnesses`
+      ? gt`All providers`
       : visible.length === 0
         ? gt`No providers`
         : visible.length === 1
@@ -1441,7 +1441,7 @@ function UsageProviderFilter({
           closeOnClick={false}
           onCheckedChange={(checked) => onChange(checked ? [] : PROVIDER_ORDER)}
         >
-          <T>All harnesses</T>
+          <T>All providers</T>
         </MenuCheckboxItem>
         <MenuSeparator />
         {PROVIDER_ORDER.map((provider) => (

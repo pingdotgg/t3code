@@ -252,7 +252,7 @@ function ProviderDetail(props: {
     return (
       <ProviderPage title={gt`Provider`} guarded={hasProviderDraft(draft)}>
         <Text className="px-2 text-foreground-muted">
-          {gt`This harness is no longer available on this device.`}
+          {gt`This provider instance is no longer available on this device.`}
         </Text>
       </ProviderPage>
     );
@@ -342,7 +342,7 @@ function ProviderDetail(props: {
   const footer = [
     restartNotice,
     readOnly
-      ? gt`This session can view ${{ environment: environment.label }}'s harnesses but can't change their settings.`
+      ? gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
       : undefined,
     denied
       ? enableDenial
@@ -526,7 +526,7 @@ function ProviderDetail(props: {
             <ListActionRow
               icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
               tone="danger"
-              label={row.isDefault ? gt`Reset to defaults` : gt`Delete harness`}
+              label={row.isDefault ? gt`Reset to defaults` : gt`Delete provider`}
               disabled={disabled || description.removalDenial !== undefined}
               onPress={confirmRemoval}
             />

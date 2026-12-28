@@ -1036,7 +1036,7 @@ export function getStartedThreadModelChangeBlockReason(
     return null;
   }
   return {
-    title: resolve(msg("Start a new chat to switch harnesses")),
+    title: resolve(msg("Start a new chat to switch providers")),
     description: resolve(
       msg("This thread does not support switching providers after it has started."),
     ),

@@ -251,7 +251,7 @@ describe("EnvironmentProviderSettings routing", () => {
     await setProviders([provider()]);
     await using _screen = await render(panel({ targetInstanceId: customId }));
     await expect
-      .element(page.getByText("This harness is no longer available on this device."))
+      .element(page.getByText("This provider instance is no longer available on this device."))
       .toBeVisible();
     expect(state.updateSettings).not.toHaveBeenCalled();
   });
@@ -446,7 +446,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await setup();
     state.canWriteSettings = false;
     await using _screen = await render(panel());
-    await userEvent.click(page.getByRole("switch", { name: "Automatically update harness CLIs" }));
+    await userEvent.click(page.getByRole("switch", { name: "Automatically update provider CLIs" }));
 
     expect(state.updateSettings).toHaveBeenCalledWith({ autoUpdateProviders: true });
   });
@@ -464,7 +464,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     );
 
     await using _screen = await render(panel());
-    await userEvent.click(page.getByRole("button", { name: /Refresh harness status/ }));
+    await userEvent.click(page.getByRole("button", { name: /Refresh provider status/ }));
     expect(state.refresh).toHaveBeenCalledTimes(1);
 
     // A concurrent provider push advances checkedAt before the refresh RPC resolves.

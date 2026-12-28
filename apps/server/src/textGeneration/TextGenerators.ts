@@ -126,7 +126,7 @@ export const make = Effect.gen(function* () {
         Effect.fail(
           new TextGenerationError({
             operation: request.operation,
-            detail: `${label} is off. Turn it on in Settings → Harnesses.`,
+            detail: `${label} is off. Turn it on in Settings → Providers.`,
           }),
         )) satisfies TextGenerationOperations.Runner;
     }
@@ -211,12 +211,12 @@ export const make = Effect.gen(function* () {
       if (config === undefined) {
         return yield* new TextGeneratorRequestError({
           detail:
-            "Tandem's actor needs a model API. Add one in Settings → Harnesses and pick it as the actor model.",
+            "Tandem's actor needs a model API. Add one in Settings → Providers and pick it as the actor model.",
         });
       }
       if (!config.enabled) {
         return yield* new TextGeneratorRequestError({
-          detail: `${generatorLabel(config)} is off. Turn it on in Settings → Harnesses.`,
+          detail: `${generatorLabel(config)} is off. Turn it on in Settings → Providers.`,
         });
       }
       const connection = yield* connect(config);

@@ -228,8 +228,8 @@ export function UsageScreen() {
   const providerFilter = {
     items: [null, ...PROVIDER_ORDER].map((provider) => ({
       id: `provider:${provider ?? "all"}`,
-      title: provider === null ? m(msg("All harnesses")) : PROVIDER_LABEL[provider],
-      group: m(msg("Harnesses")),
+      title: provider === null ? m(msg("All providers")) : PROVIDER_LABEL[provider],
+      group: m(msg("Providers")),
       on: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
     })),
     select: (id: string) => {

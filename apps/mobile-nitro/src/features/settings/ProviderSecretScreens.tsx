@@ -311,7 +311,7 @@ function SecretForm(props: {
     (description: ProviderInstanceDescription): Settled => {
       const latest = providerSecretSettings(description).find(({ id }) => id === setting.id);
       return latest === undefined
-        ? { problem: m(msg("This harness no longer has this setting.")) }
+        ? { problem: m(msg("This provider no longer has this setting.")) }
         : run(latest);
     };
   return (

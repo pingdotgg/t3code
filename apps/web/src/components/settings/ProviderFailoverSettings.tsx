@@ -32,8 +32,8 @@ export function ProviderFailoverSettings({
     <SettingsSection {...setting("provider-failover")}>
       <SettingsRow
         serverScoped
-        title={gt`Switch harness automatically when a limit is hit`}
-        description={gt`When a thread's harness hits a usage, rate or credit limit, or its sign-in expires, the thread continues on the next harness with its context, and switches back once the limit resets.`}
+        title={gt`Switch provider automatically when a limit is hit`}
+        description={gt`When a thread's provider hits a usage, rate or credit limit, or its sign-in expires, the thread continues on the next provider with its context, and switches back once the limit resets.`}
         settingKeys={["providerFailoverEnabled"]}
         control={
           <Switch
@@ -42,7 +42,7 @@ export function ProviderFailoverSettings({
             onCheckedChange={(checked) =>
               updateSettings({ providerFailoverEnabled: Boolean(checked) })
             }
-            aria-label={gt`Switch harness automatically when a limit is hit`}
+            aria-label={gt`Switch provider automatically when a limit is hit`}
           />
         }
       >
@@ -57,7 +57,7 @@ export function ProviderFailoverSettings({
             isUsable={(instanceId) =>
               instanceEntries.some((entry) => entry.instanceId === instanceId && entry.enabled)
             }
-            unusableReason={gt`This harness is turned off.`}
+            unusableReason={gt`This provider is turned off.`}
             onChange={(providerFailoverModelSelections) =>
               updateSettings({ providerFailoverModelSelections })
             }
@@ -65,13 +65,13 @@ export function ProviderFailoverSettings({
               title: <T>Fallback order</T>,
               empty: (
                 <T>
-                  Threads switch to your other signed-in harnesses, on each one's default model. Add
+                  Threads switch to your other signed-in providers, on each one's default model. Add
                   models to choose the order and model.
                 </T>
               ),
               listed: (
                 <T>
-                  Threads try these in order, skipping their own harness and any that are limited.
+                  Threads try these in order, skipping their own provider and any that are limited.
                   Bots keep their own fallback lists.
                 </T>
               ),

@@ -160,7 +160,7 @@ export function environmentVariableIssueText(
         msg("Use letters, numbers, and underscores for the name, and don't start with a number."),
       );
     case "duplicate":
-      return resolve(msg("This harness already has a variable with that name."));
+      return resolve(msg("This provider already has a variable with that name."));
     case "field":
       return resolve(msg("This variable has its own field under Setup. Set it there."));
     case "changed":

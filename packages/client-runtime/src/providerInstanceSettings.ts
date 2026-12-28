@@ -143,7 +143,7 @@ export function providerEnvironmentUnavailableText(
 ): { readonly title: string; readonly description: string; readonly error: string | null } {
   if (access.kind === "loading") {
     return {
-      title: resolve(msg("Loading harness settings")),
+      title: resolve(msg("Loading provider settings")),
       description:
         access.reason === "permissions"
           ? resolve(msg("Checking what this session is allowed to change."))
@@ -155,7 +155,7 @@ export function providerEnvironmentUnavailableText(
     title:
       access.kind === "error"
         ? resolve(msg("Could not connect to this device"))
-        : resolve(msg("Harness settings are unavailable")),
+        : resolve(msg("Provider settings are unavailable")),
     description: connectionStatusTitle(environment.connection, resolve),
     error: connectionErrorText(environment.connection, resolve),
   };
@@ -562,14 +562,14 @@ export function providerInstanceRemovalPrompt(
   const removed = msg("Its saved settings, including any custom binary path, will be removed.");
   if (!isDefault) {
     return {
-      question: resolve(msg`Remove the ${{ provider }} harness?`),
+      question: resolve(msg`Remove the ${{ provider }} provider instance?`),
       consequence: resolve(removed),
     };
   }
   const turnsOff =
     resolveProviderInstanceEnabled(instance) && !resolveProviderInstanceEnabled({ driver });
   return {
-    question: resolve(msg`Reset the ${{ provider }} harness to its defaults?`),
+    question: resolve(msg`Reset the ${{ provider }} provider to its defaults?`),
     consequence: resolve(
       turnsOff
         ? msg(

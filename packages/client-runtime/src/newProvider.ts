@@ -296,7 +296,7 @@ function newProviderLock(
   option: Pick<NewProviderOption, "key" | "driverKind">,
 ) {
   if (!environment.canManage) {
-    return msg("This session can view harnesses but can't change their settings.");
+    return msg("This session can view providers but can't change their settings.");
   }
   return newProviderDenial(environment.config?.managedPolicy, option);
 }
@@ -442,7 +442,7 @@ function newProviderTargets(
     targets = targetsWith((environment) =>
       owners.has(environment.environmentId)
         ? lockOf(environment)
-        : msg("The details use a secret of another environment. Add the harness here separately."),
+        : msg("The details use a secret of another environment. Add the provider here separately."),
     );
   }
   const { listed } = targets;
@@ -906,7 +906,7 @@ function newProviderNameProblem(
   return resolveProviderInstanceDisplayName({ instanceId, driver, displayName: name }) === name
     ? null
     : resolve(
-        msg`T3 Code uses the name ${{ name }} for the harness itself. Choose another one for this account.`,
+        msg`T3 Code uses the name ${{ name }} for the provider itself. Choose another one for this account.`,
       );
 }
 

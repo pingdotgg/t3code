@@ -110,7 +110,7 @@ export function AddCodexAccountDialog({
             >
               <SettingsRow
                 title={gt`Account name`}
-                description={gt`Shown in the harness list and model picker.`}
+                description={gt`Shown in the provider list and model picker.`}
                 control={
                   <Input
                     aria-label={gt`Account name`}

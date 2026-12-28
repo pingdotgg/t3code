@@ -377,7 +377,7 @@ export function AddProviderInstanceDialog({
       setIsSaving(false);
       toastManager.add({
         type: "error",
-        title: gt`Could not add harness`,
+        title: gt`Could not add provider instance`,
         description:
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
@@ -394,7 +394,7 @@ export function AddProviderInstanceDialog({
     }
     toastManager.add({
       type: "success",
-      title: gt`Harness added`,
+      title: gt`Provider instance added`,
       description: gt`${{ provider: driverOption.label }} instance '${{ instanceId }}' was added.`,
     });
     onOpenChange(false);
@@ -421,10 +421,10 @@ export function AddProviderInstanceDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <WizardPopup size="wide">
         <WizardHeader
-          title={gt`Add harness`}
+          title={gt`Add provider`}
           description={
             <T>
-              Add an account or configure a harness on <Var>{environmentLabel}</Var>.
+              Add an account or configure a provider on <Var>{environmentLabel}</Var>.
             </T>
           }
         >
@@ -505,7 +505,7 @@ export function AddProviderInstanceDialog({
                         value={driver}
                         disabled={isPreparingRegistryAgent}
                         onValueChange={selectDriver}
-                        aria-label={gt`More harnesses`}
+                        aria-label={gt`More providers`}
                       />
                       {!acpRegistryAllowed ? null : (
                         <div className="flex items-center gap-3 text-xs text-muted-foreground">
@@ -634,7 +634,7 @@ export function AddProviderInstanceDialog({
                   }
                   description={
                     <span id="add-provider-label-description">
-                      <T>Shown in the harness list.</T>
+                      <T>Shown in the provider list.</T>
                     </span>
                   }
                   control={

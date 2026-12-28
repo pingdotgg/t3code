@@ -242,7 +242,7 @@ function ModelPickerProviderNotices({
               >
                 {setupEntries.length > 1
                   ? gt`Set up ${{ provider: entry.displayName }}`
-                  : gt`Open harness setup`}
+                  : gt`Open provider setup`}
               </InlineButton>
             </div>
           ))}
@@ -265,7 +265,7 @@ function ModelPickerProviderNotices({
                   void navigate({ to: "/settings/providers" });
                 }}
               >
-                <T>Harness settings</T>
+                <T>Provider settings</T>
               </InlineButton>
             </>
           ) : null}

@@ -425,7 +425,7 @@ function settingsSections(input: {
         {
           id: "providers",
           icon: "person.crop.circle",
-          title: m(msg("Harnesses")),
+          title: m(msg("Providers")),
           disabled: noServer,
           terms: [
             msg({ context: "settings search keyword" })`provider accounts`,

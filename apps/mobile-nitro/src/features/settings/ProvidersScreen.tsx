@@ -99,7 +99,7 @@ export function ProvidersScreen() {
     <>
       <NavigationBar
         itemStyle="standard"
-        title={{ text: m(msg("Harnesses")) }}
+        title={{ text: m(msg("Providers")) }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <SettingsPage lazy>
@@ -128,7 +128,7 @@ export function ProvidersScreen() {
                 title={
                   online.some(({ config }) => config === null)
                     ? m(msg("Loading…"))
-                    : m(msg("No harnesses configured."))
+                    : m(msg("No providers configured."))
                 }
               />
             )}
@@ -136,7 +136,7 @@ export function ProvidersScreen() {
               <ActionRow
                 key="add"
                 icon="plus"
-                title={m(msg({ context: "verb, adds a harness" })`Add harness`)}
+                title={m(msg({ context: "verb, adds a provider" })`Add provider`)}
                 onPress={() => {
                   startAddProvider(environments, openAdded, (pages) => {
                     for (const page of pages) navigation.push(...page);

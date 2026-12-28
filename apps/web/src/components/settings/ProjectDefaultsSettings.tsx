@@ -227,7 +227,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           <span className="text-sm text-muted-foreground">
             {mixedModel
               ? gt({ context: "values differ across targets" })`Mixed`
-              : gt`No harnesses available`}
+              : gt`No providers available`}
           </span>
         )
       }
@@ -355,7 +355,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           </div>
         ) : (
           <span className="text-sm text-muted-foreground">
-            <T>No harnesses available</T>
+            <T>No providers available</T>
           </span>
         )
       }

@@ -431,7 +431,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
           deviceTabs={deviceTabs}
           icon={<EnvironmentMachineIcon kind={resolveEnvironmentMachineKind(null)} />}
           title={gt`Device unavailable`}
-          description={gt`Reconnect this device to set up its harness, or select another device.`}
+          description={gt`Reconnect this device to set up its provider, or select another device.`}
         />
       ) : null}
       {options.length === 0 && !targetEnvironmentMissing ? (
@@ -440,7 +440,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
           title={isReady ? gt`No connected devices` : gt`Loading devices`}
           description={
             isReady
-              ? gt`Connect an execution environment before configuring harnesses.`
+              ? gt`Connect an execution environment before configuring providers.`
               : gt`Reading connected execution environments.`
           }
         />
@@ -606,7 +606,7 @@ export function EnvironmentProviderSettings({
           toastManager.add({
             type: "warning",
             title: gt`Authentication request expired`,
-            description: gt`Refresh the harness and start the authentication flow again.`,
+            description: gt`Refresh the provider and start the authentication flow again.`,
           });
           return;
         }
@@ -693,7 +693,7 @@ export function EnvironmentProviderSettings({
             description:
               error instanceof Error
                 ? (errorDisplayMessage(error, resolveNow) ?? error.message)
-                : gt`The harness update command could not be started.`,
+                : gt`The provider update command could not be started.`,
           }),
         );
       }
@@ -742,7 +742,7 @@ export function EnvironmentProviderSettings({
       if (save.error !== null) {
         toastManager.add({
           type: "error",
-          title: gt`Could not update harness`,
+          title: gt`Could not update provider instance`,
           description: save.error,
         });
       }
@@ -759,7 +759,9 @@ export function EnvironmentProviderSettings({
       if (error === null) return;
       toastManager.add({
         type: "error",
-        title: row.isDefault ? gt`Could not reset harness` : gt`Could not delete harness`,
+        title: row.isDefault
+          ? gt`Could not reset provider instance`
+          : gt`Could not delete provider instance`,
         description: error,
       });
       return;
@@ -779,7 +781,7 @@ export function EnvironmentProviderSettings({
       const error = squashAtomCommandFailure(uninstallResult);
       toastManager.add({
         type: "warning",
-        title: gt`Harness deleted, but managed files remain`,
+        title: gt`Provider deleted, but managed files remain`,
         description:
           error instanceof Error
             ? (thrownErrorMessage(error, resolveNow) ?? error.message)
@@ -872,14 +874,14 @@ export function EnvironmentProviderSettings({
                   size="icon-xs"
                   variant="ghost-muted"
                   onClick={() => setIsAddInstanceDialogOpen(true)}
-                  aria-label={gt`Add harness`}
+                  aria-label={gt`Add provider`}
                 >
                   <PlusIcon />
                 </Button>
               }
               label={
                 <>
-                  <T>Add harness</T>
+                  <T>Add provider</T>
                 </>
               }
             />
@@ -900,11 +902,11 @@ export function EnvironmentProviderSettings({
                 >
                   <RefreshIcon refreshing={isRefreshingProviders} />
                   <span className="sr-only">
-                    <T>Refresh harness status</T>
+                    <T>Refresh provider status</T>
                   </span>
                   <span className="hidden min-w-0 truncate sm:inline">
                     {isRefreshingProviders ? (
-                      gt`Refreshing harnesses`
+                      gt`Refreshing providers`
                     ) : (
                       <ProviderLastChecked environmentId={environmentId} />
                     )}
@@ -913,7 +915,7 @@ export function EnvironmentProviderSettings({
               }
               label={
                 <>
-                  <T>Refresh harness status</T>
+                  <T>Refresh provider status</T>
                 </>
               }
             />
@@ -927,7 +929,7 @@ export function EnvironmentProviderSettings({
           <SettingsGroup divided={false} className="overflow-hidden">
             <SettingsRow
               title={gt`Limited permissions`}
-              description={gt`This session can view ${{ environment: environmentLabel }}'s harnesses but can't change their settings.`}
+              description={gt`This session can view ${{ environment: environmentLabel }}'s providers but can't change their settings.`}
             />
           </SettingsGroup>
         ) : null}
@@ -953,7 +955,7 @@ export function EnvironmentProviderSettings({
                     onClick={() => setIsAddInstanceDialogOpen(true)}
                   >
                     <PlusIcon className="size-4 shrink-0" />
-                    <T>Add harness</T>
+                    <T>Add provider</T>
                   </button>
                 ) : null}
               </div>
@@ -971,8 +973,8 @@ export function EnvironmentProviderSettings({
             ) : (
               <div className="p-6 text-sm text-muted-foreground">
                 {targetInstanceMissing
-                  ? gt`This harness is no longer available on this device.`
-                  : gt`No harnesses configured.`}
+                  ? gt`This provider instance is no longer available on this device.`
+                  : gt`No providers configured.`}
               </div>
             )}
           </div>
@@ -1008,7 +1010,7 @@ export function EnvironmentProviderSettings({
         <SettingsRow
           {...searchableSetting("provider-auto-update")}
           settingKeys={["autoUpdateProviders"]}
-          description={gt`Install newer harness CLIs when no agent is working. Needs harness update checks; pinned or manually installed CLIs are left alone.`}
+          description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
           control={
             <Switch
               checked={settings.autoUpdateProviders}
@@ -1016,7 +1018,7 @@ export function EnvironmentProviderSettings({
               onCheckedChange={(checked) =>
                 updateSettings({ autoUpdateProviders: Boolean(checked) })
               }
-              aria-label={gt`Automatically update harness CLIs`}
+              aria-label={gt`Automatically update provider CLIs`}
             />
           }
         />
@@ -1026,11 +1028,11 @@ export function EnvironmentProviderSettings({
             <span className="inline-flex items-center gap-1.5">
               {searchableSetting("provider-health-check-interval").title}
               <PolicyTooltip>
-                {gt`This interval is configured here, then the shared Background activity policy decides whether harness probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.`}
+                {gt`This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.`}
               </PolicyTooltip>
             </span>
           }
-          description={gt`Refresh harness status, versions, and models in the background. Set to 0 to disable.`}
+          description={gt`Refresh provider status, versions, and models in the background. Set to 0 to disable.`}
           resetAction={
             providerHealthRefreshIntervalSeconds !== defaultProviderHealthRefreshIntervalSeconds ? (
               <span
@@ -1038,7 +1040,7 @@ export function EnvironmentProviderSettings({
                 className={!canWriteSettings ? "opacity-50" : undefined}
               >
                 <SettingResetButton
-                  ariaLabel={gt`Reset harness health check interval to default`}
+                  ariaLabel={gt`Reset provider health check interval to default`}
                   onClick={() =>
                     updateSettings(
                       backgroundActivityOverrideSettings(
@@ -1063,9 +1065,9 @@ export function EnvironmentProviderSettings({
             >
               <IntervalSecondsField
                 labels={{
-                  decrease: gt`Decrease harness health check interval`,
-                  input: gt`Harness health check interval in seconds`,
-                  increase: gt`Increase harness health check interval`,
+                  decrease: gt`Decrease provider health check interval`,
+                  input: gt`Provider health check interval in seconds`,
+                  increase: gt`Increase provider health check interval`,
                 }}
                 value={providerHealthRefreshIntervalSeconds}
                 min={0}
@@ -1309,7 +1311,7 @@ function ProviderInstanceRow({
           liveProvider?.setup?.canAuthenticate === false ? (
           <SettingsRow
             title={gt`Grok Build account`}
-            description={gt`Using CURSOR_API_KEY. Remove it from this harness's environment to use browser sign-in.`}
+            description={gt`Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.`}
           />
         ) : null
       }
@@ -1318,7 +1320,7 @@ function ProviderInstanceRow({
       headerAction={
         mode === "editor" && isDefault && explicitInstance !== undefined ? (
           <SettingResetButton
-            ariaLabel={gt`Reset ${{ provider: resetLabel }} harness settings to default`}
+            ariaLabel={gt`Reset ${{ provider: resetLabel }} provider settings to default`}
             onClick={() => actions.removeInstance(row)}
           />
         ) : null

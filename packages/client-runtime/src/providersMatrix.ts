@@ -605,6 +605,6 @@ export function providersReadOnlyNote(
   const locked = environments.filter(({ config, canManage }) => config !== null && !canManage);
   if (locked.length === 0) return undefined;
   return locked.length === 1
-    ? msg`This session can view ${{ environment: locked[0]!.label }}'s harnesses but can't change their settings.`
-    : msg`This session can view harnesses but can't change their settings on: ${{ environments: locked.map(({ label }) => label).join(", ") }}`;
+    ? msg`This session can view ${{ environment: locked[0]!.label }}'s providers but can't change their settings.`
+    : msg`This session can view providers but can't change their settings on: ${{ environments: locked.map(({ label }) => label).join(", ") }}`;
 }

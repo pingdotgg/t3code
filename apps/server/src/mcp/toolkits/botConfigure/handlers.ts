@@ -576,7 +576,7 @@ export const layer = McpToolAccess.toLayer(BotConfigureToolkit, {
               : { url: state.success.authorizationUrl }),
             detail:
               state.success.authorizationUrl === null
-                ? "Finish the sign-in in Settings → Harnesses."
+                ? "Finish the sign-in in Settings → Providers."
                 : "Open the link to sign in.",
             ...recorded,
           };

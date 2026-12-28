@@ -71,7 +71,7 @@ results go into the thread's tool output like any other tool's.
 
 ## Provider interfaces
 
-The actor reaches a model through `TextGenerators` (model APIs set up in Settings > Harnesses),
+The actor reaches a model through `TextGenerators` (model APIs set up in Settings > Providers),
 which now accept images:
 
 - `anthropic` (Claude Haiku, Sonnet, Opus) sends base64 `image` blocks.

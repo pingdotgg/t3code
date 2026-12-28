@@ -137,7 +137,7 @@ function AllThreadsRow({
   );
 }
 
-/** Every open thread across projects, machines and harnesses, filtered by what it needs. */
+/** Every open thread across projects, machines and providers, filtered by what it needs. */
 export function AllThreadsPage() {
   const gt = useGT();
   const m = useMessages();

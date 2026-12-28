@@ -68,7 +68,7 @@ export function ProviderVersionSection({
   const showReason = useReasonAlert();
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, COMMAND_OPTIONS);
   const { pending, error, run } = useCommandRunner(
-    gt`The harness update command could not be started.`,
+    gt`The provider update command could not be started.`,
   );
   const [copied, setCopied] = useState<string | null>(null);
   const row = providerVersionRow(
@@ -152,7 +152,7 @@ export function ProviderProgramSection({
   const install = useAtomCommand(serverEnvironment.startProviderInstall, COMMAND_OPTIONS);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderInstall, COMMAND_OPTIONS);
   const remove = useAtomCommand(serverEnvironment.removeProviderInstallation, COMMAND_OPTIONS);
-  const { pending, error, run } = useCommandRunner(gt`Harness setup failed. Try again.`);
+  const { pending, error, run } = useCommandRunner(gt`Provider setup failed. Try again.`);
   const program =
     target === null || provider === undefined
       ? null

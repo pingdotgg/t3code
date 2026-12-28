@@ -175,7 +175,7 @@ it("names every provider in the rail, including one drawn with the generic ACP m
     />,
   );
   await page.getByRole("button", { name: "Choose model" }).click();
-  const rail = page.getByRole("toolbar", { name: "Harnesses" });
+  const rail = page.getByRole("toolbar", { name: "Providers" });
   for (const name of ["Favorites", "Codex", "Claude", "Replay (dev)"]) {
     await expect.element(rail.getByRole("button", { name, exact: true })).toBeVisible();
   }

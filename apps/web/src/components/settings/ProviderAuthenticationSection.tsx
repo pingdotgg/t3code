@@ -137,11 +137,11 @@ export function ProviderAuthenticationSection({
         setError(
           failure instanceof Error
             ? (thrownErrorMessage(failure, m) ?? failure.message)
-            : gt`Harness sign-in failed. Try again.`,
+            : gt`Provider sign-in failed. Try again.`,
         );
       }
     } catch {
-      setError(gt`Harness sign-in failed. Try again.`);
+      setError(gt`Provider sign-in failed. Try again.`);
     }
     pendingRef.current = false;
     setPending(false);
@@ -235,12 +235,12 @@ export function ProviderAuthenticationSection({
               <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-auto min-w-44!">
                 <SelectValue>
                   {auth?.methods?.find((method) => method.id === methodId)?.name ??
-                    gt`Harness default`}
+                    gt`Provider default`}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 <SelectItem value="">
-                  <T>Harness default</T>
+                  <T>Provider default</T>
                 </SelectItem>
                 {auth?.methods?.map((method) => (
                   <SelectItem key={method.id} value={method.id}>

@@ -180,7 +180,7 @@ function ProviderPage(props: {
 }) {
   const m = useMessages();
   const title =
-    props.title ?? m(msg({ context: "settings page of one coding agent harness" })`Harness`);
+    props.title ?? m(msg({ context: "settings page of one coding agent provider" })`Provider`);
   return (
     <>
       <NavigationBar
@@ -226,7 +226,7 @@ function ProviderDetail(props: {
   if (!row) {
     return (
       <ProviderPage>
-        <Note>{m(msg("This harness is no longer available on this device."))}</Note>
+        <Note>{m(msg("This provider instance is no longer available on this device."))}</Note>
       </ProviderPage>
     );
   }
@@ -315,7 +315,7 @@ function ProviderDetail(props: {
         restartNotice ?? undefined,
         readOnly
           ? m(
-              msg`This session can view ${{ environment: environment.label }}'s harnesses but can't change their settings.`,
+              msg`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`,
             )
           : undefined,
         denied
@@ -497,7 +497,7 @@ function ProviderDetail(props: {
         <ActionRow
           icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
           destructive
-          title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Delete harness"))}
+          title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Delete provider"))}
           disabled={disabled || description.removalDenial !== undefined}
           onPress={() => void confirmRemoval()}
         />

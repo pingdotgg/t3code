@@ -1039,7 +1039,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Compact idle threads",
         description:
-          "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Harnesses > Advanced.",
+          "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
         providerSettingsForm: {
           control: "select",
           options: INSTANCE_IDLE_COMPACTION_MODES,
@@ -1701,7 +1701,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /**
    * The vision model that looks and clicks for `desktop_step`; null leaves the tool off. A model
-   * API from Settings > Harnesses. See docs/internals/20_tandem-planner-actor.md.
+   * API from Settings > Providers. See docs/internals/20_tandem-planner-actor.md.
    */
   desktopControlActorModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),

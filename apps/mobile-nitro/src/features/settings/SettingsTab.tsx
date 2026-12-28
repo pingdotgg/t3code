@@ -236,7 +236,7 @@ export function SettingsTab() {
         name="Providers"
         component={ProvidersScreen}
         getId={() => "Providers"}
-        options={{ title: m(msg("Harnesses")) }}
+        options={{ title: m(msg("Providers")) }}
       />
       <SettingsStack.Screen
         name="ProviderEnvironments"
@@ -247,14 +247,14 @@ export function SettingsTab() {
         name="Provider"
         component={ProviderScreen}
         options={{
-          title: m(msg({ context: "settings page of one coding agent harness" })`Harness`),
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
       />
       <SettingsStack.Screen
         name="ProviderSecret"
         component={ProviderSecretScreen}
         options={{
-          title: m(msg({ context: "settings page of one coding agent harness" })`Harness`),
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
       />
       <SettingsStack.Screen
@@ -265,7 +265,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="AddProvider"
         component={AddProviderScreen}
-        options={{ title: m(msg({ context: "verb, adds a harness" })`Add harness`) }}
+        options={{ title: m(msg({ context: "verb, adds a provider" })`Add provider`) }}
       />
       <SettingsStack.Screen
         name="AddProviderEnvironments"
@@ -286,14 +286,14 @@ export function SettingsTab() {
         name="AddProviderDetails"
         component={AddProviderDetailsScreen}
         options={{
-          title: m(msg({ context: "settings page of one coding agent harness" })`Harness`),
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
       />
       <SettingsStack.Screen
         name="AddProviderSecret"
         component={AddProviderSecretScreen}
         options={{
-          title: m(msg({ context: "settings page of one coding agent harness" })`Harness`),
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
       />
       <SettingsStack.Screen

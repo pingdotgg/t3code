@@ -73,7 +73,7 @@ export function ProviderVersionSection({
 }) {
   const m = useMessages();
   const { pending, error, run } = useCommandRunner(
-    m(msg("The harness update command could not be started.")),
+    m(msg("The provider update command could not be started.")),
   );
   const [copied, setCopied] = useState<string | null>(null);
   const row = providerVersionRow(
@@ -156,7 +156,7 @@ export function ProviderProgramSection({
   const installResult = useAtomValue(
     target === null ? NO_INSTALLATION_ATOM : serverEnvironment.providerInstallState(target),
   );
-  const { pending, error, run } = useCommandRunner(m(msg("Harness setup failed. Try again.")));
+  const { pending, error, run } = useCommandRunner(m(msg("Provider setup failed. Try again.")));
   const program =
     target === null || provider === undefined
       ? null

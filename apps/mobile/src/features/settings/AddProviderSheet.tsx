@@ -279,7 +279,7 @@ export function AddProviderSheet(props: {
           confirm: {
             label: view.targets.complete
               ? gt`Next`
-              : gt({ context: "verb, adds a harness" })`Add harness`,
+              : gt({ context: "verb, adds a provider" })`Add provider`,
             forward: view.targets.complete,
             disabled: view.targets.stuck,
             loading: saving,
@@ -416,7 +416,7 @@ export function AddProviderSheet(props: {
 
   return (
     <Sheet
-      title={gt({ context: "verb, adds a harness" })`Add harness`}
+      title={gt({ context: "verb, adds a provider" })`Add provider`}
       fullHeight
       open={!finished && !discarded}
       onCloseRequest={askToClose}
@@ -441,7 +441,7 @@ export function AddProviderSheet(props: {
         <ProviderChoices options={featured} disabled={saving} onChoose={choose} />
         {more.length === 0 ? null : (
           <ProviderChoices
-            title={gt`More harnesses`}
+            title={gt`More providers`}
             options={more}
             disabled={saving}
             onChoose={choose}
@@ -840,7 +840,7 @@ function SignInPage({ view }: { readonly view: NewProviderView }) {
       })}
       {newProviderAwaitsSignIn(added, sent) ? (
         <Text textRole="footnote" className="px-4 text-foreground-muted">
-          {gt`You can also sign in later from the harness's page.`}
+          {gt`You can also sign in later from the provider's page.`}
         </Text>
       ) : null}
     </SheetFormScrollView>

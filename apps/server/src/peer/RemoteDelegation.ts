@@ -300,8 +300,8 @@ const make = Effect.gen(function* () {
         (requireAuth && provider.authStatus !== "authenticated"));
     const signInMessage = (providerLabel: string, outdated: boolean) =>
       outdated
-        ? `Sign in to the provider on the linked machine (${targetLabel}: update The Hub there if needed, then sign in under Settings → Harnesses for ${providerLabel}) and try again. Never copy credentials from here and do not fall back to a local or shared machine.`
-        : `Sign in to the provider on the linked machine (${targetLabel}: Settings → Harnesses for ${providerLabel}) and try again. Never copy credentials from here and do not fall back to a local or shared machine.`;
+        ? `Sign in to the provider on the linked machine (${targetLabel}: update The Hub there if needed, then sign in under Settings → Providers for ${providerLabel}) and try again. Never copy credentials from here and do not fall back to a local or shared machine.`
+        : `Sign in to the provider on the linked machine (${targetLabel}: Settings → Providers for ${providerLabel}) and try again. Never copy credentials from here and do not fall back to a local or shared machine.`;
     if (requested.providerInstanceId !== undefined || requested.driverKind === undefined) {
       const instanceId = requested.providerInstanceId ?? requested.inheritedInstanceId;
       const named = providers.find((provider) => provider.providerInstanceId === instanceId);
@@ -334,7 +334,7 @@ const make = Effect.gen(function* () {
         const detail = named.constraints.length > 0 ? `: ${named.constraints.join(" ")}` : "";
         return yield* new OrchestratorMcpFailure({
           code: "provider_unavailable",
-          message: `The selected provider (${named.displayName ?? named.providerInstanceId}) cannot run on ${targetLabel}${detail}. Fix it in Settings → Harnesses on ${targetLabel} or check orchestrator_capabilities there. Never copy credentials from here and do not fall back to a local or shared machine.`,
+          message: `The selected provider (${named.displayName ?? named.providerInstanceId}) cannot run on ${targetLabel}${detail}. Fix it in Settings → Providers on ${targetLabel} or check orchestrator_capabilities there. Never copy credentials from here and do not fall back to a local or shared machine.`,
         });
       }
       return instanceId;

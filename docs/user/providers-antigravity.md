@@ -8,7 +8,7 @@ Click **Set up** next to Antigravity on the Welcome page. It turns Antigravity o
 
 To set it up from Settings:
 
-1. Open **Settings → Harnesses**, choose your environment, and enable **Antigravity**.
+1. Open **Settings → Providers**, choose your environment, and enable **Antigravity**.
 2. If you do not already have a compatible `agy` on `PATH`, install the managed runtime (requires 1.25+ GiB free disk space; supports macOS Apple Silicon/Intel, Linux x64/ARM64 glibc/musl, and Windows x64/ARM64). Skip this step when a compatible `PATH` runtime is active.
 3. Click **Sign in** and complete browser sign-in. Wait for T3 Code to confirm access and load models. (Once installed, you can also sign in from mobile.)
 
@@ -48,7 +48,7 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 
 ## Multiple accounts and removal
 
-Add a separate Antigravity instance in **Settings → Harnesses** for each Google account (runtimes are shared on disk).
+Add a separate Antigravity instance in **Settings → Providers** for each Google account (runtimes are shared on disk).
 
 | Action                              | Effect                                                                  |
 | ----------------------------------- | ----------------------------------------------------------------------- |
