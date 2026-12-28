@@ -888,7 +888,6 @@ export function NewTaskFlowProvider(
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
         ...(draft.group ? { group: draft.group } : {}),
       },
-      sourceDraftKey: selectedProjectDraftKey,
       createdAt: metadata.createdAt,
     };
   };
