@@ -2451,7 +2451,7 @@ describe("parseAgentSessionTranscript", () => {
             content: [{ type: "text", text: "Updated the login flow" }],
             usage: {
               input_tokens: 2,
-              cache_creation_input_tokens: 1_000,
+              cache_creation_input_tokens: null,
               cache_read_input_tokens: 300_000,
               output_tokens: 500,
             },
@@ -2478,7 +2478,7 @@ describe("parseAgentSessionTranscript", () => {
       providerSessionId: "claude-session",
       title: "Fix authentication",
       model: "claude-sonnet-5",
-      contextTokens: 301_502,
+      contextTokens: 300_502,
       messages: [
         { role: "user", text: "Fix authentication" },
         { role: "user", text: "/review the login flow" },

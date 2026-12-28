@@ -127,17 +127,32 @@ const TranscriptContentBlock = Schema.Struct({
   text: Schema.optional(Schema.String),
 });
 
+// A field that fails to decode drops its whole message, and the Claude API types these as nullable.
+const TranscriptTokenCount = Schema.optional(Schema.NullOr(Schema.Number));
+const TranscriptUsage = Schema.Struct({
+  input_tokens: TranscriptTokenCount,
+  cache_creation_input_tokens: TranscriptTokenCount,
+  cache_read_input_tokens: TranscriptTokenCount,
+  output_tokens: TranscriptTokenCount,
+});
+
 const TranscriptMessage = Schema.Struct({
   role: Schema.optional(Schema.String),
   content: Schema.optional(Schema.Union([Schema.String, Schema.Array(TranscriptContentBlock)])),
   model: Schema.optional(Schema.String),
   usage: Schema.optional(
-    Schema.Struct({
-      input_tokens: Schema.optional(Schema.Number),
-      cache_creation_input_tokens: Schema.optional(Schema.Number),
-      cache_read_input_tokens: Schema.optional(Schema.Number),
-      output_tokens: Schema.optional(Schema.Number),
-    }),
+    Schema.NullOr(
+      Schema.Struct({
+        ...TranscriptUsage.fields,
+        iterations: Schema.optional(
+          Schema.NullOr(
+            Schema.Array(
+              Schema.Struct({ type: Schema.optional(Schema.String), ...TranscriptUsage.fields }),
+            ),
+          ),
+        ),
+      }),
+    ),
   ),
 });
 
@@ -462,15 +477,14 @@ const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
 function claudeContextTokens(record: DecodedTranscriptRecord): number | null | undefined {
   if (record.compactMetadata !== undefined) return record.compactMetadata.postTokens ?? null;
   const usage = record.message?.usage;
+  // After an advisor call, the response totals can count the same context twice.
+  const sample = usage?.iterations?.findLast((iteration) => iteration.type === "message") ?? usage;
+  const inputTokens =
+    (sample?.input_tokens ?? 0) +
+    (sample?.cache_creation_input_tokens ?? 0) +
+    (sample?.cache_read_input_tokens ?? 0);
   // Claude Code's local errors report a usage of zero.
-  if (usage === undefined || record.message?.model?.trim() === CLAUDE_SYNTHETIC_MODEL)
-    return undefined;
-  return (
-    (usage.input_tokens ?? 0) +
-    (usage.cache_creation_input_tokens ?? 0) +
-    (usage.cache_read_input_tokens ?? 0) +
-    (usage.output_tokens ?? 0)
-  );
+  return inputTokens > 0 ? inputTokens + (sample?.output_tokens ?? 0) : undefined;
 }
 
 function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord): ClaudeFields {
