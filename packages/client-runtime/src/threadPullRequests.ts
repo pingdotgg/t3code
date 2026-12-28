@@ -1,12 +1,24 @@
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type {
+  PullRequestWatchRead,
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
+import {
+  backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
+  pullRequestWatchTaskId,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
   type PullRequestListLine,
 } from "@t3tools/source-control-core/shared/threadPullRequests";
+import { mSource, msg, part, plural, select } from "gt-i18n";
 
+import { formatRelativeTimeSentence, type ElapsedUnit } from "./relativeTime.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 export {
@@ -34,6 +46,170 @@ export const {
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
 } = makeThreadPullRequests(sourceControlClients);
+
+export type PullRequestWaitReason = "checks" | "reviews" | "any";
+
+/**
+ * What a thread waits for when only pull request watches hold it. Null when anything else holds it
+ * too, since that work would then be the news.
+ */
+export function pullRequestWaitReason(thread: {
+  readonly pendingBackgroundTasks?:
+    | ReadonlyArray<OrchestrationV2PendingBackgroundTask>
+    | null
+    | undefined;
+  readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | null | undefined;
+}): PullRequestWaitReason | null {
+  const holding = (thread.pendingBackgroundTasks ?? []).filter((task) =>
+    backgroundWorkHoldsCompletion([task]),
+  );
+  if (holding.length === 0 || !holding.every(isPullRequestWatchTask)) return null;
+  const held = new Set(holding.map((task) => task.taskId));
+  const reasons = new Set(
+    (thread.pullRequests ?? [])
+      .filter((link) => link.watch !== undefined && held.has(pullRequestWatchTaskId(link)))
+      .map((link): PullRequestWaitReason => link.watch?.wakeOn ?? "any"),
+  );
+  const [only] = reasons;
+  return reasons.size === 1 && only !== undefined ? only : "any";
+}
+
+/** The wait in one line, for the end of the timeline. */
+export function presentPullRequestWait(
+  thread: Parameters<typeof pullRequestWaitReason>[0],
+  resolve: typeof mSource = mSource,
+) {
+  const reason = pullRequestWaitReason(thread);
+  if (reason === null) return null;
+  const watches = (thread.pendingBackgroundTasks ?? []).filter(
+    (task) => isPullRequestWatchTask(task) && backgroundWorkHoldsCompletion([task]),
+  );
+  const count = watches.length;
+  const number =
+    count === 1
+      ? thread.pullRequests?.find((link) => pullRequestWatchTaskId(link) === watches[0]?.taskId)
+          ?.number
+      : undefined;
+  switch (reason) {
+    case "checks":
+      return {
+        reason,
+        title:
+          number === undefined
+            ? resolve(
+                msg`Waiting for CI on ${plural({ count }, { one: part`${{ count }} pull request`, other: part`${{ count }} pull requests` })}`,
+              )
+            : resolve(msg`Waiting for CI on #${{ number }}`),
+        summary: resolve(msg("Continues when checks fail or finish")),
+      };
+    case "reviews":
+      return {
+        reason,
+        title:
+          number === undefined
+            ? resolve(
+                msg`Waiting for reviews on ${plural({ count }, { one: part`${{ count }} pull request`, other: part`${{ count }} pull requests` })}`,
+              )
+            : resolve(msg`Waiting for reviews on #${{ number }}`),
+        summary: resolve(msg("Continues on a new comment or review")),
+      };
+    case "any":
+      return {
+        reason,
+        title:
+          number === undefined
+            ? resolve(
+                msg`${plural({ count }, { one: part`Watching ${{ count }} pull request`, other: part`Watching ${{ count }} pull requests` })}`,
+              )
+            : resolve(msg`Watching #${{ number }}`),
+        summary: resolve(msg("Continues on check results, comments or reviews")),
+      };
+  }
+}
+
+/** Everything that wakes the agent, then what does not. */
+export function pullRequestWatchWakeText(
+  watch: ThreadPullRequestWatch,
+  resolve: typeof mSource = mSource,
+): string {
+  switch (watch.wakeOn) {
+    case "checks":
+      return resolve(
+        msg(
+          "Wakes the agent when a check fails or needs approval, when checks finish, when the branch can't merge, or when the pull request merges or closes. Comments and reviews don't wake it.",
+        ),
+      );
+    case "reviews":
+      return resolve(
+        msg(
+          "Wakes the agent when someone comments or reviews, or when the pull request merges or closes. Check results don't wake it.",
+        ),
+      );
+    case undefined:
+      return resolve(
+        msg(
+          "Wakes the agent when checks fail or finish, when someone comments or reviews, when the branch can't merge, or when the pull request merges or closes.",
+        ),
+      );
+  }
+}
+
+/** Hosts without change fingerprints reread a quiet pull request only every 10 minutes. */
+const WATCH_READ_STALE_MS = 15 * 60_000;
+
+const lastChecked = ({ unit, count }: ElapsedUnit) =>
+  msg`Last checked ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+/**
+ * When the server last read what this watch waits for, and what is wrong if it can't. Null `read`
+ * is a server that does not report reads, or an answer still loading, so nothing is claimed.
+ */
+export function presentPullRequestWatchRead(
+  watch: ThreadPullRequestWatch,
+  read: PullRequestWatchRead | null,
+  /** On the server's clock, which stamped the times. */
+  nowMs: number,
+  resolve: typeof mSource = mSource,
+): { readonly checked: string; readonly problem: string | null } | null {
+  if (read === null) return null;
+  const { checksReadAt, reviewsReadAt } = read;
+  const readAt =
+    watch.wakeOn === "checks"
+      ? checksReadAt
+      : watch.wakeOn === "reviews"
+        ? reviewsReadAt
+        : checksReadAt === null || reviewsReadAt === null
+          ? null
+          : Date.parse(checksReadAt) < Date.parse(reviewsReadAt)
+            ? checksReadAt
+            : reviewsReadAt;
+  const failure =
+    read.failure?.scope === "reviews" && watch.wakeOn === "checks" ? null : read.failure;
+  return {
+    checked:
+      readAt === null
+        ? resolve(msg("Not checked yet"))
+        : formatRelativeTimeSentence(readAt, lastChecked, resolve, nowMs),
+    problem:
+      failure?.reason === "rate-limited"
+        ? resolve(msg("The Git host is limiting requests. T3 Code will try again."))
+        : failure?.scope === "reviews"
+          ? resolve(msg("Couldn't read comments and reviews. T3 Code will try again."))
+          : failure
+            ? resolve(msg("Couldn't read the pull request. T3 Code will try again."))
+            : readAt !== null && nowMs - Date.parse(readAt) >= WATCH_READ_STALE_MS
+              ? resolve(msg("No recent check. This status may be out of date."))
+              : null,
+  };
+}
 
 type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & { readonly projectId: string };
 

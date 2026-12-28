@@ -452,6 +452,12 @@ export function pullRequestWatchTaskId(
   return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
 }
 
+const WATCH_LABEL = {
+  all: "Watching",
+  checks: "Watching checks on",
+  reviews: "Watching for reviews on",
+} as const;
+
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
@@ -463,13 +469,15 @@ function pullRequestWatchTasks(
             // Links store their normalized identity, and this id only has to be unique within the
             // thread, so it reads those fields instead of parsing the URL.
             taskId: pullRequestWatchTaskId(link),
-            description: `Watching pull request #${link.number}`,
+            description: `${WATCH_LABEL[link.watch.wakeOn ?? "all"]} pull request #${link.number}`,
             kind: "monitor" as const,
             // Once every check finished, a person moves the PR next: the watch stays on but holds
             // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
-            // until its read wakes the agent, so settling on merge waits.
+            // until its read wakes the agent, so settling on merge waits. A watch for reviews
+            // alone says the agent acts on the next one, whatever the checks do.
             ...(link.watch.checksPending === false &&
             link.watch.until !== "merged" &&
+            link.watch.wakeOn !== "reviews" &&
             link.snapshot?.state !== "merged"
               ? {}
               : { awaited: true as const }),

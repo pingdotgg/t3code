@@ -10,6 +10,7 @@ import {
   createThreadFeedCache,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { presentEndedPullRequestWatches } from "@t3tools/client-runtime/work-log/ended-watches";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
@@ -158,13 +159,20 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
   const feed =
     projection === null
       ? []
-      : buildThreadFeed(projection.visibleTurnItems, {
-          attempts: projection.attempts,
-          nodes: projection.nodes,
-          cache: feedCache,
-          resolve: m,
-          locale,
-        });
+      : buildThreadFeed(
+          presentEndedPullRequestWatches(
+            projection.visibleTurnItems,
+            projection.thread.pullRequests,
+            projection.thread.id,
+          ),
+          {
+            attempts: projection.attempts,
+            nodes: projection.nodes,
+            cache: feedCache,
+            resolve: m,
+            locale,
+          },
+        );
   const working = projection !== null && isLinkedThreadWorking(projection);
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;

@@ -222,6 +222,7 @@ export const hasActiveWork = Effect.gen(function* () {
             ) AS link
             WHERE json_type(link.value, '$.watch') = 'object'
               AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
+              AND json_extract(link.value, '$.watch.wakeOn') IS NOT 'reviews'
               AND IFNULL(json_extract(link.value, '$.watch.checksPending'), 1) = 1
           )
       )

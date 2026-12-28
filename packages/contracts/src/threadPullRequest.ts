@@ -140,6 +140,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   pushedAt: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /** The only news that wakes the thread. Absent means any. */
+  wakeOn: Schema.optional(Schema.Literals(["checks", "reviews"])),
   /** Set on an ended watch when Stop cleared it, so the next turn is told once. */
   stoppedAt: Schema.optional(IsoDateTime),
 });
@@ -148,6 +150,33 @@ export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 /** `merged` also ends when the PR closes or the agent unwatches it. */
 export const PullRequestWatchUntil = Schema.Literals(["checks", "merged"]);
 export type PullRequestWatchUntil = typeof PullRequestWatchUntil.Type;
+
+/** `checks` includes what keeps checks from finishing, such as a conflict. */
+export const PullRequestWatchWakeOn = Schema.Literals(["all", "checks", "reviews"]);
+export type PullRequestWatchWakeOn = typeof PullRequestWatchWakeOn.Type;
+
+/** The project matters because checkout access differs, so each project reads the host itself. */
+export const PullRequestWatchReadInput = Schema.Struct({
+  projectId: ProjectId,
+  ...ThreadPullRequestKey.fields,
+});
+export type PullRequestWatchReadInput = typeof PullRequestWatchReadInput.Type;
+
+export const PullRequestWatchReadFailure = Schema.Struct({
+  /** `reviews` leaves checks readable. */
+  scope: Schema.Literals(["all", "reviews"]),
+  reason: Schema.Literals(["rate-limited", "unreadable"]),
+  since: IsoDateTime,
+});
+export type PullRequestWatchReadFailure = typeof PullRequestWatchReadFailure.Type;
+
+/** How the server's watch reads are going. Times are null until this server process reads one. */
+export const PullRequestWatchRead = Schema.Struct({
+  checksReadAt: Schema.NullOr(IsoDateTime),
+  reviewsReadAt: Schema.NullOr(IsoDateTime),
+  failure: Schema.NullOr(PullRequestWatchReadFailure),
+});
+export type PullRequestWatchRead = typeof PullRequestWatchRead.Type;
 
 export const ThreadPullRequestLink = Schema.Struct({
   ...ThreadPullRequestKey.fields,

@@ -800,6 +800,13 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(seeded.changes, []);
     const retry = { ...test, attemptId: "CR_8", url: `${run(1)}/job/8` };
     const red = detail({ checks: [retry, { ...status, url: `${run(2)}/job/10` }] });
+    // A reviews-only read must not mark a new attempt as reported.
+    const quiet = evaluatePullRequestWatch({ ...seeded.next, wakeOn: "reviews" }, red, noRemarks);
+    assert.deepEqual(quiet.changes, []);
+    const { wakeOn: _scope, ...resumed } = quiet.next;
+    assert.deepEqual(evaluatePullRequestWatch(resumed, red, noRemarks).changes, [
+      { kind: "checks-failed", failed: [retry] },
+    ]);
     const retried = evaluatePullRequestWatch(seeded.next, red, noRemarks);
     assert.deepEqual(retried.changes, [{ kind: "checks-failed", failed: [retry] }]);
     assert.deepEqual(evaluatePullRequestWatch(retried.next, red, noRemarks).changes, []);
@@ -1212,6 +1219,57 @@ The guide gains a section called Failed checks.
     const pushed = evaluatePullRequestWatch(tired, detail({ headSha: "cccccccccc" }), comments);
     assert.isFalse(pushed.exhausted);
     assert.equal(pushed.next.wakes, 1);
+  });
+
+  const kindsOf = (report: ReturnType<typeof evaluatePullRequestWatch>) =>
+    report.changes.map((change) => change.kind);
+
+  it("a watch for checks stays quiet on comments and reports them with its next wake", () => {
+    const comments = [remark("reviewer", "2026-10-02T12:10:00Z")];
+    const commented = evaluatePullRequestWatch(
+      watch({ headSha: "aaaaaaaaaa", checksPending: true, wakeOn: "checks" }),
+      detail(),
+      comments,
+    );
+    assert.deepEqual(commented.changes, []);
+    // Reading the same state again changes nothing, so nothing is written either.
+    assert.deepEqual(evaluatePullRequestWatch(commented.next, detail(), comments), commented);
+    for (const [read, kind] of [
+      [detail({ checks: [check("test", "failure")] }), "checks-failed"],
+      [detail({ checks: [check("test", "action-required")] }), "checks-awaiting-approval"],
+      [detail({ mergeability: "conflicting" }), "conflicting"],
+      [detail({ headSha: "bbbbbbbbbb", checks: [check("test", "cancelled")] }), "checks-failed"],
+    ] as const) {
+      const woke = evaluatePullRequestWatch(commented.next, read, comments);
+      assert.sameMembers(kindsOf(woke), [kind, "remarks"]);
+      assert.deepEqual(kindsOf(evaluatePullRequestWatch(woke.next, read, comments)), []);
+    }
+  });
+
+  it("a watch for reviews stays quiet on everything else and reports what still holds later", () => {
+    const quiet = [
+      detail({ checks: [check("test", "failure")] }),
+      detail({ checks: [check("test", "action-required")] }),
+      detail({ checks: [check("test", "success")] }),
+      detail({ mergeability: "conflicting" }),
+      detail({ headSha: "bbbbbbbbbb", checks: [check("test", "failure")] }),
+    ];
+    let current = watch({ headSha: "aaaaaaaaaa", checksPending: true, wakeOn: "reviews" });
+    for (const read of quiet) {
+      const report = evaluatePullRequestWatch(current, read, noRemarks);
+      assert.deepEqual(report.changes, []);
+      assert.deepEqual(evaluatePullRequestWatch(report.next, read, noRemarks), report);
+      current = report.next;
+    }
+    const comments = [remark("reviewer", "2026-10-02T12:10:00Z")];
+    const reviewed = evaluatePullRequestWatch(current, quiet.at(-1)!, comments);
+    assert.sameMembers(kindsOf(reviewed), ["checks-failed", "remarks"]);
+    assert.deepEqual(kindsOf(evaluatePullRequestWatch(reviewed.next, quiet.at(-1)!, comments)), []);
+    // Widening the watch again reports the failure it kept back.
+    const { wakeOn: _, ...widened } = current;
+    assert.deepEqual(kindsOf(evaluatePullRequestWatch(widened, quiet.at(-1)!, noRemarks)), [
+      "checks-failed",
+    ]);
   });
 
   const anHourLater = (

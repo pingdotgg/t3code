@@ -41,6 +41,8 @@ export interface ThreadNowItem {
   readonly icon: ReactNode;
   readonly title: ReactNode;
   readonly description?: ReactNode;
+  /** What ends this state. An item with one is a card, for a thread that only waits. */
+  readonly summary?: ReactNode;
   readonly actions?: ReactNode;
   readonly details?: ReactNode;
 }
@@ -114,6 +116,38 @@ function ThreadNowLine({
   );
 }
 
+function ThreadNowCard({ item }: { readonly item: ThreadNowItem }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const titleId = useId();
+  return (
+    <ThreadNowDisclosureContext value={{ open, setOpen, panelId }}>
+      <div className="mx-auto w-full max-w-(--chat-content-max-width) pb-2 transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none">
+        <section
+          aria-labelledby={titleId}
+          className="rounded-lg border border-border bg-card px-3 py-2 text-card-foreground"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-2.5">
+              <span aria-hidden className="shrink-0 text-icon-muted [&_svg]:size-4">
+                {item.icon}
+              </span>
+              <div className="min-w-0">
+                <div id={titleId} dir="auto" className="text-sm font-medium wrap-anywhere">
+                  {item.title}
+                </div>
+                <div className="text-xs text-muted-foreground">{item.summary}</div>
+              </div>
+            </div>
+            <div className="ms-auto flex shrink-0 items-center gap-1.5">{item.actions}</div>
+          </div>
+          {item.details}
+        </section>
+      </div>
+    </ThreadNowDisclosureContext>
+  );
+}
+
 export function ThreadSyncStatus({
   phase,
   loadError,
@@ -162,7 +196,11 @@ export function ThreadNow({
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
-      {work ? <ThreadNowLine item={work} /> : null}
+      {work === null ? null : work.summary ? (
+        <ThreadNowCard item={work} />
+      ) : (
+        <ThreadNowLine item={work} />
+      )}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );

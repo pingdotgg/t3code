@@ -889,6 +889,9 @@ export function compactBackgroundWorkLabels<Label>(
   const watches = new Map<string, string>();
   for (const item of items) {
     if (item.kind !== "monitor" || !isPullRequestWatchTask(item)) continue;
+    // A watch for checks or reviews alone says so in its own label, which one shared label would drop.
+    if (typeof item.label === "string" && !item.label.startsWith("Watching pull request "))
+      continue;
     const reference = /#\d+$/u.exec(item.taskId)?.[0];
     if (reference !== undefined) watches.set(item.taskId, reference);
   }

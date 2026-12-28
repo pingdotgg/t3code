@@ -18,10 +18,12 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
-import { summarizeToolGroup } from "./presentation.ts";
+import { presentEndedPullRequestWatches } from "./endedWatches.ts";
+import { resolveWorkEntryToolPresentation, summarizeToolGroup } from "./presentation.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
@@ -1539,6 +1541,69 @@ describe("buildThreadFeed", () => {
 
     expect(presentedIds()).toEqual(["message-user", "message-plan", "message-final"]);
     expect(presentedIds(subagent)).toEqual(["message-user", "run-fold:run-1", "message-final"]);
+  });
+
+  it("says a watch stopped once the thread's link no longer watches", () => {
+    const rows = [12, 13].map((number, index) =>
+      projected(
+        {
+          ...base(`item-watch-${number}`, "2026-06-20T00:00:03.000Z", index),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__watch_pull_request",
+          input: { url: `https://github.com/pingdotgg/t3code/pull/${number}` },
+          output: { watching: true },
+        },
+        index,
+      ),
+    );
+    const link = (number: number, watching: boolean): ThreadPullRequestLink => ({
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number,
+      url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+      source: "agent",
+      linkedAt: "2026-06-20T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+      ...(watching && {
+        watch: {
+          startedAt: "2026-06-20T00:00:03.000Z",
+          headSha: null,
+          failedChecks: [],
+          passed: false,
+          passedChecks: [],
+          remarksThrough: "2026-06-20T00:00:03.000Z",
+          remarkIds: [],
+          wakes: 0,
+          conflicting: false,
+        },
+      }),
+    });
+    const threadId = rows[0]!.sourceThreadId;
+    const names = (shown: typeof rows) =>
+      shown.map(
+        ({ item }) =>
+          resolveWorkEntryToolPresentation({
+            label: "watch",
+            toolLifecycleStatus: "completed",
+            structuredPayload: item,
+            toolData: item,
+          })?.displayName,
+      );
+
+    expect(presentEndedPullRequestWatches(rows, [link(12, true), link(13, true)], threadId)).toBe(
+      rows,
+    );
+    expect(
+      names([...presentEndedPullRequestWatches(rows, [link(12, false), link(13, true)], threadId)]),
+    ).toEqual(["Stopped watching PR #12", "Watching PR #13"]);
+    // A fork inherits the rows but not the watches, even right after its parent showed the same ones.
+    const noLinks: ReadonlyArray<ThreadPullRequestLink> = [];
+    expect(names([...presentEndedPullRequestWatches(rows, noLinks, threadId)])).toEqual([
+      "Stopped watching PR #12",
+      "Stopped watching PR #13",
+    ]);
+    expect(presentEndedPullRequestWatches(rows, noLinks, ThreadId.make("fork"))).toBe(rows);
   });
 
   it("keeps a substantive reply visible before a trailing watch_pull_request wrap-up", () => {

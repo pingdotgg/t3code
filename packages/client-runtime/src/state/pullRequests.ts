@@ -36,7 +36,11 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type {
+  PullRequestWatchRead,
+  PullRequestWatchReadInput,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -55,6 +59,7 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
   queryPersistenceKey,
   type QueryAnswerHandler,
@@ -70,6 +75,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
+import { normalizeThreadPullRequestKey } from "../threadPullRequests.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
@@ -1939,12 +1945,35 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             Effect.void),
       ),
     );
+  const watchReadStream = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:pull-requests:watch-read",
+    tag: WS_METHODS.pullRequestsSubscribeWatchRead,
+    idleTtlMs: 0,
+  });
+  const watchReadFamily = Atom.family((key: string) => {
+    const [environmentId, input] = JSON.parse(key) as [EnvironmentId, PullRequestWatchReadInput];
+    return Atom.make((get): PullRequestWatchRead | null =>
+      get(sessions.initialConfigValueAtom(environmentId))?.environment.capabilities
+        .pullRequestWatchReads === true
+        ? AsyncResult.getOrElse(get(watchReadStream({ environmentId, input })), () => null)
+        : null,
+    );
+  });
   const listLabel = "environment-data:pull-requests:list";
   const listPersistence = persistQuery(PullRequestListResult);
 
   return {
     refreshes,
     refreshesForRef,
+    /** When the server last read a watched pull request. Null where the server does not say. */
+    watchRead: (
+      environmentId: EnvironmentId,
+      projectId: ProjectId,
+      link: Pick<ThreadPullRequestLink, "host" | "repository" | "number" | "url">,
+    ) =>
+      watchReadFamily(
+        JSON.stringify([environmentId, { projectId, ...normalizeThreadPullRequestKey(link) }]),
+      ),
     linkedThreads: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:linked-threads",
       persistence: persistQuery(PullRequestLinkedThreadsResult),

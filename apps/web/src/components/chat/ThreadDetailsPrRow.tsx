@@ -11,6 +11,7 @@ import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtim
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -100,6 +101,7 @@ export function ThreadDetailsPrRow({
   onOpen,
   onActed,
   onStopWatching,
+  watchWakeOn,
   composerTarget,
 }: {
   environmentId: EnvironmentId;
@@ -112,6 +114,8 @@ export function ThreadDetailsPrRow({
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: () => void;
   onStopWatching?: (() => void) | undefined;
+  /** The only news the watch wakes for; absent means any. */
+  watchWakeOn?: ThreadPullRequestWatch["wakeOn"];
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
@@ -535,12 +539,21 @@ export function ThreadDetailsPrRow({
           />
         }
         label={
-          <>
+          watchWakeOn === "checks" ? (
+            <T>
+              Watching checks: the agent wakes when checks finish or the branch conflicts. Click to
+              stop.
+            </T>
+          ) : watchWakeOn === "reviews" ? (
+            <T>
+              Watching for reviews: the agent wakes when someone comments or reviews. Click to stop.
+            </T>
+          ) : (
             <T>
               Watching: the agent wakes when checks finish, someone comments, or the branch
               conflicts. Click to stop.
             </T>
-          </>
+          )
         }
       >
         <EyeIcon

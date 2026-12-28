@@ -5,6 +5,7 @@ import {
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { createQuestionHistoryProjector } from "@t3tools/client-runtime/state/thread-requests";
+import { presentEndedPullRequestWatches } from "@t3tools/client-runtime/work-log/ended-watches";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ProjectedTurnItem,
@@ -71,7 +72,11 @@ export function ReadOnlyThreadTimeline(props: {
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
   const items = projectQuestionHistory(projection);
   const entries = useIncrementalTimelineEntries(threadKey, {
-    visibleTurnItems: items,
+    visibleTurnItems: presentEndedPullRequestWatches(
+      items,
+      projection.thread.pullRequests,
+      projection.thread.id,
+    ),
     optimisticMessages: NO_OPTIMISTIC_MESSAGES,
     attachmentUrlById: props.attachmentUrls(items),
     attempts: projection.attempts,

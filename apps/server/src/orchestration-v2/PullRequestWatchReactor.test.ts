@@ -24,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -40,6 +41,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
+import * as PullRequestWatchReads from "./PullRequestWatchReads.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -90,6 +92,7 @@ const layerTest = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
   layerProjectionReplayTest,
   AgentPullRequestEnds.layer,
+  PullRequestWatchReads.layer,
 ).pipe(Layer.provide(NodeCrypto.layer));
 
 const layerWatchSource = (
@@ -1467,6 +1470,209 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }
     return { threadId, key, watch, snapshotSyncedAt };
   });
+
+  it.effect("a narrowed watch starts no turn for other news and none after it is stopped", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key } = yield* createWatchedThread("narrowed");
+      let commandCount = 0;
+      const watch = (input: { watching: boolean; wakeOn?: "all" | "checks" | "reviews" }) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-narrow-${++commandCount}`),
+          threadId,
+          ...key,
+          ...input,
+        });
+      let status: PullRequestDetail["checks"][number]["status"] = "pending";
+      let comments: ReadonlyArray<PullRequestComment> = [];
+      let duringRead: Effect.Effect<void> = Effect.void;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              watchFingerprint: () =>
+                Effect.sync(() => ({ status, remarks: String(comments.length) })),
+              detail: () =>
+                Effect.suspend(() => duringRead).pipe(
+                  Effect.map(() => ({
+                    ...watchedPullRequestDetail({
+                      projectId: ProjectId.make(`${threadId}-project`),
+                      number: key.number,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    checks: [{ name: "ci", status, description: null, url: null }],
+                  })),
+                ),
+              activity: () =>
+                Effect.sync(() => ({
+                  comments,
+                  commentCount: comments.length,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                })),
+            }),
+          ),
+        ),
+      );
+      const comment = Effect.map(DateTime.now, (now) => {
+        comments = [
+          ...comments,
+          {
+            id: `comment-${comments.length}`,
+            kind: "issue-comment" as const,
+            body: "Please rename this.",
+            author: { login: "reviewer", name: null, avatarUrl: null },
+            createdAt: DateTime.formatIso(now),
+            url: null,
+            path: null,
+            reviewState: null,
+          },
+        ];
+      });
+      const sweep = TestClock.adjust("10 minutes").pipe(Effect.andThen(reactor.sweep));
+      const wakes = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["runs", "messages"]),
+        ({ runs, messages }) => {
+          assert.lengthOf(runs, messages.length);
+          return messages.flatMap((message) => message.notification?.summary ?? []);
+        },
+      );
+
+      yield* watch({ watching: true, wakeOn: "checks" });
+      yield* sweep;
+      yield* comment;
+      yield* sweep;
+      yield* sweep;
+      assert.deepEqual(yield* wakes, []);
+
+      // The agent turns to reviews while a read finds failed CI: that read's wake is dropped.
+      status = "failure";
+      duringRead = watch({ watching: true, wakeOn: "reviews" }).pipe(Effect.orDie, Effect.asVoid);
+      yield* sweep;
+      duringRead = Effect.void;
+      const kept = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+      assert.equal(kept?.wakeOn, "reviews");
+      assert.deepEqual(yield* wakes, []);
+      yield* sweep;
+      assert.deepEqual(yield* wakes, ["#7: checks failed, new comments"]);
+      yield* sweep;
+      assert.lengthOf(yield* wakes, 1);
+
+      yield* watch({ watching: false });
+      yield* comment;
+      yield* sweep;
+      assert.lengthOf(yield* wakes, 1);
+    }),
+  );
+
+  it.effect(
+    "a failed read keeps the last successful time, saves nothing and clears on recovery",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const reads = yield* PullRequestWatchReads.PullRequestWatchReads;
+        const { threadId, key } = yield* createWatchedThread("read-health");
+        const projectId = ProjectId.make(`${threadId}-project`);
+        const unreadable = new PullRequestOperationError({
+          operation: "read",
+          detail: "Bad gateway",
+        });
+        let fingerprint = 0;
+        let broken: "nothing" | "detail" | "activity" = "nothing";
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource({
+                watchFingerprint: () =>
+                  Effect.sync(() => ({
+                    status: String(fingerprint),
+                    remarks: String(fingerprint),
+                  })),
+                detail: () =>
+                  Effect.suspend(() =>
+                    broken === "detail"
+                      ? Effect.fail(unreadable)
+                      : Effect.succeed({
+                          ...watchedPullRequestDetail({
+                            projectId,
+                            number: key.number,
+                            at: "2026-10-02T12:00:00.000Z",
+                          }),
+                          checks: [{ name: "ci", status: "pending", description: null, url: null }],
+                        }),
+                  ),
+                activity: () =>
+                  Effect.suspend(() =>
+                    broken === "activity"
+                      ? Effect.fail(unreadable)
+                      : Effect.succeed({
+                          comments: [],
+                          commentCount: 0,
+                          commentsTruncated: false,
+                          reviewThreads: [],
+                          commits: [],
+                        }),
+                  ),
+              }),
+            ),
+          ),
+        );
+        const read = reads
+          .subscribe({ projectId, ...key })
+          .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+        const now = Effect.map(DateTime.now, DateTime.formatIso);
+        const sweep = TestClock.adjust("2 minutes").pipe(Effect.andThen(reactor.sweep));
+
+        assert.deepEqual(yield* read, { checksReadAt: null, reviewsReadAt: null, failure: null });
+        yield* sweep;
+        const saved = yield* orchestrator.getThreadShell(threadId);
+        yield* sweep;
+        const healthy = yield* now;
+        assert.deepEqual(yield* read, {
+          checksReadAt: healthy,
+          reviewsReadAt: healthy,
+          failure: null,
+        });
+
+        broken = "detail";
+        fingerprint += 1;
+        yield* sweep;
+        const since = yield* now;
+        const failed = {
+          checksReadAt: healthy,
+          reviewsReadAt: healthy,
+          failure: { scope: "all" as const, reason: "unreadable" as const, since },
+        };
+        assert.deepEqual(yield* read, failed);
+        yield* sweep;
+        assert.deepEqual(yield* read, failed);
+
+        broken = "activity";
+        yield* sweep;
+        const partial = yield* now;
+        assert.deepEqual(yield* read, {
+          checksReadAt: partial,
+          reviewsReadAt: healthy,
+          failure: { scope: "reviews", reason: "unreadable", since },
+        });
+
+        broken = "nothing";
+        yield* sweep;
+        const recovered = yield* now;
+        assert.deepEqual(yield* read, {
+          checksReadAt: recovered,
+          reviewsReadAt: recovered,
+          failure: null,
+        });
+        assert.deepEqual(yield* orchestrator.getThreadShell(threadId), saved);
+      }),
+  );
 
   it.effect("batches approvals and failures separately per watched head", () =>
     Effect.gen(function* () {

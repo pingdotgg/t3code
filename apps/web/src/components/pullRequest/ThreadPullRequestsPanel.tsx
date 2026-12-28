@@ -294,12 +294,21 @@ function LinkRowImpl({
                   <SharedTooltipTrigger
                     render={<span className="inline-flex shrink-0" />}
                     label={
-                      <>
+                      link.watch?.wakeOn === "checks" ? (
+                        <T>
+                          Watching checks: the agent wakes when checks finish or the branch
+                          conflicts
+                        </T>
+                      ) : link.watch?.wakeOn === "reviews" ? (
+                        <T>
+                          Watching for reviews: the agent wakes when someone comments or reviews
+                        </T>
+                      ) : (
                         <T>
                           Watching: the agent wakes when checks finish, someone comments, or the
                           branch conflicts
                         </T>
-                      </>
+                      )
                     }
                   >
                     <EyeIcon role="img" aria-label={gt`Watching`} className="size-3.5" />

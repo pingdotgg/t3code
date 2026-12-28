@@ -37,6 +37,7 @@ import {
   summarizeT3ToolCalls,
   t3ToolOutcomeLabel,
   t3ToolResultIndicatesFailure,
+  t3WatchCallEnded,
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
@@ -301,7 +302,10 @@ function resolveT3McpToolPresentation(
       ? number
       : null;
   const sentence = t3ToolSentence(definition.labels);
-  const statusKey = t3ToolStatusKey(status);
+  const statusKey =
+    actionKind === "watch-pr" && status === "completed" && t3WatchCallEnded(call.output)
+      ? "stopped"
+      : t3ToolStatusKey(status);
   // A tool added to the shared table after `t3ToolSentences.ts` was generated.
   const [action, running, completed] = definition.labels;
   const fallbackVerb =

@@ -19,7 +19,7 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { ShellCommandBlock } from "./ShellCommandBlock";
@@ -36,6 +36,8 @@ interface BackgroundWorkCommonProps {
   readonly turnItems: ThreadStructure["turnItems"];
   /** The single task's text as the line shows it; without it, Details is always offered. */
   readonly lineLabel: string | undefined;
+  /** Shown in a card that already names the wait. */
+  readonly inCard?: boolean;
 }
 
 export interface BackgroundWorkDetailsProps extends BackgroundWorkCommonProps {
@@ -211,6 +213,19 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   }
   const repeatsLine =
     !!only && !only.addsToLine && (!only.outputItemId || only.outputItemId !== outputSeenFor);
+  if (props.inCard) {
+    return (
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? <T>Hide</T> : <T>Details</T>}
+      </Button>
+    );
+  }
   return (
     <InlineButton
       aria-expanded={open}
@@ -267,7 +282,12 @@ function BackgroundWorkDetailsContent(
       className="grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-out starting:grid-rows-[0fr] starting:opacity-0 motion-reduce:transition-none"
     >
       <div className="min-h-0 overflow-hidden">
-        <div className="relative mb-1.5 max-h-96 overflow-y-auto pe-0.5 [&>section:not(:first-child)]:pt-1">
+        <div
+          className={cn(
+            "relative max-h-96 overflow-y-auto [&>section:not(:first-child)]:pt-1",
+            props.inCard ? "mt-2 border-t border-border pt-2" : "mb-1.5 pe-0.5",
+          )}
+        >
           {agents.length > 0 ? (
             <section aria-labelledby={subagentsId}>
               <h3
@@ -371,8 +391,12 @@ function BackgroundWorkDetailsContent(
             </section>
           ) : null}
           {watches.length > 0 ? (
-            <div className="ps-6">
-              <WatchedPullRequests threadRef={parentRef} tasks={watches} />
+            <div className={props.inCard ? "ps-4.5" : "ps-6"}>
+              <WatchedPullRequests
+                threadRef={parentRef}
+                tasks={watches}
+                titled={props.inCard && watches.length === props.tasks.length}
+              />
             </div>
           ) : null}
         </div>

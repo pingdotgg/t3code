@@ -708,6 +708,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           environmentId,
           threadId: activeThread.id,
           tasks: activeBackgroundTasks,
+          pullRequests: activeThreadShell?.pullRequests,
           turnItems,
           locale,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.

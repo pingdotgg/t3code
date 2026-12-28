@@ -61,6 +61,7 @@ import * as Keybindings from "../src/keybindings.ts";
 import * as EventLoopMonitor from "../src/observability/EventLoopMonitor.ts";
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
+import * as PullRequestWatchReads from "../src/orchestration-v2/PullRequestWatchReads.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -237,6 +238,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     ServerLifecycleEvents.layer,
     ThreadViewers.layer,
     CommandOutputHub.layer,
+    PullRequestWatchReads.layer,
     WorktreeSetupTracker.layer,
     ProviderInstallationGate.layer,
     SourceControlRateLimit.layer,

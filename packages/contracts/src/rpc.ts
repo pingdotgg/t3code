@@ -302,6 +302,7 @@ import {
   PullRequestUnavailableError,
   PullRequestUpdateInput,
 } from "./pullRequest.ts";
+import { PullRequestWatchRead, PullRequestWatchReadInput } from "./threadPullRequest.ts";
 import {
   RelayClientInstallFailedError,
   RelayClientInstallProgressEventSchema,
@@ -775,6 +776,7 @@ export const WS_METHODS = {
   pullRequestsReportState: "pullRequests.reportState",
   pullRequestsSubscribeRefreshes: "pullRequests.subscribeRefreshes",
   pullRequestsSubscribeLinkedThreadRefreshes: "pullRequests.subscribeLinkedThreadRefreshes",
+  pullRequestsSubscribeWatchRead: "pullRequests.subscribeWatchRead",
   pullRequestsReviewerCandidates: "pullRequests.reviewerCandidates",
   pullRequestsRequestReviewers: "pullRequests.requestReviewers",
   pullRequestsLabelCandidates: "pullRequests.labelCandidates",
@@ -1613,6 +1615,14 @@ const WsPullRequestsSubscribeLinkedThreadRefreshesRpc = Rpc.make(
     stream: true,
   },
 );
+
+// Follows reads the watcher already makes; subscribing never asks the host.
+const WsPullRequestsSubscribeWatchReadRpc = Rpc.make(WS_METHODS.pullRequestsSubscribeWatchRead, {
+  payload: PullRequestWatchReadInput,
+  success: PullRequestWatchRead,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
 
 // Fetch reviewer candidates only when the menu opens to avoid unused host requests.
 const WsPullRequestsReviewerCandidatesRpc = Rpc.make(WS_METHODS.pullRequestsReviewerCandidates, {
@@ -2964,6 +2974,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsReportStateRpc,
   WsPullRequestsSubscribeRefreshesRpc,
   WsPullRequestsSubscribeLinkedThreadRefreshesRpc,
+  WsPullRequestsSubscribeWatchReadRpc,
   WsPullRequestsReviewerCandidatesRpc,
   WsPullRequestsRequestReviewersRpc,
   WsPullRequestsLabelCandidatesRpc,

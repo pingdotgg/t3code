@@ -48,6 +48,7 @@ import {
   type PendingThreadRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
+import { presentEndedPullRequestWatches } from "../work-log/endedWatches.ts";
 import {
   getProjectionArrayReplacementIndex,
   replaceProjectionArrayItem,
@@ -964,9 +965,22 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
+  const pullRequestLinksAtomFamily = Atom.family((key: string) =>
+    Atom.make(
+      (get) => Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.thread.pullRequests,
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-pull-request-links:${key}`)),
+  );
+
   const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
     const select = makeTimelineVisibleTurnItemsSelector();
-    return Atom.make((get) => select(get(visibleTurnItemsAtomFamily(key)))).pipe(
+    const { threadId } = parseThreadKey(key);
+    return Atom.make((get) =>
+      presentEndedPullRequestWatches(
+        select(get(visibleTurnItemsAtomFamily(key))),
+        get(pullRequestLinksAtomFamily(key)),
+        threadId,
+      ),
+    ).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-timeline-visible-turn-items:${key}`),
     );
@@ -977,11 +991,16 @@ export function createEnvironmentThreadDetailAtoms<E>(
   const isolatedTimelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
     let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
     let previous = EMPTY_VISIBLE_TURN_ITEMS;
+    const { threadId } = parseThreadKey(key);
     return Atom.make((get) => {
       const next = get(visibleTurnItemsAtomFamily(key));
       if (!sameApartFromStreamedTurnText(lastSeen, next)) previous = next;
       lastSeen = next;
-      return previous;
+      return presentEndedPullRequestWatches(
+        previous,
+        get(pullRequestLinksAtomFamily(key)),
+        threadId,
+      );
     }).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-isolated-timeline-visible-turn-items:${key}`),
