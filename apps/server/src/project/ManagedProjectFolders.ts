@@ -187,7 +187,10 @@ function escapeXml(value: string): string {
 
 // ProjectFaviconResolver finds assets/icon.svg on every clone.
 function namedProjectIconSvg(name: string): string {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = name
+    .replace(/['‘’]/g, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
   const initials =
     words
       .slice(0, 2)
