@@ -894,7 +894,7 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
   config_locked:
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
   identity_unknown:
-    "Git has no name or email on this machine. Set user.name and user.email, then commit.",
+    "Git has no name or email on this machine. Set user.name and user.email, or clear empty GIT_AUTHOR_NAME and GIT_COMMITTER_NAME overrides, then commit.",
 };
 
 // Hook output reaches stderr unprefixed or as its own `error:` lines, so only Git's Trace2 exit
@@ -2305,8 +2305,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...options,
       env: {
         ...options.env,
-        // English diagnostics without overriding LC_CTYPE, which hooks inherit.
-        LANGUAGE: "C",
+        // English diagnostics without overriding LANGUAGE or LC_CTYPE, which hooks inherit.
+        LC_MESSAGES: "C",
       },
     });
 

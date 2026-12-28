@@ -2615,7 +2615,7 @@ it.effect.each([
           return yield* Effect.die("expected Git command");
         if (command.args[0] !== "fetch") return makeNonRepositoryHandle();
         assert.deepEqual(command.args, ["fetch", "--quiet", "--", "origin"]);
-        assert.equal(command.options.env?.LANGUAGE, "C");
+        assert.equal(command.options.env?.LC_MESSAGES, "C");
         assert.equal(command.options.env?.GIT_TERMINAL_PROMPT, "0");
         yield* Ref.update(attempts, (count) => count + 1);
         return ChildProcessSpawner.makeHandle({
@@ -3220,7 +3220,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 command.args[0] === "branch" ||
                 command.args[0] === "checkout")
             ) {
-              locales.push(command.options.env?.LANGUAGE);
+              locales.push(command.options.env?.LC_MESSAGES);
             }
             return delegate.spawn(command);
           });
@@ -11154,6 +11154,61 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "original");
         assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
       }),
+    );
+
+    it.effect("preserves the inherited LANGUAGE value for commit hooks", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/pre-commit",
+          '#!/bin/sh\nprintf "%s|%s" "${LANGUAGE-}" "${LC_MESSAGES-}" > "$(git rev-parse --git-dir)/hook-language"\n',
+        );
+        yield* (yield* FileSystem.FileSystem).chmod(
+          (yield* Path.Path).join(cwd, ".git/hooks/pre-commit"),
+          0o755,
+        );
+        yield* writeTextFile(cwd, "hooked.txt", "hooked\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver.commit(cwd, "Preserve hook locale", "", { stage: {} });
+
+        assert.equal(
+          yield* (yield* FileSystem.FileSystem).readFileString(
+            (yield* Path.Path).join(cwd, ".git/hook-language"),
+          ),
+          "fr|C",
+        );
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...process.env,
+          LANGUAGE: "fr",
+        }),
+      ),
+    );
+
+    it.effect("mentions empty identity environment overrides", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "override.txt", "override\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const error = yield* driver
+          .commit(cwd, "Empty override", "", { stage: {} })
+          .pipe(Effect.flip);
+
+        if (error._tag !== "GitCommandError") throw new Error(`Unexpected error: ${error._tag}`);
+        assert.equal(error.reason, "identity_unknown");
+        assert.include(error.detail, "GIT_AUTHOR_NAME");
+        assert.include(error.detail, "GIT_COMMITTER_NAME");
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...process.env,
+          GIT_AUTHOR_NAME: "",
+          GIT_COMMITTER_NAME: "",
+        }),
+      ),
     );
 
     it.effect.each([false])(
