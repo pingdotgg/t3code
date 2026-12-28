@@ -2079,7 +2079,7 @@ export const Composer = memo(function Composer(props: {
         <Text
           fontSize={13}
           color={theme.danger}
-          numberOfLines={3}
+          numberOfLines={6}
           layout={{ paddingLeft: 16, paddingRight: 16 }}
         >
           {message}
