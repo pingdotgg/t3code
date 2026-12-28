@@ -57,7 +57,7 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
     return (
       isElementOfAnyWindow(target) &&
       target.closest(
-        "[data-model-picker-content], [data-model-picker-effort], [data-model-picker-option-menu]",
+        "[data-model-picker-content], [data-model-picker-effort], [data-model-picker-option-menu], [data-gx-hscroll]",
       )
     );
   };

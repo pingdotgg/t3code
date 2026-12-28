@@ -664,69 +664,80 @@ function PermissionsSegmented(props: {
   const gt = useGT();
   if (props.options.length === 0) return null;
   return (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+    <div className="flex min-w-0 items-center gap-2">
       <span className="shrink-0 text-xs font-medium text-muted-foreground">{gt`Permissions`}</span>
       <div
-        role="radiogroup"
-        aria-label={gt`Permissions`}
-        className="flex shrink-0 rounded-lg bg-input/40 p-0.5"
+        data-gx-hscroll=""
+        className="ms-auto min-w-0 overflow-x-auto pb-1"
+        onWheel={(event) => {
+          const el = event.currentTarget;
+          if (el.scrollWidth <= el.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX))
+            return;
+          el.scrollLeft += event.deltaY;
+        }}
       >
-        {props.options.map((option, index) => {
-          const checked = option.mode === props.runtimeMode;
-          const disabled = option.disabledReason !== undefined;
-          const button = (
-            <button
-              key={option.mode}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              disabled={disabled}
-              tabIndex={checked ? 0 : -1}
-              data-checked={checked || undefined}
-              data-composer-permissions-trigger={checked ? "" : undefined}
-              data-composer-permission-option={option.mode}
-              className={cn(
-                FOOTER_SEGMENT,
-                "whitespace-nowrap rounded-md px-2.5 data-checked:bg-foreground/14 data-checked:font-medium disabled:cursor-not-allowed disabled:opacity-40",
-              )}
-              onClick={() => {
-                if (!disabled && option.mode !== props.runtimeMode) props.onChange(option.mode);
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-                const step = event.key === "ArrowRight" ? 1 : -1;
-                let nextIndex = index + step;
-                while (props.options[nextIndex]?.disabledReason) nextIndex += step;
-                const next = props.options[nextIndex];
-                if (!next) return;
-                event.preventDefault();
-                event.stopPropagation();
-                props.onChange(next.mode);
-                const group = event.currentTarget.parentElement;
-                group
-                  ?.querySelector<HTMLButtonElement>(
-                    `[data-composer-permission-option="${next.mode}"]`,
-                  )
-                  ?.focus();
-              }}
-            >
-              {option.label}
-            </button>
-          );
-          const tooltip = option.disabledReason ?? option.description;
-          if (!tooltip) return button;
-          return (
-            <SharedTooltipTrigger key={option.mode} render={button} label={tooltip}>
-              {option.label}
-            </SharedTooltipTrigger>
-          );
-        })}
+        <div
+          role="radiogroup"
+          aria-label={gt`Permissions`}
+          className="inline-flex rounded-lg bg-input/40 p-0.5"
+        >
+          {props.options.map((option, index) => {
+            const checked = option.mode === props.runtimeMode;
+            const disabled = option.disabledReason !== undefined;
+            const button = (
+              <button
+                key={option.mode}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                disabled={disabled}
+                tabIndex={checked ? 0 : -1}
+                data-checked={checked || undefined}
+                data-composer-permissions-trigger={checked ? "" : undefined}
+                data-composer-permission-option={option.mode}
+                className={cn(
+                  FOOTER_SEGMENT,
+                  "shrink-0 whitespace-nowrap rounded-md px-2.5 data-checked:bg-foreground/14 data-checked:font-medium disabled:cursor-not-allowed disabled:opacity-40",
+                )}
+                onClick={() => {
+                  if (!disabled && option.mode !== props.runtimeMode) props.onChange(option.mode);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                  const step = event.key === "ArrowRight" ? 1 : -1;
+                  let nextIndex = index + step;
+                  while (props.options[nextIndex]?.disabledReason) nextIndex += step;
+                  const next = props.options[nextIndex];
+                  if (!next) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  props.onChange(next.mode);
+                  const group = event.currentTarget.parentElement;
+                  group
+                    ?.querySelector<HTMLButtonElement>(
+                      `[data-composer-permission-option="${next.mode}"]`,
+                    )
+                    ?.focus();
+                }}
+              >
+                {option.label}
+              </button>
+            );
+            const tooltip = option.disabledReason ?? option.description;
+            if (!tooltip) return button;
+            return (
+              <SharedTooltipTrigger key={option.mode} render={button} label={tooltip}>
+                {option.label}
+              </SharedTooltipTrigger>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
 }
 
-/** The model picker's footer: inline permissions pills alongside speed/ultracode controls. */
+/** The model picker's footer: speed/ultracode on top when present, inline scrollable permissions below. */
 export function ComposerPickerFooter(props: {
   traits: TraitsSelectionInput | null;
   runtimeMode: RuntimeMode;
@@ -734,9 +745,13 @@ export function ComposerPickerFooter(props: {
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
-      {props.traits ? <SpeedControl traits={props.traits} /> : null}
-      {props.traits ? <UltracodeControl traits={props.traits} /> : null}
+    <div className="flex flex-col gap-1.5 border-t border-border/70 bg-muted/40 px-3 pt-2 pb-1.5">
+      {props.traits ? (
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">
+          <SpeedControl traits={props.traits} />
+          <UltracodeControl traits={props.traits} />
+        </div>
+      ) : null}
       <PermissionsSegmented
         runtimeMode={props.runtimeMode}
         options={props.runtimeModeOptions}

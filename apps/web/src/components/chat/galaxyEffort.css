@@ -151,6 +151,28 @@
   color: #8b7cff;
 }
 
+[data-gx-hscroll] {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 24%, transparent) transparent;
+}
+
+[data-gx-hscroll]::-webkit-scrollbar {
+  height: 5px;
+}
+
+[data-gx-hscroll]::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+[data-gx-hscroll]::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 22%, transparent);
+}
+
+[data-gx-hscroll]::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--foreground) 42%, transparent);
+}
+
 [data-gx-v] {
   font-size: 12.5px;
   font-weight: 700;
