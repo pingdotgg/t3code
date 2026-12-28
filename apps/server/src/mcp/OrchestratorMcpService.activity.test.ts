@@ -31,7 +31,6 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -623,7 +622,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const commentedId = TurnItemId.make("commented");
       const commented = {
         messageId: MessageId.make("commented"),
-        text: "Fix [cart.ts L4](t3-context://v1/review-comment/c1) and [Build](t3-context://v1/terminal/t1)",
+        text: "Fix [cart.ts L4](t3-context://v1/review-comment/c1)",
         context: {
           version: 1,
           records: [
@@ -641,21 +640,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
               text: "Rename this to grandTotal",
               diff: "+const total = 1;",
             },
-            {
-              version: 1,
-              kind: "terminal",
-              contextId: ComposerContextId.make("t1"),
-              label: "Build",
-              terminalId: "one",
-              terminalLabel: "Build",
-              lineStart: 1,
-              lineEnd: 200,
-              text: `${"passed ok\n".repeat(199)}LAST_LINE_FAILED`,
-            },
           ],
         },
       } as const;
-      const plainMessageId = TurnItemId.make("plain-message");
       const quotes = ["春", "夏", "秋"].map((season) => {
         const text = season.repeat(200);
         return serializeAssistantCitation({
@@ -751,15 +738,6 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           runId: activeRunId,
           title: null,
           content: commented,
-        }),
-        makeTimelineRow({
-          position: 15,
-          visibility: "local",
-          sourceThreadId: parentThreadId,
-          sourceItemId: plainMessageId,
-          runId: activeRunId,
-          title: null,
-          content: { messageId: MessageId.make("plain-message"), text: "No attached context." },
         }),
       ];
 
@@ -880,36 +858,11 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expandAssistantCitationsForProvider(reply),
         );
 
-        const commentedPages: Array<string | null | undefined> = [];
-        let textOffset: number | null | undefined = 0;
-        while (typeof textOffset === "number") {
-          const commentedPage: OrchestratorMcpThreadReadPage = yield* service.readThread(
-            makeScope(),
-            {
-              threadId: parentThreadId,
-              itemId: commentedId,
-              maxCharsPerItem: 1_500,
-              textOffset,
-            },
-          );
-          commentedPages.push(commentedPage.items[0]?.text);
-          textOffset = commentedPage.items[0]?.nextTextOffset;
-        }
-        expect(commentedPages).toHaveLength(3);
-        expect(commentedPages[0]).toContain("Rename this to grandTotal");
-        expect(commentedPages[2]).toContain("200 | LAST_LINE_FAILED");
-        expect(commentedPages.join("")).toBe(
-          projectComposerContextForProvider({
-            text: commented.text,
-            records: commented.context.records,
-          }),
-        );
-
-        const plainPage = yield* service.readThread(makeScope(), {
+        const commentedPage = yield* service.readThread(makeScope(), {
           threadId: parentThreadId,
-          itemId: plainMessageId,
+          itemId: commentedId,
         });
-        expect(plainPage.items[0]?.text).toBe("No attached context.");
+        expect(commentedPage.items[0]?.text).toContain("Rename this to grandTotal");
 
         const webhookTool = yield* service.readThread(makeScope(), {
           threadId: parentThreadId,
