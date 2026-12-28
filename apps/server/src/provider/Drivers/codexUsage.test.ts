@@ -297,6 +297,32 @@ describe("parseCodexLine", () => {
     expect(codexUsageFormat.readMalformedRecords?.(state).length).toBe(0);
   });
 
+  it("bills every request when two Codex processes resume one session and interleave", () => {
+    const state = initialCodexScanState();
+    const at = (time: string, last: unknown, total: unknown) =>
+      JSON.stringify({
+        type: "event_msg",
+        timestamp: `2026-12-28T09:16:${time}Z`,
+        payload: {
+          type: "token_count",
+          info: { last_token_usage: last, total_token_usage: total },
+        },
+      });
+    parseCodexLine(turnContext, state);
+    // Counters from a Codex 0.145 rollout; each process counts on from the shared 18570/111.
+    const parsed = [
+      at("31.182", counters(18570, 111), counters(18570, 111)),
+      at("35.472", counters(9397, 95), counters(27967, 206)),
+      at("35.679", counters(9401, 116), counters(27971, 227)),
+      at("38.078", counters(16340, 56), counters(44311, 283)),
+      at("40.163", counters(9531, 58), counters(37498, 264)),
+      at("40.473", counters(16435, 60), counters(60746, 343)),
+    ].flatMap((line) => parseCodexRecords(line, state));
+
+    expect(parsed.map((record) => record.totals.outputTokens)).toEqual([111, 95, 116, 56, 58, 60]);
+    expect(state.malformedRecords).toBe(0);
+  });
+
   // A forked/subagent rollout opens with the parent's history copied in and
   // every line re-stamped to the fork instant, then the ancestors' session
   // metas. Counting those again multiplied usage ~1.85x on real data.
