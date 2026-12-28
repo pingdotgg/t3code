@@ -12,7 +12,13 @@ import {
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import {
+  knownTerminalSessionsFromMetadata,
+  resolveThreadArchiveConfirmation,
+  type KnownTerminalSession,
+} from "@t3tools/client-runtime/state/terminal";
+import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
@@ -22,6 +28,7 @@ import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
+import { terminalEnvironment } from "../../state/terminal.ts";
 import {
   connectedEnvironmentIdsAtom,
   environmentServerConfigsAtom,
@@ -118,6 +125,54 @@ function liveThread(thread: Thread): Thread {
       .get(environmentThreadShells.threadShellsAtom)
       .find((row) => row.id === thread.id && row.environmentId === thread.environmentId) ?? thread
   );
+}
+
+function readThreadTerminalSessions(thread: Thread) {
+  if (!readEnvironmentScope(thread.environmentId, AuthTerminalReadScope)) return null;
+  const metadata = appAtomRegistry.get(
+    terminalEnvironment.metadata({ environmentId: thread.environmentId, input: null }),
+  );
+  return metadata._tag === "Success" && !metadata.waiting
+    ? knownTerminalSessionsFromMetadata(metadata.value, thread.environmentId, thread.id)
+    : null;
+}
+
+async function confirmArchiveThreads(threads: ReadonlyArray<Thread>): Promise<boolean> {
+  let unavailable = false;
+  const sessions: KnownTerminalSession[] = [];
+  for (const thread of threads) {
+    const current = readThreadTerminalSessions(thread);
+    if (current === null) unavailable = true;
+    else sessions.push(...current);
+  }
+  const confirmation = resolveThreadArchiveConfirmation({
+    settings: { confirmThreadArchive: false, confirmTerminalClose: true },
+    sessions: unavailable ? null : sessions,
+  });
+  if (confirmation.kind === "none") return true;
+  const question =
+    threads.length === 1
+      ? m(msg`Archive thread "${{ title: threads[0]!.title }}"?`)
+      : m(msg`Archive ${{ count: threads.length }} selected threads?`);
+  const message =
+    confirmation.kind === "running-terminals"
+      ? m(
+          msg`This stops running terminal processes and clears their histories: ${{
+            labels: confirmation.sessions
+              .map(
+                ({ target, state }) =>
+                  `"${resolveTerminalSessionLabel(target.terminalId, state.summary, m)}"`,
+              )
+              .join(", "),
+          }}.`,
+        )
+      : m(msg("This stops running terminal processes and clears their histories."));
+  return confirm({
+    title: question,
+    message,
+    confirmText: m(msg("Archive")),
+    destructive: true,
+  });
 }
 
 const pendingActions = new Map<string, ListAction>();
@@ -339,8 +394,11 @@ function offerBulkUndo(
   });
 }
 
-export function archiveThread(thread: Thread) {
-  return executeAction("archive", liveThread(thread));
+export async function archiveThread(thread: Thread) {
+  const current = liveThread(thread);
+  if (!checkPermission(current, m(ACTION_FAILURE_TITLES.archive))) return false;
+  if (!(await confirmArchiveThreads([current]))) return false;
+  return executeAction("archive", current);
 }
 
 export async function confirmDeleteThread(thread: Thread) {
@@ -1500,6 +1558,7 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
     }
     eligible.push(thread);
   }
+  if (eligible.length > 0 && !(await confirmArchiveThreads(eligible))) return 0;
   if (eligible.length > 0) impactHaptic();
   let succeededCount = 0;
   await Promise.all(

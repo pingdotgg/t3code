@@ -9,6 +9,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readEnvironmentScope } from "~/state/session";
 import { knownTerminalSessionsAtom } from "~/state/terminalSessions";
+import { resolveThreadArchiveConfirmation } from "@t3tools/client-runtime/state/terminal";
 
 const pendingConfirmations = new Map<Window, number>();
 
@@ -71,6 +72,7 @@ export async function confirmTerminalClose(
 export async function confirmThreadArchive(
   { environmentId, threadId }: ScopedThreadRef,
   title: string,
+  view: Window,
 ): Promise<boolean> {
   const m = await getMessages();
   let settings = { confirmThreadArchive: true, confirmTerminalClose: true };
@@ -84,24 +86,27 @@ export async function confirmThreadArchive(
     settings.confirmTerminalClose && readEnvironmentScope(environmentId, AuthTerminalReadScope)
       ? appAtomRegistry.get(knownTerminalSessionsAtom(environmentId, threadId))
       : null;
-  const labels = (sessions ?? [])
-    .filter(({ state }) => state.hasRunningSubprocess)
-    .map(
+  const question = m(msg`Archive thread "${{ title }}"?`);
+  const confirmation = resolveThreadArchiveConfirmation({ settings, sessions });
+  if (confirmation.kind === "running-terminals") {
+    const labels = confirmation.sessions.map(
       ({ target, state }) =>
         `"${resolveTerminalSessionLabel(target.terminalId, state.summary, m)}"`,
     );
-  const question = m(msg`Archive thread "${{ title }}"?`);
-  if (labels.length > 0) {
     const consequence = m(
       msg`This stops running terminal processes and clears their histories: ${{ labels: labels.join(", ") }}.`,
     );
     return (
-      (await requestConfirmDialog(`${question}\n${consequence}`, { variant: "destructive" })) ??
-      false
+      (await requestConfirmDialog(
+        `${question}\n${consequence}`,
+        { variant: "destructive" },
+        view,
+      )) ?? false
     );
   }
-  if (sessions === null && settings.confirmTerminalClose) {
-    return (await requestConfirmDialog(question, { variant: "destructive" })) ?? false;
+  if (confirmation.kind === "terminal-state-unavailable") {
+    return (await requestConfirmDialog(question, { variant: "destructive" }, view)) ?? false;
   }
-  return !settings.confirmThreadArchive || ((await requestConfirmDialog(question)) ?? false);
+  if (confirmation.kind === "none") return true;
+  return (await requestConfirmDialog(question, undefined, view)) ?? false;
 }

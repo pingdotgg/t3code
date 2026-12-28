@@ -6,7 +6,13 @@ import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/threa
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import {
+  knownTerminalSessionsFromMetadata,
+  resolveThreadArchiveConfirmation,
+  type KnownTerminalSession,
+} from "@t3tools/client-runtime/state/terminal";
+import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -19,6 +25,7 @@ import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThre
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { terminalEnvironment } from "../../state/terminal";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
 import { clearComposerDraft } from "../../state/use-composer-drafts";
@@ -144,6 +151,61 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
       .get(environmentThreadShells.threadShellsAtom)
       .find((row) => row.id === thread.id && row.environmentId === thread.environmentId) ?? thread
   );
+}
+
+function readThreadTerminalSessions(thread: EnvironmentThreadShell) {
+  if (!readEnvironmentScope(thread.environmentId, AuthTerminalReadScope)) return null;
+  const metadata = appAtomRegistry.get(
+    terminalEnvironment.metadata({ environmentId: thread.environmentId, input: null }),
+  );
+  return metadata._tag === "Success" && !metadata.waiting
+    ? knownTerminalSessionsFromMetadata(metadata.value, thread.environmentId, thread.id)
+    : null;
+}
+
+function confirmArchiveThreads(
+  m: M,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): Promise<boolean> {
+  let unavailable = false;
+  const sessions: KnownTerminalSession[] = [];
+  for (const thread of threads) {
+    const current = readThreadTerminalSessions(thread);
+    if (current === null) unavailable = true;
+    else sessions.push(...current);
+  }
+  const confirmation = resolveThreadArchiveConfirmation({
+    settings: { confirmThreadArchive: false, confirmTerminalClose: true },
+    sessions: unavailable ? null : sessions,
+  });
+  if (confirmation.kind === "none") return Promise.resolve(true);
+  const question =
+    threads.length === 1
+      ? m(msg`Archive thread "${{ title: threads[0]!.title }}"?`)
+      : m(msg`Archive ${{ count: threads.length }} selected threads?`);
+  const message =
+    confirmation.kind === "running-terminals"
+      ? m(
+          msg`This stops running terminal processes and clears their histories: ${{
+            labels: confirmation.sessions
+              .map(
+                ({ target, state }) =>
+                  `"${resolveTerminalSessionLabel(target.terminalId, state.summary, m)}"`,
+              )
+              .join(", "),
+          }}.`,
+        )
+      : m(msg("This stops running terminal processes and clears their histories."));
+  return new Promise((resolve) => {
+    Dialog.confirm({
+      title: question,
+      message,
+      confirmText: m(msg("Archive")),
+      destructive: true,
+      onConfirm: () => resolve(true),
+      onCancel: () => resolve(false),
+    });
+  });
 }
 
 function useThreadActionExecutor(
@@ -336,7 +398,12 @@ export function useThreadListActions(): {
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
-  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
+  const archiveThread = async (thread: EnvironmentThreadShell) => {
+    const current = liveThread(thread);
+    if (!checkThreadOperationPermission(m, current, actionFailureTitle(m, "archive"))) return false;
+    if (!(await confirmArchiveThreads(m, [current]))) return false;
+    return executeAction("archive", current);
+  };
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -1573,6 +1640,7 @@ export function useThreadListActions(): {
       }
       eligible.push(thread);
     }
+    if (eligible.length > 0 && !(await confirmArchiveThreads(m, eligible))) return 0;
     if (eligible.length > 0) selectionHaptic();
     let succeededCount = 0;
     const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();

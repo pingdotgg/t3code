@@ -394,7 +394,7 @@ export function useThreadActionMenu(input: {
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
         case "archive": {
-          if (!(await confirmThreadArchive(threadRef, thread.title))) return;
+          if (!(await confirmThreadArchive(threadRef, thread.title, globalThis.window))) return;
           let didArchive = false;
           const result = await archiveThread(threadRef, {
             onArchived: () => {

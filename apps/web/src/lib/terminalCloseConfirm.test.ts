@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const { confirmMock, settingsMock, hydrateMock, readEnvironmentScopeMock } = vi.hoisted(() => {
-  const confirmMock = vi.fn<(message: string, options?: unknown) => Promise<boolean>>();
+  const confirmMock =
+    vi.fn<(message: string, options?: unknown, view?: Window) => Promise<boolean>>();
   return {
     confirmMock,
     settingsMock: { confirmThreadArchive: false, confirmTerminalClose: true },
@@ -35,6 +36,8 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
 describe("terminal close confirmation", () => {
+  const view = {} as Window;
+
   beforeEach(() => {
     settingsMock.confirmTerminalClose = true;
     hydrateMock.mockReset();
@@ -65,9 +68,14 @@ describe("terminal close confirmation", () => {
     confirmMock.mockResolvedValue(false);
 
     await expect(
-      confirmThreadArchive({ environmentId: "environment", threadId: "thread" } as never, "Build"),
+      confirmThreadArchive(
+        { environmentId: "environment", threadId: "thread" } as never,
+        "Build",
+        view,
+      ),
     ).resolves.toBe(false);
     expect(confirmMock).toHaveBeenCalledOnce();
+    expect(confirmMock).toHaveBeenCalledWith(expect.any(String), expect.anything(), view);
   });
 
   it("asks before archiving when terminal metadata is unavailable", async () => {
@@ -76,8 +84,27 @@ describe("terminal close confirmation", () => {
     confirmMock.mockResolvedValue(false);
 
     await expect(
-      confirmThreadArchive({ environmentId: "environment", threadId: "thread" } as never, "Build"),
+      confirmThreadArchive(
+        { environmentId: "environment", threadId: "thread" } as never,
+        "Build",
+        view,
+      ),
     ).resolves.toBe(false);
     expect(confirmMock).toHaveBeenCalledOnce();
+    expect(confirmMock).toHaveBeenCalledWith(expect.any(String), expect.anything(), view);
+  });
+
+  it("does not ask when archive confirmation is disabled and no terminal is running", async () => {
+    readEnvironmentScopeMock.mockReturnValue(true);
+    vi.mocked(appAtomRegistry.get).mockReturnValue([] as never);
+
+    await expect(
+      confirmThreadArchive(
+        { environmentId: "environment", threadId: "thread" } as never,
+        "Build",
+        view,
+      ),
+    ).resolves.toBe(true);
+    expect(confirmMock).not.toHaveBeenCalled();
   });
 });

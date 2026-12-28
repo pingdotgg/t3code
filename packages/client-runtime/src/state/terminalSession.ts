@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
@@ -81,6 +81,32 @@ export function selectRunningSubprocessTerminalIds(
   return sessions
     .filter((session) => session.state.hasRunningSubprocess)
     .map((session) => session.target.terminalId);
+}
+
+export type ThreadArchiveConfirmation =
+  | { readonly kind: "none" }
+  | { readonly kind: "archive" }
+  | {
+      readonly kind: "running-terminals";
+      readonly sessions: ReadonlyArray<KnownTerminalSession>;
+    }
+  | { readonly kind: "terminal-state-unavailable" };
+
+/** Resolves which archive confirmation a client should present for the terminal state it has. */
+export function resolveThreadArchiveConfirmation(input: {
+  readonly settings: {
+    readonly confirmThreadArchive: boolean;
+    readonly confirmTerminalClose: boolean;
+  };
+  readonly sessions: ReadonlyArray<KnownTerminalSession> | null;
+}): ThreadArchiveConfirmation {
+  if (!input.settings.confirmTerminalClose) {
+    return input.settings.confirmThreadArchive ? { kind: "archive" } : { kind: "none" };
+  }
+  if (input.sessions === null) return { kind: "terminal-state-unavailable" };
+  const running = input.sessions.filter((session) => session.state.hasRunningSubprocess);
+  if (running.length > 0) return { kind: "running-terminals", sessions: running };
+  return input.settings.confirmThreadArchive ? { kind: "archive" } : { kind: "none" };
 }
 
 export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
@@ -190,6 +216,28 @@ export function combineTerminalSessionState(
     sessionGeneration: buffer.sessionGeneration,
     lastSequence: buffer.lastSequence,
   };
+}
+
+/** Turns a terminal metadata snapshot into the sessions belonging to one thread. */
+export function knownTerminalSessionsFromMetadata(
+  metadata: ReadonlyArray<TerminalSummary> | null,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): ReadonlyArray<KnownTerminalSession> | null {
+  if (metadata === null) return null;
+  return metadata
+    .filter((summary) => summary.threadId === threadId)
+    .map((summary) => ({
+      target: {
+        environmentId,
+        threadId: ThreadId.make(summary.threadId),
+        terminalId: summary.terminalId,
+      },
+      state: combineTerminalSessionState(summary, EMPTY_TERMINAL_BUFFER_STATE),
+    }))
+    .sort((left, right) =>
+      left.target.terminalId.localeCompare(right.target.terminalId, undefined, { numeric: true }),
+    );
 }
 
 export function applyTerminalAttachStreamEvent(

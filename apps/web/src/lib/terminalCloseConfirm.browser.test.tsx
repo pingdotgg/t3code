@@ -28,7 +28,7 @@ function ArchiveButton() {
       <button
         type="button"
         onClick={() => {
-          void confirmThreadArchive(THREAD, "Build").then((confirmed) =>
+          void confirmThreadArchive(THREAD, "Build", globalThis.window).then((confirmed) =>
             setResult(confirmed ? "confirmed" : "cancelled"),
           );
         }}
@@ -87,39 +87,4 @@ it("asks before archiving when the thread has a running terminal process", async
   await expect.element(page.getByRole("button", { name: "Cancel", exact: true })).toHaveFocus();
   await userEvent.keyboard("{Tab}{Enter}");
   await expect.element(screen.getByTestId("result")).toHaveTextContent("confirmed");
-});
-
-it("does not ask when the archive setting is off and no terminal process is running", async () => {
-  using stack = new DisposableStack();
-  const previousSettings = getClientSettings();
-  stack.defer(() => __setClientSettingsForTests(previousSettings));
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    confirmThreadArchive: false,
-    confirmTerminalClose: true,
-  });
-  resetConfirmDialogForTests();
-  await using screen = await render(
-    <>
-      <ArchiveButton />
-      <ConfirmDialogHost />
-    </>,
-  );
-  let reads = 0;
-  using _get = vi.spyOn(appAtomRegistry, "get").mockImplementation(() => {
-    reads += 1;
-    return (
-      reads === 1
-        ? AsyncResult.success({
-            authenticated: true,
-            auth: {},
-            permissions: [AuthTerminalReadScope],
-          })
-        : []
-    ) as never;
-  });
-
-  await userEvent.click(screen.getByRole("button", { name: "Archive" }));
-  await expect.element(screen.getByTestId("result")).toHaveTextContent("confirmed");
-  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
 });
