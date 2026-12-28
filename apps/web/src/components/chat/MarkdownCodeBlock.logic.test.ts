@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { markdownTree } from "../../markdown/wordsHast";
-import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+import { markdownTree, wordsHast } from "../../markdown/wordsHast";
+import {
+  extractFenceTitle,
+  extractPreCodeMeta,
+  isClosedCodeFence,
+} from "./MarkdownCodeBlock.logic";
 
 describe("isClosedCodeFence", () => {
   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
@@ -76,5 +80,46 @@ describe("extractFenceTitle", () => {
     ["C:\\repo\\src\\App.tsx {1,3}", "C:\\repo\\src\\App.tsx"],
   ])("labels %j as %j", (meta, title) => {
     expect(extractFenceTitle(meta)).toBe(title);
+  });
+});
+
+describe("Windows paths in a fence title", () => {
+  const titleOf = (info: string, eol = "\n") => {
+    const source = ["~~~" + info, "x", "~~~"].join(eol);
+    const { children } = wordsHast(source, {
+      math: false,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions: {},
+    });
+    const pre = children.find((child) => child.type === "element");
+    return extractFenceTitle(extractPreCodeMeta(pre, source));
+  };
+
+  it.each([
+    [String.raw`ts title="C:\Program Files\.env"`, String.raw`C:\Program Files\.env`],
+    [String.raw`ts title='C:\_My App\index.ts'`, String.raw`C:\_My App\index.ts`],
+    [String.raw`ts title="C:\.env"`, String.raw`C:\.env`],
+    [String.raw`ts C:\.env`, String.raw`C:\.env`],
+    [String.raw`ts ..\.env`, String.raw`..\.env`],
+    [String.raw`ts C:\repo\.github\ci.yml {1,3}`, String.raw`C:\repo\.github\ci.yml`],
+    [String.raw`ts title="C:\A &amp; B\.env"`, String.raw`C:\A & B\.env`],
+    // The rest of an unquoted path with spaces is not a file name of its own.
+    [String.raw`ts C:\Program Files\.env`, null],
+    // Another attribute's quoted path does not hide the file name after it.
+    [String.raw`ts cwd="C:\Program Files\.config" src\index.ts`, String.raw`src\index.ts`],
+    // Not Windows paths: the escapes stay decoded.
+    [String.raw`ts a\_b.ts`, "a_b.ts"],
+    [String.raw`ts title="a\_b c.ts"`, "a_b c.ts"],
+    [String.raw`ts title="C:\\repo\\app.ts"`, String.raw`C:\repo\app.ts`],
+  ])("labels %j as %j", (info, title) => {
+    expect(titleOf(info)).toBe(title);
+  });
+
+  it.each(["\r\n", "\r"])("reads only the opening line with %j line endings", (eol) => {
+    expect(titleOf(String.raw`ts title="C:\Program Files\.env"`, eol)).toBe(
+      String.raw`C:\Program Files\.env`,
+    );
   });
 });
