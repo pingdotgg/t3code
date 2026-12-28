@@ -3,15 +3,15 @@ import {
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type EnvironmentId,
   type PastedTextAttachmentSource,
   type UploadChatImageAttachment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as Schema from "effect/Schema";
 import type { ImagePickerResult } from "expo-image-picker";
@@ -172,7 +172,6 @@ export function composerAttachmentInlineUri(
 }
 
 const OWNED_PASTED_IMAGE_DIRECTORY = "t3-composer-paste";
-const ATTACHMENT_COPY_CHUNK_BYTES = 64 * 1024;
 
 // Android's java.net.URI rejects characters expo-file-system leaves unencoded, such as `[` and `]`.
 function safeComposerAttachmentName(name: string): string {
@@ -185,7 +184,7 @@ export async function persistComposerAttachmentFile(
   maxBytes?: number,
 ): Promise<string> {
   const m = await getMessages();
-  const { Directory, File, FileMode, Paths } = await import("expo-file-system");
+  const { Directory, File, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });
   const prefix = `${uuidv4()}-`;
@@ -195,48 +194,21 @@ export async function persistComposerAttachmentFile(
     directory,
     prefix + safeComposerAttachmentName(name).slice(-nameBudget),
   );
-  const source = new File(uri);
-  const sourceSize = source.size;
-  if (
-    maxBytes !== undefined &&
-    (sourceSize === null || (sourceSize === 0 && uri.startsWith("content:")))
-  ) {
-    destination.create();
-    try {
-      const reader = source.open(FileMode.ReadOnly);
-      try {
-        const writer = destination.open(FileMode.WriteOnly);
-        try {
-          let copiedBytes = 0;
-          while (true) {
-            const chunk = await reader.readBytes(
-              Math.min(ATTACHMENT_COPY_CHUNK_BYTES, maxBytes - copiedBytes + 1),
-            );
-            if (chunk.byteLength === 0) {
-              break;
-            }
-            copiedBytes += chunk.byteLength;
-            if (copiedBytes > maxBytes) {
-              throw new ComposerFileValidationError({
-                message: fileAttachmentTooLargeMessage(name, maxBytes, m),
-              });
-            }
-            await writer.writeBytes(chunk);
-          }
-        } finally {
-          writer.close();
-        }
-      } finally {
-        reader.close();
-      }
-    } catch (error) {
-      if (destination.exists) {
-        destination.delete();
-      }
-      throw error;
+  if (maxBytes !== undefined && uri.startsWith("content:")) {
+    // Android providers may report no size or a wrong one, and copy() would store the whole file.
+    const { requireNativeModule } = await import("expo");
+    const fits = await requireNativeModule<{
+      copyContentWithinLimit(uri: string, target: string, maxBytes: number): Promise<boolean>;
+    }>("T3NativeControls").copyContentWithinLimit(uri, destination.uri, maxBytes);
+    if (!fits) {
+      throw new ComposerFileValidationError({
+        message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+      });
     }
     return destination.uri;
   }
+  const source = new File(uri);
+  const sourceSize = source.size;
 
   if (maxBytes !== undefined && sourceSize !== null && sourceSize > maxBytes) {
     throw new ComposerFileValidationError({
@@ -406,8 +378,11 @@ export async function pickComposerFiles(input: {
   const endHandoff = beginForegroundHandoff();
   let result: DocumentPickerResult;
   try {
-    // Import a readable cache copy because FileSystem may not read provider URIs directly.
-    result = await getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+    result = await getDocumentAsync({
+      multiple: true,
+      // Android would copy a file of any size here, before the attachment limit applies.
+      copyToCacheDirectory: process.env.EXPO_OS !== "android",
+    });
   } catch (cause) {
     return {
       files: [],
@@ -753,6 +728,60 @@ function isOwnedPastedImageUri(uri: string): boolean {
   } catch {
     return false;
   }
+}
+
+const PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
+
+/** iOS stages a pasted document as `<uuid>-<name>` and a pasted image as `<uuid>.<extension>`. */
+function pastedFileName(uri: string): string | null {
+  if (!isOwnedPastedImageUri(uri)) return null;
+  const fileName = decodeURIComponent(new URL(uri).pathname.split("/").at(-1) ?? "");
+  return PASTED_FILE_NAME.exec(fileName)?.[1] ?? null;
+}
+
+export function isPastedFileUri(uri: string): boolean {
+  return pastedFileName(uri) !== null;
+}
+
+export async function convertPastedFilesToAttachments(input: {
+  readonly uris: ReadonlyArray<string>;
+  /** Undefined when the server takes no file attachments. */
+  readonly maxBytes: number | undefined;
+}): Promise<{
+  readonly attachments: ReadonlyArray<DraftComposerFileAttachment>;
+  readonly error: string | null;
+}> {
+  const m = await getMessages();
+  const { File } = await import("expo-file-system");
+  const attachments: DraftComposerFileAttachment[] = [];
+  let error: string | null = null;
+  for (const uri of input.uris) {
+    const file = new File(uri);
+    const name = pastedFileName(uri) ?? file.name;
+    try {
+      if (input.maxBytes === undefined) {
+        throw new Error(m(msg("This server does not support file attachments.")));
+      }
+      attachments.push(
+        await createComposerFileAttachment({
+          uri,
+          name,
+          mimeType: file.type || "application/octet-stream",
+          sizeBytes: null,
+          maxBytes: clampFileAttachmentUploadBytes(input.maxBytes),
+        }),
+      );
+    } catch (cause) {
+      error = errorDisplayMessage(cause, m) ?? m(msg`Could not read '${{ name }}'.`);
+    } finally {
+      try {
+        if (file.exists) file.delete();
+      } catch (cause) {
+        console.warn("[composer-attachments] could not remove a pasted file", cause);
+      }
+    }
+  }
+  return { attachments, error };
 }
 
 /** Leave out existingCount when the draft store caps after its duplicate check. */

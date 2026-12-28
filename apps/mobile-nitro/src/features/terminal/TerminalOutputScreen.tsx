@@ -3,7 +3,7 @@ import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   ComposerContextId,
   type ComposerContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { msg } from "gt-i18n";
 import { useState } from "react";

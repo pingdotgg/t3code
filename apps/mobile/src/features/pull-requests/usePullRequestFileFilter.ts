@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";
 import type { ReviewParsedDiff } from "../review/reviewModel";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";

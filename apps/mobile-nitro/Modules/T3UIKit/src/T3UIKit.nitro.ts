@@ -27,6 +27,10 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  /**
+   * Caps a recorded video. Android also stops copying a picked file one byte past it, so a
+   * `sizeBytes` above it means the file is too large and its copy is cut short.
+   */
   readonly maxVideoBytes: number;
   readonly shutterLabel: string;
   readonly recordingLabel: string;
@@ -258,7 +262,8 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,
-   * fitting images to the options; the originals are left alone.
+   * fitting images to the options; the originals are left alone. A document the iOS composer
+   * staged for a paste is moved instead, and keeps its staged `<uuid>-<name>` as its name.
    */
   importAttachmentFiles(
     fileURLs: string[],

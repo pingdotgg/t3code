@@ -4,9 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collapsedSplitTransition,
+  detailScreenKey,
   nativeStackPopAction,
   nativeWorkspacePopAction,
   nativeWorkspacePopCount,
+  nextDetailScreenKeys,
   projectStackPresentation,
   projectWorkspaceStack,
   partitionStackPresentations,
@@ -285,5 +287,25 @@ describe("v5 stack handoff", () => {
         (route) => route.name === "Settings",
       ),
     ).toEqual([[home, thread], [settings, legal], [secondModal]]);
+  });
+});
+
+describe("detail screen keys", () => {
+  const providers = { key: "providers" };
+  const tools = { key: "tools" };
+  const none = { slot: undefined, byRoute: {} };
+  const mounted = (...routes: { key: string }[]) => new Set(routes.map(({ key }) => key));
+
+  it("keeps a page on its native screen when the window folds or unfolds", () => {
+    const folded = nextDetailScreenKeys(none, mounted(), [providers], undefined);
+    const unfolded = nextDetailScreenKeys(folded, mounted(providers), [providers], "providers");
+    expect(detailScreenKey(unfolded, "providers")).toBe(detailScreenKey(folded, "providers"));
+
+    // Beside the list the next page takes the screen over, and keeps it once folded.
+    const swapped = nextDetailScreenKeys(unfolded, mounted(providers), [tools], "tools");
+    expect(detailScreenKey(swapped, "tools")).toBe("providers");
+    const refolded = nextDetailScreenKeys(swapped, mounted(tools), [tools, providers], undefined);
+    expect(detailScreenKey(refolded, "tools")).toBe("providers");
+    expect(detailScreenKey(refolded, "providers")).not.toBe("providers");
   });
 });

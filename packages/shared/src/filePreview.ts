@@ -14,7 +14,7 @@ import { GENERIC_MIME_TYPES } from "./image.ts";
 import { createLegacyTextEncodingDetector } from "./legacyTextEncoding.ts";
 export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 import { parseUrl } from "./url.ts";
-import { videoMimeType } from "./video.ts";
+import { isAsxPlaylistName, isGoModuleFile, videoMimeType } from "./video.ts";
 
 const EPUB_PREVIEW_PATH = "/epub-preview.html";
 
@@ -76,13 +76,16 @@ export function filePreviewKind(
   const office = officePreviewKind(file);
   if (office) {
     if (richDocuments) return office;
-    return office === "ipynb" || mime.startsWith("text/") ? "text" : "unsupported";
+    return office === "ipynb" || mime.startsWith("text/") || mime === "application/msword"
+      ? "text"
+      : "unsupported";
   }
   const binary = binaryPreviewKind(file);
   if (binary) return binary;
   if (mime === "application/pdf") return "pdf";
   if (mime === "text/html") return "html";
-  if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+  if (mime === "text/markdown" || mime === "text/x-markdown" || mime === "text/mdx")
+    return "markdown";
   // Linux's MIME database assigns .mdx to Sega 32X ROMs; text decoding still rejects binary bytes.
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
@@ -94,11 +97,14 @@ export function filePreviewKind(
   if (extension === ".otf" && mime === "application/vnd.oasis.opendocument.formula-template")
     return richDocuments ? "font" : "unsupported";
   if (mime.startsWith("image/")) return "image";
+  // PLS and ASX playlists are text that no browser plays; Chromium still labels them audio/* or video/*.
+  if (mime === "audio/x-scpls" || mime === "audio/x-ms-asx" || isAsxPlaylistName(name))
+    return "text";
+  // HLS streams (.m3u8) can carry the same MIME type as a text playlist.
+  if (extension === ".m3u" && (mime === "audio/x-mpegurl" || mime === "audio/mpegurl"))
+    return "text";
+  if (isGoModuleFile(name, mime)) return "text";
   if (mime.startsWith("video/") && !generic) return "video";
-  // Linux also labels go.mod as a tracker-module song.
-  if (mime === "audio/x-mod" && /(?:^|[\\/])go\.mod$/.test(name)) return "text";
-  // PLS playlists are INI text that no browser plays; Chromium still labels them audio/x-scpls.
-  if (mime === "audio/x-scpls") return "text";
   if (mime.startsWith("audio/")) return "audio";
   if (generic) {
     if (extension === ".pdf") return "pdf";
@@ -184,6 +190,8 @@ export function officePreviewKind(file: {
         mime === "text/plain" ||
         ((kind === "docx" || kind === "xlsx" || kind === "pptx") &&
           (mime === "application/x-ole-storage" || mime === "application/cdfv2")) ||
+        // Windows labels .rtf files as Word documents when Word is installed.
+        (kind === "rtf" && mime === "application/msword") ||
         (kind === "ipynb" && mime === "application/json")) &&
       file.name.toLowerCase().endsWith(`.${kind}`)
     )
