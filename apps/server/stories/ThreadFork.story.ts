@@ -264,6 +264,50 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   );
 
   it.effect(
+    "sends a merged side chat again when its message is edited, and drops it when rewound past",
+    () => {
+      const parent = Thread.ref("merge-edit-parent");
+      const side = Thread.ref("merge-edit-side");
+      const rewindTo = (ordinal: number) => [
+        Story.advance("1 second"),
+        Story.when(Thread.rollback(parent, ordinal, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: parent }),
+        Story.succeed(Provider.rollbackThread),
+      ];
+      const parentTurn = (text: string, seen: string | RegExp) => [
+        Story.when(Thread.send(parent, text)),
+        ...Story.turnStarts(parent, seen),
+        Story.emit(Provider.turnCompleted(parent)),
+      ];
+      return story(
+        ...Story.runningTurn(parent, "start feature"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "which cache?")),
+        Story.call(Provider.forkThread, { threadId: side }),
+        Story.succeed(Provider.forkThread),
+        ...Story.turnStarts(side, /which cache\?$/),
+        Story.emit(Provider.assistantMessage(side, "SIDE_RESULT")),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.when(Thread.mergeBack(side, parent)),
+        ...parentTurn("use it", /SIDE_RESULT[\s\S]*use it$/),
+
+        ...rewindTo(1),
+        ...parentTurn("use it, but smaller", /SIDE_RESULT[\s\S]*use it, but smaller$/),
+        ...parentTurn("next", "next"),
+
+        // A second edit, now two turns back, still sends it.
+        ...rewindTo(1),
+        ...parentTurn("use it once more", /SIDE_RESULT[\s\S]*use it once more$/),
+
+        // The replaced first message was written before the merge.
+        ...rewindTo(0),
+        ...parentTurn("start over", "start over"),
+      );
+    },
+  );
+
+  it.effect(
     "keeps a fork's inherited history visible after the source rolls back, and excludes turns rewound before the fork",
     () => {
       const source = Thread.ref("fork-rollback-source");

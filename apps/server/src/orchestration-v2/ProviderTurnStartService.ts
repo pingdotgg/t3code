@@ -1181,6 +1181,35 @@ export const layer: Layer.Layer<
             source.status === "rolled_back" &&
             source.ordinal >= contextBoundary,
         );
+      // Editing the message that used a merge-back moves it to this run, so a second edit finds
+      // it too. Rewinding past that message, or moving on without it, drops it.
+      const movedMergeBacks = projection.contextHandoffs.flatMap((handoff) => {
+        const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
+        const rewoundAt = source?.status === "rolled_back" ? source.completedAt : null;
+        return handoff.strategy === "fork_delta_summary" &&
+          run.freshContext !== true &&
+          source !== undefined &&
+          rewoundAt !== null &&
+          source.ordinal >= contextBoundary &&
+          !projection.runs.some((other) =>
+            other.ordinal < source.ordinal
+              ? other.status === "rolled_back" &&
+                other.completedAt !== null &&
+                other.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds
+              : other.ordinal > source.ordinal &&
+                other.ordinal < run.ordinal &&
+                other.status !== "rolled_back" &&
+                other.startedAt !== null,
+          )
+          ? [
+              {
+                ...handoff,
+                targetRunId: run.id,
+                toProviderThreadId: run.providerThreadId ?? handoff.toProviderThreadId,
+              },
+            ]
+          : [];
+      });
       const deliveredAttemptIds = new Set<RunAttemptId | null>();
       const deferredAttemptIds = new Set<RunAttemptId | null>();
       for (const turn of projection.providerTurns) {
@@ -1279,7 +1308,7 @@ export const layer: Layer.Layer<
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
-      const handoffs = projection.contextHandoffs.filter(
+      const handoffs = [...projection.contextHandoffs, ...movedMergeBacks].filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
@@ -3541,6 +3570,7 @@ export const layer: Layer.Layer<
           ],
         });
       });
+      for (const handoff of movedMergeBacks) yield* persistHandoff(handoff);
       const isCachedCommand = Effect.fnUntraced(function* (name: string) {
         if (Option.isNone(providerRegistry)) return false;
         const provider = (yield* providerRegistry.value.getProviders).find(
