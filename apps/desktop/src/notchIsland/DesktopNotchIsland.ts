@@ -61,6 +61,8 @@ function labels() {
     mediaNext: m(msg("Next track")),
     mediaPlay: m(msg("Play")),
     mediaPause: m(msg("Pause")),
+    mediaMute: m(msg("Mute")),
+    mediaUnmute: m(msg("Unmute")),
     mediaVolume: m(msg("System volume")),
     mediaFixedVolume: m(msg("Adjust volume on the output device")),
     allow: m(msg("Allow")),

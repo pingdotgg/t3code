@@ -248,6 +248,8 @@ struct NotchIslandLabels: Decodable, Equatable {
     var mediaNext = "Next track"
     var mediaPlay = "Play"
     var mediaPause = "Pause"
+    var mediaMute = "Mute"
+    var mediaUnmute = "Unmute"
     var mediaVolume = "System volume"
     var mediaFixedVolume = "Adjust volume on the output device"
 
@@ -256,6 +258,7 @@ struct NotchIslandLabels: Decodable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case mediaMute, mediaUnmute
         case mediaIdle, mediaPermission, mediaPrevious, mediaNext, mediaPlay, mediaPause, mediaVolume, mediaFixedVolume
         case empty, openApp, needYou, working, approval, input, plan
         case stateWorking, completed, stateFailed, review, needsYouTitle, readyForReview
@@ -301,6 +304,8 @@ struct NotchIslandLabels: Decodable, Equatable {
         mediaNext = try read(.mediaNext, base.mediaNext)
         mediaPlay = try read(.mediaPlay, base.mediaPlay)
         mediaPause = try read(.mediaPause, base.mediaPause)
+        mediaMute = try read(.mediaMute, base.mediaMute)
+        mediaUnmute = try read(.mediaUnmute, base.mediaUnmute)
         mediaVolume = try read(.mediaVolume, base.mediaVolume)
         mediaFixedVolume = try read(.mediaFixedVolume, base.mediaFixedVolume)
     }
