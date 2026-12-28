@@ -31,17 +31,20 @@ default or sync promise.
 
 Orchestration state is decided as events, and persisted projections are the source of truth once
 applied. The [orchestrator](../../apps/server/src/orchestration-v2/Orchestrator.ts) serializes
-commands and decides events without doing I/O.
+commands and decides events from current state.
 [EventSink](../../apps/server/src/orchestration-v2/EventSink.ts) commits events, persisted
 projections, command receipts, and outbox effects in one database transaction, then notifies
 subscribers.
 
 The [effect worker](../../apps/server/src/orchestration-v2/EffectWorker.ts) runs side effects after
 commit and feeds results back as commands. A command acknowledgement therefore means intent
-committed, not that provider, checkpoint, or follow-up work finished. Never put external I/O in
-command decisions or the database transaction. Effects tied to a lost provider process are retired
-on recovery rather than replayed. Effects run in separate worker lanes by kind so a hung provider
-call cannot hold up a Stop or cleanup, but one thread's effects still run in order across lanes.
+committed, not that provider, checkpoint, or follow-up work finished. Never put external I/O in the
+database transaction. Keep it out of command decisions too, except for short local file system reads
+that decide whether to accept the command: moving a thread checks that the destination folder
+exists, and a rewind that restores files resolves real paths to check that no other thread shares
+the worktree. Effects tied to a lost provider process are retired on recovery rather than replayed.
+Effects run in separate worker lanes by kind so a hung provider call cannot hold up a Stop or
+cleanup, but one thread's effects still run in order across lanes.
 
 The event log retains only a bounded replay window, so projections cannot be rebuilt from scratch
 from the log. Retained events must remain decodable across upgrades: schema changes affect stored
@@ -76,9 +79,12 @@ from local clocks or PR caches.
 
 ## Desktop process isolation
 
-Native modules never load on the Electron main process startup path. Native capabilities that can
-crash or stall (such as accessibility or window-capture helpers) run in isolated child processes or
-workers with deadlines, never as top-level imports in main.
+Native capabilities that can crash or stall (such as accessibility or window-capture helpers) run in
+isolated child processes or workers with deadlines. The Electron main process loads native modules
+itself only through dynamic imports, never top-level ones, and anything it loads during startup can
+delay or crash the launch. Keep that to short system calls startup needs, such as the Windows
+registry reads through `ffi-rs` and `koffi` before the first window. Clerk's bridge also loads
+`@clerk/electron-passkeys` there, before Electron is ready.
 
 See the [glossary](./00_glossary.md) for shared terms and the
 [development runbook](../operations/00_development.md) for setup and checks.

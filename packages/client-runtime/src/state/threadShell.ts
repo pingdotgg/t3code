@@ -96,11 +96,15 @@ export function movedThreadCopyKeys(
   threads: ReadonlyArray<
     Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
       readonly handoff?: EnvironmentThreadShell["handoff"];
+      readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
     }
   >,
 ): ReadonlySet<string> {
+  const copies = new Set<string>();
   const departed: Array<{ readonly key: string; readonly continuesAs: string }> = [];
   for (const thread of threads) {
+    // A source that went offline before this client heard of the move has a copy without `handoff`.
+    if (thread.movedFrom !== undefined) copies.add(threadKey(thread.movedFrom));
     if (thread.handoff?.state === "departed") {
       departed.push({
         key: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
@@ -111,13 +115,16 @@ export function movedThreadCopyKeys(
       });
     }
   }
-  if (departed.length === 0) return new Set();
+  if (departed.length === 0) return copies;
   const listed = new Set(
     threads.map((thread) =>
       threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
     ),
   );
-  return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
+  for (const copy of departed) {
+    if (listed.has(copy.continuesAs)) copies.add(copy.key);
+  }
+  return copies;
 }
 
 // Subagents, side chats and tasks delegated from a listed parent have no list row,

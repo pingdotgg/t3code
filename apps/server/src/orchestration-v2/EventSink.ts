@@ -190,7 +190,7 @@ export interface EventSinkV2Shape {
     readonly keepStoredContextUsage?: boolean;
     /** Leaves out each provider-turn.updated whose stored turn has already ended. */
     readonly keepEndedProviderTurns?: boolean;
-    /** Also refuse unless each of these turns is still stored as cancelled or interrupted. */
+    /** Let pending completions settle, then refuse unless each turn is still cancelled or interrupted. */
     readonly whileProviderTurnsStopped?: ReadonlyArray<ProviderTurnId>;
   }) => Effect.Effect<
     {
@@ -1064,7 +1064,7 @@ const layerBase: Layer.Layer<
           "orchestration_v2.thread_id": input.threadId,
         });
 
-        return yield* commitThenPublish(
+        const write = commitThenPublish(
           [input.threadId, ...projectedThreadIds(input.events)],
           Effect.gen(function* () {
             const rows = yield* sql<{
@@ -1117,10 +1117,15 @@ const layerBase: Layer.Layer<
                   AND status NOT IN ('cancelled', 'interrupted')
                 LIMIT 1
               `;
-              if (reported.length > 0) {
+              const reports =
+                reported.length > 0
+                  ? []
+                  : coordinator.pendingTurnReports(input.whileProviderTurnsStopped);
+              if (reported.length > 0 || reports.length > 0) {
                 return {
                   committed: false as const,
                   storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                  reports,
                 };
               }
             }
@@ -1173,6 +1178,14 @@ const layerBase: Layer.Layer<
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
         );
+        // A completion needs this same writer. Outside the transaction wait for just one
+        // report, since a second subscriber may still be processing a copy of the same event.
+        let result = yield* write;
+        while (result.reports?.length) {
+          yield* Effect.raceAll(result.reports);
+          result = yield* write;
+        }
+        return result;
       },
     );
 
