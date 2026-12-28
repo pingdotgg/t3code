@@ -86,7 +86,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
           >
             {getDisplayModelName(model)}
             {/* The logo is decorative, so name the provider for screen readers. */}
-            <span className="sr-only">, {props.providerDisplayName}</span>
+            <span className="sr-only">
+              , {props.providerDisplayName}
+              {props.subProvider && !props.showSubProvider ? `, ${props.subProvider}` : null}
+            </span>
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
           {props.showNewBadge ? (
