@@ -345,12 +345,15 @@ it.effect("keeps older Scratch threads movable when both home paths are register
       const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
       yield* scratch.ensureScratchProject;
       const home = yield* fs.makeTempDirectoryScoped();
-      for (const [id, command] of [
-        ["old", "scratch-project:old"],
-        ["manual", "project:manual"],
+      const otherBaseDir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(otherBaseDir, "scratch"));
+      for (const [id, command, target, isScratch] of [
+        ["old", "scratch-project:old", baseDir, true],
+        ["manual", "project:manual", baseDir, false],
+        ["other", "scratch-project:other", otherBaseDir, false],
       ] as const) {
         const alias = path.join(home, id);
-        yield* fs.symlink(baseDir, alias);
+        yield* fs.symlink(target, alias);
         const workspaceRoot = path.join(alias, "scratch");
         const projectId = ProjectId.make(id);
         yield* projects.create({
@@ -359,7 +362,7 @@ it.effect("keeps older Scratch threads movable when both home paths are register
           title: "No project",
           workspaceRoot,
         });
-        assert.equal(yield* scratch.isScratchProject(projectId), id === "old");
+        assert.equal(yield* scratch.isScratchProject(projectId), isScratch);
         const folder = yield* scratch.folderForThread({
           projectId,
           threadId: ThreadId.make(`thread:${id}`),
@@ -367,7 +370,7 @@ it.effect("keeps older Scratch threads movable when both home paths are register
         });
         assert.deepEqual(
           Option.map(folder, path.dirname),
-          id === "old" ? Option.some(workspaceRoot) : Option.none(),
+          isScratch ? Option.some(workspaceRoot) : Option.none(),
         );
       }
     }),
