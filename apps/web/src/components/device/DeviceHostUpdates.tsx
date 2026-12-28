@@ -23,6 +23,11 @@ export function DeviceHostUpdates({
         const status = state.hostStatuses[host.id];
         if (!status || !["installing", "starting", "failed"].includes(status.status)) return null;
         const failed = status.status === "failed";
+        const platformFailure =
+          status.detail &&
+          host.platforms.some(
+            (platform) => !platform.available && platform.reason === status.detail,
+          );
         return (
           <div
             key={host.id}
@@ -39,7 +44,7 @@ export function DeviceHostUpdates({
                       ? gt`Installing device tools…`
                       : gt`Starting device tools…`)}
               </p>
-              {failed ? (
+              {failed && !platformFailure ? (
                 <p className="mt-1 text-muted-foreground">
                   <T>
                     Check the host connection and network access, then retry. Your device settings

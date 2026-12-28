@@ -113,10 +113,23 @@ const commandArgs = (script: string) => [
   "-c",
   quoteRemoteArg(remoteDeviceEnvironment + script),
 ];
+const isSshCommandError = Schema.is(SshCommandError);
+
+// Match the bootstrap's full diagnostic, but only publish the reason from its structured probe.
+const unavailablePlatformReason = (cause: unknown, platforms: DeviceHostSummary["platforms"]) => {
+  if (!isSshCommandError(cause) || cause.exitCode !== 1 || platforms.some((p) => p.available))
+    return undefined;
+  const expected = platforms.map((p) => p.reason).join(" ");
+  return cause.stderr.split(/\r?\n/u).includes(expected)
+    ? platforms.find((p) => p.platform === "android")?.reason
+    : undefined;
+};
+
 const bootstrap = (
   config: SshDeviceHostConfig,
   owner: string,
   mode: "probe" | "start" | "agent-start" | "stop-agent" | "stop",
+  platforms?: DeviceHostSummary["platforms"],
 ) =>
   runSshCommand(targetFor(config), {
     preHostArgs: identityArgs(config),
@@ -127,11 +140,15 @@ const bootstrap = (
     timeoutMs: mode === "start" || mode === "agent-start" ? 1_300_000 : 45_000,
   }).pipe(
     Effect.mapError(
-      (cause) => new DeviceHost.DeviceHostError({ hostId: config.id, step: mode, cause }),
+      (cause) =>
+        new DeviceHost.DeviceHostError({
+          hostId: config.id,
+          step: mode,
+          cause,
+          platformReason: platforms && unavailablePlatformReason(cause, platforms),
+        }),
     ),
   );
-
-const isSshCommandError = Schema.is(SshCommandError);
 
 // ssh exits 255 for its own failures; the remote bootstrap never does.
 const SSH_CONNECT_FAILURES: ReadonlyArray<readonly [SshConnectError["reason"], RegExp]> = [
@@ -355,7 +372,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     DeviceHost.DeviceHostError
   > {
     activated = true;
-    const result = yield* provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start"));
+    const result = yield* provide(
+      bootstrap(config, owner, wantsAgent ? "agent-start" : "start", summary.platforms),
+    );
     yield* onStatus("starting");
     const remote = yield* decodeStarted(result.stdout.trim()).pipe(
       Effect.mapError(
