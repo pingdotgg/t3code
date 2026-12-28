@@ -85,7 +85,8 @@ const make = Effect.gen(function* () {
       message.thread_id AS "threadId",
       message.created_at AS "sentAt",
       json_extract(message.payload_json, '$.creationSource') AS "source",
-      substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 200) AS "opening",
+      -- Past the 255 bytes a file name can have, so a path always shows its second slash.
+      substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 300) AS "opening",
       run.run_id AS "runId",
       COALESCE(run.provider, thread.default_provider) AS "driver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
