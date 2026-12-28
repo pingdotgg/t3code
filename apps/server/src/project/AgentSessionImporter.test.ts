@@ -627,10 +627,10 @@ it.effect("re-import brings a continued transcript into an import thread with no
     );
 
     expect(yield* (yield* makeImporter([continued])).run).toMatchObject({ skippedCount: 0 });
-    const reimported = yield* projections.getThreadRecords(threadId, [
-      "messages",
-      "providerThreads",
-    ]);
+    // The window a client opens the thread with.
+    const { projection: reimported } = yield* projections.getThreadSnapshotWindow(threadId, {
+      rowLimit: 10,
+    });
     expect(reimported.messages.map((message) => message.text)).toEqual([
       "Fix it",
       "Fixed",
