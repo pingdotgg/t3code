@@ -658,7 +658,6 @@ const launchesThread = McpToolAccess.startsThreads(
           threadId: thread.id,
           projectId: thread.projectId,
           runId: run.id,
-          messageId: null,
           link: link ?? null,
         });
       return {
@@ -688,7 +687,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             threadId: launched.threadId,
             projectId: launched.projectId,
             runId: launched.runId,
-            messageId: null,
             link: launched.link ?? null,
           });
         // A task or a workflow step there belongs to its run here, not to a group.

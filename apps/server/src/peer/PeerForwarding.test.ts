@@ -23,7 +23,7 @@ import { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { SourceControlCloneRepositoryInput } from "@t3tools/contracts/sourceControl";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -709,8 +709,15 @@ it.effect("an agent here works on a linked environment's threads within its own 
 
       // A plan-mode agent here may not steer that thread there: the box
       // refuses it, because the call carries the agent's own modes.
+      const overWire = vi.spyOn(a.peers, "call");
       const planned = yield* a.call("thread:laptop-plan", "t3_thread_send", {
         environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Change course.",
+        notifyOnCompletion: true,
+      });
+      // An older version there refuses an argument it does not know.
+      expect(overWire.mock.lastCall?.[0].arguments).toEqual({
         threadId: boxThread,
         message: "Change course.",
       });

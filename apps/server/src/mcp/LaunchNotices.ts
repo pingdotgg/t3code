@@ -42,8 +42,8 @@ export interface LaunchNotice {
   /** Read only for a thread here; a send to a linked environment does not learn it. */
   readonly projectId: ProjectId | null;
   readonly runId: RunId;
-  /** The `t3_thread_send` message the caller asked about; null for a launch. */
-  readonly messageId: MessageId | null;
+  /** The `t3_thread_send` message the caller asked about; absent for a launch. */
+  readonly messageId?: MessageId | null;
   readonly link: string | null;
 }
 
@@ -104,7 +104,7 @@ const make = Effect.gen(function* () {
       if (notice.projectId === null) return undefined;
       const result = yield* threads.waitForThread({
         ...wait,
-        ...(notice.messageId === null ? {} : { messageId: notice.messageId }),
+        ...(notice.messageId == null ? {} : { messageId: notice.messageId }),
         projectId: notice.projectId,
         timeoutMs: Duration.toMillis(remaining),
       });
@@ -161,7 +161,7 @@ const make = Effect.gen(function* () {
     // Stable ids make a second delivery a replay, also of another notice for the same run.
     const key = `${callerId}:${environmentId ?? "here"}:${threadId}:${ended.runId}`;
     const [asked, label] =
-      notice.messageId === null ? ["launched", "Launched"] : ["messaged", "Messaged"];
+      notice.messageId == null ? ["launched", "Launched"] : ["messaged", "Messaged"];
     const where = environmentId === null ? "" : ` environmentId ${environmentId}`;
     yield* threads.dispatch({
       type: "message.dispatch",
@@ -223,7 +223,7 @@ const make = Effect.gen(function* () {
           message_id, link, expires_at
         ) VALUES (
           ${noticeKey(notice)}, ${notice.callerId}, ${notice.environmentId}, ${notice.threadId},
-          ${notice.projectId ?? ""}, ${notice.runId}, ${notice.messageId}, ${notice.link},
+          ${notice.projectId ?? ""}, ${notice.runId}, ${notice.messageId ?? null}, ${notice.link},
           ${expiresAt}
         )
         ON CONFLICT (notice_key) DO NOTHING

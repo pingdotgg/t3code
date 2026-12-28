@@ -115,7 +115,6 @@ it.effect(
           threadId,
           projectId: ProjectId.make("project:linked"),
           runId,
-          messageId: null,
           link: null,
         });
         yield* Deferred.await(waiting);
