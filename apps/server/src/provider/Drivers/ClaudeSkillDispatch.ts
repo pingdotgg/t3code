@@ -1,5 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import { editUserTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 
@@ -32,21 +32,17 @@ export function claudeSkillSteerText(
   text: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
 ): string | undefined {
-  const invoked = new Set(
-    Array.from(
-      userTextOfExpandedCitations(text).matchAll(SKILL_MENTION_PATTERN),
-      (match) => match[2],
-    ),
-  );
   let mentionsSkill = false;
   let mentionsUserOnlySkill = false;
-  const steerText = text.replace(SKILL_MENTION_PATTERN, (match, lead: string, name: string) => {
-    const skill = invoked.has(name) ? skills.get(name) : undefined;
-    if (!skill) return match;
-    mentionsSkill = true;
-    mentionsUserOnlySkill ||= skill.userInvocationOnly === true;
-    return `${lead}/${name}`;
-  });
+  const steerText = editUserTextOfExpandedCitations(text, (userText) =>
+    userText.replace(SKILL_MENTION_PATTERN, (match, lead: string, name: string) => {
+      const skill = skills.get(name);
+      if (!skill) return match;
+      mentionsSkill = true;
+      mentionsUserOnlySkill ||= skill.userInvocationOnly === true;
+      return `${lead}/${name}`;
+    }),
+  );
   return mentionsUserOnlySkill || (mentionsSkill && SLASH_COMMAND_PATTERN.test(text.trimStart()))
     ? undefined
     : steerText;

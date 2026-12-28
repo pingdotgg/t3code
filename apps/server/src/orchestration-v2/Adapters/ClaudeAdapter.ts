@@ -1,5 +1,6 @@
 import * as Layer from "effect/Layer";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
@@ -18397,7 +18398,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
             }
             // Read again rather than from `runningTurnSkills`: a skill can become user-only mid-turn.
-            const skills = hasClaudeSkillMention(turnInput.message.text)
+            const skills = hasClaudeSkillMention(
+              userTextOfExpandedCitations(turnInput.message.text),
+            )
               ? yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd)
               : undefined;
             if (skills && claudeSkillSteerText(turnInput.message.text, skills) === undefined) {

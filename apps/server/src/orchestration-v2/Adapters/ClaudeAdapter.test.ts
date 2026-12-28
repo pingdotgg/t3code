@@ -4604,30 +4604,38 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           ],
         );
 
-        const cite = (comment: string) =>
+        const cite = (comment: string, named = "$deploy") =>
           expandAssistantCitationsForProvider(
             serializeAssistantCitation({
               version: 1,
               environmentId: EnvironmentId.make("environment-1"),
               threadId: ThreadId.make("thread-1"),
               messageId: MessageId.make("message-1"),
-              text: "My attempt to invoke $deploy was blocked.",
+              text: `My attempt to invoke ${named} was blocked.`,
               start: 0,
               end: 41,
-              prefix: "Use $deploy now. ",
-              suffix: " Then $deploy again.",
+              prefix: `Use ${named} now. `,
+              suffix: ` Then ${named} again.`,
               comment,
             }),
           );
         // Only the user's own words invoke a skill: the quote names a user-only one throughout.
-        const declinedComment = cite("then run $deploy on it");
-        assert.isTrue(yield* needsOwnTurn(declinedComment));
-        const declined = yield* h.steerTurn(next, declinedComment).pipe(Effect.flip);
-        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
-        const invoking = cite("then run $full-send on it");
+        for (const prompt of [
+          cite("then run $deploy on it"),
+          cite("$deploy staging"),
+          cite("$deploy staging", "it"),
+        ]) {
+          assert.isTrue(yield* needsOwnTurn(prompt), prompt);
+          const declined = yield* h.steerTurn(next, prompt).pipe(Effect.flip);
+          assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError", prompt);
+        }
         const quoting = cite("Why was it blocked?");
         for (const [prompt, steered] of [
-          [invoking, invoking.replace("$full-send", "/full-send")],
+          [cite("then run $full-send on it"), cite("then run /full-send on it")],
+          [
+            cite('$full-send\n"it" <now>', "$full-send"),
+            cite('/full-send\n"it" <now>', "$full-send"),
+          ],
           [quoting, quoting],
         ] as const) {
           assert.isFalse(yield* needsOwnTurn(prompt));
