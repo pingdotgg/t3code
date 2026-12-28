@@ -459,6 +459,7 @@ function withinOneEditSlice(
 const WHOLE_WORD = 1;
 // The bonus for a field equal to the whole query lifts a whole word to this.
 const WHOLE_NAME = 1.5;
+const NAME_PHRASE_BONUS = 0.25;
 const MID_WORD = 0.3;
 const TYPO = 0.45;
 // Whole words typed together are exact, so they rank with typos and above
@@ -1168,7 +1169,7 @@ function matchExactPhrase(
   const bonus = wholeName
     ? WHOLE_NAME - WHOLE_WORD
     : primaryRange !== undefined && words.length > 1
-      ? 0.25
+      ? NAME_PHRASE_BONUS
       : 0;
   return {
     quality: best + bonus,
@@ -1287,10 +1288,11 @@ function matchSearchFields(
       !exact && preparedTokens.length > 1 ? primary.text.indexOf(normalizedQuery[0]!) : -1;
     while (start !== -1 && wordEndAt(primary.text, normalizedQuery, start) === -1)
       start = primary.text.indexOf(normalizedQuery[0]!, start + 1);
-    quality += exact ? WHOLE_NAME - WHOLE_WORD : start !== -1 ? 0.25 : 0;
+    quality += exact ? WHOLE_NAME - WHOLE_WORD : start !== -1 ? NAME_PHRASE_BONUS : 0;
   } else if (primary) {
     if (primary.text === normalizedQuery) quality += WHOLE_NAME - WHOLE_WORD;
-    else if (preparedTokens.length > 1 && primary.text.includes(normalizedQuery)) quality += 0.25;
+    else if (preparedTokens.length > 1 && primary.text.includes(normalizedQuery))
+      quality += NAME_PHRASE_BONUS;
   }
   let resolvedRanges: ReadonlyArray<SearchRange>;
   if (primaryRanges !== null) {
@@ -2691,7 +2693,7 @@ export function rankMessageMatches<
       const matchTier = isMessagePhraseMatch(quality) ? 2 : quality >= MESSAGE_PREFIX ? 1 : 0;
       if (options?.withoutTitleMatches) {
         const titleMatch = scoreThreadSearch(normalizedQuery, subject, now, { picks: false });
-        if (titleMatch !== null && (matchTier < 2 || isWholeNameMatch(titleMatch.quality)))
+        if (titleMatch !== null && (matchTier < 2 || isNamePhraseMatch(titleMatch.quality)))
           return [];
       }
       const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
@@ -2723,8 +2725,13 @@ export const PALETTE_MESSAGE_LIMIT = 10;
 /** Next to matching threads, other groups show only their best few rows. */
 export const PALETTE_SECONDARY_LIMIT = 3;
 
-export function isWholeNameMatch(quality: number): boolean {
+function isWholeNameMatch(quality: number): boolean {
   return quality >= WHOLE_NAME;
+}
+
+/** The name holds the whole query together, so it outranks a message that does. */
+export function isNamePhraseMatch(quality: number): boolean {
+  return quality >= WHOLE_WORD + NAME_PHRASE_BONUS;
 }
 
 // Whole words and prefixes share a class so "Compact" does not lift settings over "Compaction".
