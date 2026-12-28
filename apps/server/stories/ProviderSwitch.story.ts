@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RuntimeRequestId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UNANSWERED_QUESTION } from "../src/orchestration-v2/QueuedInputQuestionReactor.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -112,6 +113,48 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.projection(t, ({ runs }) => {
           assert.equal(runs[3]?.providerThreadId, runs[1]?.providerThreadId);
           assert.equal(runs[4]?.providerThreadId, runs[0]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["agent", "user"] as const)(
+    "[#64310] an answer from %s queued for another session holds a live question only for a person",
+    (createdBy) => {
+      const t = Thread.ref(`scheduled-ask-live-${createdBy}`);
+      const live = RuntimeRequestId.make("live");
+      const questions = [{ id: "db", header: "Database", question: "Use Postgres?", options: [] }];
+      return story(
+        ...scheduledRunAsks(t),
+        Story.when(Thread.send(t, "keep planning")),
+        Story.turnStarts(t, /keep planning$/),
+        Story.emit(Provider.userInputRequest(t, { id: live, questions })),
+        Story.when(
+          Thread.respond(t, "ask", {
+            answers: { q: "Yes" },
+            createdBy,
+            creationSource: createdBy === "agent" ? "mcp" : "web",
+          }),
+        ),
+        ...(createdBy === "agent"
+          ? [
+              Story.call(Provider.respondToRuntimeRequest, {
+                threadId: t,
+                requestId: live,
+                feedback: UNANSWERED_QUESTION,
+                decision: undefined,
+                answers: undefined,
+              }),
+              Story.succeed(Provider.respondToRuntimeRequest),
+            ]
+          : []),
+        Story.projection(t, ({ runtimeRequests }) => {
+          const request = runtimeRequests.find(({ id }) => id === live);
+          assert.equal(request?.status, "pending");
+          assert.equal(
+            request?.responseCapability.type,
+            createdBy === "agent" ? "message" : "live",
+          );
         }),
       );
     },

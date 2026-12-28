@@ -111,9 +111,13 @@ export const layer = Layer.effectDiscard(
         waiting.map((run) => run.userMessageId),
       );
       // A person queues a follow-up to run after the work they are asked about, so it waits for
-      // their answer, wherever it stands in the queue.
+      // their answer, wherever it stands in the queue. An agent's answer to an earlier question is
+      // stamped as the user's too, but only a person's names the client it came from.
       return [...messages.values()].some(
-        (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
+        (message) =>
+          message.createdBy === "user" &&
+          message.creationSource !== "server" &&
+          message.scheduledTaskId === undefined,
       )
         ? []
         : questions;
