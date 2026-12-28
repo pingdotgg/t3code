@@ -507,7 +507,10 @@ const make = Effect.gen(function* () {
           yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
           yield* fileSystem.copyFile(uploads[index]!.path, path);
           stored.push(attachment);
-          yield* fileSystem.chmod(path, ATTACHMENT_FILE_MODE).pipe(Effect.ignore);
+          // Agents see the file only after the owner sends it, so the guest does not wait for this.
+          yield* fileSystem
+            .chmod(path, ATTACHMENT_FILE_MODE)
+            .pipe(Effect.ignore, Effect.forkDetach({ startImmediately: true }));
           yield* documents.ensure(path);
         }).pipe(Effect.mapError(() => uploadFailed)),
       { discard: true },

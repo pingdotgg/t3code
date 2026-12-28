@@ -2980,7 +2980,7 @@ it.effect("a git action that fails partway still refreshes the repository status
   }),
 );
 
-it.effect("a resent image replaces its own read-only file", () =>
+it.effect("a resent image keeps its read-only file, also when two resends overlap", () =>
   Effect.gen(function* () {
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -3000,6 +3000,14 @@ it.effect("a resent image replaces its own read-only file", () =>
     const [first] = yield* persist;
     assert.deepEqual(yield* persist, [first]);
     const file = `${attachmentsDir}/${first!.id}.png`;
+    const overlapping = Effect.all([persist, persist], { concurrency: 2 });
+    assert.deepEqual(yield* overlapping, [[first], [first]]);
+    assert.deepEqual(yield* fileSystem.readFile(file), Uint8Array.of(1, 2, 3));
+
+    // A write that was cut short leaves a read-only file with only some of the bytes.
+    yield* fileSystem.remove(file);
+    yield* fileSystem.writeFile(file, Uint8Array.of(1), { mode: 0o444 });
+    assert.deepEqual(yield* overlapping, [[first], [first]]);
     assert.deepEqual(yield* fileSystem.readFile(file), Uint8Array.of(1, 2, 3));
     assert.equal((yield* fileSystem.stat(file)).mode & 0o222, 0);
   }).pipe(

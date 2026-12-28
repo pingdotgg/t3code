@@ -140,6 +140,7 @@ import {
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -1080,6 +1081,9 @@ function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
 }
 
+// Every connection has its own handlers, and a client can resend a message on a new one.
+const inlineImageLocks = Effect.runSync(KeyedLock.make<string>());
+
 export const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (
   input: PersistChatAttachmentsInput,
 ) {
@@ -1128,11 +1132,16 @@ export const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachment
       const filePath = path.join(config.attachmentsDir, attachmentRelativePath(persisted)!);
       const write = fileSystem.writeFile(filePath, bytes, { mode: ATTACHMENT_FILE_MODE });
       yield* write.pipe(
-        // A retry keeps the id, so its read-only file may already be there.
+        // A retry keeps the id, so its read-only file is already there, cut short if a write failed.
         Effect.catchIf(
           (error) => error.reason._tag === "PermissionDenied",
-          () => fileSystem.remove(filePath, { force: true }).pipe(Effect.andThen(write)),
+          Effect.fnUntraced(function* () {
+            if (Buffer.from(yield* fileSystem.readFile(filePath)).equals(bytes)) return;
+            yield* fileSystem.remove(filePath, { force: true });
+            yield* write;
+          }),
         ),
+        (persist) => inlineImageLocks.withLock(filePath, persist),
         Effect.mapError(
           (cause) =>
             new PersistChatAttachmentsError({
