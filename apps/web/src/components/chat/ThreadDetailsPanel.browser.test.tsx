@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   statusAtom: null as unknown,
   refsAtom: null as unknown,
   commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
+  checkout: null as Promise<boolean> | null,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -185,7 +186,20 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
       switchRef: {
         ...actual.vcsEnvironment.switchRef,
         run: (_registry: unknown, target: { input: { refName: string } }) =>
-          Effect.succeed({ refName: target.input.refName }),
+          Effect.promise(async () => (await state.checkout) ?? true).pipe(
+            Effect.flatMap((done) => {
+              if (!done) return Effect.fail("refused");
+              const { refName } = target.input;
+              // The server publishes the new branch before it answers a checkout.
+              if (state.checkout) {
+                appAtomRegistry.update(
+                  state.statusAtom as Atom.Writable<AsyncResult.AsyncResult<object>>,
+                  AsyncResult.map((status) => ({ ...status, refName })),
+                );
+              }
+              return Effect.succeed({ refName });
+            }),
+          ),
       } as never,
     },
     // Every commit waits for the hook, which rejects it.
@@ -218,6 +232,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { GitActionsControl } from "../GitActionsControl";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -302,6 +317,7 @@ function setup(input: {
       )
     : null;
   state.commitHook = Promise.withResolvers();
+  state.checkout = null;
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
@@ -461,6 +477,58 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     envMode: "worktree",
   });
 });
+
+it.each([
+  { name: "sends on the picked branch", done: true, sends: true, branch: "feature" },
+  { name: "does not send when Git refuses the branch", done: false, sends: false, branch: "main" },
+  {
+    name: "follows a workspace chosen meanwhile",
+    done: true,
+    envMode: "worktree" as const,
+    sends: true,
+    branch: "main",
+  },
+])(
+  "a send right after a branch pick waits for the checkout: $name",
+  async ({ done, envMode, sends, branch }) => {
+    const draftId = DraftId.make("picked-branch-draft");
+    const checkout = Promise.withResolvers<boolean>();
+    using fixture = setup({
+      workspaceRoot: "/work/repo",
+      folder: "/work/repo",
+      hasServerThread: false,
+      repo: {
+        currentBranch: "main",
+        refs: [
+          { name: "main", current: true, isDefault: true, worktreePath: null },
+          { name: "feature", current: false, isDefault: false, worktreePath: null },
+        ],
+      },
+      draftId,
+    });
+    state.checkout = checkout.promise;
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(
+      scopeProjectRef(threadRef.environmentId, ProjectId.make("project")),
+      draftId,
+    );
+    store.setDraftThreadContext(draftId, { branch: "main", worktreePath: null, envMode: "local" });
+    await using _screen = await render(
+      <Panel fixture={fixture} draftId={draftId} draftEnvMode="local" isGitRepo />,
+    );
+
+    await page.getByRole("combobox", { name: /^Branch:/ }).click();
+    await page.getByRole("option", { name: "feature", exact: true }).click();
+    const send = readPendingWorkspaceDefault(draftId);
+    if (envMode) store.setDraftThreadContext(draftId, { envMode });
+    checkout.resolve(done);
+
+    expect(send).not.toBeNull();
+    expect(await send).toBe(sends);
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch).toBe(branch);
+    expect(readPendingWorkspaceDefault(draftId)).toBeNull();
+  },
+);
 
 it("names the Changes row's line counts in words for screen readers", async () => {
   using fixture = setup({
