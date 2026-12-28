@@ -68,8 +68,6 @@ export function resolvePierreIconForEntry(
 ): PierreIconResolution | null {
   if (kind === "directory") return null;
   const icon = resolveFileIcon(pathValue);
-  if (icon?.name === "file-tree-builtin-image" && icon.token === undefined)
-    return { ...icon, token: "image" };
   return icon?.token === "default" && mimeType
     ? resolveFileIcon(fileIconPathForMimeType(pathValue, mimeType))
     : icon;
