@@ -931,7 +931,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];
-  const tunnelReleaseJobs: Array<unknown> = [];
+  const tunnelReleaseJobs: Array<{ readonly body: unknown; readonly attempts: number }> = [];
   const sentEmails: Array<AccountEmails.AccountEmailMessage> = [];
   let emailFailNext: Error | null = null;
   const sourceMaps = new Map<string, string>();
@@ -964,7 +964,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender.of({
         sendBatch: (jobs) =>
           Effect.sync(() => {
-            tunnelReleaseJobs.push(...jobs);
+            tunnelReleaseJobs.push(...jobs.map((body) => ({ body, attempts: 1 })));
           }),
       }),
     ),
@@ -1125,22 +1125,25 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     return { processed: batch.length, acked, retried };
   });
 
-  /** Runs queued tunnel releases through the real consumer; retried jobs go back on the queue. */
+  /** Runs queued tunnel releases through the real consumer; retried jobs go back until they run out. */
   const drainTunnelReleaseQueue = Effect.fn("RelayStory.drainTunnelReleaseQueue")(function* () {
     const batch = tunnelReleaseJobs.splice(0, tunnelReleaseJobs.length);
     let retried = 0;
     const nowDate = DateTime.toDateUtc(yield* DateTime.now);
-    const messages: Array<Cloudflare.Queues.Message<unknown>> = batch.map((body, idx) => ({
-      id: `tunnel-release-msg-${idx + 1}`,
-      timestamp: nowDate,
-      body,
-      attempts: 1,
-      ack: () => {},
-      retry: () => {
-        retried++;
-        tunnelReleaseJobs.push(body);
-      },
-    }));
+    const messages: Array<Cloudflare.Queues.Message<unknown>> = batch.map(
+      ({ body, attempts }, idx) => ({
+        id: `tunnel-release-msg-${idx + 1}`,
+        timestamp: nowDate,
+        body,
+        attempts,
+        ack: () => {},
+        retry: () => {
+          if (attempts > ManagedEndpointReleaseQueue.RELEASE_MAX_RETRIES) return;
+          retried++;
+          tunnelReleaseJobs.push({ body, attempts: attempts + 1 });
+        },
+      }),
+    );
     const result = yield* run(
       ManagedEndpointReleaseQueue.processBatch(Stream.fromIterable(messages)),
     );
