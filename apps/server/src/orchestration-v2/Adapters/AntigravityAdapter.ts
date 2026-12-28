@@ -35,6 +35,7 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  makeAntigravityRosterBatch,
   makeAntigravitySubagentTranscriptBatch,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
@@ -418,6 +419,41 @@ export function makeAntigravityAcpAdapterFlavor(
       };
     });
 
+  const subagentsOutlivingPrompt = (
+    profileDirectory: string,
+    readChildrenAtWork: typeof readAntigravityChildrenAtWork = readAntigravityChildrenAtWork,
+  ): NonNullable<AcpAdapterFlavor["subagentsOutlivingPrompt"]> =>
+    Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(function* ({
+      sessionId,
+      nativeTaskIds,
+      childSessionIds,
+      parkedChildrenOnly,
+      parkedTaskIds,
+    }) {
+      const { models, ...report } = yield* readChildrenAtWork({
+        profileDirectory,
+        rootSessionId: sessionId,
+        toolCallIds: nativeTaskIds,
+        ...(childSessionIds === undefined ? {} : { childSessionIds }),
+        ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
+        ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
+      });
+      if (models === undefined) return report;
+      const catalog = options.models === undefined ? [] : yield* options.models;
+      return {
+        ...report,
+        models: new Map(
+          [...models].map(([taskId, model]) => [
+            taskId,
+            {
+              model,
+              modelSelection: subagentModelSelection(options.instanceId, catalog, model),
+            },
+          ]),
+        ),
+      };
+    });
+
   return {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
@@ -524,41 +560,21 @@ export function makeAntigravityAcpAdapterFlavor(
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
-          subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
-            function* ({
-              sessionId,
-              nativeTaskIds,
-              childSessionIds,
-              parkedChildrenOnly,
-              parkedTaskIds,
-            }) {
-              const { models, ...report } = yield* readAntigravityChildrenAtWork({
-                profileDirectory,
-                rootSessionId: sessionId,
-                toolCallIds: nativeTaskIds,
-                ...(childSessionIds === undefined ? {} : { childSessionIds }),
-                ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
-                ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
-              });
-              if (models === undefined) return report;
-              const catalog = options.models === undefined ? [] : yield* options.models;
-              return {
-                ...report,
-                models: new Map(
-                  [...models].map(([taskId, model]) => [
-                    taskId,
-                    {
-                      model,
-                      modelSelection: subagentModelSelection(options.instanceId, catalog, model),
-                    },
-                  ]),
-                ),
-              };
-            },
-          ),
+          subagentsOutlivingPrompt: subagentsOutlivingPrompt(profileDirectory),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
             readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+          makeOutlivingSubagentsBatch: () => {
+            const batch = makeAntigravityRosterBatch();
+            return {
+              outlivingSubagentsAtWork: ({ sessionId }) =>
+                batch.readDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+              subagentsOutlivingPrompt: subagentsOutlivingPrompt(
+                profileDirectory,
+                batch.readChildrenAtWork,
+              ),
+            };
+          },
           readSubagentTranscript: wrapSubagentTranscriptReader(
             profileDirectory,
             readAntigravitySubagentTranscript,

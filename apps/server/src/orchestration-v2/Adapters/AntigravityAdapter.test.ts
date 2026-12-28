@@ -398,6 +398,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const parkedPollerAsleep = yield* Latch.make(false);
+  const subagentsReconciled = yield* Latch.make(true);
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
 
@@ -454,6 +455,12 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           onPrompt: () => Effect.succeed(END_TURN),
           ...overrides,
         });
+        // An update's roster scan reads real files; advancing the clock during it would skip its timers.
+        const emitSessionUpdate = fake.controller.emitSessionUpdate;
+        Object.assign(fake.controller, {
+          emitSessionUpdate: (...args: Parameters<typeof emitSessionUpdate>) =>
+            emitSessionUpdate(...args).pipe(Effect.tap(() => subagentsReconciled.await)),
+        });
         controllers.push(fake.controller);
         yield* Effect.addFinalizer(() => fake.controller.close());
         return fake.attach(runtimeInput);
@@ -487,6 +494,8 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
           onParkedSubagentPollSleep: (asleep) =>
             Effect.asVoid(asleep ? parkedPollerAsleep.open : parkedPollerAsleep.close),
+          onOutlivingSubagentRequest: (running) =>
+            Effect.asVoid(running ? subagentsReconciled.close : subagentsReconciled.open),
         },
       })
     : yield* makeAntigravityAdapter(adapterOptions);
@@ -3151,6 +3160,45 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
         assert.lengthOf(agy.offers, 4);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("answers a permission request during a roster scan and coalesces later scans", () =>
+    Effect.gen(function* () {
+      const scanning = yield* Deferred.make<void>();
+      const releaseScan = yield* Deferred.make<void>();
+      let scans = 0;
+      const agy = yield* openAgyHarness({
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () =>
+            Effect.sync(() => void scans++).pipe(
+              Effect.andThen(Deferred.succeed(scanning, undefined)),
+              Effect.andThen(Deferred.await(releaseScan)),
+              Effect.as([]),
+            ),
+          subagentsOutlivingPrompt: () => Effect.succeed({ atWork: [], parked: [], ended: [] }),
+        },
+        runtime: { onPrompt: () => Effect.never },
+      });
+      yield* agy.thread.startTurn("work");
+      const updates = yield* agy.send(AGY_USAGE).pipe(Effect.forkScoped);
+      yield* Deferred.await(scanning);
+      const approval = agy.controller().requestPermission({
+        sessionId: SESSION_ID,
+        toolCall: { toolCallId: "call_ls", title: "ls", kind: "execute", status: "pending" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      });
+      const allowed = { outcome: "selected", optionId: "allow" } as const;
+      assert.deepEqual((yield* approval).outcome, allowed);
+      const later = yield* Effect.forEach([1, 2, 3], () => agy.send(AGY_USAGE), {
+        concurrency: "unbounded",
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      // Answered in arrival order, so the updates before it have asked for their scan.
+      assert.deepEqual((yield* approval).outcome, allowed);
+      yield* Deferred.succeed(releaseScan, undefined);
+      yield* Fiber.join(updates);
+      yield* Fiber.join(later);
+      assert.equal(scans, 2);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("shares one launch lookup across running children adopted together, then polls", () =>
