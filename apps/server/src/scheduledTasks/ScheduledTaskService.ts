@@ -387,6 +387,7 @@ function iso(value: DateTime.DateTime): string {
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
+const GATE_SKIPPED_ONCE_ERROR = "The gate script did not pass, so this one-time task did not run.";
 const UNSUCCESSFUL_RUN_ERRORS = {
   failed: "The run failed.",
   interrupted: "The run was stopped.",
@@ -1641,7 +1642,12 @@ export const layer = Layer.effect(
               // A clock step back during the gate must not offer the skipped slot again.
               DateTime.max(startedAt, yield* localNow),
               "gate script did not pass",
-              gate === "skipped" ? undefined : gate,
+              // A repeating task gets another check; a one-time task has just lost its only run.
+              gate !== "skipped"
+                ? gate
+                : active.schedule.type === "once"
+                  ? GATE_SKIPPED_ONCE_ERROR
+                  : undefined,
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
