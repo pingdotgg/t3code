@@ -106,11 +106,20 @@ export function normalizeAcpRegistryWebUrl(value: string): string | undefined {
   return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
 }
 
+// Clients drop a leading `subProvider` from model names, and compact labels show no group beside
+// them, so "OpenAI/Atlas" and "Azure/Atlas" would both read "Atlas".
+const nameIncludesGroup = (name: string, group: string): boolean =>
+  name.toLowerCase().startsWith(group.toLowerCase()) &&
+  /^(?:\s|[.:/-])/u.test(name.slice(group.length));
+
 function normalizedModel(id: string, candidate: AcpRegistryProbeModel): AcpRegistryProbeModel {
+  const name = boundedText(candidate.name, MAX_NAME_LENGTH) || id;
   return {
     id,
-    name: boundedText(candidate.name, MAX_NAME_LENGTH) || id,
-    ...(candidate.subProvider ? { subProvider: candidate.subProvider } : {}),
+    name,
+    ...(candidate.subProvider && !nameIncludesGroup(name, candidate.subProvider)
+      ? { subProvider: candidate.subProvider }
+      : {}),
     description:
       candidate.description === null
         ? null

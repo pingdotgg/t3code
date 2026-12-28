@@ -298,7 +298,10 @@ describe("ACP Registry probe", () => {
               {
                 groupId: "codex",
                 name: "Codex",
-                options: [{ value: codexModel, name: "GPT-6.1 Sol" }],
+                options: [
+                  { value: codexModel, name: "GPT-6.1 Sol" },
+                  { value: "codex/atlas", name: "Codex/Atlas" },
+                ],
               },
               {
                 groupId: "opencode-go",
@@ -331,6 +334,8 @@ describe("ACP Registry probe", () => {
 
     expect(result.models).toEqual([
       { id: codexModel, name: "GPT-6.1 Sol", subProvider: "Codex", description: null },
+      // Clients would strip the group from this name, so it gets no label.
+      { id: "codex/atlas", name: "Codex/Atlas", description: null },
       { id: goModel, name: "DeepSeek V4.1 Flash", subProvider: "OpenCode Go", description: null },
     ]);
     expect(result.currentModelId).toBe(goModel);
