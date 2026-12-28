@@ -676,7 +676,7 @@ describe("readAntigravityUsage", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* tempDir;
+      const dir = yield* fs.realPath(yield* tempDir);
       const file = path.join(dir, "deleted-session.db");
       const stamp = protoNumber(1, 1780000000);
       const usage = [...protoNumber(2, 100), ...protoNumber(3, 40), ...protoText(11, "response-1")];

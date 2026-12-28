@@ -141,6 +141,9 @@ export function cachedTestTasks(
   if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
+  const startFirst = new Set<unknown>(
+    "startFirst" in request && Array.isArray(request.startFirst) ? request.startFirst : [],
+  );
   const files: Array<string> = [];
   for (const file of request.files) {
     if (
@@ -201,14 +204,10 @@ export function cachedTestTasks(
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
       const cached = !uncached.includes(group[0]!);
-      // Vite+ currently takes ready tasks in descending name order. Give large
-      // single-file suites a head start so a slow integration test is less likely
-      // to run alone at the end of a shard. Correctness never depends on the order.
-      const large =
-        group.length === 1 &&
-        (NodeFS.statSync(NodePath.join(root, group[0]!), { throwIfNoEntry: false })?.size ?? 0) >=
-          64 * 1024;
-      tasks[`test-cache:${large ? "large-" : ""}${key}`] = {
+      // Vite+ takes ready tasks in descending name order. The prefix is only
+      // a scheduling hint: neither membership nor correctness depends on it.
+      const priority = group.some((file) => startFirst.has(file)) ? "priority-" : "";
+      tasks[`test-cache:${priority}${key}`] = {
         dependsOn: [runTask],
         command: `${cached ? `${includeMarker}=1 ` : ""}${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
