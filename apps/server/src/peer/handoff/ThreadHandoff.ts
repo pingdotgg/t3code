@@ -148,6 +148,9 @@ const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
 const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 
+const CONTEXT_LEFT_NOTICE =
+  " Context attached to earlier messages, such as review comments and terminal excerpts, did not arrive because T3 Code on this machine is older. Ask the user for it if you need it.";
+
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
   const slug = (from ?? "")
@@ -157,7 +160,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group or pin, but must not silently lose the branches.
+// An older peer can omit the group, pin or message context, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -575,27 +578,25 @@ const make = Effect.gen(function* () {
             const sizeOf = (message: OrchestratorMcpImportedMessage) =>
               Buffer.byteLength(JSON.stringify(message)) + 1;
             let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
-            const selected: Array<{
-              readonly item: OrchestratorMcpImportedMessage;
-              readonly textOnly: OrchestratorMcpImportedMessage;
-              readonly textBytes: number;
-            }> = [];
+            // Newest first, so recent context outlasts old messages. The cap keeps it from
+            // taking the whole conversation's place.
+            let contextRoom = 2 * 1024 * 1024;
+            const messages: Array<OrchestratorMcpImportedMessage> = [];
             for (const item of items) {
-              if (selected.length + chunks.length === 2_000) break;
-              const { context: _context, ...textOnly } = item;
+              if (messages.length + chunks.length === 2_000) break;
+              const { context, ...textOnly } = item;
               const textBytes = sizeOf(textOnly);
               if (textBytes > room) break;
               room -= textBytes;
-              selected.push({ item, textOnly, textBytes });
+              const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
+              if (contextBytes > Math.min(room, contextRoom)) {
+                messages.push(textOnly);
+                continue;
+              }
+              room -= contextBytes;
+              contextRoom -= contextBytes;
+              messages.push(item);
             }
-            // Reserve text first so newer contexts never crowd out older messages.
-            const messages = selected.map(({ item, textOnly, textBytes }) => {
-              if (item.context === undefined) return textOnly;
-              const extraBytes = sizeOf(item) - textBytes;
-              if (extraBytes > room) return textOnly;
-              room -= extraBytes;
-              return item;
-            });
             if (chunks.length > 0) {
               // Both import budgets favor recent messages. Keep the last exchange after the reports.
               const user = messages.findIndex((message) => message.role === "user");
@@ -886,6 +887,8 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const promptWith = (notice: string) =>
+        continuation.slice(0, 120_000 - notice.length) + notice;
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -898,17 +901,18 @@ const make = Effect.gen(function* () {
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
         messages: yield* conversation(threadId, subagentReports(subagents, extras)),
-        continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+        continuationPrompt: promptWith(lfsNotice),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "pin"> = {
+      const optional: Pick<OrchestratorMcpThreadImportInput, "group" | "pin" | "messageContext"> = {
         ...(thread.group ? { group: thread.group } : {}),
         ...(thread.pinnedAt
           ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
           : {}),
+        ...(importArgs.messages.some((message) => message.context) ? { messageContext: true } : {}),
       };
-      const importWith = (args: typeof importArgs & typeof placement) =>
+      const importWith = (args: typeof importArgs & typeof optional) =>
         Effect.suspend(() =>
           forwarding.call(
             scope,
@@ -917,17 +921,24 @@ const make = Effect.gen(function* () {
             scratch === undefined ? args : { ...args, scratch },
           ),
         );
-      const sendImport = importWith({ ...importArgs, ...placement }).pipe(
+      const sendImport = importWith({ ...importArgs, ...optional }).pipe(
         Effect.catchIf(
           (error) =>
-            (refusesArgument(error, "group") || refusesArgument(error, "pin")) &&
+            (refusesArgument(error, "group") ||
+              refusesArgument(error, "pin") ||
+              refusesArgument(error, "messageContext")) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin } = placement;
+            const { group, pin, messageContext } = optional;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
+              ...(refusesArgument(error, "messageContext")
+                ? { continuationPrompt: promptWith(lfsNotice + CONTEXT_LEFT_NOTICE) }
+                : messageContext
+                  ? { messageContext }
+                  : {}),
             });
           },
         ),

@@ -648,7 +648,7 @@ it.live.each([
           endIndex: 1,
           rangeLabel: "L2",
           text: "Rename this to grandTotal73.",
-          diff: "+const total = 0;",
+          diff: "+const total = 0;".padEnd(30_000),
         } as const;
         const context = { version: 1 as const, records: [reviewComment] };
         const seeded = yield* a.orchestrator.getThreadProjection(threadId);
@@ -657,7 +657,10 @@ it.live.each([
         const now = yield* DateTime.now;
         yield* a.sink.write({
           events: [
-            ...(lost === 0 ? [{ text: `OLD_HISTORY ${"a".repeat(150_000)}` }] : []),
+            // More text than a move carries; what is left over is smaller than the comment.
+            ...(lost === 0
+              ? Array.from({ length: 220 }, () => ({ text: "OLD_HISTORY ".padEnd(20_000, "a") }))
+              : []),
             {
               text: "Fix [cart.js L2](t3-context://v1/review-comment/comment)",
               context,
@@ -668,7 +671,6 @@ it.live.each([
                     text: "OVERSIZED_CONTEXT",
                     context: {
                       version: 1 as const,
-                      // Fits within 4 MiB alone, but not in the room left after OLD_HISTORY.
                       records: Array.from({ length: 64 }, (_, index) => ({
                         version: 1 as const,
                         kind: "terminal" as const,
@@ -745,7 +747,7 @@ it.live.each([
         expect(pinnedAt).toBeDefined();
         expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
-          true,
+          lost > 0,
         );
         expect(there.messages.find(({ text }) => text.includes("cart.js"))?.context).toEqual(
           context,
@@ -756,13 +758,15 @@ it.live.each([
           ),
         ).toMatchObject({ context });
         if (lost === 0) {
-          expect(there.messages.some(({ text }) => text.startsWith("OLD_HISTORY "))).toBe(true);
+          expect(
+            there.messages.filter(({ text }) => text.startsWith("OLD_HISTORY ")).length,
+          ).toBeGreaterThan(200);
           const oversized = there.messages.find(({ text }) => text === "OVERSIZED_CONTEXT");
           expect(oversized).toBeDefined();
           expect(oversized?.context).toBeUndefined();
         }
         const [firstTurn] = yield* Ref.get(boxTurns);
-        expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
+        if (lost > 0) expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
         expect(firstTurn?.text).toContain("grandTotal73");
         expect(firstTurn?.text).toContain("Continue where it left off.");
         // ...in a new worktree on the branch, with the commit and the edits.
