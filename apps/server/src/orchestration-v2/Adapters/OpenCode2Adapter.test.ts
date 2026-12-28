@@ -2661,7 +2661,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const gate = makeProviderReplayGate(["script-result"]);
         const offer =
           yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-        const { thread, session } = yield* openResumed(
+        const { harness, thread, session } = yield* openResumed(
           [
             ...promptSeq(),
             execStart(),
@@ -2708,6 +2708,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
           [jobID],
         );
+        const scriptRow = () =>
+          harness
+            .eventsOf("turn_item.updated")
+            .map((event) => event.turnItem)
+            .findLast((item) => item.type === "dynamic_tool" && item.toolName === "execute");
+        assert.equal(scriptRow()?.status, "running");
+        assert.equal(scriptRow()?.nativeItemRef?.nativeId, jobID);
         if (end === "stop") yield* turn.interrupt({ requestRuntimeRestart: true });
         else {
           gate.release("script-result");
@@ -2715,6 +2722,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           assert.equal((yield* continuation.awaitTerminal()).status, "completed");
         }
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.nativeItemRef?.nativeId === jobID &&
+            event.turnItem.status === (end === "stop" ? "interrupted" : "completed"),
+        );
       }),
   );
 
