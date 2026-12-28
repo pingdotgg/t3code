@@ -2949,7 +2949,6 @@
   "573cc24c455d486e": ["La configuración en segundo plano aún se está ejecutando: ", ["scriptName"], ". Mostrar el progreso."],
   "57496b93966ad0f7": "Este hilo está esperando tu respuesta. Responde a la solicitud pendiente antes de posponerlo.",
   "574f50e3062ab501": "Las comprobaciones requieren atención",
-  "575601234743a0b1": "Versión del host",
   "57566b470456f551": ["Opción ", ["position"], ": el valor \"", ["choiceId"], "\" se usa dos veces."],
   "57625397fb49833e": ["Clave de API de ", ["provider"]],
   "5763c826957910cf": "Se creó el chat lateral, pero no llegó a este dispositivo.",
@@ -9007,5 +9006,7 @@
   "fff08167428f5fd4": ["Explicar esta ", ["term", "select", { "cr": "solicitud de cambios", "mr": "MR", "other": "PR" }]],
   "fff1c3d17603f394": "Este proveedor acepta un ID de revisor, pero no puede listar candidatos.",
   "fffe0c4762768026": "Restablecer todo",
-  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia."
+  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia.",
+  "75b83f2e72610e07": ["Última versión conocida del host: ", ["version"]],
+  "b75cd15ebeeef2b5": "Última versión conocida del host"
 }

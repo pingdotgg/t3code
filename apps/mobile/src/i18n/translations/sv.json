@@ -2875,7 +2875,6 @@
   "573cc24c455d486e": ["Konfigurationen i bakgrunden körs fortfarande: ", ["scriptName"], ". Visa förloppet."],
   "57496b93966ad0f7": "Den här tråden väntar på dig. Svara på den väntande begäran innan du snoozar den.",
   "574f50e3062ab501": "Kontroller behöver åtgärdas",
-  "575601234743a0b1": "Värdversion",
   "57566b470456f551": ["Alternativ ", ["position"], ": valet ”", ["choiceId"], "” används två gånger."],
   "57625397fb49833e": [["provider"], "-API-nyckel"],
   "5763c826957910cf": "Sidochatten skapades, men den nådde inte den här enheten.",
@@ -8767,5 +8766,7 @@
   "fff08167428f5fd4": ["Förklara den här ", ["term", "select", { "cr": "ändringsbegäran", "mr": "MR:en", "other": "PR:en" }]],
   "fff1c3d17603f394": "Leverantören accepterar ett granskar-id men kan inte lista kandidater.",
   "fffe0c4762768026": "Återställ alla",
-  "fffee9da1a1944db": "Enhetsinställningen sparades. Uppdatera äldre miljöservrar för att tillämpa inställningen där."
+  "fffee9da1a1944db": "Enhetsinställningen sparades. Uppdatera äldre miljöservrar för att tillämpa inställningen där.",
+  "75b83f2e72610e07": ["Senast kända värdversion ", ["version"]],
+  "b75cd15ebeeef2b5": "Senast kända värdversion"
 }

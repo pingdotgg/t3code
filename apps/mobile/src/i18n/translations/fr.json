@@ -2973,7 +2973,6 @@
   "573cc24c455d486e": ["La configuration en arrière-plan est toujours en cours : ", ["scriptName"], ". Afficher la progression."],
   "57496b93966ad0f7": "Ce fil attend votre réponse. Répondez à la demande en attente avant de le reporter.",
   "574f50e3062ab501": "Les vérifications requièrent votre attention",
-  "575601234743a0b1": "Version de l’hôte",
   "57566b470456f551": ["Option ", ["position"], " : le choix « ", ["choiceId"], " » est utilisé deux fois."],
   "57625397fb49833e": ["Clé d’API ", ["provider"]],
   "5763c826957910cf": "La discussion annexe a été créée, mais elle n’est pas parvenue sur cet appareil.",
@@ -9027,5 +9026,7 @@
   "fff08167428f5fd4": ["Expliquer cette ", ["term", "select", { "cr": "demande de modification", "mr": "MR", "other": "PR" }]],
   "fff1c3d17603f394": "Ce fournisseur accepte un ID de relecteur mais ne peut pas lister les candidats.",
   "fffe0c4762768026": "Tout réinitialiser",
-  "fffee9da1a1944db": "La préférence de l’appareil a été enregistrée. Mettez à jour les anciens serveurs d’environnement pour l’y appliquer."
+  "fffee9da1a1944db": "La préférence de l’appareil a été enregistrée. Mettez à jour les anciens serveurs d’environnement pour l’y appliquer.",
+  "75b83f2e72610e07": ["Dernière version connue de l’hôte : ", ["version"]],
+  "b75cd15ebeeef2b5": "Dernière version connue de l’hôte"
 }

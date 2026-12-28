@@ -3159,7 +3159,6 @@
   "573cc24c455d486e": ["Konfiguracja w tle nadal działa: ", ["scriptName"], ". Pokaż postęp konfiguracji."],
   "57496b93966ad0f7": "Ten wątek czeka na Ciebie. Odpowiedz na oczekujące żądanie przed jego uśpieniem.",
   "574f50e3062ab501": "Kontrole wymagają uwagi",
-  "575601234743a0b1": "Wersja hosta",
   "57566b470456f551": ["Opcja ", ["position"], ": wybór \"", ["choiceId"], "\" jest używany dwukrotnie."],
   "57625397fb49833e": ["Klucz API ", ["provider"]],
   "5763c826957910cf": "Czat boczny został utworzony, ale nie dotarł do tego urządzenia.",
@@ -9647,5 +9646,7 @@
   "fff08167428f5fd4": ["Wyjaśnij ten ", ["term", "select", { "cr": "zgłoszenie zmiany", "mr": "MR", "other": "PR" }]],
   "fff1c3d17603f394": "Ten dostawca przyjmuje identyfikator recenzenta, ale nie może wyświetlić listy kandydatów.",
   "fffe0c4762768026": "Resetuj wszystkie",
-  "fffee9da1a1944db": "Preferencja urządzenia została zapisana. Zaktualizuj starsze serwery środowisk, aby zastosować tam to ustawienie."
+  "fffee9da1a1944db": "Preferencja urządzenia została zapisana. Zaktualizuj starsze serwery środowisk, aby zastosować tam to ustawienie.",
+  "75b83f2e72610e07": ["Ostatnia znana wersja hosta: ", ["version"]],
+  "b75cd15ebeeef2b5": "Ostatnia znana wersja hosta"
 }

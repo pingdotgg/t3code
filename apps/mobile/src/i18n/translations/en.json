@@ -2807,7 +2807,6 @@
   "573cc24c455d486e": ["Background setup is still running: ", ["scriptName"], ". Show setup progress."],
   "57496b93966ad0f7": "This thread is waiting on you. Respond to the pending request before snoozing it.",
   "574f50e3062ab501": "Checks need attention",
-  "575601234743a0b1": "Host version",
   "57566b470456f551": ["Option ", ["position"], ": choice \"", ["choiceId"], "\" is used twice."],
   "57625397fb49833e": [["provider"], " API key"],
   "5763c826957910cf": "The side chat was created, but it did not reach this device.",
@@ -8515,5 +8514,7 @@
   "fff08167428f5fd4": ["Explain this ", ["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }]],
   "fff1c3d17603f394": "This provider accepts a reviewer ID but cannot list candidates.",
   "fffe0c4762768026": "Reset all",
-  "fffee9da1a1944db": "The device preference was saved. Update older environment servers to apply the setting there."
+  "fffee9da1a1944db": "The device preference was saved. Update older environment servers to apply the setting there.",
+  "75b83f2e72610e07": ["Last known host version ", ["version"]],
+  "b75cd15ebeeef2b5": "Last known host version"
 }

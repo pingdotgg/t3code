@@ -7388,7 +7388,6 @@
   "ae183d0f5f35342f": "Route",
   "bb65b41e1b95fb8b": "Direct",
   "d9f6965d342cec70": "App version",
-  "575601234743a0b1": "Host version",
   "7ce5c72d71db3d27": "Error",
   "66185fb44d236449": "Trace ID",
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
@@ -8515,5 +8514,7 @@
   "ae7501d6e36b6604": "Unsupported version",
   "ba7fdeef79575be4": "Known broken version",
   "2b9999cdd82a2860": ["Use ", ["version"], " for full support."],
-  "cbd76164d9b3af6b": "Update for full support."
+  "cbd76164d9b3af6b": "Update for full support.",
+  "75b83f2e72610e07": ["Последняя известная версия хоста: ", ["version"]],
+  "b75cd15ebeeef2b5": "Последняя известная версия хоста"
 }

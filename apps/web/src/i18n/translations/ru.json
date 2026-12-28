@@ -1428,7 +1428,6 @@
   "ae183d0f5f35342f": "Route",
   "bb65b41e1b95fb8b": "Direct",
   "d9f6965d342cec70": "App version",
-  "575601234743a0b1": "Host version",
   "7ce5c72d71db3d27": "Error",
   "66185fb44d236449": "Trace ID",
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
@@ -13634,5 +13633,7 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
-  "6c14b6f2efbf820c": "Check the review guide model in Settings → Source control & issues."
+  "6c14b6f2efbf820c": "Check the review guide model in Settings → Source control & issues.",
+  "75b83f2e72610e07": ["Последняя известная версия хоста: ", ["version"]],
+  "b75cd15ebeeef2b5": "Последняя известная версия хоста"
 }

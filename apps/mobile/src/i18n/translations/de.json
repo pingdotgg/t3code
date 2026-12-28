@@ -3003,7 +3003,6 @@
   "573cc24c455d486e": ["Die Einrichtung im Hintergrund läuft noch: ", ["scriptName"], ". Fortschritt anzeigen."],
   "57496b93966ad0f7": "Dieser Thread wartet auf dich. Beantworte die ausstehende Anfrage, bevor du ihn zurückstellst.",
   "574f50e3062ab501": "Checks erfordern Aufmerksamkeit",
-  "575601234743a0b1": "Host-Version",
   "57566b470456f551": ["Option ", ["position"], ": Auswahl „", ["choiceId"], "“ wird doppelt verwendet."],
   "57625397fb49833e": [["provider"], "-API-Schlüssel"],
   "5763c826957910cf": "Der Nebenchat wurde erstellt, hat dieses Gerät aber nicht erreicht.",
@@ -9167,5 +9166,7 @@
   "fff08167428f5fd4": [["term", "select", { "cr": "Diese Änderungsanfrage erklären", "mr": "Diesen MR erklären", "other": "Diesen PR erklären" }]],
   "fff1c3d17603f394": "Dieser Anbieter akzeptiert eine Reviewer-ID, kann aber keine Kandidaten auflisten.",
   "fffe0c4762768026": "Alle zurücksetzen",
-  "fffee9da1a1944db": "Die Geräteeinstellung wurde gespeichert. Aktualisiere ältere Umgebungsserver, um die Einstellung auch dort anzuwenden."
+  "fffee9da1a1944db": "Die Geräteeinstellung wurde gespeichert. Aktualisiere ältere Umgebungsserver, um die Einstellung auch dort anzuwenden.",
+  "75b83f2e72610e07": ["Zuletzt bekannte Host-Version ", ["version"]],
+  "b75cd15ebeeef2b5": "Zuletzt bekannte Host-Version"
 }
