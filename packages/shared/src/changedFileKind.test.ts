@@ -42,6 +42,7 @@ describe("classifyChangedFile", () => {
     ["test/fixtures/pr.json", "mocks"],
     ["src/MockTransport.ts", "mocks"],
     ["pnpm-lock.yaml", "generated"],
+    [".github/workflows/dev.lock.yml", "generated"],
     ["convex/_generated/api.d.ts", "generated"],
     ["db/schema.rb", "generated"],
     ["db/queue_structure.sql", "generated"],
