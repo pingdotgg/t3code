@@ -134,7 +134,7 @@ const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc)$/i;
 // Product code in Maven, Gradle and Kotlin Multiplatform projects, where `PodSpec.java` or a `spec`
 // package is a specification. Groovy and Scala test kits do keep `FooSpec` tests in `src/main`.
-const JVM_MAIN_PATH = /(^|\/)src\/(?:main|[a-z]\w*Main)\/(?:java|kotlin)\//;
+const JVM_MAIN_SOURCE = /(^|\/)src\/(?:main|[a-z]\w*Main)\/(?:java|kotlin)\/.+\.(?:java|kts?)$/;
 
 // .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
 const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
@@ -206,7 +206,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
     inDir(TEST_DIRS) ||
-    (!JVM_MAIN_PATH.test(path) &&
+    (!JVM_MAIN_SOURCE.test(path) &&
       (CLASS_SPEC_NAME.test(name) || (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name)))) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     PERL_TEST_PATH.test(path) ||
