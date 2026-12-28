@@ -2,6 +2,7 @@ import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
+import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -2448,6 +2449,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? questionVoicePersistentDraft
       : {
           readStoredText: () => readComposerDraftPrompt(composerDraftTarget),
+          attachStoredAudio: (wav, addition) => {
+            if (
+              !attachStoredVoiceRecording({
+                target: composerDraftTarget,
+                wav,
+                addition,
+                fileStagingLimit,
+                pendingImports: pendingThreadImportsRef.current,
+              })
+            )
+              throw new Error(gt`Could not finish voice recording.`);
+          },
           commitStoredText: (text) => {
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);

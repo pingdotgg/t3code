@@ -4,7 +4,10 @@ import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { composerTargetKey, useComposerDraftStore } from "../composerDraftStore";
+import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   EnvironmentSpeechModel,
@@ -138,6 +141,8 @@ vi.mock("../hooks/useSettings", () => ({
 }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+vi.mock("../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
+vi.mock("../lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
@@ -293,6 +298,7 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly attachStoredAudio?: (wav: Uint8Array<ArrayBuffer>) => void;
   readonly acceptsAudio?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
@@ -306,6 +312,7 @@ function Probe(props: {
     persistentDraft: props.persistent
       ? {
           readStoredText: () => mocks.storedDraft,
+          attachStoredAudio: props.attachStoredAudio,
           commitStoredText: (text) => {
             mocks.storedDraft = text;
           },
@@ -792,6 +799,140 @@ it("cancels a persistent recording immediately on owner switch when the stored d
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
   expect(mocks.transcribeCalls).toEqual([]);
 });
+
+it.each(["off screen", "remounted", "remounted while saving"])(
+  "stops a raw recording in its original draft when the editor is %s",
+  async (where) => {
+    setup({ destination: "env-a" });
+    const key = "t3code:voice-raw-audio:v1";
+    localStorage.setItem(key, "true");
+    try {
+      const saved: Uint8Array[] = [];
+      const view = (owner: string, instance: number) => (
+        <>
+          <Probe
+            key={instance}
+            ownerKey={owner}
+            persistent
+            acceptsAudio
+            attachStoredAudio={(wav) => {
+              if (owner !== "original") throw new Error("Wrong draft");
+              saved.push(wav);
+            }}
+          />
+          <GlobalVoiceInputIndicator />
+        </>
+      );
+      await using screen = await render(view("original", 1));
+      await act(() => mocks.voice.start());
+      const read = Promise.withResolvers<Response>();
+      using _fetch = stubGlobal("fetch", () => read.promise);
+      if (where === "off screen") {
+        await screen.rerender(view("other", 1));
+        await page.getByRole("button", { name: "Stop voice input" }).click();
+      } else {
+        if (where === "remounted") await screen.rerender(view("original", 2));
+        await act(() => {
+          void mocks.voice.stop();
+        });
+        if (where === "remounted while saving") await screen.rerender(view("original", 2));
+      }
+      read.resolve(new Response(Float32Array.of(0.5, -0.5).buffer));
+      if (where === "off screen") {
+        await vi.waitFor(() => expect(saved).toHaveLength(1));
+        expect(new DataView(saved[0]!.buffer).getInt16(44, true)).toBeGreaterThan(0);
+        expect(mocks.committed).not.toHaveBeenCalled();
+      } else {
+        await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+        expect(saved).toHaveLength(0);
+      }
+      expect(mocks.microphoneRequests).toHaveLength(1);
+    } finally {
+      localStorage.removeItem(key);
+    }
+  },
+);
+
+it("discarding a thread draft stops only that draft's background voice recording", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  const store = useComposerDraftStore.getState();
+  const original = scopeThreadRef(EnvironmentId.make(THREAD_ENV), ThreadId.make("voice-original"));
+  const other = scopeThreadRef(EnvironmentId.make(THREAD_ENV), ThreadId.make("voice-other"));
+  try {
+    store.setPrompt(original, "Original draft");
+    store.setPrompt(other, "Other draft");
+    const view = (ownerKey: string) => (
+      <>
+        <Probe ownerKey={ownerKey} persistent acceptsAudio />
+        <GlobalVoiceInputIndicator />
+      </>
+    );
+    await using screen = await render(view(composerTargetKey(original)));
+    await act(() => mocks.voice.start());
+    await screen.rerender(view(composerTargetKey(other)));
+    const stop = page.getByRole("button", { name: "Stop voice input" });
+    await act(() => discardComposerDraft(other));
+    await expect.element(stop).toBeInTheDocument();
+    await act(() => discardComposerDraft(original));
+    await expect.element(stop).not.toBeInTheDocument();
+    expect(mocks.committed).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem(key);
+    store.clearComposerContent(original);
+    store.clearComposerContent(other);
+  }
+});
+
+it.each(["cancel", "discard", "sidebar discard"])(
+  "does not restore a raw recording after %s during the read",
+  async (action) => {
+    setup({ destination: "env-a" });
+    const key = "t3code:voice-raw-audio:v1";
+    localStorage.setItem(key, "true");
+    try {
+      const saved = vi.fn();
+      const thread = scopeThreadRef(EnvironmentId.make(THREAD_ENV), ThreadId.make("voice-discard"));
+      using _cleanup = {
+        [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(thread),
+      };
+      await using screen = await render(
+        <Probe
+          ownerKey={composerTargetKey(thread)}
+          persistent
+          acceptsAudio
+          attachStoredAudio={saved}
+        />,
+      );
+      await act(() => mocks.voice.start());
+      const read = Promise.withResolvers<Response>();
+      const started = Promise.withResolvers<void>();
+      using _fetch = stubGlobal("fetch", () => {
+        started.resolve();
+        return read.promise;
+      });
+      const stopping = mocks.voice.stop();
+      await started.promise;
+      if (action === "cancel") mocks.voice.cancel();
+      await screen.rerender(<Probe ownerKey="other" persistent acceptsAudio />);
+      if (action === "discard") mocks.storedDraft = null;
+      if (action === "sidebar discard") {
+        const store = useComposerDraftStore.getState();
+        store.setPrompt(thread, "Old draft");
+        discardComposerDraft(thread);
+        // The thread still exists, and a new draft can start before the old read finishes.
+        store.setPrompt(thread, "New draft");
+      }
+      read.resolve(new Response(Float32Array.of(0.5).buffer));
+      await stopping;
+      expect(saved).not.toHaveBeenCalled();
+      expect(mocks.committed).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem(key);
+    }
+  },
+);
 
 it("keeps a raw recording in its thread draft while a question prompt takes the composer", async () => {
   setup({ destination: "env-a" });
