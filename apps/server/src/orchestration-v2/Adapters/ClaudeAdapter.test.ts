@@ -12318,6 +12318,142 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    "resumes",
+    "resumes after its run was cancelled",
+    "is stopped",
+    "exits",
+  ] as const)(
+    "keeps a background subagent running while it waits for its own timer or monitor, until it %s",
+    (end) =>
+      Effect.gen(function* () {
+        const TASK_ID = "task-waiting";
+        const LAUNCH = "toolu-waiting";
+        const SHELL = { taskId: "waited-shell", toolUseId: "toolu-waited-shell" };
+        const resumes = end === "resumes" || end === "resumes after its run was cancelled";
+        const stopRequested = yield* Deferred.make<void>();
+        const h = yield* makeClaudeHarness({
+          query: { onStopTask: () => Deferred.succeed(stopRequested, undefined) },
+        });
+        const updates = () => h.harness.eventsOf("subagent.updated").map((e) => e.subagent);
+
+        yield* h.startTurn("Launch a background agent.");
+        const started = subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-1" });
+        // A start that arrives after the turn ended is replayed by the wake, after the notice.
+        if (end !== "exits") yield* h.claude.emitAndWait(started);
+        if (end === "resumes after its run was cancelled") {
+          // A cancelled approval ends the turn, and T3 stops reading its run.
+          yield* h.claude.emit(F.result({ result: "", terminalReason: "aborted_tools" }));
+          yield* h.awaitTerminal(1);
+        } else {
+          yield* h.finishTurn("LAUNCHED");
+        }
+        if (end === "exits") yield* h.claude.emitAndWait(started);
+        for (const frame of [
+          F.assistantToolUse(
+            {
+              id: SHELL.toolUseId,
+              name: end === "exits" ? "Monitor" : "Bash",
+              input: { command: "sleep 20" },
+            },
+            { parentToolUseId: LAUNCH },
+          ),
+          F.bgTasksChanged([
+            { task_id: SHELL.taskId, task_type: "local_bash", parent_task_id: TASK_ID },
+          ]),
+          F.taskStarted({ ...SHELL, taskType: "local_bash", isBackgrounded: true }),
+          F.taskNotification({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "WAITING",
+            runId: "run-1",
+          }),
+          // A monitor event can resume it for a second wait before the wake replays the first.
+          ...(end === "exits"
+            ? [
+                subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-2" }),
+                F.taskNotification({
+                  taskId: TASK_ID,
+                  toolUseId: LAUNCH,
+                  summary: "STILL WAITING",
+                  runId: "run-2",
+                }),
+              ]
+            : []),
+          wakeTurnInit,
+        ]) {
+          yield* h.claude.emitAndWait(frame);
+        }
+        assert.equal((yield* h.awaitContinuation(1)).notification?.outcome, "updated");
+        // The command ends before the wake replays the subagent's notice.
+        if (resumes) {
+          yield* h.claude.emitAndWait(F.taskNotification({ ...SHELL, ownedBySubagent: true }));
+        }
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        yield* h.finishTurn("NOTED");
+        assert.isTrue(updates().every((subagent) => subagent.status === "running"));
+
+        // The run that first showed it: the launch, or the wake that replayed a late start.
+        const firstRun = updates()[0]?.runId;
+        let lastRun = firstRun;
+        if (resumes) {
+          for (const frame of [
+            subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-2" }),
+            ...subagentAssistant({ parentToolUseId: LAUNCH, text: "Reading the output." }),
+            F.taskNotification({
+              taskId: TASK_ID,
+              toolUseId: LAUNCH,
+              summary: "DONE",
+              runId: "run-2",
+            }),
+          ]) {
+            yield* h.claude.emitAndWait(frame);
+          }
+          if (end === "resumes after its run was cancelled") {
+            // Nothing reads the cancelled run, so the wake's run has to show the result.
+            yield* h.claude.emitAndWait(wakeTurnInit);
+            yield* h.awaitContinuation(2);
+            lastRun = (yield* h.startWakeTurn("Background task completed.", {
+              providerTurnOrdinal: 3,
+            })).runId;
+            yield* h.finishTurn("NOTED");
+          }
+        } else if (end === "is stopped") {
+          const stopping = yield* h.runtime.stopSubagent!({
+            providerThread: h.providerThread,
+            nativeTaskId: TASK_ID,
+          }).pipe(Effect.forkScoped);
+          yield* Deferred.await(stopRequested);
+          yield* h.claude.emitAndWait(
+            F.raw({
+              type: "system",
+              subtype: "task_updated",
+              task_id: TASK_ID,
+              patch: { status: "killed" },
+            }),
+          );
+          yield* Fiber.join(stopping);
+        } else {
+          yield* h.claude.endStream;
+        }
+        yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status !== "running");
+        assert.deepInclude(
+          updates().at(-1),
+          {
+            resumes: { status: "completed" as const, result: "DONE" },
+            "resumes after its run was cancelled": { status: "completed" as const, result: "DONE" },
+            "is stopped": { status: "cancelled" as const },
+            exits: { status: "completed" as const, result: "STILL WAITING" },
+          }[end],
+        );
+        // While its first run is read, every update has to go there: a wake's run may have ended.
+        assert.deepStrictEqual(
+          [...new Set(updates().map((subagent) => subagent.runId))],
+          lastRun === firstRun ? [firstRun] : [firstRun, lastRun],
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "reopens a completed background subagent that resumes under a new run_id while root is idle",
     () =>
