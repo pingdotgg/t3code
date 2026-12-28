@@ -1629,6 +1629,71 @@ describe("sidebar thread card layout", () => {
 });
 
 describe("sidebar thread group collapse", () => {
+  it("keeps active thread groups inside their project folder", async () => {
+    using stack = new DisposableStack();
+    const previous = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previous));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const proj = project("Atlas");
+    const group = { id: "shared-group", name: "Release checks" };
+    const thread = (id: string) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        group,
+      });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("Check release notes"),
+      thread("Verify packages"),
+      { ...thread("Review backlog"), group: null },
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const folder = screen.container.querySelector<HTMLButtonElement>(
+      "button[data-project-folder]",
+    )!;
+    const heading = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLButtonElement>("button[data-sidebar-parent]"),
+      ).find((button) => button.textContent?.includes("Release checks"));
+    expect(heading()?.dataset.sidebarParent).toBe(folder.dataset.sidebarRow);
+    await userEvent.click(heading()!);
+    await expect.poll(() => screen.container.textContent).not.toContain("Verify packages");
+    expect(screen.container.textContent).toContain("Review backlog");
+    await userEvent.click(heading()!);
+    expect(screen.container.textContent).toContain("Verify packages");
+    await userEvent.click(folder);
+    await expect.poll(() => heading()).toBeUndefined();
+    await userEvent.click(folder);
+    expect(heading()?.dataset.sidebarParent).toBe(folder.dataset.sidebarRow);
+  });
+
   // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
   it("expands a group in Snoozed without collapsing it in Active", async () => {
     using stack = new DisposableStack();
