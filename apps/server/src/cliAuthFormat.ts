@@ -225,7 +225,8 @@ export function formatConnectDeviceList(
         ? "No devices are waiting for approval."
         : "Waiting for approval:",
       ...devices.waiting.map(
-        (request) => `  ${request.verificationCode}  ${describe(request.client)}`,
+        (request) =>
+          `  ${request.verificationCode}  ${describe(request.client)}${request.hostKeyUnverified ? "  (code can't check the encryption key: a browser or an older app)" : ""}`,
       ),
       "",
       devices.trusted.length === 0 ? "No trusted T3 Connect devices." : "Trusted:",

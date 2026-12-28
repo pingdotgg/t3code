@@ -1,4 +1,7 @@
-import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
+import {
+  type EnvironmentConnectionPresentation,
+  trustHostKeyPrompt,
+} from "@t3tools/client-runtime/connection";
 import {
   END_TO_END_ENCRYPTION_DOCS_URL,
   type GuestLinksEncryptionSwitch,
@@ -34,13 +37,8 @@ export async function reviewHostKey(
   offered: NonNullable<EnvironmentConnectionPresentation["offeredHostKey"]>,
 ): Promise<void> {
   const { fingerprint, pin } = offered;
-  const trusted = await confirmAlert({
-    title: m(msg`${{ environment }}'s encryption key changed`),
-    message: m(
-      msg`Trust the new key only if ${{ environment }} shows ${{ fingerprint }} under Sharing & access.`,
-    ),
-    confirmTitle: m(msg("Trust new identity")),
-  });
+  const { title, message, confirm } = trustHostKeyPrompt({ environment, fingerprint }, m);
+  const trusted = await confirmAlert({ title, message, confirmTitle: confirm });
   if (!trusted) return;
   await runAtomCommand(appAtomRegistry, environmentCatalog.trustHostIdentity, {
     environmentId,

@@ -8722,5 +8722,7 @@
   "5836736cbd09a6c4": "Chaves de criptografia",
   "fb6bf58e7ff833bb": "Compare quando uma chave mudar",
   "23ec740c0514fe4a": "Exigir criptografia",
-  "e92f2fd2421f2bd9": "Somente conexões criptografadas"
+  "e92f2fd2421f2bd9": "Somente conexões criptografadas",
+  "f46e547bfcaae5ee": [["host"], " não confirmou sua chave de criptografia ao pedir aprovação. Algo no caminho pode estar alterando a conexão. Não aprove este dispositivo até que um código apareça aqui."],
+  "d592e6e06abe5b5a": "Este código não consegue verificar a chave de criptografia. Isso só é esperado de um navegador ou de um app T3 Code antigo."
 }

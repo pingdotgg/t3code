@@ -1,3 +1,4 @@
+import { confirmTrustHostKey } from "~/lib/confirmTrustHostKey";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -266,9 +267,15 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                 variant="ghost"
                 title={gt`Trust it only if ${{ environment: activeEnvironmentUnavailableState.label }} shows this fingerprint in Settings, under Sharing & access`}
                 onClick={() =>
-                  void trustHostIdentity({
-                    environmentId: activeEnvironmentUnavailableState.environmentId,
-                    pin: offeredHostKey.pin,
+                  void confirmTrustHostKey(
+                    activeEnvironmentUnavailableState.label,
+                    offeredHostKey,
+                  ).then((trusted) => {
+                    if (trusted)
+                      void trustHostIdentity({
+                        environmentId: activeEnvironmentUnavailableState.environmentId,
+                        pin: offeredHostKey.pin,
+                      });
                   })
                 }
               >

@@ -8758,5 +8758,7 @@
   "5836736cbd09a6c4": "Claves de cifrado",
   "fb6bf58e7ff833bb": "Compáralas si una clave cambia",
   "23ec740c0514fe4a": "Exigir cifrado",
-  "e92f2fd2421f2bd9": "Solo conexiones cifradas"
+  "e92f2fd2421f2bd9": "Solo conexiones cifradas",
+  "f46e547bfcaae5ee": [["host"], " no confirmó su clave de cifrado al pedir la aprobación. Es posible que algo intermedio esté alterando la conexión. No apruebes este dispositivo hasta que aparezca un código aquí."],
+  "d592e6e06abe5b5a": "Este código no puede comprobar la clave de cifrado. Eso solo es normal en un navegador o en una app de T3 Code antigua."
 }

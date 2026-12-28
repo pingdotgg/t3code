@@ -13703,5 +13703,10 @@
   "23ec740c0514fe4a": "Verschlüsselung erzwingen",
   "e92f2fd2421f2bd9": "Nur verschlüsselte Verbindungen",
   "0937fedd7aef3890": "Nur die Desktop- und Mobil-Apps, die Ende-zu-Ende verschlüsseln, können sich aus anderen Netzwerken verbinden. Gastlinks sind aktiviert und nicht Ende-zu-Ende-verschlüsselt.",
-  "e09d203379cc8cb5": "Nur die Desktop- und Mobil-Apps, die Ende-zu-Ende verschlüsseln, können sich aus anderen Netzwerken verbinden. Browser funktionieren dann nur auf demselben Rechner oder über Tailscale."
+  "e09d203379cc8cb5": "Nur die Desktop- und Mobil-Apps, die Ende-zu-Ende verschlüsseln, können sich aus anderen Netzwerken verbinden. Browser funktionieren dann nur auf demselben Rechner oder über Tailscale.",
+  "f46e547bfcaae5ee": [["host"], " hat seinen Verschlüsselungsschlüssel bei der Freigabeanfrage nicht bestätigt. Möglicherweise verändert etwas dazwischen die Verbindung. Gib dieses Gerät erst frei, wenn hier ein Code angezeigt wird."],
+  "d652c208880f90e7": ["Der Verschlüsselungsschlüssel von ", ["environment"], " hat sich geändert"],
+  "23afcaba9cdfae29": ["Vertraue dem neuen Schlüssel nur, wenn ", ["environment"], " unter „Freigabe & Zugriff“ ", ["fingerprint"], " anzeigt."],
+  "14cf8bb8ff905a53": "Neuer Identität vertrauen",
+  "d592e6e06abe5b5a": "Dieser Code kann den Verschlüsselungsschlüssel nicht prüfen. Das ist nur bei einem Browser oder einer älteren T3 Code-App zu erwarten."
 }

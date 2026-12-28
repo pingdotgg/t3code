@@ -246,6 +246,15 @@ interface PendingApproval {
   hostNonce?: string;
 }
 
+const approvalUnverifiedError = (hostLabel: string) =>
+  new ConnectionBlockedError({
+    reason: "host-key-unverified",
+    ...translatableDetail(
+      msg`${{ host: hostLabel }} did not confirm its encryption key while asking for approval. Something in between may be changing the connection. Do not approve this device until a code shows here.`,
+    ),
+    hop: "tunnel",
+  });
+
 function approvalPendingError(
   hostLabel: string,
   verificationCode: string,
@@ -649,9 +658,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         }
         if (pending.hostNonce === undefined || pending.hostNonce !== approval.hostNonce) {
           // A host keeps one nonce per commitment, so another one is not the host this device
-          // committed to. Start over without a code to compare.
+          // committed to. A missing one was stripped: the host then lists a request whose code
+          // can't show the key was swapped, so this must not read as "waiting for approval".
           pendingApprovals.delete(environmentId);
-          return mapRemoteDpopEnvironmentError(pending, connectionMethod);
+          return approvalUnverifiedError(descriptor.label);
         }
         return approvalPendingError(
           descriptor.label,

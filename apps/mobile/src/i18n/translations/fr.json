@@ -8778,5 +8778,7 @@
   "5836736cbd09a6c4": "Clés de chiffrement",
   "fb6bf58e7ff833bb": "À comparer quand une clé change",
   "23ec740c0514fe4a": "Exiger le chiffrement",
-  "e92f2fd2421f2bd9": "Connexions chiffrées uniquement"
+  "e92f2fd2421f2bd9": "Connexions chiffrées uniquement",
+  "f46e547bfcaae5ee": [["host"], " n'a pas confirmé sa clé de chiffrement lors de la demande d'approbation. Un intermédiaire modifie peut-être la connexion. N'approuvez pas cet appareil tant qu'aucun code ne s'affiche ici."],
+  "d592e6e06abe5b5a": "Ce code ne peut pas vérifier la clé de chiffrement. C'est normal uniquement pour un navigateur ou une ancienne application T3 Code."
 }

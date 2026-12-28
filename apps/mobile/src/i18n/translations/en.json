@@ -8258,5 +8258,7 @@
   "5836736cbd09a6c4": "Encryption keys",
   "fb6bf58e7ff833bb": "Compare when a key changes",
   "23ec740c0514fe4a": "Require encryption",
-  "e92f2fd2421f2bd9": "Only encrypted connections"
+  "e92f2fd2421f2bd9": "Only encrypted connections",
+  "f46e547bfcaae5ee": [["host"], " did not confirm its encryption key while asking for approval. Something in between may be changing the connection. Do not approve this device until a code shows here."],
+  "d592e6e06abe5b5a": "This code can't check the encryption key. Expect that only from a browser or an older T3 Code app."
 }

@@ -1,3 +1,4 @@
+import { confirmTrustHostKey } from "~/lib/confirmTrustHostKey";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
@@ -399,7 +400,11 @@ export function SavedBackendListRow({
               <Button
                 size="xs"
                 variant="outline"
-                onClick={() => void trustHostIdentity({ environmentId, pin: offeredHostKey.pin })}
+                onClick={() =>
+                  void confirmTrustHostKey(environment.label, offeredHostKey).then((trusted) => {
+                    if (trusted) void trustHostIdentity({ environmentId, pin: offeredHostKey.pin });
+                  })
+                }
               >
                 <T>Trust new identity</T>
               </Button>

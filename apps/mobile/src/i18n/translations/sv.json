@@ -8510,5 +8510,7 @@
   "5836736cbd09a6c4": "Krypteringsnycklar",
   "fb6bf58e7ff833bb": "Jämför när en nyckel ändras",
   "23ec740c0514fe4a": "Kräv kryptering",
-  "e92f2fd2421f2bd9": "Endast krypterade anslutningar"
+  "e92f2fd2421f2bd9": "Endast krypterade anslutningar",
+  "f46e547bfcaae5ee": [["host"], " bekräftade inte sin krypteringsnyckel när godkännande begärdes. Något däremellan kan ändra anslutningen. Godkänn inte den här enheten förrän en kod visas här."],
+  "d592e6e06abe5b5a": "Den här koden kan inte kontrollera krypteringsnyckeln. Det är bara väntat från en webbläsare eller en äldre T3 Code-app."
 }

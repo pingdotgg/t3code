@@ -1,3 +1,4 @@
+import { confirmTrustHostKey } from "./confirmTrustHostKey";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -159,7 +160,14 @@ export function EnvironmentConnectionNotice(props: {
             <Button
               label={gt`Trust new identity`}
               tone="secondary"
-              onPress={() => void trustHostIdentity({ environmentId, pin: offeredHostKey.pin })}
+              onPress={() =>
+                confirmTrustHostKey(
+                  props.environmentLabel,
+                  offeredHostKey,
+                  () => void trustHostIdentity({ environmentId, pin: offeredHostKey.pin }),
+                  m,
+                )
+              }
             />
           </View>
         ) : props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (

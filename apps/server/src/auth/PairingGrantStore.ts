@@ -372,6 +372,7 @@ const toPairingLink = (
     ? {
         connectDeviceRequest: {
           verificationCode: codeFor({ ...row, proofKeyThumbprint: row.proofKeyThumbprint }),
+          ...(row.connectApprovalDeviceNonce === null ? { hostKeyUnverified: true as const } : {}),
           ...(row.requestedClient ? { client: row.requestedClient } : {}),
         },
       }

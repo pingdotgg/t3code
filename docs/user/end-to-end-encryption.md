@@ -23,7 +23,7 @@ To be sure of it, compare the fingerprints below, pair with a link, or turn on d
 
 To see a machine's key in the desktop or web app, open **Settings → Sharing & access** and pick the
 machine at the top. **Encryption key** shows a fingerprint such as `C5WZ 4HF8 DE7R 9TF6 6V68`. In
-the mobile app, open **Settings → Sharing & access** and tap **Encryption keys**.
+the mobile app, open **Settings → Sharing & access** and tap **Encryption keys**. On a machine without a screen, `t3 pair` prints it.
 
 ### "Encryption key changed"
 
@@ -57,10 +57,13 @@ there is no option to trust it. Try another network, or check the proxy or relay
 
 ## Require encryption
 
-To keep browsers from reaching your machines over another network at all, turn on **Require
+To keep browsers from using your machines over T3 Connect or another network, turn on **Require
 encryption** in **Settings → Sharing & access**. It applies to every connected machine you can
 change; pick one at the top to set only that one. The desktop and mobile apps keep working anywhere. Browsers then work only on the same machine or over Tailscale, which encrypts the
 connection itself.
+
+If you forward a port yourself, for example with `ssh -R`, its traffic looks like it comes from the
+machine itself, so this setting does not stop it.
 
 [Guest links](./guest-links.md) can stay on with it. Turning on one while the other is on asks
 whether to keep both. If you do, guest links are the only connections from other networks that

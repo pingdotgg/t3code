@@ -1392,7 +1392,7 @@ describe("Spec: Encrypted tunnel", () => {
       Story.do("walk one approval through the token exchange", (state) =>
         Effect.gen(function* () {
           const [firstNonce, secondNonce] = [connectApprovalNonce(), connectApprovalNonce()];
-          const answers = [firstNonce, firstNonce, secondNonce];
+          const answers = [firstNonce, firstNonce, secondNonce, null];
           const exchanges: Array<URLSearchParams> = [];
           state.relay.environments.get(box.environmentId)!.bootstrapCredential = "waiting";
           state.host(box).setHttpHandler("/oauth/token", ({ body }) => {
@@ -1412,7 +1412,7 @@ describe("Spec: Encrypted tunnel", () => {
                       _tag: "EnvironmentConnectApprovalPendingError",
                       code: "connect_approval_pending",
                       traceId: "trace-pending",
-                      hostNonce,
+                      ...(hostNonce === null ? {} : { hostNonce }),
                     },
                     { status: 403 },
                   ),
@@ -1433,13 +1433,14 @@ describe("Spec: Encrypted tunnel", () => {
             verificationCode: connectApprovalCode("thumbprint-1", pin, deviceNonce, firstNonce),
           });
 
-          // Another nonce for the same commitment gets no code to compare, and the next try
-          // starts over.
-          const changed = yield* authorize.pipe(Effect.flip);
-          expect(changed).toMatchObject({ reason: "approval-pending" });
-          expect(changed).not.toHaveProperty("verificationCode");
+          // Another nonce for the same commitment, or none because a relay stripped it, must not
+          // read as waiting: approving then would let the relay in. The next try starts over.
+          for (const _ of ["changed", "stripped"]) {
+            const refused = yield* authorize.pipe(Effect.flip);
+            expect(refused).toMatchObject({ reason: "host-key-unverified" });
+          }
           yield* authorize;
-          expect(exchanges).toHaveLength(4);
+          expect(exchanges).toHaveLength(5);
           expect(exchanges[3]!.get("approval_commit")).not.toBe(commitment);
           expect(exchanges[3]!.get("approval_reveal")).toBeNull();
         }),

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The private-network gate guards the node:http server.
+import { e2eeKeyFingerprint } from "@t3tools/shared/e2eeTunnel";
 import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -31,6 +32,8 @@ export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
   readonly token: string;
   readonly pairingUrl: string;
+  /** The host key's fingerprint: the one place to compare it that no relay sits in front of. */
+  readonly encryptionKey: string;
 }
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
@@ -285,6 +288,7 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
     `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
+    `Encryption key: ${accessInfo.encryptionKey}`,
     ...(accessInfo.connectionString.startsWith("https://") ||
     isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []
@@ -353,6 +357,7 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
     connectionString,
     token: issued.credential,
     pairingUrl: buildPairingUrl(connectionString, issued.credential, tlsIdentity.pin),
+    encryptionKey: e2eeKeyFingerprint(tlsIdentity.pin),
   } satisfies HeadlessServeAccessInfo;
 });
 

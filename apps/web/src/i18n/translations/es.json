@@ -13455,5 +13455,10 @@
   "23ec740c0514fe4a": "Exigir cifrado",
   "e92f2fd2421f2bd9": "Solo conexiones cifradas",
   "0937fedd7aef3890": "Solo las apps de escritorio y móvil, que cifran de extremo a extremo, pueden conectarse desde otras redes. Los enlaces de invitado están activados y no se cifran de extremo a extremo.",
-  "e09d203379cc8cb5": "Solo las apps de escritorio y móvil, que cifran de extremo a extremo, pueden conectarse desde otras redes. Los navegadores solo funcionan entonces en la misma máquina o por Tailscale."
+  "e09d203379cc8cb5": "Solo las apps de escritorio y móvil, que cifran de extremo a extremo, pueden conectarse desde otras redes. Los navegadores solo funcionan entonces en la misma máquina o por Tailscale.",
+  "f46e547bfcaae5ee": [["host"], " no confirmó su clave de cifrado al pedir la aprobación. Es posible que algo intermedio esté alterando la conexión. No apruebes este dispositivo hasta que aparezca un código aquí."],
+  "d652c208880f90e7": ["La clave de cifrado de ", ["environment"], " cambió"],
+  "23afcaba9cdfae29": ["Confía en la nueva clave solo si ", ["environment"], " muestra ", ["fingerprint"], " en Compartir y acceso."],
+  "14cf8bb8ff905a53": "Confiar en la nueva identidad",
+  "d592e6e06abe5b5a": "Este código no puede comprobar la clave de cifrado. Eso solo es normal en un navegador o en una app de T3 Code antigua."
 }

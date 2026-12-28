@@ -14333,5 +14333,10 @@
   "23ec740c0514fe4a": "Wymagaj szyfrowania",
   "e92f2fd2421f2bd9": "Tylko szyfrowane połączenia",
   "0937fedd7aef3890": "Z innych sieci mogą się łączyć tylko aplikacje na komputer i telefon, które szyfrują end-to-end. Linki dla gości są włączone i nie są szyfrowane end-to-end.",
-  "e09d203379cc8cb5": "Z innych sieci mogą się łączyć tylko aplikacje na komputer i telefon, które szyfrują end-to-end. Przeglądarki działają wtedy tylko na tym samym komputerze lub przez Tailscale."
+  "e09d203379cc8cb5": "Z innych sieci mogą się łączyć tylko aplikacje na komputer i telefon, które szyfrują end-to-end. Przeglądarki działają wtedy tylko na tym samym komputerze lub przez Tailscale.",
+  "f46e547bfcaae5ee": [["host"], " nie potwierdził swojego klucza szyfrowania podczas prośby o zatwierdzenie. Coś po drodze może zmieniać połączenie. Nie zatwierdzaj tego urządzenia, dopóki nie pojawi się tu kod."],
+  "d652c208880f90e7": ["Klucz szyfrowania ", ["environment"], " się zmienił"],
+  "23afcaba9cdfae29": ["Zaufaj nowemu kluczowi tylko wtedy, gdy ", ["environment"], " pokazuje ", ["fingerprint"], " w sekcji Udostępnianie i dostęp."],
+  "14cf8bb8ff905a53": "Zaufaj nowej tożsamości",
+  "d592e6e06abe5b5a": "Ten kod nie może sprawdzić klucza szyfrowania. To normalne tylko w przypadku przeglądarki lub starszej aplikacji T3 Code."
 }

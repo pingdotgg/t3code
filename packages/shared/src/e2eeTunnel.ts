@@ -53,7 +53,8 @@ export function connectApprovalCode(
     `t3-connect-approval-v2\u0000${proofKeyThumbprint}\u0000${hostKeyPin}\u0000${deviceNonce}\u0000${hostNonce}`,
     12,
   );
-  return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
+  // Grouped unlike the older 4-4 device-only code, so a relay can't pass one off as its start.
+  return code.replace(/(.{3})(?!$)/g, "$1-");
 }
 
 /**

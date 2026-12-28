@@ -376,6 +376,11 @@ export type AuthClientMetadata = typeof AuthClientMetadata.Type;
 /** A T3 Connect device waiting for someone on this environment to approve it. */
 export const AuthConnectDeviceRequest = Schema.Struct({
   verificationCode: TrimmedNonEmptyString,
+  /**
+   * Set when the code covers only the device: a browser, an older app, or a relay that stripped the
+   * device's commitment. Matching it then says nothing about the encryption key.
+   */
+  hostKeyUnverified: Schema.optionalKey(Schema.Literal(true)),
   /** What the device said about itself when it first asked. Absent until it does. */
   client: Schema.optionalKey(AuthClientMetadata),
 });

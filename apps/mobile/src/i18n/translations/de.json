@@ -8918,5 +8918,7 @@
   "5836736cbd09a6c4": "Verschlüsselungsschlüssel",
   "fb6bf58e7ff833bb": "Vergleichen, wenn sich ein Schlüssel ändert",
   "23ec740c0514fe4a": "Verschlüsselung erzwingen",
-  "e92f2fd2421f2bd9": "Nur verschlüsselte Verbindungen"
+  "e92f2fd2421f2bd9": "Nur verschlüsselte Verbindungen",
+  "f46e547bfcaae5ee": [["host"], " hat seinen Verschlüsselungsschlüssel bei der Freigabeanfrage nicht bestätigt. Möglicherweise verändert etwas dazwischen die Verbindung. Gib dieses Gerät erst frei, wenn hier ein Code angezeigt wird."],
+  "d592e6e06abe5b5a": "Dieser Code kann den Verschlüsselungsschlüssel nicht prüfen. Das ist nur bei einem Browser oder einer älteren T3 Code-App zu erwarten."
 }

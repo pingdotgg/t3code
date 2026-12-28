@@ -1,3 +1,4 @@
+import { confirmTrustHostKey } from "./confirmTrustHostKey";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -260,10 +261,16 @@ export function ConnectionEnvironmentRow(props: {
             tone="secondary"
             fullWidth
             onPress={() =>
-              void trustHostIdentity({
-                environmentId: props.environment.environmentId,
-                pin: offeredHostKey.pin,
-              })
+              confirmTrustHostKey(
+                props.environment.environmentLabel,
+                offeredHostKey,
+                () =>
+                  void trustHostIdentity({
+                    environmentId: props.environment.environmentId,
+                    pin: offeredHostKey.pin,
+                  }),
+                m,
+              )
             }
           />
         </View>

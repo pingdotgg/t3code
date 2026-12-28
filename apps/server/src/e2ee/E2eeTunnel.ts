@@ -30,25 +30,36 @@ import { markTunnelConnection, tunnelOrigin } from "./tunnelConnections.ts";
 const MAX_PENDING_HANDSHAKES = 256;
 const MAX_PENDING_HANDSHAKES_PER_CLIENT = 32;
 const HANDSHAKE_DEADLINE = "10 seconds";
+// A proven tunnel that never sends a request costs as much, and Node times out only connections
+// that started one.
+const FIRST_BYTE_DEADLINE = "60 seconds";
+const MAX_TUNNELS_PER_CLIENT = 512;
+const openTunnels = new Map<string, number>();
 const pendingHandshakes = new Map<string, number>();
 // Forwarders send at most a few TLS records per message; `ws` alone would buffer 100 MB.
 const MAX_MESSAGE_BYTES = 1024 * 1024;
 
-const reserveHandshake = (client: string) => {
-  const mine = pendingHandshakes.get(client) ?? 0;
-  let total = 0;
-  for (const count of pendingHandshakes.values()) total += count;
-  if (mine >= MAX_PENDING_HANDSHAKES_PER_CLIENT || total >= MAX_PENDING_HANDSHAKES)
-    return undefined;
-  pendingHandshakes.set(client, mine + 1);
+/** Counts one more for `client` and returns what takes it back, which only works once. */
+const countFor = (counts: Map<string, number>, client: string) => {
+  counts.set(client, (counts.get(client) ?? 0) + 1);
   let held = true;
   return () => {
     if (!held) return;
     held = false;
-    const left = (pendingHandshakes.get(client) ?? 1) - 1;
-    if (left === 0) pendingHandshakes.delete(client);
-    else pendingHandshakes.set(client, left);
+    const left = (counts.get(client) ?? 1) - 1;
+    if (left === 0) counts.delete(client);
+    else counts.set(client, left);
   };
+};
+
+const mayOpenTunnel = (client: string) => {
+  let pending = 0;
+  for (const count of pendingHandshakes.values()) pending += count;
+  return (
+    pending < MAX_PENDING_HANDSHAKES &&
+    (pendingHandshakes.get(client) ?? 0) < MAX_PENDING_HANDSHAKES_PER_CLIENT &&
+    (openTunnels.get(client) ?? 0) < MAX_TUNNELS_PER_CLIENT
+  );
 };
 
 const handler = Effect.gen(function* () {
@@ -68,10 +79,12 @@ const handler = Effect.gen(function* () {
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
   const identity = yield* TlsIdentity;
-  const releaseHandshake = reserveHandshake(resolveClientIpAddress(request) ?? "");
-  if (releaseHandshake === undefined) {
+  const client = resolveClientIpAddress(request) ?? "";
+  if (!mayOpenTunnel(client)) {
     return HttpServerResponse.text("Service Unavailable", { status: 503 });
   }
+  const releaseHandshake = countFor(pendingHandshakes, client);
+  const releaseTunnel = countFor(openTunnels, client);
   // TLS records don't compress, so permessage-deflate here would only burn CPU. The inner
   // connection still negotiates its own compression for /ws.
   delete NodeHttpServerRequest.toIncomingMessage(request).headers["sec-websocket-extensions"];
@@ -100,6 +113,8 @@ const handler = Effect.gen(function* () {
       .once("close", releaseHandshake);
     yield* Effect.sleep(HANDSHAKE_DEADLINE).pipe(
       Effect.andThen(Effect.sync(() => handshaking && connection.destroy())),
+      Effect.andThen(Effect.sleep(FIRST_BYTE_DEADLINE)),
+      Effect.andThen(Effect.sync(() => connection.bytesRead === 0 && connection.destroy())),
       Effect.forkScoped,
     );
     server.emit("connection", connection);
@@ -108,7 +123,15 @@ const handler = Effect.gen(function* () {
       return Effect.sync(() => connection.destroy());
     });
     return HttpServerResponse.empty();
-  }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(releaseHandshake)));
+  }).pipe(
+    Effect.scoped,
+    Effect.ensuring(
+      Effect.sync(() => {
+        releaseHandshake();
+        releaseTunnel();
+      }),
+    ),
+  );
 });
 
 export const routeLayer = HttpRouter.add("GET", E2EE_TUNNEL_PATH, handler);
@@ -123,10 +146,15 @@ const isTailnetAddress = (address: string) => {
   return address.toLowerCase().startsWith("fd7a:115c:a1e0:");
 };
 
-// The tunnel itself and the public description clients read its pin from.
-const OPEN_EXACT_PATHS = [E2EE_TUNNEL_PATH, "/.well-known/t3/environment"];
-// The relay's own calls and forwarded webhooks, which carry no client secrets.
-const OPEN_PATH_PREFIXES = ["/api/t3-connect/", "/api/hooks/"];
+// The tunnel, the public description clients read its pin from, and the relay's own calls.
+const OPEN_EXACT_PATHS = [
+  E2EE_TUNNEL_PATH,
+  "/.well-known/t3/environment",
+  "/api/t3-connect/health",
+  "/api/t3-connect/mint-credential",
+];
+// Forwarded webhooks, which carry no client secrets.
+const OPEN_PATH_PREFIXES = ["/api/hooks/"];
 
 /**
  * The path the gate judges. Dot segments, raw or percent-encoded, return undefined: the router
@@ -135,7 +163,8 @@ const OPEN_PATH_PREFIXES = ["/api/t3-connect/", "/api/hooks/"];
  */
 const gatePath = (url: string) => {
   const path = url.split(/[?#]/, 1)[0] ?? "";
-  return /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(path) ? undefined : path;
+  // An encoded separator hides a segment from this check that a later decode would reveal.
+  return /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)|%2f|%5c|\\/i.test(path) ? undefined : path;
 };
 
 /** The guest page, its static bundle and its API; nothing else the host serves. */

@@ -13508,5 +13508,10 @@
   "23ec740c0514fe4a": "Exiger le chiffrement",
   "e92f2fd2421f2bd9": "Connexions chiffrées uniquement",
   "0937fedd7aef3890": "Seules les apps pour ordinateur et mobile, qui chiffrent de bout en bout, peuvent se connecter depuis d’autres réseaux. Les liens invités sont activés et ne sont pas chiffrés de bout en bout.",
-  "e09d203379cc8cb5": "Seules les applications de bureau et mobiles, qui chiffrent de bout en bout, peuvent se connecter depuis d'autres réseaux. Les navigateurs ne fonctionnent alors que sur la même machine ou via Tailscale."
+  "e09d203379cc8cb5": "Seules les applications de bureau et mobiles, qui chiffrent de bout en bout, peuvent se connecter depuis d'autres réseaux. Les navigateurs ne fonctionnent alors que sur la même machine ou via Tailscale.",
+  "f46e547bfcaae5ee": [["host"], " n'a pas confirmé sa clé de chiffrement lors de la demande d'approbation. Un intermédiaire modifie peut-être la connexion. N'approuvez pas cet appareil tant qu'aucun code ne s'affiche ici."],
+  "d652c208880f90e7": ["La clé de chiffrement de ", ["environment"], " a changé"],
+  "23afcaba9cdfae29": ["Ne faites confiance à la nouvelle clé que si ", ["environment"], " affiche ", ["fingerprint"], " sous Partage et accès."],
+  "14cf8bb8ff905a53": "Faire confiance à la nouvelle identité",
+  "d592e6e06abe5b5a": "Ce code ne peut pas vérifier la clé de chiffrement. C'est normal uniquement pour un navigateur ou une ancienne application T3 Code."
 }

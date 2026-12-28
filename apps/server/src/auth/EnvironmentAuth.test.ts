@@ -192,6 +192,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           );
           expect(request?.connectDeviceRequest).toEqual({
             verificationCode: connectDeviceVerificationCode(deviceKey),
+            hostKeyUnverified: true,
             client: requestMetadata,
           });
           // A retry through the relay keeps the one request the approver is looking at.

@@ -8,6 +8,7 @@ export * from "./errors.ts";
 export * from "./pullRequestRoutingPermissions.ts";
 export { HeaderAddressStore } from "./headerAddressStore.ts";
 export * from "./hostFreeze.ts";
+export * from "./hostKeyPrompt.ts";
 export * as Connection from "./layer.ts";
 export * from "./model.ts";
 export * as ConnectionOnboarding from "./onboarding.ts";

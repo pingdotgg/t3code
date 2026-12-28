@@ -9411,5 +9411,7 @@
   "5836736cbd09a6c4": "Klucze szyfrowania",
   "fb6bf58e7ff833bb": "Porównaj, gdy klucz się zmieni",
   "23ec740c0514fe4a": "Wymagaj szyfrowania",
-  "e92f2fd2421f2bd9": "Tylko szyfrowane połączenia"
+  "e92f2fd2421f2bd9": "Tylko szyfrowane połączenia",
+  "f46e547bfcaae5ee": [["host"], " nie potwierdził swojego klucza szyfrowania podczas prośby o zatwierdzenie. Coś po drodze może zmieniać połączenie. Nie zatwierdzaj tego urządzenia, dopóki nie pojawi się tu kod."],
+  "d592e6e06abe5b5a": "Ten kod nie może sprawdzić klucza szyfrowania. To normalne tylko w przypadku przeglądarki lub starszej aplikacji T3 Code."
 }
