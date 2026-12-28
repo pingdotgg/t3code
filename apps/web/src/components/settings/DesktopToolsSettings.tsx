@@ -86,7 +86,7 @@ export function DesktopToolsSettings() {
           {...setting("notch-island")}
           description={
             island?.supported
-              ? gt`Show active chats at the top of the screen. Right-click a chat to reply or pop it out.`
+              ? gt`Click a thread to read and reply in the notch. Open it in AK Code or pop it out for more space.`
               : gt`Requires macOS 13 or newer with the Notch Island helper bundled in this desktop build.`
           }
           control={

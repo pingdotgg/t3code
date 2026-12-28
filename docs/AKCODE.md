@@ -258,7 +258,7 @@ The host cleaner draws on [XcodesCleanupKit](https://github.com/XcodesOrg/Xcodes
 
 ### macOS notch
 
-Enable **Notch island** in **Settings → General → Desktop**. Select a thread or expand **Subagents** to open a child chat. **Queue** sends a follow-up after the current run. **Steer** gives the active run new instructions when the provider supports it. Provider-managed subagents are read-only.
+Enable **Notch island** in **Settings → General → Desktop**. Click a thread to read and reply inside the notch. Expand **Subagents** to open a child chat. Choose **Open in AK Code** or **Pop out** for a larger view. Settled and snoozed chats stay out of the list, and quota limits no longer appear as failures. **Queue** sends a follow-up after the current run. **Steer** gives the active run new instructions when the provider supports it. Provider-managed subagents are read-only.
 
 Turn on **Notch media controls** to control Music, Spotify and the system output volume from the expanded notch. This option is off by default. If macOS asks, allow playback control under **Privacy & Security → Automation**.
 
