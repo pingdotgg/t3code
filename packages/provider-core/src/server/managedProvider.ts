@@ -4,10 +4,7 @@ import {
   ServerSettingsError,
 } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import {
-  deterministicUsageResetJitterMs,
-  nextPendingWindowResetMs,
-} from "@t3tools/shared/usageLimits";
+import { nextPendingWindowResetMs } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -73,9 +70,13 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
 // Bounds `provider.refresh` so a stalled or long-lived enrichment cannot wedge callers indefinitely.
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
-const EXPIRED_RESET_BACKOFF_INITIAL_MS = 30_000;
-const EXPIRED_RESET_BACKOFF_MAX_MS = 15 * 60_000;
-const EXPIRED_RESET_INACTIVE_DEFER_MS = 60_000;
+// Providers can take a moment to roll a window over once it resets.
+const EXPIRED_WINDOW_REFRESH_DELAY_MS = 10_000;
+const EXPIRED_WINDOW_RETRY_MS = 30_000;
+const EXPIRED_WINDOW_MAX_RETRY_MS = 15 * 60_000;
+// A monthly reset is past the longest timer Node takes, and a sleeping machine stops timers.
+const EXPIRED_WINDOW_MAX_WAIT_MS = 60 * 60_000;
+const EXPIRED_WINDOW_INACTIVE_RETRY = "60 seconds";
 
 /**
  * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
@@ -117,8 +118,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly recoverUsageOnInterval?: boolean;
   /** Rereads shown usage windows on the interval; an undefined result keeps the current reading. */
   readonly refreshUsageOnInterval?: Effect.Effect<UsageLimitsProbeResult>;
-  /** Custom one-shot refresh used when a shown usage window passes its `resetsAt`. */
-  readonly refreshExpiredUsageLimits?: Effect.Effect<void>;
+  /** Rereads a window past its reset when neither usage read above does it, as in Antigravity. */
+  readonly refreshExpiredUsage?: Effect.Effect<void>;
   readonly invalidateUsageCache?: Effect.Effect<void>;
   readonly enrichSnapshot?: (input: {
     readonly settings: Settings;
@@ -156,6 +157,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     PubSub.unbounded<ServerProvider>(),
     PubSub.shutdown,
   );
+  const expiredWindowWake = yield* Queue.sliding<void>(1);
+  const publishChange = (snapshot: ServerProvider) =>
+    Queue.offer(expiredWindowWake, undefined).pipe(
+      Effect.andThen(PubSub.publish(changesPubSub, snapshot)),
+    );
   const initialSettings = yield* input.getSettings;
   const initialSnapshot = yield* input.initialSnapshot(initialSettings);
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
@@ -168,7 +174,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
-  const resetWatcherWake = yield* Queue.sliding<void>(1);
   const firstCheck = yield* Deferred.make<void>();
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
@@ -185,9 +190,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ? ([state.snapshot, { ...state, published: true }] as const)
         : ([null, state] as const),
     ).pipe(
-      Effect.flatMap((snapshot) =>
-        snapshot === null ? Effect.void : PubSub.publish(changesPubSub, snapshot),
-      ),
+      Effect.flatMap((snapshot) => (snapshot === null ? Effect.void : publishChange(snapshot))),
     );
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
@@ -216,8 +219,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     if (snapshotToPublish === null) {
       return;
     }
-    yield* Queue.offer(resetWatcherWake, undefined);
-    yield* PubSub.publish(changesPubSub, snapshotToPublish);
+    yield* publishChange(snapshotToPublish);
   });
 
   const restartSnapshotEnrichment = Effect.fn("restartSnapshotEnrichment")(function* (
@@ -419,7 +421,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           ] as const;
         });
         yield* Ref.set(settingsRef, nextSettings);
-        yield* Queue.offer(resetWatcherWake, undefined);
         if (input.retryCheckSoon !== undefined) {
           const retry = input.retryCheckSoon(snapshot);
           // Wake the interval loop so its next sleep matches this check, wherever the check ran.
@@ -428,7 +429,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           }
         }
         if (!deferPublish) {
-          yield* PubSub.publish(changesPubSub, snapshot);
+          yield* publishChange(snapshot);
         }
         yield* restore(restartSnapshotEnrichment(nextSettings, snapshot, generation)).pipe(
           Effect.onInterrupt(() => publishPendingSnapshot(generation)),
@@ -446,50 +447,39 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   // Providers call this on every token-usage tick, usually without changing the snapshot.
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
-      const [snapshotToPublish, changed] = yield* Ref.modify(
-        snapshotStateRef,
-        (state): readonly [readonly [ServerProvider | null, boolean], ProviderSnapshotState] => {
-          const complete = update.complete && update.windows.length > 0;
-          const previous = state.snapshot.usageLimits;
-          const usageLimits = update.needsUsageAccess
-            ? previous?.needsUsageAccess
-              ? previous
-              : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
-            : complete
-              ? {
-                  ...makeUsageLimits({ ...update, driver: state.snapshot.driver }),
-                  ...(update.lastRefreshFailedAt !== undefined
-                    ? { lastRefreshFailedAt: update.lastRefreshFailedAt }
-                    : {}),
-                }
-              : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
-          const { auth } = state.snapshot;
-          const label = update.windows.length > 0 ? update.authLabel : undefined;
-          const relabel =
-            (label !== undefined || (complete && state.usageAuthLabel !== undefined)) &&
-            label !== auth.label;
-          if (usageLimits === state.snapshot.usageLimits && !relabel) {
-            return [[null, false], state];
-          }
-          const snapshot = withUsageLimits(
-            relabel ? { ...state.snapshot, auth: { ...auth, label } } : state.snapshot,
-            usageLimits,
-          );
-          return [
-            [state.published ? snapshot : null, true],
-            {
-              ...state,
-              snapshot,
-              usageAuthLabel: label ?? (complete ? null : state.usageAuthLabel),
-            },
-          ];
-        },
-      );
-      if (changed) {
-        yield* Queue.offer(resetWatcherWake, undefined);
-      }
+      const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+        const complete = update.complete && update.windows.length > 0;
+        const previous = state.snapshot.usageLimits;
+        const usageLimits = update.needsUsageAccess
+          ? previous?.needsUsageAccess
+            ? previous
+            : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
+          : complete
+            ? makeUsageLimits(update)
+            : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
+        const { auth } = state.snapshot;
+        const label = update.windows.length > 0 ? update.authLabel : undefined;
+        const relabel =
+          (label !== undefined || (complete && state.usageAuthLabel !== undefined)) &&
+          label !== auth.label;
+        if (usageLimits === state.snapshot.usageLimits && !relabel) {
+          return [null, state] as const;
+        }
+        const snapshot = withUsageLimits(
+          relabel ? { ...state.snapshot, auth: { ...auth, label } } : state.snapshot,
+          usageLimits,
+        );
+        return [
+          state.published ? snapshot : null,
+          {
+            ...state,
+            snapshot,
+            usageAuthLabel: label ?? (complete ? null : state.usageAuthLabel),
+          },
+        ] as const;
+      });
       if (snapshotToPublish !== null) {
-        yield* PubSub.publish(changesPubSub, snapshotToPublish);
+        yield* publishChange(snapshotToPublish);
       }
     },
   );
@@ -546,84 +536,78 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       yield* checkUsageLimits,
     );
     if (probed === undefined) return;
-    const [next, changed] = yield* Ref.modify(
-      snapshotStateRef,
-      (state): readonly [readonly [ServerProvider | null, boolean], ProviderSnapshotState] => {
-        if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
-          return [[null, false], state];
-        }
-        const differs = (a: string | undefined, b: string | undefined) =>
-          a !== undefined && b !== undefined && a !== b;
-        const concurrentSwitch =
-          differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
-          differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
-        if (concurrentSwitch) return [[null, false], state];
-        const probedSwitched =
-          probedAuth !== undefined &&
-          (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
-            differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
-        const usageLimits = probedSwitched
-          ? probed
-          : resolveUsageLimitsAfterProbe({
-              published: state.snapshot.usageLimits,
-              probed,
-              retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
-            });
-        const baseAuth = state.snapshot.auth;
-        let nextAuth = baseAuth;
-        if (probedSwitched && probedAuth) {
-          const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
-          nextAuth = {
-            ...restAuth,
-            ...(probedAuth.email ? { email: probedAuth.email } : {}),
-            ...(probedAuth.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
-            ...(probedAuth.label ? { label: probedAuth.label } : {}),
-          };
-        } else if (probedAuth) {
-          const email = baseAuth.email ?? probedAuth.email;
-          const workspaceId = baseAuth.workspaceId ?? probedAuth.workspaceId;
-          const label = probedAuth.label ?? baseAuth.label;
-          if (
-            email !== baseAuth.email ||
-            workspaceId !== baseAuth.workspaceId ||
-            label !== baseAuth.label
-          ) {
-            nextAuth = {
-              ...baseAuth,
-              ...(email ? { email } : {}),
-              ...(workspaceId ? { workspaceId } : {}),
-              ...(label ? { label } : {}),
-            };
-          }
-        }
-        const snapshot = withUsageLimits(
-          nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
-          usageLimits,
-        );
-        const usageAuthLabel = probedSwitched
-          ? undefined
-          : (probedAuth?.label ?? state.usageAuthLabel);
+    const next = yield* Ref.modify(snapshotStateRef, (state) => {
+      if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
+        return [null, state] as const;
+      }
+      const differs = (a: string | undefined, b: string | undefined) =>
+        a !== undefined && b !== undefined && a !== b;
+      const concurrentSwitch =
+        differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
+        differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
+      if (concurrentSwitch) return [null, state] as const;
+      const probedSwitched =
+        probedAuth !== undefined &&
+        (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
+          differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
+      const usageLimits = probedSwitched
+        ? probed
+        : resolveUsageLimitsAfterProbe({
+            published: state.snapshot.usageLimits,
+            probed,
+            retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
+          });
+      const baseAuth = state.snapshot.auth;
+      let nextAuth = baseAuth;
+      if (probedSwitched && probedAuth) {
+        const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
+        nextAuth = {
+          ...restAuth,
+          ...(probedAuth.email ? { email: probedAuth.email } : {}),
+          ...(probedAuth.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
+          ...(probedAuth.label ? { label: probedAuth.label } : {}),
+        };
+      } else if (probedAuth) {
+        const email = baseAuth.email ?? probedAuth.email;
+        const workspaceId = baseAuth.workspaceId ?? probedAuth.workspaceId;
+        const label = probedAuth.label ?? baseAuth.label;
         if (
-          Equal.equals(state.snapshot, snapshot) &&
-          usageAuthLabel === state.usageAuthLabel &&
-          usageProbeTime(state.snapshot) === usageProbeTime(snapshot)
+          email !== baseAuth.email ||
+          workspaceId !== baseAuth.workspaceId ||
+          label !== baseAuth.label
         ) {
-          return [[null, false], state];
+          nextAuth = {
+            ...baseAuth,
+            ...(email ? { email } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(label ? { label } : {}),
+          };
         }
-        // Enrichment still running for the previous account must not republish its auth.
-        const enrichmentGeneration = state.enrichmentGeneration + (probedSwitched ? 1 : 0);
-        const published = state.published || probedSwitched;
-        return [
-          [published ? snapshot : null, true],
-          { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },
-        ];
-      },
-    );
-    if (changed) {
-      yield* Queue.offer(resetWatcherWake, undefined);
-    }
+      }
+      const snapshot = withUsageLimits(
+        nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
+        usageLimits,
+      );
+      const usageAuthLabel = probedSwitched
+        ? undefined
+        : (probedAuth?.label ?? state.usageAuthLabel);
+      if (
+        Equal.equals(state.snapshot, snapshot) &&
+        usageAuthLabel === state.usageAuthLabel &&
+        usageProbeTime(state.snapshot) === usageProbeTime(snapshot)
+      ) {
+        return [null, state] as const;
+      }
+      // Enrichment still running for the previous account must not republish its auth.
+      const enrichmentGeneration = state.enrichmentGeneration + (probedSwitched ? 1 : 0);
+      const published = state.published || probedSwitched;
+      return [
+        published ? snapshot : null,
+        { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },
+      ] as const;
+    });
     if (next !== null) {
-      yield* PubSub.publish(changesPubSub, next);
+      yield* publishChange(next);
     }
   });
 
@@ -686,6 +670,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     yield* usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(usageRead));
   });
 
+  const hasBackgroundDemand = (instanceId: ServerProvider["instanceId"]) =>
+    Effect.all([
+      host.shouldRunBackgroundWork({ type: "provider-status" }),
+      host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
+    ]).pipe(Effect.map(([generic, instance]) => generic || instance));
+
   const shouldRefreshOnInterval = Effect.gen(function* () {
     const state = yield* Ref.get(snapshotStateRef);
     // A disabled instance has nothing to probe; a periodic check would only
@@ -696,12 +686,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ) {
       return false;
     }
-    const instanceId = state.snapshot.instanceId;
-    const [genericDemand, instanceDemand] = yield* Effect.all([
-      host.shouldRunBackgroundWork({ type: "provider-status" }),
-      host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
-    ]);
-    return genericDemand || instanceDemand;
+    return yield* hasBackgroundDemand(state.snapshot.instanceId);
   });
 
   const getRefreshInterval =
@@ -777,105 +762,62 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.forkScoped,
   );
 
-  const canWatchExpiredReset = (snapshot: ServerProvider) =>
+  const expiredWindowReset = (snapshot: ServerProvider) =>
     snapshot.enabled &&
     snapshot.installed &&
     snapshot.status === "ready" &&
-    snapshot.auth.status === "authenticated" &&
-    (input.refreshExpiredUsageLimits !== undefined || canRefreshUsage(snapshot));
-
-  let expiredResetAttempt: {
-    readonly targetResetMs: number;
-    readonly failures: number;
-    readonly nextAttemptAtMs: number;
+    snapshot.auth.status === "authenticated"
+      ? nextPendingWindowResetMs(snapshot.usageLimits)
+      : null;
+  const refreshExpiredUsage =
+    input.refreshExpiredUsage ??
+    (input.refreshUsageOnInterval
+      ? usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(input.refreshUsageOnInterval))
+      : refreshUsage());
+  let failedReset: {
+    readonly at: number;
+    readonly retryMs: number;
+    readonly dueAt: number;
   } | null = null;
 
+  // The interval skips a healthy idle provider, so its window would show the old usage long after
+  // it reset. Each reset is read once, then retried with backoff until a read lands.
   yield* Effect.forever(
     Effect.gen(function* () {
-      yield* Queue.clear(resetWatcherWake);
+      yield* Queue.clear(expiredWindowWake);
       const { snapshot } = yield* Ref.get(snapshotStateRef);
-      const targetResetMs = canWatchExpiredReset(snapshot)
-        ? nextPendingWindowResetMs(snapshot.usageLimits)
-        : null;
-      if (targetResetMs === null) {
-        expiredResetAttempt = null;
-        yield* Queue.take(resetWatcherWake);
+      const resetAt = expiredWindowReset(snapshot);
+      if (resetAt === null) {
+        yield* Queue.take(expiredWindowWake);
         return;
       }
-
-      const nowMs = yield* Clock.currentTimeMillis;
-      const jitterMs = deterministicUsageResetJitterMs(snapshot.instanceId);
-      let dueAtMs: number;
-      if (expiredResetAttempt !== null && expiredResetAttempt.targetResetMs === targetResetMs) {
-        dueAtMs = expiredResetAttempt.nextAttemptAtMs;
-      } else {
-        expiredResetAttempt = null;
-        dueAtMs = targetResetMs + jitterMs;
-      }
-
-      const delayMs = Math.max(0, dueAtMs - nowMs);
-      if (delayMs > 0) {
-        const elapsed = yield* Effect.raceFirst(
-          Effect.sleep(Duration.millis(delayMs)).pipe(Effect.as(true)),
-          Queue.take(resetWatcherWake).pipe(Effect.as(false)),
-        );
-        if (!elapsed) {
-          return;
-        }
-      }
-
-      const { snapshot: current } = yield* Ref.get(snapshotStateRef);
-      const currentNowMs = yield* Clock.currentTimeMillis;
-      if (
-        !canWatchExpiredReset(current) ||
-        nextPendingWindowResetMs(current.usageLimits) !== targetResetMs ||
-        targetResetMs > currentNowMs
-      ) {
-        return;
-      }
-
-      const [genericDemand, instanceDemand] = yield* Effect.all([
-        host.shouldRunBackgroundWork({ type: "provider-status" }),
-        host.shouldRunBackgroundWork({ type: "provider-status", instanceId: current.instanceId }),
-      ]);
-      if (!genericDemand && !instanceDemand) {
+      const failed = failedReset?.at === resetAt ? failedReset : null;
+      const dueAt = failed?.dueAt ?? resetAt + EXPIRED_WINDOW_REFRESH_DELAY_MS;
+      const waitMs = dueAt - (yield* Clock.currentTimeMillis);
+      if (waitMs > 0) {
+        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the reset against a newer snapshot, not a timeout
         yield* Effect.raceFirst(
-          Effect.sleep(Duration.millis(EXPIRED_RESET_INACTIVE_DEFER_MS)).pipe(Effect.asVoid),
-          Queue.take(resetWatcherWake).pipe(Effect.asVoid),
+          Effect.sleep(Math.min(waitMs, EXPIRED_WINDOW_MAX_WAIT_MS)),
+          Queue.take(expiredWindowWake),
         );
         return;
       }
-
-      if (input.refreshExpiredUsageLimits !== undefined) {
-        yield* input.refreshExpiredUsageLimits.pipe(Effect.ignoreCause({ log: true }));
-      } else {
-        yield* refreshUsage().pipe(Effect.ignoreCause({ log: true }));
+      if (!(yield* hasBackgroundDemand(snapshot.instanceId))) {
+        yield* Effect.sleep(EXPIRED_WINDOW_INACTIVE_RETRY);
+        return;
       }
-
-      const { snapshot: after } = yield* Ref.get(snapshotStateRef);
-      const afterNowMs = yield* Clock.currentTimeMillis;
-      const afterTarget = nextPendingWindowResetMs(after.usageLimits);
-      if (afterTarget === null || afterTarget > targetResetMs) {
-        expiredResetAttempt = null;
-      } else {
-        const failures =
-          (expiredResetAttempt?.targetResetMs === targetResetMs
-            ? expiredResetAttempt.failures
-            : 0) + 1;
-        const backoffMs = Math.min(
-          EXPIRED_RESET_BACKOFF_MAX_MS,
-          EXPIRED_RESET_BACKOFF_INITIAL_MS * 2 ** (failures - 1),
-        );
-        expiredResetAttempt = {
-          targetResetMs,
-          failures,
-          nextAttemptAtMs: afterNowMs + backoffMs,
-        };
-      }
-    }).pipe(Effect.ignoreCause({ log: true })),
+      yield* refreshExpiredUsage.pipe(Effect.ignoreCause({ log: true }));
+      const retryMs = failed
+        ? Math.min(failed.retryMs * 2, EXPIRED_WINDOW_MAX_RETRY_MS)
+        : EXPIRED_WINDOW_RETRY_MS;
+      failedReset = {
+        at: resetAt,
+        retryMs,
+        dueAt: (yield* Clock.currentTimeMillis) + retryMs,
+      };
+    }),
   ).pipe(
     (loop) => Effect.andThen(Deferred.await(firstCheck), loop),
-    // Runs for the provider's lifetime; under this span every check would join one endless trace.
     Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
     Effect.forkScoped,
   );

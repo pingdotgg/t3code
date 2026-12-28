@@ -1,9 +1,7 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyUsageLimitsUpdate,
-  makeUsageLimits,
   resolveUsageLimitsAfterProbe,
   workspaceUsage,
 } from "./usageLimits.ts";
@@ -154,38 +152,23 @@ describe("resolveUsageLimitsAfterProbe", () => {
   });
 });
 
-describe("makeUsageLimits", () => {
-  it("keeps canonical kind/id sorting for non-Antigravity drivers and groups Antigravity pools", () => {
-    const generic = makeUsageLimits({
-      checkedAt,
-      driver: ProviderDriverKind.make("claudeAgent"),
-      windows: [
-        { id: "z-weekly", kind: "weekly", label: "Weekly Z", usedPercent: 20 },
-        { id: "a-weekly", kind: "weekly", label: "Weekly A", usedPercent: 10 },
-        { id: "five_hour", kind: "session", label: "Session", usedPercent: 40 },
-      ],
-    });
-    expect(generic.windows.map((window) => window.id)).toEqual([
-      "five_hour",
-      "a-weekly",
-      "z-weekly",
-    ]);
-
-    const antigravity = makeUsageLimits({
-      checkedAt,
-      driver: ProviderDriverKind.make("antigravity"),
-      windows: [
-        { id: "3p-weekly", kind: "weekly", label: "3P Weekly", usedPercent: 50 },
-        { id: "gemini-weekly", kind: "weekly", label: "Gemini Weekly", usedPercent: 25 },
-        { id: "3p-5h", kind: "session", label: "3P Session", usedPercent: 40 },
-        { id: "gemini-5h", kind: "session", label: "Gemini Session", usedPercent: 10 },
-      ],
-    });
-    expect(antigravity.windows.map((window) => window.id)).toEqual([
-      "gemini-5h",
-      "gemini-weekly",
-      "3p-5h",
-      "3p-weekly",
-    ]);
+it("keeps an expired window due for a refresh when an update only names another window", () => {
+  const previous = {
+    checkedAt,
+    windows: [{ ...session, resetsAt: "2026-09-03T12:30:00.000Z" }, weekly],
+  };
+  const update = { windows: [{ ...weekly, usedPercent: 77 }] };
+  const before = applyUsageLimitsUpdate({
+    previous,
+    update,
+    checkedAt: "2026-09-03T12:20:00.000Z",
   });
+  expect(before?.checkedAt).toBe("2026-09-03T12:20:00.000Z");
+  const after = applyUsageLimitsUpdate({
+    previous,
+    update,
+    checkedAt: "2026-09-03T12:31:00.000Z",
+  });
+  expect(after?.checkedAt).toBe(checkedAt);
+  expect(after?.windows.find((window) => window.id === weekly.id)?.usedPercent).toBe(77);
 });

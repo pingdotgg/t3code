@@ -41,7 +41,6 @@ import { followStreamInEnvironment, removedEnvironmentIds } from "./environmentS
 import { persistQuery } from "./queryPersistence.ts";
 import {
   applyServerConfigProjection,
-  filterEnabledUsageLimitSources,
   reuseUnchanged,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
@@ -169,14 +168,11 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ),
     );
     const state = yield* SubscriptionRef.make<Option.Option<ServerConfigProjection>>(
-      Option.map(cachedConfig, (cached) => {
-        const sanitized = withoutEnvironmentThemes(cached);
-        return {
-          config: sanitized,
-          latestEvent: cachedConfigSnapshotEvent(sanitized),
-          source: "cache" as const,
-        };
-      }),
+      Option.map(cachedConfig, (cached) => ({
+        config: withoutEnvironmentThemes(cached),
+        latestEvent: cachedConfigSnapshotEvent(withoutEnvironmentThemes(cached)),
+        source: "cache" as const,
+      })),
     );
     const persistence = yield* Queue.sliding<ServerConfig>(1);
     const pendingPersistence = yield* Ref.make<Option.Option<ServerConfig>>(Option.none());
@@ -188,18 +184,15 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) {
       // A cached stall would read as a fresh freeze on the next launch, and
       // serverTime changes every connect, which would rewrite the cache each time.
-      // Pressure is live-only; usage-limit sources persist only while enabled in settings.
+      // Pressure is live-only.
       const {
         environmentThemes: _themes,
         usageLimitSources: _sources,
         lastEventLoopStall: _stall,
         hostPressure: _pressure,
         serverTime: _serverTime,
-        ...rest
+        ...cacheable
       } = config;
-      const usageLimitSources = filterEnabledUsageLimitSources(config);
-      const cacheable: ServerConfig =
-        usageLimitSources === undefined ? rest : { ...rest, usageLimitSources };
       if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
         return true;
       }

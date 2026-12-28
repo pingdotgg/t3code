@@ -8,7 +8,6 @@ import type {
 } from "@t3tools/contracts/providerUsageLimits";
 import {
   collectProviderUsageLimits,
-  instanceHubs,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -16,25 +15,19 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatStaleLimitsNotice, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
-import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import {
-  refreshEnvironmentLimits,
-  refreshProviderInstanceLimits,
-} from "../usage/usageLimitsRefresh.ts";
 import { useProviderColors } from "../usage/usageColors.ts";
 import { usageProviderKind } from "../usage/usageProviders.ts";
 
@@ -59,41 +52,17 @@ export function ComposerUsageLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
-  const now = useNowMinuteMs();
   const report =
     picks.selection && picks.config
       ? collectProviderUsageLimits(
           picks.selection.instanceId,
           picks.config.providers,
           picks.config.usageLimitSources ?? [],
-          now,
+          props.openedAt,
           picks.selection.model,
         )
       : null;
-  const instanceId = picks.selection?.instanceId;
-  const selectedProvider =
-    instanceId === undefined
-      ? undefined
-      : picks.config?.providers.find((provider) => provider.instanceId === instanceId);
-  const refreshAll =
-    (report?.accounts.some(
-      (account) => account.instanceId === undefined || account.instanceId !== instanceId,
-    ) ??
-      false) ||
-    (report?.notices.length ?? 0) > 0 ||
-    (selectedProvider !== undefined &&
-      instanceHubs(selectedProvider, picks.config?.usageLimitSources ?? []).length > 0);
-  useEffect(() => {
-    if (refreshAll || instanceId === undefined) {
-      void refreshEnvironmentLimits(appAtomRegistry, props.threadRef.environmentId, {
-        automatic: true,
-      });
-      return;
-    }
-    void refreshProviderInstanceLimits(appAtomRegistry, props.threadRef.environmentId, instanceId, {
-      automatic: true,
-    });
-  }, [instanceId, props.threadRef.environmentId, refreshAll]);
+  const now = report ? Date.parse(report.createdAt) : props.openedAt;
   const close = (
     <Pressable
       onPress={props.onClose}
@@ -183,7 +152,7 @@ function AccountLimits(props: {
       (String(account.instanceId) !== String(account.driver) ? account.instanceId : driverLabel)
     : account.label;
   const notice = limitsNotice(account.limits, m);
-  const staleNotice = notice === null ? formatStaleLimitsNotice(account.limits, now, m) : null;
+  const staleNotice = formatStaleLimitsNotice(account.limits, now, m);
   const resetCreditInput =
     account.resetCreditInput ??
     (account.instanceId ? { instanceId: account.instanceId } : undefined);
@@ -214,25 +183,23 @@ function AccountLimits(props: {
           {notice}
         </Text>
       ) : (
-        <>
-          {account.limits.windows.map((window) => (
-            <WindowRow key={window.id} window={window} color={color} now={now} />
-          ))}
-          {staleNotice ? (
-            <Text
-              fontSize={12}
-              color={
-                account.limits.lastRefreshFailedAt !== undefined
-                  ? theme.warningForeground
-                  : theme.secondary
-              }
-              numberOfLines={0}
-            >
-              {staleNotice}
-            </Text>
-          ) : null}
-        </>
+        account.limits.windows.map((window) => (
+          <WindowRow key={window.id} window={window} color={color} now={now} />
+        ))
       )}
+      {staleNotice ? (
+        <Text
+          fontSize={12}
+          color={
+            account.limits.lastRefreshFailedAt === undefined
+              ? theme.secondary
+              : theme.warningForeground
+          }
+          numberOfLines={0}
+        >
+          {staleNotice}
+        </Text>
+      ) : null}
       {account.limits.externalUsage ? (
         <OpenLink url={account.limits.externalUsage.url} label={m(msg("Manage usage"))} />
       ) : null}

@@ -45,7 +45,7 @@ import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
   limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
-  refreshEnvironmentsLimits,
+  refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
@@ -206,7 +206,7 @@ export function AccountLimits(props: {
   const m = useMessages();
   if (!limits) return null;
   const notice = limitsNotice(limits, m);
-  const staleNotice = notice === null ? formatStaleLimitsNotice(limits, now, m) : null;
+  const staleNotice = formatStaleLimitsNotice(limits, now, m);
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
@@ -240,9 +240,9 @@ export function AccountLimits(props: {
           {staleNotice ? (
             <Text
               className={
-                limits.lastRefreshFailedAt !== undefined
-                  ? "text-xs text-warning-foreground"
-                  : "text-xs text-foreground-muted"
+                limits.lastRefreshFailedAt === undefined
+                  ? "text-xs text-foreground-muted"
+                  : "text-xs text-warning-foreground"
               }
             >
               {staleNotice}
@@ -388,7 +388,10 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
-  const refresh = () => refreshEnvironmentsLimits(registry, connectedIds);
+  const refresh = () =>
+    Promise.all(
+      connectedIds.map((environmentId) => refreshEnvironmentLimits(registry, environmentId)),
+    );
   // Android RefreshControl needs a true-to-false cycle to stop, even with nothing to probe.
   const refreshManually = async () => {
     if (refreshingRef.current) return;

@@ -29,7 +29,6 @@ export function resolveUsageAccess(
     readonly connectionPhase: EnvironmentConnectionPhase;
     readonly session: SessionGrantInput | null;
     readonly hasSessionError: boolean;
-    readonly isExpectedOffline?: boolean;
   },
   resolve: M = mSource,
 ) {
@@ -41,15 +40,12 @@ export function resolveUsageAccess(
     };
   }
   if (input.session === null) {
-    // An unprepared offline connection or an expected-offline non-always-on machine cannot finish
-    // its session check. Keep it out of pending totals until connected.
-    const expectedOffline =
-      input.isExpectedOffline === true && input.connectionPhase !== "connected";
+    // An unprepared offline connection cannot finish its session check. Keep
+    // it out of pending totals until the connection starts another attempt.
     const isPending =
-      !expectedOffline &&
-      (input.connectionPhase === "connected" ||
-        input.connectionPhase === "connecting" ||
-        input.connectionPhase === "reconnecting");
+      input.connectionPhase === "connected" ||
+      input.connectionPhase === "connecting" ||
+      input.connectionPhase === "reconnecting";
     return {
       canReadDiagnostics: false,
       isPending,

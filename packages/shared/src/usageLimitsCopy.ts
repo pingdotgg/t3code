@@ -11,6 +11,7 @@ import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   collectLimitNotices as collectLimitNoticesWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  type LimitAccount,
   type LimitPool,
   type LimitPresentations,
   limitsNotice as limitsNoticeWith,
@@ -192,7 +193,7 @@ export function formatResetsIn(
   return resolve(msg`resets in ${{ duration }}`);
 }
 
-/** @public */
+/** Says how old a reading is once a refresh failed or a window in it has already reset. */
 export function formatStaleLimitsNotice(
   limits: ServerProviderUsageLimits,
   now: number,
@@ -221,4 +222,37 @@ export function formatStaleLimitsNotice(
       : resolve(msg("Could not refresh limits."));
   }
   return age ? resolve(msg`Last updated ${{ age }}`) : null;
+}
+
+export interface StaleLimitsNotice {
+  readonly key: string;
+  readonly text: string;
+  readonly failed: boolean;
+}
+
+/** One line when every account of a pool is equally stale, otherwise one per stale account. */
+export function poolStaleLimitsNotices(
+  pool: Pick<LimitPool, "accounts">,
+  now: number,
+  accountName: (account: LimitAccount) => string,
+  resolve: M = mSource,
+): readonly StaleLimitsNotice[] {
+  const entries = pool.accounts.flatMap((account) => {
+    const text = formatStaleLimitsNotice(account.limits, now, resolve);
+    const failed = account.limits.lastRefreshFailedAt !== undefined;
+    return text === null ? [] : [{ account, text, failed }];
+  });
+  const first = entries[0];
+  if (first === undefined) return [];
+  if (
+    entries.length === pool.accounts.length &&
+    entries.every((entry) => entry.text === first.text)
+  ) {
+    return [{ key: first.text, text: first.text, failed: first.failed }];
+  }
+  return entries.map(({ account, text, failed }) => ({
+    key: account.key,
+    text: `${accountName(account)}: ${text}`,
+    failed,
+  }));
 }

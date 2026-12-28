@@ -3,7 +3,6 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { deterministicUsageResetJitterMs } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1149,98 +1148,7 @@ describe("makeManagedServerProvider", () => {
   );
 
   it.effect(
-    "fires a one-shot usage refresh after resetsAt + jitter even when refreshOnInterval is false",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const t0 = Date.parse("2026-04-10T10:00:00.000Z");
-          const resetsAt1 = isoAt(t0 + 60 * 60_000);
-          const resetsAt2 = isoAt(t0 + 7 * 24 * 60 * 60_000);
-          const jitterMs = deterministicUsageResetJitterMs(refreshedSnapshot.instanceId);
-          yield* TestClock.setTime(t0);
-
-          const providerChecks = yield* Ref.make(0);
-          const usageChecks = yield* Ref.make(0);
-          const releaseInitialCheck = yield* Deferred.make<void>();
-          const provider = yield* makeManagedServerProvider<TestSettings>({
-            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-            getSettings: Effect.succeed({ enabled: true }),
-            streamSettings: Stream.empty,
-            haveSettingsChanged: () => false,
-            initialSnapshot: () => Effect.succeed(initialSnapshot),
-            checkProvider: Deferred.await(releaseInitialCheck).pipe(
-              Effect.andThen(Ref.update(providerChecks, (count) => count + 1)),
-              Effect.as({
-                ...refreshedSnapshot,
-                checkedAt: isoAt(t0),
-                usageLimits: {
-                  checkedAt: isoAt(t0),
-                  windows: [
-                    {
-                      id: "secondary",
-                      kind: "weekly",
-                      label: "Weekly",
-                      usedPercent: 100,
-                      resetsAt: resetsAt1,
-                    },
-                  ],
-                },
-              }),
-            ),
-            checkUsageLimits: Effect.gen(function* () {
-              yield* Ref.update(usageChecks, (count) => count + 1);
-              const nowMs = yield* Clock.currentTimeMillis;
-              return {
-                checkedAt: isoAt(nowMs),
-                windows: [
-                  {
-                    id: "secondary",
-                    kind: "weekly" as const,
-                    label: "Weekly",
-                    usedPercent: 0,
-                    resetsAt: resetsAt2,
-                  },
-                ],
-              };
-            }),
-            refreshOnInterval: () => false,
-          });
-
-          const published = yield* Queue.unbounded<ServerProvider>();
-          yield* Effect.forkChild(
-            provider.streamChanges.pipe(
-              Stream.runForEach((snapshot) => Queue.offer(published, snapshot)),
-            ),
-            { startImmediately: true },
-          );
-          yield* Deferred.succeed(releaseInitialCheck, undefined);
-          const initialPublished = yield* Queue.take(published);
-          assert.strictEqual(initialPublished.usageLimits?.windows[0]?.usedPercent, 100);
-
-          // At T0 + 1h and right before jitter elapses, no refresh has fired yet.
-          yield* TestClock.adjust("1 hour");
-          assert.strictEqual(yield* Ref.get(usageChecks), 0);
-          yield* TestClock.adjust(Duration.millis(jitterMs - 1));
-          assert.strictEqual(yield* Ref.get(usageChecks), 0);
-
-          // Crossing T0 + 1h + jitter fires a single one-shot usage refresh.
-          yield* TestClock.adjust(Duration.millis(1));
-          const refreshedPublished = yield* Queue.take(published);
-          assert.strictEqual(yield* Ref.get(usageChecks), 1);
-          assert.strictEqual(yield* Ref.get(providerChecks), 1);
-          assert.strictEqual(refreshedPublished.usageLimits?.windows[0]?.usedPercent, 0);
-          assert.strictEqual(refreshedPublished.usageLimits?.windows[0]?.resetsAt, resetsAt2);
-
-          // Advancing another 2 hours triggers zero additional calls.
-          yield* TestClock.adjust("2 hours");
-          assert.strictEqual(yield* Ref.get(usageChecks), 1);
-          assert.strictEqual(yield* Ref.get(providerChecks), 1);
-        }),
-      ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
-  );
-
-  it.effect(
-    "retains last good bars with lastRefreshFailedAt and retries with capped exponential backoff until recovery",
+    "rereads a window after it resets and retries failed reads with backoff until one lands",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -1248,7 +1156,7 @@ describe("makeManagedServerProvider", () => {
           const initialCheckedAt = isoAt(t0);
           const resetsAt1 = isoAt(t0 + 60 * 60_000);
           const resetsAt2 = isoAt(t0 + 7 * 24 * 60 * 60_000);
-          const jitterMs = deterministicUsageResetJitterMs(refreshedSnapshot.instanceId);
+          const delayMs = 10_000;
           yield* TestClock.setTime(t0);
 
           const initialWindows = [
@@ -1310,9 +1218,9 @@ describe("makeManagedServerProvider", () => {
           yield* Deferred.succeed(releaseInitialCheck, undefined);
           yield* Queue.take(published);
 
-          // Attempt 1 fails at T0 + 1h + jitter -> keeps bars + original checkedAt, stamps lastRefreshFailedAt.
-          yield* TestClock.adjust(Duration.millis(60 * 60_000 + jitterMs));
-          const firstFailedAt = isoAt(t0 + 60 * 60_000 + jitterMs);
+          // Attempt 1 fails at T0 + 1h + delay -> keeps bars + original checkedAt, stamps lastRefreshFailedAt.
+          yield* TestClock.adjust(Duration.millis(60 * 60_000 + delayMs));
+          const firstFailedAt = isoAt(t0 + 60 * 60_000 + delayMs);
           const afterFirstFailure = yield* Queue.take(published);
           assert.strictEqual(yield* Ref.get(usageChecks), 1);
           assert.deepStrictEqual(afterFirstFailure.usageLimits?.windows, initialWindows);
@@ -1347,250 +1255,5 @@ describe("makeManagedServerProvider", () => {
           assert.strictEqual(yield* Ref.get(usageChecks), 7);
         }),
       ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
-  );
-
-  it.effect(
-    "cancels the pending expired-reset refresh when a turn or manual refresh already updated the window",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const t0 = Date.parse("2026-04-10T10:00:00.000Z");
-          const resetsAt1 = isoAt(t0 + 60 * 60_000);
-          const resetsAt2 = isoAt(t0 + 5 * 60 * 60_000);
-          const resetsAt3 = isoAt(t0 + 7 * 24 * 60 * 60_000);
-          const jitterMs = deterministicUsageResetJitterMs(refreshedSnapshot.instanceId);
-          yield* TestClock.setTime(t0);
-
-          const usageChecks = yield* Ref.make(0);
-          const releaseInitialCheck = yield* Deferred.make<void>();
-          const provider = yield* makeManagedServerProvider<TestSettings>({
-            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-            getSettings: Effect.succeed({ enabled: true }),
-            streamSettings: Stream.empty,
-            haveSettingsChanged: () => false,
-            initialSnapshot: () => Effect.succeed(initialSnapshot),
-            checkProvider: Deferred.await(releaseInitialCheck).pipe(
-              Effect.as({
-                ...refreshedSnapshot,
-                checkedAt: isoAt(t0),
-                usageLimits: {
-                  checkedAt: isoAt(t0),
-                  windows: [
-                    {
-                      id: "five_hour",
-                      kind: "session",
-                      label: "Session",
-                      usedPercent: 100,
-                      resetsAt: resetsAt1,
-                    },
-                  ],
-                },
-              }),
-            ),
-            checkUsageLimits: Effect.gen(function* () {
-              yield* Ref.update(usageChecks, (count) => count + 1);
-              const nowIso = isoAt(yield* Clock.currentTimeMillis);
-              return {
-                checkedAt: nowIso,
-                windows: [
-                  {
-                    id: "five_hour",
-                    kind: "session" as const,
-                    label: "Session",
-                    usedPercent: 0,
-                    resetsAt: resetsAt3,
-                  },
-                ],
-              };
-            }),
-            refreshOnInterval: () => false,
-          });
-
-          const published = yield* Queue.unbounded<ServerProvider>();
-          yield* Effect.forkChild(
-            provider.streamChanges.pipe(
-              Stream.runForEach((snapshot) => Queue.offer(published, snapshot)),
-            ),
-            { startImmediately: true },
-          );
-          yield* Deferred.succeed(releaseInitialCheck, undefined);
-          yield* Queue.take(published);
-
-          // Case 1: a turn update moves resetsAt before T0 + 1h + jitter -> old timer is cancelled.
-          yield* TestClock.adjust("30 minutes");
-          yield* provider.applyUsageLimits({
-            checkedAt: isoAt(t0 + 30 * 60_000),
-            windows: [
-              {
-                id: "five_hour",
-                kind: "session",
-                label: "Session",
-                usedPercent: 10,
-                resetsAt: resetsAt2,
-              },
-            ],
-          });
-          yield* Queue.take(published);
-
-          yield* TestClock.adjust(Duration.millis(30 * 60_000 + jitterMs + 1_000));
-          assert.strictEqual(yield* Ref.get(usageChecks), 0);
-
-          // Case 2: a manual refreshUsage before resetsAt2 + jitter cancels the resetAt2 timer too.
-          yield* provider.refreshUsage!();
-          const manuallyRefreshed = yield* Queue.take(published);
-          assert.strictEqual(yield* Ref.get(usageChecks), 1);
-          assert.strictEqual(manuallyRefreshed.usageLimits?.windows[0]?.resetsAt, resetsAt3);
-
-          // Passing resetsAt2 + jitter does not trigger a duplicate call.
-          yield* TestClock.adjust(Duration.millis(4 * 60 * 60_000 + jitterMs + 1_000));
-          assert.strictEqual(yield* Ref.get(usageChecks), 1);
-        }),
-      ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
-  );
-
-  it.effect(
-    "defers expired-reset refreshes while inactive without backoff and supports refreshExpiredUsageLimits + complete lastRefreshFailedAt",
-    () =>
-      Effect.gen(function* () {
-        const activeRef = yield* Ref.make(false);
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const t0 = Date.parse("2026-04-10T10:00:00.000Z");
-            const resetsAt1 = isoAt(t0 + 60 * 60_000);
-            const resetsAt2 = isoAt(t0 + 7 * 24 * 60 * 60_000);
-            const jitterMs = deterministicUsageResetJitterMs(refreshedSnapshot.instanceId);
-            yield* TestClock.setTime(t0);
-
-            const customRefreshes = yield* Ref.make(0);
-            const releaseInitialCheck = yield* Deferred.make<void>();
-            let providerRef: Effect.Success<ReturnType<typeof makeManagedServerProvider>>;
-
-            const provider = yield* makeManagedServerProvider<TestSettings>({
-              resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-              getSettings: Effect.succeed({ enabled: true }),
-              streamSettings: Stream.empty,
-              haveSettingsChanged: () => false,
-              initialSnapshot: () => Effect.succeed(initialSnapshot),
-              checkProvider: Deferred.await(releaseInitialCheck).pipe(
-                Effect.as({
-                  ...refreshedSnapshot,
-                  checkedAt: isoAt(t0),
-                  usageLimits: {
-                    checkedAt: isoAt(t0),
-                    windows: [
-                      {
-                        id: "secondary",
-                        kind: "weekly",
-                        label: "Weekly",
-                        usedPercent: 100,
-                        resetsAt: resetsAt1,
-                      },
-                    ],
-                  },
-                }),
-              ),
-              refreshExpiredUsageLimits: Effect.gen(function* () {
-                const call = yield* Ref.updateAndGet(customRefreshes, (count) => count + 1);
-                const nowIso = isoAt(yield* Clock.currentTimeMillis);
-                if (call === 1) {
-                  yield* providerRef.applyUsageLimits({
-                    checkedAt: isoAt(t0),
-                    complete: true,
-                    lastRefreshFailedAt: nowIso,
-                    windows: [
-                      {
-                        id: "secondary",
-                        kind: "weekly",
-                        label: "Weekly",
-                        usedPercent: 100,
-                        resetsAt: resetsAt1,
-                      },
-                    ],
-                  });
-                  return;
-                }
-                yield* providerRef.applyUsageLimits({
-                  checkedAt: nowIso,
-                  complete: true,
-                  windows: [
-                    {
-                      id: "secondary",
-                      kind: "weekly",
-                      label: "Weekly",
-                      usedPercent: 0,
-                      resetsAt: resetsAt2,
-                    },
-                  ],
-                });
-              }),
-              refreshOnInterval: () => false,
-            });
-            providerRef = provider;
-
-            const published = yield* Queue.unbounded<ServerProvider>();
-            yield* Effect.forkChild(
-              provider.streamChanges.pipe(
-                Stream.runForEach((snapshot) => Queue.offer(published, snapshot)),
-              ),
-              { startImmediately: true },
-            );
-            yield* Deferred.succeed(releaseInitialCheck, undefined);
-            yield* Queue.take(published);
-
-            // While inactive, crossing resetsAt + jitter defers by 60s without incrementing backoff.
-            yield* TestClock.adjust(Duration.millis(60 * 60_000 + jitterMs));
-            assert.strictEqual(yield* Ref.get(customRefreshes), 0);
-
-            yield* Ref.set(activeRef, true);
-            yield* TestClock.adjust("59 seconds");
-            assert.strictEqual(yield* Ref.get(customRefreshes), 0);
-            yield* TestClock.adjust("1 second");
-
-            const stamped = yield* Queue.take(published);
-            assert.strictEqual(yield* Ref.get(customRefreshes), 1);
-            assert.strictEqual(
-              stamped.usageLimits?.lastRefreshFailedAt,
-              isoAt(t0 + 60 * 60_000 + jitterMs + 60_000),
-            );
-
-            // First real failure still uses initial 30s backoff (inactive defer did not escalate it).
-            yield* TestClock.adjust("29 seconds");
-            assert.strictEqual(yield* Ref.get(customRefreshes), 1);
-            yield* TestClock.adjust("1 second");
-            const recovered = yield* Queue.take(published);
-            assert.strictEqual(yield* Ref.get(customRefreshes), 2);
-            assert.strictEqual(recovered.usageLimits?.windows[0]?.usedPercent, 0);
-            assert.isUndefined(recovered.usageLimits?.lastRefreshFailedAt);
-          }),
-        ).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(
-                ProviderHost.ProviderHost,
-                ProviderHost.ProviderHost.of({
-                  compatibility: () => Effect.undefined,
-                  paths: {
-                    cwd: process.cwd(),
-                    baseDir: "/t3",
-                    stateDir: "/t3/userdata",
-                    providerStatusCacheDir: "/t3/caches",
-                    attachmentsDir: "/t3/userdata/attachments",
-                  },
-                  settings: {
-                    get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-                    withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
-                    changes: Stream.empty,
-                    subscribe: Effect.succeed(Stream.empty),
-                  },
-                  shouldRunBackgroundWork: () => Ref.get(activeRef),
-                  resolveAttachmentPath: () => null,
-                  credentials: () => Effect.die("unused"),
-                }),
-              ),
-              TestClock.layer(),
-            ),
-          ),
-        );
-      }),
   );
 });

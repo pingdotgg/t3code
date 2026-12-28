@@ -79,22 +79,4 @@ describe("WebSocket RPC contracts", () => {
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
   });
-
-  it("accepts additive nonBlocking refresh and usageLimitDeltas subscription flags", () => {
-    const refreshProviders = WsRpcGroup.requests.get(WS_METHODS.serverRefreshProviders);
-    const subscribeServerConfig = WsRpcGroup.requests.get(WS_METHODS.subscribeServerConfig);
-    if (refreshProviders === undefined || subscribeServerConfig === undefined) {
-      throw new Error("Expected server provider RPCs to be registered");
-    }
-
-    const decodeRefresh = Schema.decodeUnknownExit(refreshProviders.payloadSchema);
-    expect(Exit.isSuccess(decodeRefresh({ limitsOnly: true }))).toBe(true);
-    expect(Exit.isSuccess(decodeRefresh({ limitsOnly: true, nonBlocking: true }))).toBe(true);
-    expect(Exit.isFailure(decodeRefresh({ limitsOnly: true, nonBlocking: "yes" }))).toBe(true);
-
-    const decodeSubscribe = Schema.decodeUnknownExit(subscribeServerConfig.payloadSchema);
-    expect(Exit.isSuccess(decodeSubscribe({}))).toBe(true);
-    expect(Exit.isSuccess(decodeSubscribe({ usageLimitDeltas: true }))).toBe(true);
-    expect(Exit.isFailure(decodeSubscribe({ usageLimitDeltas: "yes" }))).toBe(true);
-  });
 });

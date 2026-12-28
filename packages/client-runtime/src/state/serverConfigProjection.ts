@@ -22,36 +22,14 @@ export interface ServerConfigProjection {
 }
 
 /**
- * Keeps cached usage-limit snapshots only for sources currently enabled in settings,
- * preserving each snapshot's original `checkedAt`.
- */
-export function filterEnabledUsageLimitSources(
-  config: ServerConfig,
-): ServerConfig["usageLimitSources"] {
-  const sources = config.usageLimitSources;
-  if (sources === undefined || sources.length === 0) return undefined;
-  const configured = config.settings?.usageLimitSources;
-  if (configured === undefined) return undefined;
-  const enabled = sources.filter(
-    (source) =>
-      Object.hasOwn(configured, source.id) &&
-      configured[source.id] !== undefined &&
-      configured[source.id]!.enabled !== false,
-  );
-  if (enabled.length === 0) return undefined;
-  return enabled.length === sources.length ? sources : enabled;
-}
-
-/**
- * Published themes and host pressure are current machine state, so a cache could restore a set
- * the machine no longer reports. Enabled usage-limit sources stay until live updates replace them.
+ * Published themes, usage-limit sources and host pressure are current machine
+ * state, so a cache could restore a set the machine no longer reports.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
-  const usageLimitSources = filterEnabledUsageLimitSources(config);
   if (
     config.environmentThemes === undefined &&
-    config.hostPressure === undefined &&
-    usageLimitSources === config.usageLimitSources
+    config.usageLimitSources === undefined &&
+    config.hostPressure === undefined
   ) {
     return config;
   }
@@ -61,7 +39,7 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
     hostPressure: _pressure,
     ...rest
   } = config;
-  return usageLimitSources === undefined ? rest : { ...rest, usageLimitSources };
+  return rest;
 }
 
 /**

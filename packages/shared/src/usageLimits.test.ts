@@ -10,8 +10,6 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   collectProviderUsageLimits,
-  deterministicUsageResetJitterMs,
-  hasExpiredUsageWindow,
   nextPendingWindowResetMs,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -1365,30 +1363,10 @@ describe("external usage links", () => {
   });
 });
 
-describe("pending window reset helpers", () => {
+describe("nextPendingWindowResetMs", () => {
   const checkedAt = "2026-09-03T11:00:00.000Z";
   const earlierReset = "2026-09-03T13:00:00.000Z";
   const laterReset = "2026-09-06T12:00:00.000Z";
-
-  it("returns null for undefined, unavailable, needsUsageAccess, empty, or invalid checkedAt limits", () => {
-    expect(nextPendingWindowResetMs(undefined)).toBeNull();
-    expect(
-      nextPendingWindowResetMs({
-        checkedAt,
-        windows: [window],
-        unavailable: { reason: "probeFailed" },
-      }),
-    ).toBeNull();
-    expect(
-      nextPendingWindowResetMs({
-        checkedAt,
-        windows: [window],
-        needsUsageAccess: true,
-      }),
-    ).toBeNull();
-    expect(nextPendingWindowResetMs({ checkedAt, windows: [] })).toBeNull();
-    expect(nextPendingWindowResetMs({ checkedAt: "not-a-date", windows: [window] })).toBeNull();
-  });
 
   it("picks the earliest finite resetsAt strictly after checkedAt and ignores already-checked resets", () => {
     expect(
@@ -1411,35 +1389,5 @@ describe("pending window reset helpers", () => {
         windows: [{ ...window, resetsAt: earlierReset }],
       }),
     ).toBeNull();
-  });
-
-  it("reports hasExpiredUsageWindow only once now reaches the next pending reset", () => {
-    const limits = {
-      checkedAt,
-      windows: [{ ...window, resetsAt: earlierReset }],
-    };
-    const resetMs = Date.parse(earlierReset);
-    expect(hasExpiredUsageWindow(undefined, resetMs)).toBe(false);
-    expect(hasExpiredUsageWindow(limits, resetMs - 1)).toBe(false);
-    expect(hasExpiredUsageWindow(limits, resetMs)).toBe(true);
-    expect(hasExpiredUsageWindow(limits, resetMs + 60_000)).toBe(true);
-
-    // Once refreshed at or after resetsAt, the old reset is no longer expired.
-    expect(hasExpiredUsageWindow({ ...limits, checkedAt: earlierReset }, resetMs + 60_000)).toBe(
-      false,
-    );
-  });
-
-  it("computes deterministic reset jitter within 2_000..14_999 ms", () => {
-    const keys = ["codex", "claudeAgent", "cursor", "opencode", "copilot", "antigravity", ""];
-    const results = keys.map((key) => deterministicUsageResetJitterMs(key));
-    for (const [index, key] of keys.entries()) {
-      const value = results[index]!;
-      expect(value).toBe(deterministicUsageResetJitterMs(key));
-      expect(Number.isInteger(value)).toBe(true);
-      expect(value).toBeGreaterThanOrEqual(2_000);
-      expect(value).toBeLessThan(15_000);
-    }
-    expect(new Set(results).size).toBeGreaterThan(1);
   });
 });

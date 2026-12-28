@@ -1,19 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/usage";
-import { isExpectedOffline } from "@t3tools/client-runtime/state/presentation";
-import {
-  createUsageLimitsRefreshAtoms,
-  refreshUsage,
-  usageSummaryInput,
-} from "@t3tools/client-runtime/state/usage";
+import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import {
   hasPendingUsageAccessPrompt,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
-  type UsageAccessPromptCheckInput,
 } from "@t3tools/client-runtime/state/usage-access";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -22,31 +15,13 @@ import { useState } from "react";
 
 import type { MergedUsage } from "@t3tools/shared/usageMerge";
 import {
-  sameReadonlySet,
   selectEnvironmentUsage,
-  selectNextRetainedUsage,
   type EnvironmentUsageStatus,
-  type RetainedUsageSnapshot,
 } from "@t3tools/client-runtime/state/usage-selection";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
-import { environmentProvidersIgnoringCheckedAtAtom, serverEnvironment } from "./server";
+import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
-
-export const usageLimitsRefresh = createUsageLimitsRefreshAtoms({
-  server: serverEnvironment,
-  presentations: environmentPresentations,
-  labelPrefix: "web-usage",
-});
-
-export const providerInstanceLimitsAutoRefreshAtom = Atom.family((key: string) => {
-  const [environmentId, instanceId] = JSON.parse(key) as [EnvironmentId, ProviderInstanceId];
-  return Atom.make((get) => {
-    void usageLimitsRefresh.refreshProviderInstanceLimits(get.registry, environmentId, instanceId, {
-      automatic: true,
-    });
-  }).pipe(Atom.withLabel(`web-usage:instance-limits-auto-refresh:${key}`));
-});
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
@@ -62,7 +37,6 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           connectionPhase: presentation.connection.phase,
           session: AsyncResult.getOrElse(sessionResult, () => null),
           hasSessionError: sessionResult._tag === "Failure",
-          isExpectedOffline: isExpectedOffline(presentation),
         },
         mSource,
       );
@@ -111,41 +85,33 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
   }).pipe(Atom.withLabel(`web-usage:window:${windowKey}`)),
 );
 
-const usageEnvironmentsOnlyAtom = Atom.make((get): readonly EnvironmentUsageStatus[] => {
-  const statuses: EnvironmentUsageStatus[] = [];
-  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
-    statuses.push({
-      environmentId,
-      label: presentation.entry.target.label,
-      pinned: presentation.entry.pinned === true,
-      isPending: false,
-      canReadDiagnostics: false,
-      accessRequests: [],
-      isConnected: presentation.connection.phase === "connected",
-      error: null,
-      summary: null,
-    });
-  }
-  return statuses;
-}).pipe(Atom.withLabel("web-usage:environments-only"));
+const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[] =>
+  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) => ({
+    environmentId,
+    label: presentation.entry.target.label,
+    pinned: presentation.entry.pinned === true,
+    isPending: false,
+    isConnected: presentation.connection.phase === "connected",
+    canReadDiagnostics: false,
+    accessRequests: [],
+    error: null,
+    summary: null,
+  })),
+).pipe(Atom.withLabel("web-usage:environments"));
 
-/** Whether any connected environment may still have an enabled agent awaiting a usage access decision. */
-export const usageAccessPendingAtom = Atom.make((get): boolean => {
-  const checks: UsageAccessPromptCheckInput[] = [];
-  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
-    if (presentation.connection.phase !== "connected") continue;
-    const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
-    const settings = get(serverEnvironment.settingsValueAtom(environmentId));
-    const providers = get(environmentProvidersIgnoringCheckedAtAtom(environmentId));
-    checks.push({
-      connectionPhase: presentation.connection.phase,
-      session:
-        sessionResult._tag === "Failure" ? null : AsyncResult.getOrElse(sessionResult, () => null),
-      config: settings !== null && providers !== null ? { settings, providers } : null,
-    });
-  }
-  return hasPendingUsageAccessPrompt(checks);
-}).pipe(Atom.withLabel("web-usage:access-pending"));
+/** Limits loads usage only while an agent may still need a usage access answer. */
+export const usageAccessPendingAtom = Atom.make((get): boolean =>
+  hasPendingUsageAccessPrompt(
+    [...get(environmentPresentations.presentationsAtom)].map(([environmentId, { connection }]) => ({
+      connectionPhase: connection.phase,
+      session: AsyncResult.getOrElse(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        () => null,
+      ),
+      config: get(serverEnvironment.configValueAtom(environmentId)),
+    })),
+  ),
+).pipe(Atom.withLabel("web-usage:access-pending"));
 
 export interface UsageView {
   readonly merged: MergedUsage;
@@ -163,23 +129,31 @@ export interface UsageView {
 
 const NO_HIDDEN_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set();
 
+function sameSet<T>(a: ReadonlySet<T> | null, b: ReadonlySet<T> | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.size !== b.size) return false;
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+  return true;
+}
+
 export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
-  enabled = true,
+  /** Off, it lists the environments without loading their usage. */
+  load = true,
 ): UsageView {
-  const windowKey = enabled
-    ? JSON.stringify({
-        sinceDay: input.sinceDay,
-        untilDay: input.untilDay,
-        timeZone: input.timeZone,
-        resolution: input.resolution,
-        sinceTime: input.sinceTime,
-        untilTime: input.untilTime,
-      })
-    : "";
-  const atom = enabled ? usageByWindowAtom(windowKey) : usageEnvironmentsOnlyAtom;
+  const windowKey = JSON.stringify({
+    sinceDay: input.sinceDay,
+    untilDay: input.untilDay,
+    timeZone: input.timeZone,
+    resolution: input.resolution,
+    sinceTime: input.sinceTime,
+    untilTime: input.untilTime,
+  });
+  const atom = load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom;
   const marked = useAtomValue(atom);
   const m = useMessages();
   const locale = useLocale();
@@ -200,17 +174,16 @@ export function useUsage(
   if (
     derived.marked !== marked ||
     derived.locale !== locale ||
-    !sameReadonlySet(derived.selectedEnvironmentIds, selectedEnvironmentIds) ||
-    !sameReadonlySet(derived.hiddenProviders, hiddenProviders)
+    !sameSet(derived.selectedEnvironmentIds, selectedEnvironmentIds) ||
+    !sameSet(derived.hiddenProviders, hiddenProviders)
   ) {
     current = derive();
     setDerived(current);
   }
   const { environments, selectedEnvironments, merged } = current;
 
-  const refresh = (nextInput?: UsageSummaryInput) => {
-    if (!enabled) return Promise.resolve();
-    return refreshUsage({
+  const refresh = (nextInput?: UsageSummaryInput) =>
+    refreshUsage({
       registry: appAtomRegistry,
       server: serverEnvironment,
       presentations: environmentPresentations,
@@ -223,30 +196,53 @@ export function useUsage(
         .map(({ environmentId }) => environmentId),
       input: nextInput ?? (JSON.parse(windowKey) as UsageSummaryInput),
     });
-  };
 
-  const [lastAnswered, setLastAnswered] = useState<RetainedUsageSnapshot | null>(null);
-  const retained = enabled
-    ? selectNextRetainedUsage({
-        previous: lastAnswered,
-        window: input,
-        merged,
-        selectedEnvironments,
-        selectedEnvironmentIds,
-        hiddenProviders,
+  const answeredCount = selectedEnvironments.filter(
+    (environment) => environment.summary !== null,
+  ).length;
+  const stillReporting = selectedEnvironments.filter(
+    (environment) => environment.summary === null && environment.error === null,
+  ).length;
+  const isPending = answeredCount === 0 && stillReporting > 0;
+
+  const [lastAnswered, setLastAnswered] = useState<
+    | (NonNullable<UsageView["shown"]> & {
+        readonly selection: typeof selectedEnvironmentIds;
+        readonly hidden: typeof hiddenProviders;
       })
-    : { isPending: false, isPartial: false, nextRetained: lastAnswered, shown: null };
-  if (retained.nextRetained !== lastAnswered) {
-    setLastAnswered(retained.nextRetained);
+    | null
+  >(null);
+  if (
+    answeredCount > 0 &&
+    (lastAnswered?.merged !== merged ||
+      lastAnswered.window !== input ||
+      !sameSet(lastAnswered.selection, selectedEnvironmentIds) ||
+      !sameSet(lastAnswered.hidden, hiddenProviders))
+  ) {
+    setLastAnswered({
+      window: input,
+      merged,
+      environments: selectedEnvironments,
+      selection: selectedEnvironmentIds,
+      hidden: hiddenProviders,
+    });
   }
+  const kept =
+    lastAnswered !== null &&
+    sameSet(lastAnswered.selection, selectedEnvironmentIds) &&
+    sameSet(lastAnswered.hidden, hiddenProviders)
+      ? lastAnswered
+      : null;
+  const fresh = { window: input, merged, environments: selectedEnvironments };
+  const shown = isPending ? kept : fresh;
 
   return {
     merged,
     environments,
     selectedEnvironments,
-    isPending: retained.isPending,
-    shown: retained.shown,
-    isPartial: retained.isPartial,
+    isPending,
+    shown,
+    isPartial: answeredCount > 0 && stillReporting > 0,
     refresh,
   };
 }

@@ -4,7 +4,7 @@ import type {
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { planUsageWindows, sortUsageWindows } from "@t3tools/shared/usageLimits";
+import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -32,13 +32,8 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
-  readonly driver?: ServerProvider["driver"];
 }): ServerProviderUsageLimits {
-  const canonical = sortWindows(input.windows);
-  return {
-    checkedAt: input.checkedAt,
-    windows: input.driver !== undefined ? sortUsageWindows(input.driver, canonical) : canonical,
-  };
+  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
 }
 
 export function makeUnavailableUsageLimits(input: {
@@ -134,7 +129,20 @@ export function applyUsageLimitsUpdate(input: {
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
+  // An untouched window that expired since the last full read is still unread, so the snapshot
+  // keeps that read's time and the expired window stays due for a refresh.
+  const updatedAtMs = Date.parse(input.checkedAt);
+  const leavesExpiredWindow =
+    previous !== undefined &&
+    previous.windows.some((window) => {
+      if (window.resetsAt === undefined || merged.get(window.id) !== window) return false;
+      const resetsAtMs = Date.parse(window.resetsAt);
+      return resetsAtMs > Date.parse(previous.checkedAt) && resetsAtMs <= updatedAtMs;
+    });
+  const limits = makeUsageLimits({
+    checkedAt: leavesExpiredWindow ? previous.checkedAt : input.checkedAt,
+    windows: merged.values(),
+  });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
@@ -187,21 +195,16 @@ export function resolveUsageLimitsAfterProbe(input: {
   )
     return probed;
   if (probed?.unavailable?.reason === "probeFailed") {
-    if (published.windows.length > 0 && !published.unavailable) {
-      if (published.lastRefreshFailedAt !== undefined) {
-        return published;
-      }
-      const stamped: ServerProviderUsageLimits = {
-        ...published,
-        lastRefreshFailedAt: probed.checkedAt,
-      };
-      const retainedWorkspaceUsage = workspaceUsage.get(published);
-      if (retainedWorkspaceUsage !== undefined) {
-        workspaceUsage.set(stamped, retainedWorkspaceUsage);
-      }
-      return stamped;
-    }
-    return published;
+    if (
+      published.windows.length === 0 ||
+      published.unavailable ||
+      published.lastRefreshFailedAt !== undefined
+    )
+      return published;
+    const stamped = { ...published, lastRefreshFailedAt: probed.checkedAt };
+    const fallbackUsage = workspaceUsage.get(published);
+    if (fallbackUsage !== undefined) workspaceUsage.set(stamped, fallbackUsage);
+    return stamped;
   }
   if (
     probed &&

@@ -173,7 +173,6 @@ export class ProviderRegistry extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     readonly streamChanges: Stream.Stream<ReadonlyArray<ServerProvider>>;
-    readonly awaitPersisted?: Effect.Effect<void>;
   }
 >()("t3/provider/ProviderRegistry") {}
 
@@ -575,12 +574,10 @@ export const layer = Layer.effect(
       yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
     const manifestService = yield* ModelManifest.ModelManifest;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-    const serverSettings = yield* ServerSettings.ServerSettingsService;
-    const updateChecksEnabled = serverSettings.getSettings.pipe(
+    const updateChecksEnabled = (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => false),
     );
-    const bootSettings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const serviceScope = yield* Effect.scope;
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -646,12 +643,7 @@ export const layer = Layer.effect(
                   cachedDriver: cachedProvider.driver ?? null,
                 }).pipe(Effect.as(placeholder));
               }
-              return Effect.succeed(
-                hydrateCachedProvider({
-                  ...correlation,
-                  usageAccess: bootSettings?.providerInstances[source.instanceId]?.usageAccess,
-                }),
-              );
+              return Effect.succeed(hydrateCachedProvider(correlation));
             }),
           );
         }),
@@ -698,90 +690,29 @@ export const layer = Layer.effect(
 
     // The row each instance's cache file should end up with, set in commit order.
     const latestToPersist = new Map<ProviderInstanceId, ServerProvider>();
-    const persistFibers = new Map<ProviderInstanceId, Fiber.Fiber<void, never>>();
-
-    const runPersistLoop = Effect.fn("ProviderRegistry.persistProvider")(function* (
-      key: ProviderInstanceId,
-      onClear?: () => void,
+    const persistProvider = Effect.fn("ProviderRegistry.persistProvider")(function* (
+      provider: ServerProvider,
     ): Effect.fn.Return<void> {
-      while (true) {
-        const provider = latestToPersist.get(key);
-        if (provider === undefined) {
-          onClear?.();
-          return;
-        }
-        yield* resolveProviderStatusCachePath({
-          cacheDir: config.providerStatusCacheDir,
-          instanceId: key,
-        }).pipe(
-          Effect.flatMap((filePath) => {
-            const {
-              workspaceSnapshots: _workspaceSnapshots,
-              workspaceRescannedAt: _workspaceRescannedAt,
-              ...machineProvider
-            } = provider;
-            return writeProviderStatusCache({ filePath, provider: machineProvider });
-          }),
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-          Effect.ignoreCause({ log: true }),
-        );
-        if (latestToPersist.get(key) === provider) {
-          latestToPersist.delete(key);
-          onClear?.();
-          return;
-        }
-      }
-    });
-
-    const schedulePersist = (provider: ServerProvider): Effect.Effect<void> => {
       const key = snapshotInstanceKey(provider);
-      if (persistFibers.has(key)) {
-        return Effect.void;
-      }
-      return Effect.uninterruptible(
-        Effect.gen(function* () {
-          if (persistFibers.has(key)) return;
-          let selfFiber: Fiber.Fiber<void, never> | undefined;
-          let finished = false;
-          const clearSelf = () => {
-            finished = true;
-            if (selfFiber !== undefined && persistFibers.get(key) === selfFiber) {
-              persistFibers.delete(key);
-            }
-          };
-          const fiber = yield* Effect.forkDetach(
-            runPersistLoop(key, clearSelf).pipe(Effect.ensuring(Effect.sync(clearSelf))),
-          );
-          selfFiber = fiber;
-          if (!finished) {
-            persistFibers.set(key, fiber);
-          }
-        }),
+      const filePath = yield* resolveProviderStatusCachePath({
+        cacheDir: config.providerStatusCacheDir,
+        instanceId: key,
+      }).pipe(Effect.provideService(Path.Path, path));
+      const {
+        workspaceSnapshots: _workspaceSnapshots,
+        workspaceRescannedAt: _workspaceRescannedAt,
+        ...machineProvider
+      } = provider;
+      yield* writeProviderStatusCache({ filePath, provider: machineProvider }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.tapError(Effect.logError),
+        Effect.ignore,
       );
-    };
-
-    const awaitPersisted: Effect.Effect<void> = Effect.gen(function* () {
-      while (persistFibers.size > 0 || latestToPersist.size > 0) {
-        const running = [...persistFibers.values()];
-        if (running.length > 0) {
-          yield* Fiber.awaitAll(running);
-        } else {
-          for (const key of latestToPersist.keys()) {
-            yield* runPersistLoop(key);
-          }
-        }
-      }
+      // Writes can overlap, so this older one may have just replaced a newer commit's file.
+      const latest = latestToPersist.get(key);
+      if (latest !== undefined && latest !== provider) yield* persistProvider(latest);
     });
-    const interruptPersists: Effect.Effect<void> = Effect.suspend(() => {
-      const running = [...persistFibers.values()];
-      persistFibers.clear();
-      latestToPersist.clear();
-      return running.length > 0 ? Fiber.interruptAll(running) : Effect.void;
-    });
-    yield* Effect.addFinalizer((exit) =>
-      Exit.isSuccess(exit) ? awaitPersisted : interruptPersists,
-    );
 
     const applyProviderUpdateState = (provider: ServerProvider): ServerProvider => {
       const updateState = MutableRef.get(maintenanceActionStatesRef).get(
@@ -888,12 +819,14 @@ export const layer = Layer.effect(
       );
 
       if (changed) {
-        if (options?.publish !== false) {
-          yield* PubSub.publish(changesPubSub, yield* Ref.get(providersRef));
-        }
-        yield* Effect.forEach(providersToPersist, schedulePersist, {
+        yield* Effect.forEach(providersToPersist, persistProvider, {
+          concurrency: "unbounded",
           discard: true,
         });
+        if (options?.publish !== false) {
+          // A newer upsert may have committed and published during the cache write; never republish an older array.
+          yield* PubSub.publish(changesPubSub, yield* Ref.get(providersRef));
+        }
       }
 
       return providers;
@@ -1892,7 +1825,6 @@ export const layer = Layer.effect(
       get streamChanges() {
         return Stream.fromPubSub(changesPubSub);
       },
-      awaitPersisted,
     } satisfies ProviderRegistry["Service"];
   }),
 );
@@ -1928,6 +1860,5 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
       "ProviderRegistry.setProviderMaintenanceActionState",
     )(() => Effect.succeed([])),
     streamChanges: Stream.empty,
-    awaitPersisted: Effect.void,
   }),
 );

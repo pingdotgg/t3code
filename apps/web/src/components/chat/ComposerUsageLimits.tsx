@@ -5,7 +5,6 @@ import { formatStaleLimitsNotice, limitsNotice } from "@t3tools/shared/usageLimi
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
 
-import { useNowMinute } from "../../hooks/useNowMinute";
 import type { MessageResolver } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -139,8 +138,7 @@ function UsageLimitsBannerBody({
   readonly environmentId: EnvironmentId;
 }) {
   const messages = useMessages();
-  const nowMinute = useNowMinute();
-  const now = Date.parse(`${nowMinute}:00Z`);
+  const now = Date.parse(report.createdAt);
   return (
     <ComposerBanner.Scroll>
       <ComposerBanner.Body className="flex flex-col gap-2 pt-1 pb-1.5 pe-2">
@@ -149,8 +147,7 @@ function UsageLimitsBannerBody({
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
           const notice = limitsNotice(account.limits, messages);
-          const staleNotice =
-            notice === null ? formatStaleLimitsNotice(account.limits, now, messages) : null;
+          const staleNotice = formatStaleLimitsNotice(account.limits, now, messages);
           const externalUsage = account.limits.externalUsage;
           return (
             <div key={account.id} className="flex min-w-0 flex-col gap-1">
@@ -162,27 +159,25 @@ function UsageLimitsBannerBody({
               {notice ? (
                 <span className="text-xs text-muted-foreground">{notice}</span>
               ) : (
-                <>
-                  <LimitWindows
-                    compact
-                    driver={account.driver}
-                    accentColor={account.accentColor}
-                    windows={account.limits.windows}
-                    now={now}
-                  />
-                  {staleNotice ? (
-                    <span
-                      className={
-                        account.limits.lastRefreshFailedAt !== undefined
-                          ? "text-xs text-warning-foreground"
-                          : "text-xs text-muted-foreground"
-                      }
-                    >
-                      {staleNotice}
-                    </span>
-                  ) : null}
-                </>
+                <LimitWindows
+                  compact
+                  driver={account.driver}
+                  accentColor={account.accentColor}
+                  windows={account.limits.windows}
+                  now={now}
+                />
               )}
+              {staleNotice ? (
+                <span
+                  className={
+                    account.limits.lastRefreshFailedAt === undefined
+                      ? "text-xs text-muted-foreground"
+                      : "text-xs text-warning-foreground"
+                  }
+                >
+                  {staleNotice}
+                </span>
+              ) : null}
               {externalUsage ? (
                 <Button
                   size="sm"

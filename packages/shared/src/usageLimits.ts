@@ -1027,9 +1027,6 @@ function resetMillis(window: ServerProviderUsageWindow): number | null {
   return Number.isFinite(at) ? at : null;
 }
 
-const FNV1A_OFFSET_BASIS = 0x811c9dc5;
-const FNV1A_PRIME = 0x01000193;
-
 /**
  * Earliest finite window `resetsAt` strictly after `limits.checkedAt`.
  * Requiring `resetsAt > checkedAt` prevents repeated refreshes once a post-reset check completes,
@@ -1052,24 +1049,6 @@ export function nextPendingWindowResetMs(
     }
   }
   return earliest;
-}
-
-export function hasExpiredUsageWindow(
-  limits: ServerProviderUsageLimits | undefined,
-  now: number,
-): boolean {
-  const nextResetMs = nextPendingWindowResetMs(limits);
-  return nextResetMs !== null && nextResetMs <= now;
-}
-
-/** Deterministic post-reset jitter in 2_000..14_999 ms (FNV-1a 32-bit). */
-export function deterministicUsageResetJitterMs(key: string): number {
-  let hash = FNV1A_OFFSET_BASIS;
-  for (let index = 0; index < key.length; index += 1) {
-    hash ^= key.charCodeAt(index);
-    hash = Math.imul(hash, FNV1A_PRIME);
-  }
-  return 2_000 + ((hash >>> 0) % 13_000);
 }
 
 export function elapsedShare(window: ServerProviderUsageWindow, now: number): number | null {

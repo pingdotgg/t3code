@@ -112,8 +112,6 @@ const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 // Other file operations of the server queue behind these reads for libuv's four threads.
 const TRANSCRIPT_READ_CONCURRENCY = 2;
-const DIR_WALK_CONCURRENCY = 4;
-const FILE_PARSE_CONCURRENCY = 4;
 const PERSIST_DEBOUNCE_MS = 2_000;
 const SUMMARY_CACHE_CAPACITY = 16;
 const PERSISTED_SUMMARY_LIMIT = 6;
@@ -155,10 +153,7 @@ interface TranscriptSource {
 
 const RatesCacheFile = Schema.Struct({
   fetchedAtMs: Schema.Number,
-  verifiedAtMs: Schema.optionalKey(Schema.Number),
   document: Schema.Unknown,
-  etag: Schema.optionalKey(Schema.String),
-  lastModified: Schema.optionalKey(Schema.String),
 });
 const decodeRatesCache = Schema.decodeUnknownEffect(Schema.fromJsonString(RatesCacheFile));
 const encodeRatesCache = Schema.encodeEffect(Schema.fromJsonString(RatesCacheFile));
@@ -373,54 +368,7 @@ export const make = Effect.gen(function* () {
 
   // Without them usage still adds up, only not how much of it T3 Code ran. An imported session ran
   // elsewhere until T3 Code resumes it, and then a run attempt names it.
-  const t3SessionsLock = yield* Semaphore.make(1);
-  let t3SessionsCache: {
-    initialized: boolean;
-    maxEventSequence: number;
-    maxThreadRowId: number;
-    threadCount: number;
-    maxThreadUpdatedAt: string | null;
-    threadPayloadBytes: number;
-    maxAttemptRowId: number;
-    attemptCount: number;
-    attemptNativeThreadCount: number;
-    attemptPayloadBytes: number;
-    t3Sessions: Set<string>;
-    t3ProviderSessions: Map<UsageProviderKind, Set<string>>;
-  } = {
-    initialized: false,
-    maxEventSequence: 0,
-    maxThreadRowId: 0,
-    threadCount: 0,
-    maxThreadUpdatedAt: null,
-    threadPayloadBytes: 0,
-    maxAttemptRowId: 0,
-    attemptCount: 0,
-    attemptNativeThreadCount: 0,
-    attemptPayloadBytes: 0,
-    t3Sessions: new Set(),
-    t3ProviderSessions: new Map(),
-  };
-
-  const addT3SessionRows = (
-    target: {
-      readonly t3Sessions: Set<string>;
-      readonly t3ProviderSessions: Map<UsageProviderKind, Set<string>>;
-    },
-    rows: ReadonlyArray<{ readonly sessionId: string; readonly driver: string | null }>,
-  ) => {
-    for (const { sessionId, driver } of rows) {
-      target.t3Sessions.add(sessionId);
-      const reader = driver === null ? undefined : readersByDriver.get(driver);
-      const recordedId = reader?.sessionIdOf?.(sessionId);
-      if (reader === undefined || recordedId === undefined) continue;
-      const ids = target.t3ProviderSessions.get(reader.provider);
-      if (ids === undefined) target.t3ProviderSessions.set(reader.provider, new Set([recordedId]));
-      else ids.add(recordedId);
-    }
-  };
-
-  const readT3SessionsFull = sql<{ readonly sessionId: string; readonly driver: string | null }>`
+  const readT3Sessions = sql<{ readonly sessionId: string; readonly driver: string | null }>`
     SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId", driver
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
@@ -439,86 +387,22 @@ export const make = Effect.gen(function* () {
     LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
       ON provider_thread.provider_thread_id = attempt.provider_thread_id
     WHERE json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
-  `.pipe(readOnly);
-
-  const readT3Sessions = Effect.gen(function* () {
-    const watermarks = yield* sql<{
-      readonly maxEventSequence: number;
-      readonly maxThreadRowId: number;
-      readonly threadCount: number;
-      readonly maxThreadUpdatedAt: string | null;
-      readonly threadPayloadBytes: number;
-      readonly maxAttemptRowId: number;
-      readonly attemptCount: number;
-      readonly attemptNativeThreadCount: number;
-      readonly attemptPayloadBytes: number;
-    }>`
-      SELECT
-        COALESCE((SELECT MAX(sequence) FROM orchestration_v2_events), 0) AS "maxEventSequence",
-        (SELECT COALESCE(MAX(rowid), 0) FROM orchestration_v2_projection_provider_threads) AS "maxThreadRowId",
-        (SELECT COUNT(*) FROM orchestration_v2_projection_provider_threads) AS "threadCount",
-        (SELECT MAX(updated_at) FROM orchestration_v2_projection_provider_threads) AS "maxThreadUpdatedAt",
-        (SELECT COALESCE(SUM(LENGTH(payload_json)), 0) FROM orchestration_v2_projection_provider_threads) AS "threadPayloadBytes",
-        (SELECT COALESCE(MAX(rowid), 0) FROM orchestration_v2_projection_run_attempts) AS "maxAttemptRowId",
-        (SELECT COUNT(*) FROM orchestration_v2_projection_run_attempts) AS "attemptCount",
-        (SELECT COUNT(json_extract(payload_json, '$.nativeThreadId')) FROM orchestration_v2_projection_run_attempts) AS "attemptNativeThreadCount",
-        (SELECT COALESCE(SUM(LENGTH(payload_json)), 0) FROM orchestration_v2_projection_run_attempts) AS "attemptPayloadBytes"
-    `.pipe(readOnly, Effect.result);
-
-    if (watermarks._tag === "Failure" || watermarks.success[0] === undefined) {
-      const rows = yield* readT3SessionsFull;
-      const result = {
-        t3Sessions: new Set<string>(),
-        t3ProviderSessions: new Map<UsageProviderKind, Set<string>>(),
-      };
-      addT3SessionRows(result, rows);
-      return result;
-    }
-
-    const next = watermarks.success[0];
-    const unchanged =
-      t3SessionsCache.initialized &&
-      next.maxEventSequence === t3SessionsCache.maxEventSequence &&
-      next.maxThreadRowId === t3SessionsCache.maxThreadRowId &&
-      next.threadCount === t3SessionsCache.threadCount &&
-      next.maxThreadUpdatedAt === t3SessionsCache.maxThreadUpdatedAt &&
-      next.threadPayloadBytes === t3SessionsCache.threadPayloadBytes &&
-      next.maxAttemptRowId === t3SessionsCache.maxAttemptRowId &&
-      next.attemptCount === t3SessionsCache.attemptCount &&
-      next.attemptNativeThreadCount === t3SessionsCache.attemptNativeThreadCount &&
-      next.attemptPayloadBytes === t3SessionsCache.attemptPayloadBytes;
-
-    if (!unchanged) {
-      const rows = yield* readT3SessionsFull;
-      const fresh = {
-        t3Sessions: new Set<string>(),
-        t3ProviderSessions: new Map<UsageProviderKind, Set<string>>(),
-      };
-      addT3SessionRows(fresh, rows);
-      t3SessionsCache = {
-        initialized: true,
-        maxEventSequence: next.maxEventSequence,
-        maxThreadRowId: next.maxThreadRowId,
-        threadCount: next.threadCount,
-        maxThreadUpdatedAt: next.maxThreadUpdatedAt,
-        threadPayloadBytes: next.threadPayloadBytes,
-        maxAttemptRowId: next.maxAttemptRowId,
-        attemptCount: next.attemptCount,
-        attemptNativeThreadCount: next.attemptNativeThreadCount,
-        attemptPayloadBytes: next.attemptPayloadBytes,
-        t3Sessions: fresh.t3Sessions,
-        t3ProviderSessions: fresh.t3ProviderSessions,
-      };
-    }
-
-    return {
-      t3Sessions: new Set(t3SessionsCache.t3Sessions),
-      t3ProviderSessions: new Map(
-        [...t3SessionsCache.t3ProviderSessions].map(([provider, ids]) => [provider, new Set(ids)]),
-      ),
-    };
-  }).pipe(
-    t3SessionsLock.withPermit,
+  `.pipe(
+    readOnly,
+    Effect.map((rows) => {
+      const t3Sessions = new Set<string>();
+      const t3ProviderSessions = new Map<UsageProviderKind, Set<string>>();
+      for (const { sessionId, driver } of rows) {
+        t3Sessions.add(sessionId);
+        const reader = driver === null ? undefined : readersByDriver.get(driver);
+        const recordedId = reader?.sessionIdOf?.(sessionId);
+        if (reader === undefined || recordedId === undefined) continue;
+        const ids = t3ProviderSessions.get(reader.provider);
+        if (ids === undefined) t3ProviderSessions.set(reader.provider, new Set([recordedId]));
+        else ids.add(recordedId);
+      }
+      return { t3Sessions, t3ProviderSessions };
+    }),
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not read which sessions T3 Code ran", cause).pipe(Effect.as({})),
     ),
@@ -551,18 +435,9 @@ export const make = Effect.gen(function* () {
   const claudeRecords = new Map<string, UsageRecord>();
   const dedupeKeyCounts = new Map<string, number>();
   const fileRollupCache = new WeakMap<CachedFile, Map<string, PreAggregatedFileRollup>>();
-  // Each window, time zone and filter has its own scan; distinct directories walk in parallel while
-  // concurrent scans of the same directory take turns instead of reopening active transcripts.
-  const dirScanLocks = new Map<string, Semaphore.Semaphore>();
-  const lockForDir = (dir: string): Semaphore.Semaphore => {
-    let lock = dirScanLocks.get(dir);
-    if (lock === undefined) {
-      lock = Semaphore.makeUnsafe(1);
-      dirScanLocks.set(dir, lock);
-    }
-    return lock;
-  };
-  const fileParseLock = yield* Semaphore.make(FILE_PARSE_CONCURRENCY);
+  // Each window, time zone and filter has its own scan, and every one of them would reopen the
+  // transcripts that agents are still writing. Scans take turns reading a directory instead.
+  const scanLock = yield* Semaphore.make(1);
 
   const removeDedupeCounts = (entry: CachedFile) => {
     for (const key of getFileMeta(entry).uniqueDedupeKeys) {
@@ -749,12 +624,9 @@ export const make = Effect.gen(function* () {
   let persistedRatesVersion = 0;
   let ratesFileUpdatedSinceBoot = false;
   let ratesFetchedAtMs: number | null = null;
-  let ratesVerifiedAtMs: number | null = null;
   let ratesLastFailedAtMs: number | null = null;
   let ratesStatus: UsagePricing["status"] = "unavailable";
-  let ratesEtag: string | undefined;
-  let ratesLastModified: string | undefined;
-  let backgroundRatesRefreshFiber: Fiber.Fiber<void, never> | undefined;
+  let backgroundRatesRefreshRunning = false;
   const ratesLock = yield* Semaphore.make(1);
 
   const pricing = (): UsagePricing => ({
@@ -765,61 +637,17 @@ export const make = Effect.gen(function* () {
     knownModels: rates.size,
   });
 
-  type FetchedRates =
-    | {
-        readonly kind: "fresh";
-        readonly document: unknown;
-        readonly parsed: RateTable;
-        readonly etag?: string;
-        readonly lastModified?: string;
-      }
-    | {
-        readonly kind: "notModified";
-        readonly etag?: string;
-        readonly lastModified?: string;
-      };
-
-  const fetchRates = (
-    url: string,
-    accept = "application/json",
-    validators?: { readonly etag?: string; readonly lastModified?: string },
-  ): Effect.Effect<FetchedRates | null> => {
-    const headers: Record<string, string> = { accept };
-    if (validators?.etag !== undefined) headers["if-none-match"] = validators.etag;
-    if (validators?.lastModified !== undefined) {
-      headers["if-modified-since"] = validators.lastModified;
-    }
-    return httpClient.get(url, { headers }).pipe(
-      Effect.flatMap((response): Effect.Effect<FetchedRates | null, unknown> => {
-        const etag = response.headers["etag"]?.trim() || undefined;
-        const lastModified = response.headers["last-modified"]?.trim() || undefined;
-        if (response.status === 304 && rates.size > 0) {
-          return Effect.succeed({
-            kind: "notModified",
-            ...(etag === undefined ? {} : { etag }),
-            ...(lastModified === undefined ? {} : { lastModified }),
-          });
-        }
-        return HttpClientResponse.filterStatusOk(response).pipe(
-          Effect.flatMap((ok) => ok.json),
-          Effect.map((document): FetchedRates | null => {
-            const parsed = parseRateTable(document);
-            return parsed.size > 0
-              ? {
-                  kind: "fresh",
-                  document,
-                  parsed,
-                  ...(etag === undefined ? {} : { etag }),
-                  ...(lastModified === undefined ? {} : { lastModified }),
-                }
-              : null;
-          }),
-        );
+  const fetchRates = (url: string, accept = "application/json") =>
+    httpClient.get(url, { headers: { accept } }).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) => response.json),
+      Effect.map((document) => {
+        const parsed = parseRateTable(document);
+        return parsed.size > 0 ? { document, parsed } : null;
       }),
       Effect.timeout(10_000),
       Effect.catchCause(() => Effect.succeed(null)),
     );
-  };
 
   // Outside ratesLock, which a slow fetch holds: a provisional answer prices with these.
   const loadSavedRates = yield* Effect.cached(
@@ -833,9 +661,6 @@ export const make = Effect.gen(function* () {
         ratesVersion += 1;
         persistedRatesVersion = ratesVersion;
         ratesFetchedAtMs = saved.fetchedAtMs;
-        ratesVerifiedAtMs = saved.verifiedAtMs ?? saved.fetchedAtMs;
-        ratesEtag = saved.etag;
-        ratesLastModified = saved.lastModified;
         ratesStatus = "cached";
       }),
       Effect.ignoreCause,
@@ -844,14 +669,7 @@ export const make = Effect.gen(function* () {
 
   const fetchAndSaveRates = Effect.fn("UsageService.fetchAndSaveRates")(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const validators =
-      rates.size > 0
-        ? {
-            ...(ratesEtag === undefined ? {} : { etag: ratesEtag }),
-            ...(ratesLastModified === undefined ? {} : { lastModified: ratesLastModified }),
-          }
-        : undefined;
-    let fetched = yield* fetchRates(LITELLM_RATES_URL, "application/json", validators);
+    let fetched = yield* fetchRates(LITELLM_RATES_URL);
     if (fetched === null) {
       fetched = yield* fetchRates(LITELLM_RATES_API_URL, "application/vnd.github.raw+json");
     }
@@ -861,48 +679,16 @@ export const make = Effect.gen(function* () {
       return;
     }
 
-    if (fetched.kind === "notModified") {
-      ratesVerifiedAtMs = now;
-      ratesLastFailedAtMs = null;
-      ratesStatus = "fresh";
-      if (fetched.etag !== undefined) ratesEtag = fetched.etag;
-      if (fetched.lastModified !== undefined) ratesLastModified = fetched.lastModified;
-
-      yield* fileSystem.readFileString(ratesCachePath).pipe(
-        Effect.flatMap((raw) => decodeRatesCache(raw)),
-        Effect.flatMap((saved) =>
-          encodeRatesCache({
-            fetchedAtMs: saved.fetchedAtMs,
-            verifiedAtMs: now,
-            document: saved.document,
-            ...(ratesEtag === undefined ? {} : { etag: ratesEtag }),
-            ...(ratesLastModified === undefined ? {} : { lastModified: ratesLastModified }),
-          }),
-        ),
-        Effect.flatMap((contents) => writeCacheFile(ratesCachePath, contents)),
-        Effect.ignoreCause,
-      );
-      return;
-    }
-
     if (!sameRateTable(rates, fetched.parsed)) rollupRatesVersion += 1;
     rates = fetched.parsed;
     ratesVersion += 1;
     ratesFileUpdatedSinceBoot = true;
     ratesFetchedAtMs = now;
-    ratesVerifiedAtMs = now;
     ratesLastFailedAtMs = null;
     ratesStatus = "fresh";
-    ratesEtag = fetched.etag;
-    ratesLastModified = fetched.lastModified;
 
     const savedRatesVersion = ratesVersion;
-    yield* encodeRatesCache({
-      fetchedAtMs: now,
-      document: fetched.document,
-      ...(fetched.etag === undefined ? {} : { etag: fetched.etag }),
-      ...(fetched.lastModified === undefined ? {} : { lastModified: fetched.lastModified }),
-    }).pipe(
+    yield* encodeRatesCache({ fetchedAtMs: now, document: fetched.document }).pipe(
       Effect.flatMap((contents) => writeCacheFile(ratesCachePath, contents)),
       Effect.tap(() =>
         Effect.sync(() => {
@@ -913,30 +699,26 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const ensureRates = Effect.fn("UsageService.ensureRates")(function* (
-    force: boolean,
-    options?: { readonly awaitIfCached?: boolean },
-  ) {
+  const ensureRates = Effect.fn("UsageService.ensureRates")(function* (force: boolean) {
     yield* loadSavedRates;
     const now = yield* Clock.currentTimeMillis;
     const maxAgeMs = force ? RATES_REFRESH_FLOOR_MS : RATES_TTL_MS;
-    if (ratesVerifiedAtMs !== null && now - ratesVerifiedAtMs < maxAgeMs) return;
+    if (ratesFetchedAtMs !== null && now - ratesFetchedAtMs < maxAgeMs) return;
     if (ratesLastFailedAtMs !== null && now - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS) return;
 
-    // When cached rates are already available, refresh in the background so a slow GitHub fetch
-    // never stalls Usage loads or manual refreshes; cold starts and unlisted-model lookups await.
-    if (rates.size > 0 && options?.awaitIfCached !== true) {
-      if (!force || (ratesVerifiedAtMs !== null && now - ratesVerifiedAtMs >= RATES_TTL_MS)) {
-        ratesStatus = "cached";
-      }
+    // When cached rates are already available, refresh stale tables in the background so a slow
+    // GitHub fetch never stalls Usage tab loads; forced refreshes and cold starts still await.
+    if (!force && rates.size > 0) {
+      ratesStatus = "cached";
       yield* Effect.uninterruptible(
         Effect.suspend(() => {
-          if (backgroundRatesRefreshFiber !== undefined) return Effect.void;
+          if (backgroundRatesRefreshRunning) return Effect.void;
+          backgroundRatesRefreshRunning = true;
           return ratesLock
             .withPermit(
               Effect.gen(function* () {
                 const insideNow = yield* Clock.currentTimeMillis;
-                if (ratesVerifiedAtMs !== null && insideNow - ratesVerifiedAtMs < maxAgeMs) {
+                if (ratesFetchedAtMs !== null && insideNow - ratesFetchedAtMs < RATES_TTL_MS) {
                   return;
                 }
                 if (
@@ -951,13 +733,11 @@ export const make = Effect.gen(function* () {
             .pipe(
               Effect.ensuring(
                 Effect.sync(() => {
-                  backgroundRatesRefreshFiber = undefined;
+                  backgroundRatesRefreshRunning = false;
                 }),
               ),
-              Effect.forkIn(serviceScope),
-              Effect.map((fiber) => {
-                backgroundRatesRefreshFiber = fiber;
-              }),
+              Effect.forkDetach,
+              Effect.asVoid,
             );
         }),
       );
@@ -967,7 +747,7 @@ export const make = Effect.gen(function* () {
     yield* ratesLock.withPermit(
       Effect.gen(function* () {
         const insideNow = yield* Clock.currentTimeMillis;
-        if (ratesVerifiedAtMs !== null && insideNow - ratesVerifiedAtMs < maxAgeMs) return;
+        if (ratesFetchedAtMs !== null && insideNow - ratesFetchedAtMs < maxAgeMs) return;
         if (
           ratesLastFailedAtMs !== null &&
           insideNow - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS
@@ -978,12 +758,6 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
-
-  const awaitRatesRefresh: Effect.Effect<void> = Effect.suspend(() =>
-    backgroundRatesRefreshFiber === undefined
-      ? Effect.void
-      : Fiber.await(backgroundRatesRefreshFiber).pipe(Effect.asVoid),
-  );
 
   // Rates are kept for RATES_TTL_MS, so a model released after the table was fetched would stay unpriced
   // that long. A scan that meets a model the table does not list refetches early: once per model against
@@ -996,10 +770,10 @@ export const make = Effect.gen(function* () {
       (model) => !checkedUnlistedModels.has(model) && isUnlistedModel(rates, model),
     );
     if (unlisted.length === 0) return;
-    yield* ensureRates(true, { awaitIfCached: true });
+    yield* ensureRates(true);
     const now = yield* Clock.currentTimeMillis;
     // A failed fetch leaves the models unchecked, so a later scan tries again.
-    if (ratesVerifiedAtMs === null || now - ratesVerifiedAtMs >= RATES_REFRESH_FLOOR_MS) return;
+    if (ratesFetchedAtMs === null || now - ratesFetchedAtMs >= RATES_REFRESH_FLOOR_MS) return;
     for (const model of unlisted) checkedUnlistedModels.add(model);
   });
 
@@ -1746,7 +1520,7 @@ export const make = Effect.gen(function* () {
       };
     };
     const parsed: (TranscriptParseResult & { readonly sessionId?: string }) | null =
-      yield* fileParseLock.withPermit(Effect.promise(read));
+      yield* Effect.promise(read);
     // A read failure is not an empty transcript: caching it under this
     // (size, mtime) would silently drop the file's usage until it changes.
     if (parsed === null)
@@ -1884,10 +1658,7 @@ export const make = Effect.gen(function* () {
     }
     // scanSummary aggregates the saved files, as it does for a deleted directory.
     if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
-    // Acquire sorted per-root locks so overlapping directories serialize without deadlocking.
-    for (const root of [...new Set([dir, ...transcriptDirs])].toSorted()) {
-      yield* lockForDir(root).takeScoped(1);
-    }
+    yield* scanLock.takeScoped(1);
     // Interrupting a fiber leaves its promise running, so an interrupted scan aborts its reads and
     // waits for their files to close before the next scan's turn.
     const reads = new Set<Promise<unknown>>();
@@ -2077,36 +1848,32 @@ export const make = Effect.gen(function* () {
 
     const [transcripts, scanDirs] = yield* Effect.all(
       [
-        Effect.forEach(
-          dirs,
-          (dir) => {
-            const freshAt =
-              !transcriptsFromMemory &&
-              maxStaleMs !== undefined &&
-              maxStaleMs > 0 &&
-              !dirs.some(
-                (other) =>
-                  other.provider !== dir.provider &&
-                  other.transcriptDirs.some((otherRoot) =>
-                    dir.transcriptDirs.some(
-                      (root) =>
-                        isWithinDirectory(otherRoot, root) || isWithinDirectory(root, otherRoot),
-                    ),
+        Effect.forEach(dirs, (dir) => {
+          const freshAt =
+            !transcriptsFromMemory &&
+            maxStaleMs !== undefined &&
+            maxStaleMs > 0 &&
+            !dirs.some(
+              (other) =>
+                other.provider !== dir.provider &&
+                other.transcriptDirs.some((otherRoot) =>
+                  dir.transcriptDirs.some(
+                    (root) =>
+                      isWithinDirectory(otherRoot, root) || isWithinDirectory(root, otherRoot),
                   ),
-              )
-                ? freshFullScanAtMs(dir, windowStartMs, startedAtMs, maxStaleMs)
-                : undefined;
-            if (freshAt !== undefined && freshAt < oldestReusedScanAtMs) {
-              oldestReusedScanAtMs = freshAt;
-            }
-            return scanTranscriptDir(
-              dir,
-              windowStartMs,
-              transcriptsFromMemory || freshAt !== undefined,
-            );
-          },
-          { concurrency: DIR_WALK_CONCURRENCY },
-        ),
+                ),
+            )
+              ? freshFullScanAtMs(dir, windowStartMs, startedAtMs, maxStaleMs)
+              : undefined;
+          if (freshAt !== undefined && freshAt < oldestReusedScanAtMs) {
+            oldestReusedScanAtMs = freshAt;
+          }
+          return scanTranscriptDir(
+            dir,
+            windowStartMs,
+            transcriptsFromMemory || freshAt !== undefined,
+          );
+        }),
         scans,
       ],
       { concurrency: "unbounded" },
@@ -2205,23 +1972,6 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    if (input.maxStaleMs !== undefined && input.maxStaleMs > 0 && scanCacheLoaded) {
-      yield* loadSavedRates;
-      const cachedSummary = summaryCache.get(
-        summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
-      );
-      if (
-        cachedSummary !== undefined &&
-        startedAtMs - cachedSummary.scannedAtMs <= input.maxStaleMs &&
-        !cachedSummary.summary.sources.some((source) => source.refreshing === true)
-      ) {
-        return {
-          summary: { ...cachedSummary.summary, scanDurationMs: 0 },
-          fromMemory: false,
-        };
-      }
-    }
-
     // On a restarted server before the large scan cache is parsed, answer a provisional daily
     // read straight from the persisted summary snapshot (validated against scan/rates cache stat)
     // and warm the raw caches in the background for the follow-up exact scan.
@@ -2268,16 +2018,12 @@ export const make = Effect.gen(function* () {
 
     yield* ensureScanCacheLoaded;
     const maxStaleMs = provisional ? undefined : input.maxStaleMs;
-    if (input.maxStaleMs !== undefined && input.maxStaleMs > 0) {
+    if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
         summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
       );
-      if (
-        cachedSummary !== undefined &&
-        startedAtMs - cachedSummary.scannedAtMs <= input.maxStaleMs &&
-        !cachedSummary.summary.sources.some((source) => source.refreshing === true)
-      ) {
+      if (cachedSummary !== undefined && startedAtMs - cachedSummary.scannedAtMs <= maxStaleMs) {
         return {
           summary: { ...cachedSummary.summary, scanDurationMs: 0 },
           fromMemory: false,
@@ -2360,10 +2106,10 @@ export const make = Effect.gen(function* () {
         skipsPricing,
       };
     });
-    const [{ scannedDirs, effectiveScannedAtMs, fromMemory, skipsPricing }, , t3SessionOptions] =
-      yield* Effect.all([collect, provisional ? Effect.void : ensureRates(false), readT3Sessions], {
-        concurrency: 3,
-      });
+    const [{ scannedDirs, effectiveScannedAtMs, fromMemory, skipsPricing }] = yield* Effect.all(
+      [collect, provisional ? Effect.void : ensureRates(false)],
+      { concurrency: 2 },
+    );
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
@@ -2544,6 +2290,7 @@ export const make = Effect.gen(function* () {
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 
+    const t3SessionOptions = yield* readT3Sessions;
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
@@ -2966,7 +2713,7 @@ export const make = Effect.gen(function* () {
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,
-      input.maxStaleMs ?? 0,
+      !provisional ? (input.maxStaleMs ?? 0) : 0,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
@@ -3011,7 +2758,7 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, readRates, awaitPersisted, awaitRatesRefresh } as const;
+  return { readSummary, refreshRates, readRates, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

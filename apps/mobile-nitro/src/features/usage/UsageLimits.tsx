@@ -19,7 +19,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
-  formatStaleLimitsNotice,
+  poolStaleLimitsNotices,
 } from "@t3tools/shared/usageLimitsCopy";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -30,10 +30,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
-import {
-  environmentPresentations,
-  presentationsWithProvidersIgnoringCheckedAtAtom,
-} from "../../state/environments.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -54,7 +51,7 @@ import {
   environmentIdsKey,
   limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
-  refreshEnvironmentsLimits,
+  refreshEnvironmentLimits,
 } from "./usageLimitsRefresh.ts";
 
 const PACE_LABEL = {
@@ -106,7 +103,9 @@ export function useRefreshLimits(
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
-    await refreshEnvironmentsLimits(appAtomRegistry, connectedIds).finally(() => {
+    await Promise.all(
+      connectedIds.map((environmentId) => refreshEnvironmentLimits(appAtomRegistry, environmentId)),
+    ).finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);
     });
@@ -413,108 +412,8 @@ function PoolWindowRow(props: {
 
 const CARD_SLOT_LAYOUT = { paddingTop: 12 } as const;
 const EMPTY_PRESENTATIONS_ATOM = Atom.make<
-  Atom.Type<typeof presentationsWithProvidersIgnoringCheckedAtAtom>
+  Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
 >(new Map());
-
-export function quotaSourceBlockSignature(
-  source: ReturnType<typeof collectHttpQuotaSources>[number],
-  now: number,
-  showUsed: boolean,
-): string {
-  return JSON.stringify({
-    key: source.key,
-    label: source.label,
-    now,
-    showUsed,
-    quotaAccounts: source.quotaAccounts,
-  });
-}
-
-export function limitPoolBlockSignature(
-  pool: LimitPool,
-  now: number,
-  environmentIds: readonly string[] | null,
-  showUsed: boolean,
-): string {
-  return JSON.stringify({
-    driver: pool.driver,
-    now,
-    environmentIds,
-    showUsed,
-    staleNotices: pool.accounts.map((account) => formatStaleLimitsNotice(account.limits, now)),
-    accounts: pool.accounts.map((account) => {
-      const { checkedAt: _checkedAt, ...limits } = account.limits;
-      return {
-        key: account.key,
-        driver: account.driver,
-        displayName: account.displayName,
-        email: account.email,
-        plan: account.plan,
-        accentColor: account.accentColor,
-        environments: account.environments,
-        sourceLabel: account.sourceLabel,
-        redeem: account.redeem,
-        limits,
-      };
-    }),
-    windows: pool.windows.map((window) => ({
-      id: window.id,
-      kind: window.kind,
-      label: window.label,
-      remainingPercent: window.remainingPercent,
-      usedPercent: window.usedPercent,
-      pace: window.pace,
-      paceRemainingPercent: window.paceRemainingPercent,
-      columns: window.columns.map((column) =>
-        column.window === null
-          ? { accountKey: column.account.key, window: null }
-          : {
-              accountKey: column.account.key,
-              window: column.window,
-              refillPercent: column.refillPercent,
-            },
-      ),
-      resets: window.resets.map((reset) => ({
-        accountKey: reset.member.account.key,
-        at: reset.at,
-        restoresPercent: reset.restoresPercent,
-        window: reset.member.window,
-      })),
-    })),
-  });
-}
-
-function poolStaleNotices(
-  pool: LimitPool,
-  now: number,
-  resolve: MessageResolver,
-): ReadonlyArray<{ readonly key: string; readonly text: string; readonly failed: boolean }> {
-  const entries = pool.accounts.flatMap((account) => {
-    const text = formatStaleLimitsNotice(account.limits, now, resolve);
-    return text === null
-      ? []
-      : [{ account, text, failed: account.limits.lastRefreshFailedAt !== undefined }];
-  });
-  if (entries.length === 0) return [];
-  const uniqueTexts = new Set(entries.map((entry) => entry.text));
-  if (
-    uniqueTexts.size === 1 &&
-    (pool.accounts.length === 1 || entries.length === pool.accounts.length)
-  ) {
-    const first = entries[0]!;
-    return [{ key: first.text, text: first.text, failed: entries.some((entry) => entry.failed) }];
-  }
-  const seen = new Set<string>();
-  const notices: Array<{ readonly key: string; readonly text: string; readonly failed: boolean }> =
-    [];
-  for (const entry of entries) {
-    const text = `${accountName(entry.account, resolve)}: ${entry.text}`;
-    if (seen.has(text)) continue;
-    seen.add(text);
-    notices.push({ key: entry.account.key, text, failed: entry.failed });
-  }
-  return notices;
-}
 
 const LimitPoolCard = memo(function LimitPoolCard(props: {
   readonly pool: LimitPool;
@@ -549,7 +448,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
     details: pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
   }));
   const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
-  const staleNotices = poolStaleNotices(pool, now, m);
+  const staleNotices = poolStaleLimitsNotices(pool, now, (account) => accountName(account, m), m);
   return (
     <View layout={CARD_SLOT_LAYOUT}>
       <View
@@ -569,20 +468,16 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
             description={details?.description}
           />
         ))}
-        {staleNotices.length > 0 ? (
-          <View layout={{ gap: 4 }}>
-            {staleNotices.map((notice) => (
-              <Text
-                key={notice.key}
-                fontSize={12}
-                color={notice.failed ? theme.warningForeground : theme.secondary}
-                numberOfLines={0}
-              >
-                {notice.text}
-              </Text>
-            ))}
-          </View>
-        ) : null}
+        {staleNotices.map((notice) => (
+          <Text
+            key={notice.key}
+            fontSize={12}
+            color={notice.failed ? theme.warningForeground : theme.secondary}
+            numberOfLines={0}
+          >
+            {notice.text}
+          </Text>
+        ))}
       </View>
     </View>
   );
@@ -736,9 +631,8 @@ export function useUsageLimitBlocks(props: {
   const { enabled, now, failedLabels, selectedEnvironmentIds } = props;
   const theme = useTheme();
   const m = useMessages();
-  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const presentations = useAtomValue(
-    enabled ? presentationsWithProvidersIgnoringCheckedAtAtom : EMPTY_PRESENTATIONS_ATOM,
+    enabled ? environmentPresentations.presentationsWithProvidersAtom : EMPTY_PRESENTATIONS_ATOM,
   );
   const environmentIds = useMemo(
     () => (selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]),
@@ -786,14 +680,14 @@ export function useUsageLimitBlocks(props: {
     for (const source of quotaSources) {
       blocks.push({
         key: `limits:quota:${source.key}`,
-        signature: quotaSourceBlockSignature(source, now, showUsed),
+        signature: JSON.stringify([source, now]),
         node: <QuotaSourceCard source={source} now={now} />,
       });
     }
     for (const pool of pools) {
       blocks.push({
         key: `limits:pool:${pool.driver}`,
-        signature: limitPoolBlockSignature(pool, now, environmentIds, showUsed),
+        signature: JSON.stringify([pool, now, environmentIds]),
         node: <LimitPoolCard pool={pool} now={now} environmentIds={environmentIds} />,
       });
     }
@@ -821,7 +715,6 @@ export function useUsageLimitBlocks(props: {
     failedLabels,
     theme.secondary,
     environmentIds,
-    showUsed,
   ]);
 }
 

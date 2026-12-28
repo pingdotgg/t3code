@@ -43,14 +43,12 @@ import { CopilotMaintenanceResolver } from "./maintenance.ts";
 import { withCopilotAgents } from "./models.ts";
 import {
   COPILOT_PROVIDER,
-  CopilotSdk,
   copilotInstanceEnvironment,
   hasGitHubToken,
   type CopilotModel,
 } from "./sdk.ts";
 import {
   checkCopilotProvider,
-  checkCopilotUsageLimits,
   discoverCopilotWorkspace,
   enrichCopilotSnapshot,
   makePendingCopilotProvider,
@@ -90,7 +88,6 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const host = yield* ProviderHost.ProviderHost;
     const agentScope = yield* AgentScope;
-    const copilotSdk = yield* CopilotSdk;
     // Copilot scans its directory for skills; the server's own is $HOME on packaged desktop.
     const probeCwd = path.join(host.paths.providerStatusCacheDir, "copilot-status-probe");
     const processEnv = yield* copilotInstanceEnvironment(environment);
@@ -159,24 +156,11 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
         if (result.models?.length) models = result.models;
         return stampIdentity(result.provider);
       }),
-      Effect.provideService(CopilotSdk, copilotSdk),
       Effect.provideService(AgentScope, agentScope),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-
-    const checkUsageLimits = fileSystem
-      .makeDirectory(probeCwd, { recursive: true })
-      .pipe(
-        Effect.ignore,
-        Effect.andThen(checkCopilotUsageLimits(settings, processEnv, probeCwd)),
-        Effect.provideService(CopilotSdk, copilotSdk),
-        Effect.provideService(AgentScope, agentScope),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(settings);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CopilotSettings>>({
@@ -187,7 +171,6 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
       initialSnapshot: (current) =>
         makePendingCopilotProvider(current.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
-      checkUsageLimits,
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings: current, snapshot: provider, publishSnapshot }) =>
         resolveMaintenance().pipe(

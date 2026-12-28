@@ -18,9 +18,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
-  filterEnabledUsageLimitSources,
   reuseUnchanged,
-  withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
 
 describe("reuseUnchanged", () => {
@@ -566,61 +564,6 @@ describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
     // A reconnect snapshot must reuse the cleared config, which an `undefined` key would defeat.
     const resnapped = applyServerConfigProjection(cleared, snap);
     expect(Option.getOrThrow(resnapped).config).toBe(clearedConfig);
-  });
-
-  it("keeps enabled usageLimitSources with original checkedAt on cache sanitization and drops disabled or removed ones", () => {
-    const enabledSource = {
-      ...source(20),
-      id: "hub-enabled",
-      checkedAt: "2026-10-25T00:00:00.000Z",
-    } as unknown as Source;
-    const disabledSource = {
-      ...source(40),
-      id: "hub-disabled",
-      checkedAt: "2026-10-25T00:01:00.000Z",
-    } as unknown as Source;
-    const removedSource = {
-      ...source(60),
-      id: "hub-removed",
-      checkedAt: "2026-10-25T00:02:00.000Z",
-    } as unknown as Source;
-    const cached = {
-      environment: { capabilities: {} },
-      providers: [],
-      environmentThemes: [{ id: "t1", name: "T1", appearance: "dark" }],
-      hostPressure: { cpu: "warn" },
-      usageLimitSources: [enabledSource, disabledSource, removedSource],
-      settings: {
-        ...DEFAULT_SERVER_SETTINGS,
-        usageLimitSources: {
-          "hub-enabled": {
-            kind: "cliproxy",
-            url: "https://enabled.example.test",
-            managementKey: "",
-            enabled: true,
-          },
-          "hub-disabled": {
-            kind: "cliproxy",
-            url: "https://disabled.example.test",
-            managementKey: "",
-            enabled: false,
-          },
-        },
-      },
-    } as unknown as ServerConfig;
-
-    const sanitized = withoutEnvironmentThemes(cached);
-    expect(sanitized.environmentThemes).toBeUndefined();
-    expect(sanitized.hostPressure).toBeUndefined();
-    expect(sanitized.usageLimitSources).toEqual([enabledSource]);
-    expect(sanitized.usageLimitSources?.[0]?.checkedAt).toBe("2026-10-25T00:00:00.000Z");
-
-    const noneEnabled = withoutEnvironmentThemes({
-      ...cached,
-      usageLimitSources: [disabledSource, removedSource],
-    });
-    expect(Object.hasOwn(noneEnabled, "usageLimitSources")).toBe(false);
-    expect(filterEnabledUsageLimitSources(sanitized)).toBe(sanitized.usageLimitSources);
   });
 
   it("applies usageLimitsUpdated deltas in place while preserving unchanged references", () => {

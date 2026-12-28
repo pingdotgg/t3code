@@ -1001,15 +1001,12 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
   return yield* listSkills(input.cwd);
 });
 
-// Keep Windows short so in-place binary updates are not blocked by a running helper.
-const CODEX_SKILLS_HELPER_IDLE_TTL = "3 minutes";
-const CODEX_SKILLS_HELPER_IDLE_TTL_WIN32 = "30 seconds";
+// Long enough for a burst of workspace switches; short because the helper holds the user's
+// binary open, and Windows refuses to overwrite or delete a running executable.
+const CODEX_SKILLS_HELPER_IDLE_TTL = "30 seconds";
 
 /** Reuses one app-server per launch identity; each read runs on the warm process. */
 export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* () {
-  const idleTimeToLive = (yield* HostProcess.isWindows)
-    ? CODEX_SKILLS_HELPER_IDLE_TTL_WIN32
-    : CODEX_SKILLS_HELPER_IDLE_TTL;
   const helpers = yield* RcMap.make({
     lookup: (launch: {
       readonly binaryPath: string;
@@ -1017,7 +1014,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       readonly launchArgs?: string | undefined;
       readonly environment: NodeJS.ProcessEnv;
     }) => withCodexAppServerClient({ ...launch, cwd: process.cwd() }),
-    idleTimeToLive,
+    idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
   });
   const invalidateAll = Effect.gen(function* () {
     const keys = Array.from(yield* RcMap.keys(helpers));
@@ -1097,7 +1094,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
   return yield* input.helper
     .withClient(launch, ({ client }) =>
       Effect.gen(function* () {
-        const [accountResponse, configResponse, rateLimits] = yield* Effect.all(
+        const [accountResponse, configResponse] = yield* Effect.all(
           [
             client.request("account/read", {}),
             withCodexDiscoveryDeadline(
@@ -1105,9 +1102,8 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
               deadlineMs,
               CODEX_CONFIG_PROBE_TIMEOUT_MS,
             ).pipe(Effect.orElseSucceed(() => undefined)),
-            readCodexRateLimits(client, deadlineMs),
           ],
-          { concurrency: "unbounded" },
+          { concurrency: 2 },
         );
         if (!accountResponse.account && accountResponse.requiresOpenaiAuth) {
           return undefined;
@@ -1130,6 +1126,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
             ...(baseAuth ? { auth: baseAuth } : {}),
           };
         }
+        const rateLimits = yield* readCodexRateLimits(client, deadlineMs);
         if ("failure" in rateLimits) {
           return {
             usageLimits: makeUnavailableUsageLimits({

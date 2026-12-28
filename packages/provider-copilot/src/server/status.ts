@@ -16,7 +16,6 @@ import {
   providerProbeEnvironment,
   resolveProviderProbeTimeoutMs,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -45,7 +44,6 @@ import {
 import { copilotUsageLimits } from "./usageLimits.ts";
 
 const PROBE_TIMEOUT_MS = 20_000;
-const USAGE_PROBE_TIMEOUT_MS = 8_000;
 
 const PRESENTATION = {
   displayName: "GitHub Copilot",
@@ -303,75 +301,6 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
     }),
     models,
   };
-});
-
-/** Lightweight quota refresh: skips version, catalog, skills, agents, and enrichment. */
-export const checkCopilotUsageLimits = Effect.fn("checkCopilotUsageLimits")(function* (
-  settings: CopilotSettings,
-  environment: NodeJS.ProcessEnv,
-  cwd: string,
-) {
-  if (!settings.enabled) return undefined;
-  const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const sdk = yield* CopilotSdk;
-  const result = yield* Effect.gen(function* () {
-    const client = yield* sdk.open({
-      binaryPath: settings.binaryPath,
-      environment: providerProbeEnvironment(environment),
-      cwd,
-    });
-    const [quota, account, auth] = yield* Effect.all(
-      [
-        copilotCall("account.getQuota", () => client.quota()),
-        optional("account.getCurrentAuth", () => client.account()),
-        optional("auth.status", () => client.auth()),
-      ],
-      { concurrency: "unbounded" },
-    );
-    return { quota, account, auth };
-  }).pipe(
-    Effect.scoped,
-    Effect.timeoutOption(
-      resolveProviderProbeTimeoutMs("copilot", USAGE_PROBE_TIMEOUT_MS, environment),
-    ),
-    Effect.result,
-  );
-
-  if (Result.isFailure(result)) {
-    const error = result.failure;
-    yield* Effect.logWarning("GitHub Copilot usage check failed.", {
-      operation: error.operation,
-      reason: error.reason,
-    });
-    if (error.reason === "not_signed_in") return undefined;
-    return makeUnavailableUsageLimits({
-      checkedAt,
-      reason: "probeFailed",
-      message: error.message,
-    });
-  }
-  if (Option.isNone(result.success)) {
-    return makeUnavailableUsageLimits({
-      checkedAt,
-      reason: "probeFailed",
-      message: "GitHub Copilot CLI took too long to answer. Refresh its status to try again.",
-    });
-  }
-  const { quota, account, auth } = result.success.value;
-  if (auth?.isAuthenticated === false) return undefined;
-  const plan = account?.plan;
-  const label = plan === undefined ? undefined : PLAN_LABELS[plan];
-  const email = auth?.login?.trim() || undefined;
-  const usageLimits = copilotUsageLimits(quota, checkedAt, account?.quotaReset);
-  if (usageLimits === undefined) return undefined;
-  const probeAuth =
-    label !== undefined || email !== undefined
-      ? {
-          ...(email !== undefined ? { email } : {}),
-          ...(label !== undefined ? { label } : {}),
-        }
-      : undefined;
-  return probeAuth === undefined ? usageLimits : { usageLimits, auth: probeAuth };
 });
 
 /** What a project adds; `agents` is absent when Copilot could not list them. */

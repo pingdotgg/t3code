@@ -8,15 +8,10 @@ import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { AntigravitySettings } from "@t3tools/contracts/settings";
-import { deterministicUsageResetJitterMs } from "@t3tools/shared/usageLimits";
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -843,11 +838,17 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.provider.snapshot.refresh;
         expect(yield* Ref.get(reads)).toBe(1);
         yield* TestClock.adjust("5 minutes");
+        // The second health check is the one the failed background read triggers.
         const checks = yield* Ref.make(0);
-        const failedReadCompleted = yield* Deferred.make<void>();
+        const failedReadApplied = yield* Deferred.make<void>();
         yield* Ref.set(
           harness.probe,
-          Ref.updateAndGet(checks, (count) => count + 1).pipe(Effect.as(initializeResult)),
+          Ref.updateAndGet(checks, (count) => count + 1).pipe(
+            Effect.tap((count) =>
+              count === 2 ? Deferred.succeed(failedReadApplied, undefined) : Effect.void,
+            ),
+            Effect.as(initializeResult),
+          ),
         );
 
         yield* Ref.set(usage, {
@@ -856,16 +857,14 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           unavailable: { reason: "probeFailed" },
         });
         yield* harness.provider.snapshot.refresh;
-        // Let the forked background usage read finish without triggering an extra health check.
-        yield* TestClock.adjust(0);
-        yield* Deferred.succeed(failedReadCompleted, undefined);
-        yield* Deferred.await(failedReadCompleted);
-        expect(yield* Ref.get(checks)).toBe(1);
-        expect(yield* Ref.get(reads)).toBe(2);
+        yield* Deferred.await(failedReadApplied);
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual({
           ...limits,
           lastRefreshFailedAt: "2026-10-09T12:01:00.000Z",
         });
+        // Refreshes are serialized: this one waits out the failed read's republish, so only
+        // sign-out itself can clear the published limits below.
+        yield* harness.provider.snapshot.refresh;
         const cleared = yield* harness.nextPublish((snapshot) => !snapshot.usageLimits);
         yield* harness.provider.onSignedOut;
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
@@ -881,51 +880,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         );
         yield* harness.provider.snapshot.refresh;
         expect((yield* unsupported)?.usageLimits?.windows).toEqual([]);
-      }),
-  );
-
-  it.effect(
-    "refreshUsage(fresh: false) never triggers a full health check and skips fresh limits",
-    () =>
-      Effect.gen(function* () {
-        const makeLimits = (usedPercent: number) =>
-          Effect.map(DateTime.now, (now) => ({
-            checkedAt: DateTime.formatIso(now),
-            cliEmail: "same@example.com",
-            windows: [{ id: "gemini-5h", kind: "session" as const, label: "Session", usedPercent }],
-          }));
-        const reads = yield* Ref.make(0);
-        const percent = yield* Ref.make(25);
-        const harness = yield* makeHarness({
-          readAccountEmail: Effect.succeed("same@example.com"),
-          probeUsage: Ref.update(reads, (count) => count + 1).pipe(
-            Effect.andThen(Ref.get(percent)),
-            Effect.flatMap(makeLimits),
-          ),
-        });
-        const initial = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
-        yield* harness.initialize;
-        expect((yield* initial)?.usageLimits?.windows[0]?.usedPercent).toBe(25);
-        // Same-email usage publication uses applyUsageLimits directly without a second health check.
-        expect(yield* Ref.get(harness.probeCalls)).toBe(1);
-        expect(yield* Ref.get(reads)).toBe(1);
-
-        // Automatic refresh inside the interval is a no-op with zero health checks or usage reads.
-        yield* Ref.set(percent, 60);
-        yield* harness.provider.snapshot.refreshUsage!({ fresh: false });
-        yield* TestClock.adjust(0);
-        expect(yield* Ref.get(harness.probeCalls)).toBe(1);
-        expect(yield* Ref.get(reads)).toBe(1);
-
-        // Once stale, automatic refresh runs the usage probe directly without a full health check.
-        yield* TestClock.adjust("5 minutes");
-        const refreshed = yield* harness.nextPublish(
-          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 60,
-        );
-        yield* harness.provider.snapshot.refreshUsage!({ fresh: false });
-        expect((yield* refreshed)?.usageLimits?.windows[0]?.usedPercent).toBe(60);
-        expect(yield* Ref.get(harness.probeCalls)).toBe(1);
-        expect(yield* Ref.get(reads)).toBe(2);
       }),
   );
 
@@ -1172,205 +1126,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(yield* Ref.get(reads)).toBe(3);
       }),
   );
-
-  it.effect(
-    "preserves previous windows and checkedAt and publishes lastRefreshFailedAt when a usage probe fails",
-    () =>
-      Effect.gen(function* () {
-        const initialCheckedAt = "2026-10-09T12:00:00.000Z";
-        const failedAt = "2026-10-09T12:03:00.000Z";
-        const recoveredAt = "2026-10-09T12:04:00.000Z";
-        const initialLimits: ServerProviderUsageLimits = {
-          checkedAt: initialCheckedAt,
-          windows: [
-            {
-              id: "3p-weekly",
-              kind: "weekly",
-              label: "Claude & GPT (shared) · Weekly",
-              usedPercent: 75,
-              resetsAt: "2026-10-16T12:00:00.000Z",
-            },
-          ],
-        };
-        const usage = yield* Ref.make<ServerProviderUsageLimits>(initialLimits);
-        const harness = yield* makeHarness({ probeUsage: Ref.get(usage) });
-        const publishedInitial = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
-        yield* harness.initialize;
-        expect((yield* publishedInitial)?.usageLimits).toEqual(initialLimits);
-
-        yield* Ref.set(usage, {
-          checkedAt: failedAt,
-          windows: [],
-          unavailable: { reason: "probeFailed" },
-        });
-        const publishedFailure = yield* harness.nextPublish(
-          (snapshot) => snapshot.usageLimits?.lastRefreshFailedAt === failedAt,
-        );
-        yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
-        const failedSnapshot = yield* publishedFailure;
-        expect(failedSnapshot?.usageLimits).toEqual({
-          ...initialLimits,
-          lastRefreshFailedAt: failedAt,
-        });
-        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual({
-          ...initialLimits,
-          lastRefreshFailedAt: failedAt,
-        });
-
-        const recoveredLimits: ServerProviderUsageLimits = {
-          checkedAt: recoveredAt,
-          windows: [
-            {
-              id: "3p-weekly",
-              kind: "weekly",
-              label: "Claude & GPT (shared) · Weekly",
-              usedPercent: 10,
-              resetsAt: "2026-10-23T12:00:00.000Z",
-            },
-          ],
-        };
-        yield* Ref.set(usage, recoveredLimits);
-        const publishedRecovery = yield* harness.nextPublish(
-          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 10,
-        );
-        yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
-        const recoveredSnapshot = yield* publishedRecovery;
-        expect(recoveredSnapshot?.usageLimits).toEqual(recoveredLimits);
-        expect(recoveredSnapshot?.usageLimits?.lastRefreshFailedAt).toBeUndefined();
-      }),
-  );
-
-  it.effect(
-    "refreshUsage(fresh: false) refreshes inside USAGE_REFRESH_INTERVAL_MS when a window has passed resetsAt",
-    () =>
-      Effect.gen(function* () {
-        const t0 = yield* Clock.currentTimeMillis;
-        const resetsAt1 = DateTime.formatIso(DateTime.makeUnsafe(t0 + 2 * 60_000));
-        const resetsAt2 = DateTime.formatIso(DateTime.makeUnsafe(t0 + 7 * 24 * 60 * 60_000));
-
-        const reads = yield* Ref.make(0);
-        const harness = yield* makeHarness({
-          readAccountEmail: Effect.succeed("same@example.com"),
-          probeUsage: Effect.zipWith(
-            Ref.updateAndGet(reads, (count) => count + 1),
-            DateTime.now,
-            (attempt, now) => ({
-              checkedAt: DateTime.formatIso(now),
-              cliEmail: "same@example.com",
-              windows: [
-                {
-                  id: "gemini-5h",
-                  kind: "session" as const,
-                  label: "Session",
-                  usedPercent: attempt === 1 ? 100 : 5,
-                  resetsAt: attempt === 1 ? resetsAt1 : resetsAt2,
-                },
-              ],
-            }),
-          ),
-        });
-        const initial = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
-        yield* harness.initialize;
-        expect((yield* initial)?.usageLimits?.windows[0]?.usedPercent).toBe(100);
-        expect(yield* Ref.get(reads)).toBe(1);
-
-        // Before resetsAt (1 minute in, still inside 5-minute interval): skipped.
-        yield* TestClock.adjust("1 minute");
-        yield* harness.provider.snapshot.refreshUsage!({ fresh: false });
-        yield* TestClock.adjust(0);
-        expect(yield* Ref.get(reads)).toBe(1);
-
-        // Past resetsAt (2 minutes in, still inside 5-minute interval): refreshes immediately.
-        yield* TestClock.adjust("1 minute");
-        const refreshed = yield* harness.nextPublish(
-          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 5,
-        );
-        yield* harness.provider.snapshot.refreshUsage!({ fresh: false });
-        expect((yield* refreshed)?.usageLimits?.windows[0]?.usedPercent).toBe(5);
-        expect(yield* Ref.get(reads)).toBe(2);
-        expect(yield* Ref.get(harness.probeCalls)).toBe(1);
-      }),
-  );
 });
 
 it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
-  it.effect(
-    "triggers a one-shot usage refresh after an expired resetsAt plus deterministic jitter",
-    () =>
-      Effect.gen(function* () {
-        const t0 = yield* Clock.currentTimeMillis;
-        const resetsAt1 = DateTime.formatIso(DateTime.makeUnsafe(t0 + 2 * 60_000));
-        const resetsAt2 = DateTime.formatIso(DateTime.makeUnsafe(t0 + 7 * 24 * 60 * 60_000));
-        const jitterMs = deterministicUsageResetJitterMs(instanceId);
-
-        const reads = yield* Ref.make(0);
-        const harness = yield* makeHarness({
-          probeUsage: Effect.zipWith(
-            Ref.updateAndGet(reads, (count) => count + 1),
-            DateTime.now,
-            (attempt, now) => ({
-              checkedAt: DateTime.formatIso(now),
-              windows: [
-                {
-                  id: "3p-weekly",
-                  kind: "weekly" as const,
-                  label: "Claude & GPT (shared) · Weekly",
-                  usedPercent: attempt === 1 ? 100 : 0,
-                  resetsAt: attempt === 1 ? resetsAt1 : resetsAt2,
-                },
-              ],
-            }),
-          ),
-        });
-        const published = yield* Queue.unbounded<ServerProvider>();
-        yield* Effect.forkChild(
-          harness.provider.snapshot.streamChanges.pipe(
-            Stream.runForEach((snapshot) => Queue.offer(published, snapshot)),
-          ),
-          { startImmediately: true },
-        );
-        const takeMatching = (predicate: (snapshot: ServerProvider) => boolean) =>
-          Effect.gen(function* () {
-            while (true) {
-              const snapshot = yield* Queue.take(published);
-              if (predicate(snapshot)) return snapshot;
-            }
-          });
-
-        yield* harness.initialize;
-        const initialUsage = yield* takeMatching(
-          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 100,
-        );
-        expect(initialUsage.usageLimits?.windows[0]?.resetsAt).toBe(resetsAt1);
-
-        yield* harness.provider.onSessionStarted(started, "/workspace");
-        yield* takeMatching((snapshot) => snapshot.status === "ready");
-        expect(yield* Ref.get(reads)).toBe(1);
-        expect(yield* Ref.get(harness.probeCalls)).toBe(1);
-
-        // Before resetsAt + jitter elapses, no refresh runs.
-        yield* TestClock.adjust("2 minutes");
-        expect(yield* Ref.get(reads)).toBe(1);
-        yield* TestClock.adjust(Duration.millis(jitterMs - 1));
-        expect(yield* Ref.get(reads)).toBe(1);
-
-        // Crossing resetsAt + jitter triggers a single one-shot usage refresh without a health check.
-        yield* TestClock.adjust(Duration.millis(1));
-        const updated = yield* takeMatching(
-          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 0,
-        );
-        expect(updated.usageLimits?.windows[0]?.usedPercent).toBe(0);
-        expect(updated.usageLimits?.windows[0]?.resetsAt).toBe(resetsAt2);
-        expect(yield* Ref.get(reads)).toBe(2);
-        expect(yield* Ref.get(harness.probeCalls)).toBe(1);
-
-        // Advancing further within the health-check interval does not re-trigger.
-        yield* TestClock.adjust("1 minute");
-        expect(yield* Ref.get(reads)).toBe(2);
-        expect(yield* Ref.get(harness.probeCalls)).toBe(1);
-      }),
-  );
-
   it.effect("rechecks a ready provider after one failed periodic check before publishing it", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

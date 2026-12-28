@@ -63,6 +63,7 @@ import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
   type ServerConfigProjection,
+  withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
@@ -396,16 +397,10 @@ interface BufferedServerConfigEvent {
 function serverConfigReplayEvents(
   state: ServerConfigReplayState,
 ): ReadonlyArray<ServerConfigStreamEvent> {
-  const {
-    environmentThemes: _themes,
-    usageLimitSources: _sources,
-    hostPressure: _pressure,
-    ...snapshotConfig
-  } = state.projection.config;
   const snapshot = {
     version: 1 as const,
     type: "snapshot" as const,
-    config: snapshotConfig,
+    config: withoutEnvironmentThemes(state.projection.config),
   };
   return [
     snapshot,

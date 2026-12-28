@@ -1,4 +1,3 @@
-import type { SDKControlGetUsageResponse } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ProviderConsumeResetCreditOutcome,
   ServerProviderResetCreditOption,
@@ -11,7 +10,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -21,22 +19,15 @@ const PROGRAM = "cedar_ember";
 const GRANT_ID = /^[a-z0-9_-]{1,40}$/;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const COMPLETE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
-const NO_REDIRECT: RequestInit = { redirect: "error" };
 
 const Credentials = Schema.Struct({
-  claudeAiOauth: Schema.optional(
-    Schema.Struct({
-      accessToken: Schema.optional(Schema.String),
-      expiresAt: Schema.optional(Schema.NullOr(Schema.Union([Schema.Number, Schema.String]))),
-    }),
-  ),
+  claudeAiOauth: Schema.optional(Schema.Struct({ accessToken: Schema.optional(Schema.String) })),
 });
 const Config = Schema.Struct({
   oauthAccount: Schema.optional(
     Schema.Struct({
       organizationUuid: Schema.optional(Schema.String),
       accountUuid: Schema.optional(Schema.Unknown),
-      emailAddress: Schema.optional(Schema.String),
     }),
   ),
 });
@@ -57,53 +48,6 @@ const CedarEmber = Schema.Struct({
   next_grant_id: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const UsageResponse = Schema.Struct({
-  cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
-});
-const DirectUsageWindow = Schema.Struct({
-  utilization: Schema.optional(Schema.NullOr(Schema.Number)),
-  resets_at: Schema.optional(Schema.NullOr(Schema.String)),
-});
-const DirectUsageResponse = Schema.Struct({
-  five_hour: Schema.optional(Schema.NullOr(DirectUsageWindow)),
-  seven_day: Schema.optional(Schema.NullOr(DirectUsageWindow)),
-  spend: Schema.optional(Schema.Unknown),
-  extra_usage: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        is_enabled: Schema.Boolean,
-        monthly_limit: Schema.optional(Schema.NullOr(Schema.Number)),
-        used_credits: Schema.optional(Schema.NullOr(Schema.Number)),
-        utilization: Schema.optional(Schema.NullOr(Schema.Number)),
-      }),
-    ),
-  ),
-  model_scoped: Schema.optional(
-    Schema.NullOr(
-      Schema.Array(
-        Schema.Struct({
-          display_name: Schema.String,
-          utilization: Schema.optional(Schema.NullOr(Schema.Number)),
-          resets_at: Schema.optional(Schema.NullOr(Schema.String)),
-        }),
-      ),
-    ),
-  ),
-  limits: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        kind: Schema.String,
-        percent: Schema.optional(Schema.NullOr(Schema.Number)),
-        resets_at: Schema.optional(Schema.NullOr(Schema.String)),
-        scope: Schema.optional(
-          Schema.NullOr(
-            Schema.Struct({
-              model: Schema.optional(Schema.NullOr(Schema.Struct({ display_name: Schema.String }))),
-            }),
-          ),
-        ),
-      }),
-    ),
-  ),
   cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 const decodeCedarEmber = Schema.decodeUnknownOption(CedarEmber);
@@ -249,36 +193,14 @@ const readJson = Effect.fn("claudeResetCredits.readJson")(function* <S extends S
   );
 });
 
-const parseExpiresAtMs = (value: number | string | null | undefined): number | undefined => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "number") return Number.isFinite(value) ? value : Number.NaN;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : Number.NaN;
-};
-
 const readAccessToken = Effect.fn("claudeResetCredits.readAccessToken")(function* (
   configDir: string,
-  options?: { readonly checkExpiry?: boolean },
 ) {
   if ((yield* HostProcess.Platform) === "darwin") return undefined;
   const path = yield* Path.Path;
   const credentials = yield* readJson(Credentials, path.join(configDir, ".credentials.json"));
-  const token = credentials.claudeAiOauth?.accessToken?.trim() || undefined;
-  if (!token) return undefined;
-  if (options?.checkExpiry) {
-    const expiresAtMs = parseExpiresAtMs(credentials.claudeAiOauth?.expiresAt);
-    if (expiresAtMs !== undefined) {
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) return undefined;
-    }
-  }
-  return token;
+  return credentials.claudeAiOauth?.accessToken?.trim() || undefined;
 });
-
-export const readClaudeAccessToken = (
-  configDir: string,
-  options?: { readonly checkExpiry?: boolean },
-) => readAccessToken(configDir, options).pipe(Effect.orElseSucceed(() => undefined));
 
 const withClaudeHeaders = (token: string, version: string) =>
   HttpClientRequest.setHeaders({
@@ -287,113 +209,16 @@ const withClaudeHeaders = (token: string, version: string) =>
     "user-agent": `claude-cli/${version} (external, cli)`,
   });
 
-export interface ClaudeDirectUsageResult {
-  readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
-  readonly resetCredits: ServerProviderResetCredits | undefined;
-  readonly checkedAt: string;
-}
-
-export const readClaudeDirectUsage = Effect.fn("readClaudeDirectUsage")(function* (
-  configDir: string,
-  version: string,
-): Effect.fn.Return<
-  ClaudeDirectUsageResult | undefined,
-  never,
-  FileSystem.FileSystem | Path.Path | HttpClient.HttpClient
-> {
-  return yield* Effect.gen(function* () {
-    const token = yield* readAccessToken(configDir, { checkExpiry: true });
-    if (!token) return undefined;
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client
-      .execute(
-        HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
-          urlParams: { cedar_ember: "1" },
-        }).pipe(withClaudeHeaders(token, version)),
-      )
-      .pipe(Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT));
-    const body = yield* HttpClientResponse.schemaBodyJson(DirectUsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
-    );
-    const hasRateLimitFields =
-      body.five_hour !== undefined ||
-      body.seven_day !== undefined ||
-      body.spend !== undefined ||
-      body.extra_usage !== undefined ||
-      body.model_scoped !== undefined ||
-      body.limits !== undefined;
-    if (!hasRateLimitFields) return undefined;
-    // Discard the response if another login replaced .credentials.json while it was in flight.
-    if ((yield* readAccessToken(configDir, { checkExpiry: true })) !== token) return undefined;
-    const now = yield* DateTime.now;
-    const checkedAt = DateTime.formatIso(now);
-    const model_scoped =
-      body.model_scoped != null
-        ? body.model_scoped.map((entry) => ({
-            display_name: entry.display_name,
-            utilization: entry.utilization ?? null,
-            resets_at: entry.resets_at ?? null,
-          }))
-        : (body.limits ?? []).flatMap((limit) =>
-            limit.kind === "weekly_scoped" &&
-            limit.scope?.model &&
-            typeof limit.percent === "number"
-              ? [
-                  {
-                    display_name: limit.scope.model.display_name,
-                    utilization: limit.percent,
-                    resets_at: limit.resets_at ?? null,
-                  },
-                ]
-              : [],
-          );
-    const rateLimits = {
-      five_hour: body.five_hour
-        ? {
-            utilization: body.five_hour.utilization ?? null,
-            resets_at: body.five_hour.resets_at ?? null,
-          }
-        : null,
-      seven_day: body.seven_day
-        ? {
-            utilization: body.seven_day.utilization ?? null,
-            resets_at: body.seven_day.resets_at ?? null,
-          }
-        : null,
-      model_scoped,
-      spend: body.spend,
-      extra_usage: body.extra_usage
-        ? {
-            is_enabled: body.extra_usage.is_enabled,
-            monthly_limit: body.extra_usage.monthly_limit ?? null,
-            used_credits: body.extra_usage.used_credits ?? null,
-            utilization: body.extra_usage.utilization ?? null,
-          }
-        : null,
-    };
-    return {
-      response: { rate_limits_available: true, rate_limits: rateLimits },
-      resetCredits: claudeResetCreditsToContract(body.cedar_ember, DateTime.toEpochMillis(now)),
-      checkedAt,
-    };
-  }).pipe(
-    Effect.timeout("5 seconds"),
-    Effect.orElseSucceed(() => undefined),
-  );
-});
-
 export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
   function* (configDir: string, version: string) {
     const token = yield* readAccessToken(configDir);
     if (!token) return undefined;
     const client = yield* HttpClient.HttpClient;
-    const response = yield* client
-      .execute(
-        HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
-          urlParams: { cedar_ember: "1", skip_spend: "1" },
-        }).pipe(withClaudeHeaders(token, version)),
-      )
-      .pipe(Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT));
+    const response = yield* client.execute(
+      HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
+        urlParams: { cedar_ember: "1", skip_spend: "1" },
+      }).pipe(withClaudeHeaders(token, version)),
+    );
     const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
@@ -402,7 +227,7 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
       DateTime.toEpochMillis(yield* DateTime.now),
     );
   },
-  Effect.timeout("5 seconds"),
+  Effect.timeout("10 seconds"),
   Effect.orElseSucceed(() => undefined),
 );
 
