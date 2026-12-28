@@ -176,8 +176,10 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
           screen.getByRole("button", { name: "Transcription models", exact: true }),
         );
         // Only the GPU was measured, so only a GPU environment can recommend the model.
-        const recommended = screen.getByText("Recommended", { exact: true });
-        await expect.element(screen.getByRole("button", { name: "1 more model" })).toBeVisible();
+        const recommended = screen.getByRole("button", { name: /^Bilingual\s*Recommended$/ });
+        await expect
+          .element(screen.getByRole("button", { name: "Bilingual", exact: true }))
+          .toBeVisible();
         await expect.element(recommended).not.toBeInTheDocument();
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
         await expect.element(streaming).toBeEnabled();
@@ -361,7 +363,6 @@ it("tests the selected model after download and preserves its transcript across 
           const result = screen.getByRole("status", { name: "Test transcript" });
           await expect.element(result).toHaveTextContent(transcript);
 
-          await userEvent.click(screen.getByRole("button", { name: "1 more model" }));
           const search = screen.getByRole("searchbox", { name: "Search transcription models" });
           await userEvent.fill(search, "no matching model");
           await expect.element(screen.getByText("No models match.")).toBeVisible();
@@ -382,7 +383,10 @@ it("tests the selected model after download and preserves its transcript across 
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
           await userEvent.click(french);
           await userEvent.keyboard("{Escape}");
-          await expect.element(screen.getByText("Bilingual", { exact: true })).toBeVisible();
+          await expect
+            .element(screen.getByRole("button", { name: /^Bilingual/ }))
+            .toHaveAttribute("aria-pressed", "false");
+          // The model in use stays open though it does not speak French.
           await expect.element(result).toBeVisible();
           languages.element().focus();
           await userEvent.keyboard("{Enter}");

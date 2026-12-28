@@ -68,7 +68,6 @@ it("combines text and all selected languages, ordered by the chosen column", () 
     locale: "en",
     languages: ["en", "fr"],
     sort: "size",
-    accuracyLanguage: "en",
     benchmarkTier: "accelerated",
   } as const;
   expect(filterSpeechModels(models, options).map((entry) => entry.id)).toEqual([
@@ -93,7 +92,6 @@ it("matches ASCII and Turkish capital I queries under a Turkish locale", () => {
     locale: "en",
     languages: [],
     sort: "size",
-    accuracyLanguage: "en",
     benchmarkTier: "accelerated",
   } as const;
 
@@ -106,7 +104,6 @@ it("matches a supported language by its localized name", () => {
   const options = {
     languages: [],
     sort: "size",
-    accuracyLanguage: "en",
     benchmarkTier: "accelerated",
   } as const;
   const english = [{ ...model, languages: ["en"] }];

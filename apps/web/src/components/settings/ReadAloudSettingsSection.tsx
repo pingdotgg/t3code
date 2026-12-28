@@ -162,12 +162,14 @@ function LocalSpeechModel({
       actions={
         <>
           {install.state === "installed" ? (
-            <ModelRemoveButton
-              name={model.name}
-              linked={install.linkedFrom !== undefined}
-              disabled={!canManage || requesting}
-              onClick={() => void run("remove")}
-            />
+            <span className="flex opacity-0 transition-opacity group-focus-within/settings-row:opacity-100 group-hover/settings-row:opacity-100 pointer-coarse:opacity-100">
+              <ModelRemoveButton
+                name={model.name}
+                linked={install.linkedFrom !== undefined}
+                disabled={!canManage || requesting}
+                onClick={() => void run("remove")}
+              />
+            </span>
           ) : null}
           {downloading ? (
             <ModelCancelButton

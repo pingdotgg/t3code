@@ -359,7 +359,8 @@ export function SettingsSection({
       )}
       {collapsible ? (
         <Collapsible open={open} onOpenChange={setOpen}>
-          <CollapsiblePanel keepMounted>
+          {/* Clipping without scrolling lets a section pin its own header to the page. */}
+          <CollapsiblePanel keepMounted className="overflow-x-visible overflow-y-clip">
             <SettingsGroup ref={contentRef} variant={variant}>
               {children}
             </SettingsGroup>
