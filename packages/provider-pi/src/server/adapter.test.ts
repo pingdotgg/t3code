@@ -73,6 +73,7 @@ import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -1161,6 +1162,23 @@ describe("PiAdapter", () => {
           .flatMap((r) => (String(r["message"]).startsWith(tierCmd) ? [r["message"]] : [])),
         [`${tierCmd} priority`, `${tierCmd} priority`, `${tierCmd} ultrafast`, tierCmd],
       );
+    }),
+  );
+
+  piTest(
+    "tells Pi where handed-off history ends before the prompt",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
+      const text = `${history}$review this`;
+      yield* thread.startTurn(text, { inlineContextLength: history.length });
+      const command = yield* fake.takeRequest("prompt");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.equal(
+        command["message"],
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length}`,
+      );
+      assert.equal(prompt["message"], text);
     }),
   );
 
@@ -2380,6 +2398,38 @@ describe("PiAdapter", () => {
           "message: Hello",
           "assistant_message item: Hello",
         ],
+      );
+    }),
+  );
+
+  piTest(
+    "keeps a short sentence above the command it introduces",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textDelta("Let me check."),
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "toolcall_start",
+            contentIndex: 1,
+            id: "call_1",
+            toolName: "bash",
+          },
+        },
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution",
+      );
+      assert.deepEqual(
+        harness.eventsOf("turn_item.updated").map((e) => e.turnItem.type),
+        ["assistant_message", "command_execution"],
       );
     }),
   );

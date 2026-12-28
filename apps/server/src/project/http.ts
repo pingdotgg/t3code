@@ -22,11 +22,10 @@ const failProjectMutation = Effect.fn("environment.projects.failMutation")(funct
   if (cause._tag === "ProjectNotEmptyError") {
     return yield* failEnvironmentInvalidRequest("project_not_empty");
   }
-  if (
-    cause._tag === "ProjectNotFoundError" ||
-    cause._tag === "ProjectConflictError" ||
-    cause._tag === "ProjectInvalidError"
-  ) {
+  if (cause._tag === "ProjectInvalidError") {
+    return yield* failEnvironmentInvalidRequest("invalid_command", cause.detail);
+  }
+  if (cause._tag === "ProjectNotFoundError" || cause._tag === "ProjectConflictError") {
     return yield* failEnvironmentInvalidRequest("invalid_command");
   }
   return yield* failEnvironmentInternal("project_mutation_failed", cause);

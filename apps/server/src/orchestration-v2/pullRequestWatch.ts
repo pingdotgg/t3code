@@ -100,11 +100,63 @@ function preMergeFailuresDigest(body: string): string | null {
   return NodeCrypto.createHash("sha256").update(section.slice(failures)).digest("base64url");
 }
 
-function isReviewAcknowledgement(
+const vercelProject =
+  /^(?:<a href="https:\/\/vercel\.com\/[^"]+"><sup><img [^<>]+><\/sup><\/a> )?\[[\w.-]+\]\(https:\/\/vercel\.com\/[^\s()]+\)$/;
+const vercelDeployment =
+  /^!\[(Ready|Building|Skipped|Ignored)\]\(https:\/\/[^\s()]+\) \[\1\]\(https:\/\/[^\s()]+\)$/;
+const vercelAction = /^\[(Preview|v0)\]\(https:\/\/[^\s()]+\)$/;
+const vercelUpdated =
+  /^<relative-time datetime="[\dT:.Z-]+">[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}[ap]m UTC<\/relative-time>$/;
+const vercelRequestReview =
+  /^<a href="https:\/\/vercel\.com\/vercel-agent\/request-review\?[^\s"<>]+" rel="noreferrer"><picture><source media="\(prefers-color-scheme: dark\)" srcset="https:\/\/agents-vade-review\.vercel\.sh\/request-review-dark\.svg"><source media="\(prefers-color-scheme: light\)" srcset="https:\/\/agents-vade-review\.vercel\.sh\/request-review-light\.svg"><img src="https:\/\/agents-vade-review\.vercel\.sh\/request-review-light\.svg" alt="Request Review"><\/picture><\/a>$/;
+
+function isRoutineVercelUpdate(body: string): boolean {
+  if (!/^\[vc\]: #\S+\r?\n/.test(body)) return false;
+  const [, intro, ...lines] = body.split(/\r?\n/);
+  if (
+    intro !==
+    "The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more)."
+  ) {
+    return false;
+  }
+  // One comment can mix failed deployments with a collapsed table of skipped projects.
+  let sawDeployment = false;
+  for (const line of lines) {
+    if (
+      line === "" ||
+      line === "| Project | Deployment | Actions | Updated |" ||
+      line === "| :--- | :----- | :------ | :------ |" ||
+      /^<details><summary>\d+ Skipped Deployments?<\/summary>$/.test(line) ||
+      line === "</details>" ||
+      vercelRequestReview.test(line)
+    ) {
+      continue;
+    }
+    if (!line.startsWith("| ") || !line.endsWith(" |")) return false;
+    const cells = line.slice(2, -2).split(" | ");
+    const [project, deployment, actions, updated] = cells;
+    if (
+      cells.length !== 4 ||
+      !vercelProject.test(project!) ||
+      !vercelDeployment.test(deployment!) ||
+      (actions !== "" && !actions!.split(", ").every((action) => vercelAction.test(action))) ||
+      !vercelUpdated.test(updated!)
+    ) {
+      return false;
+    }
+    sawDeployment = true;
+  }
+  return sawDeployment;
+}
+
+function isRoutineBotUpdate(
   remark: PullRequestComment,
   reported: ThreadPullRequestWatch["reportedPreMergeFailures"],
 ): boolean {
   const login = botLogin(remark);
+  if (login === "vercel" && remark.kind === "issue-comment") {
+    return isRoutineVercelUpdate(remark.body);
+  }
   if (login === "chatgpt-codex-connector" && remark.kind === "issue-comment") {
     const header = remark.body.slice(0, 2_000);
     const state =
@@ -328,8 +380,8 @@ export function evaluatePullRequestWatch(
 
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
   // push. CI can register late on any host, so every host waits, but running out of time is news
-  // only where a host always reports checks, or checks ran before the push: elsewhere an empty
-  // list can mean there are none.
+  // only where a host always reports checks, checks ran before the push, or the watch holds its
+  // thread until merge: elsewhere an empty list can mean there are none.
   const awaitedBefore =
     headMoved || watch.awaitingBaseline === "all"
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
@@ -341,7 +393,11 @@ export function evaluatePullRequestWatch(
     (watch.checksExpected === true || pullRequestWatchChecksRunning(watch));
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
   if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (detail.capabilities.checksAlwaysReport === true || checksExpected) {
+    if (
+      detail.capabilities.checksAlwaysReport === true ||
+      checksExpected ||
+      watch.until === "merged"
+    ) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;
@@ -364,7 +420,7 @@ export function evaluatePullRequestWatch(
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
   const actionable = fresh.filter(
-    (remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
+    (remark) => !isRoutineBotUpdate(remark, watch.reportedPreMergeFailures),
   );
   for (const remark of actionable) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
