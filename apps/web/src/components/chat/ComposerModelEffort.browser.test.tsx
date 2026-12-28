@@ -165,3 +165,31 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
   await press("ArrowUp");
   expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 });
+
+it("renders a 32px galaxy effort band with Left/Right/Home/End keyboard selection", async () => {
+  await using screen = await render(<Column />, { router: false });
+  const stage = screen.container.querySelector<HTMLElement>("[data-galaxy-effort-slider]");
+  const band = screen.container.querySelector<HTMLElement>("[data-gx-ch]");
+  expect(stage).not.toBeNull();
+  expect(band).not.toBeNull();
+  expect(Math.round(band!.getBoundingClientRect().height)).toBe(32);
+
+  await userEvent.tab();
+  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect
+    .element(screen.getByRole("radio", { name: "High" }))
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.keyboard("{Home}");
+  await expect
+    .element(screen.getByRole("radio", { name: "Low" }))
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.keyboard("{End}");
+  await expect
+    .element(screen.getByRole("radio", { name: "High" }))
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect
+    .element(screen.getByRole("radio", { name: "Medium" }))
+    .toHaveAttribute("aria-checked", "true");
+});
