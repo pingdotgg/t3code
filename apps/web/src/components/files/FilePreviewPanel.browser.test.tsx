@@ -479,10 +479,16 @@ describe("source file focus", () => {
     for (const listener of state.optimisticListeners) listener();
     await screen.rerender(file());
     await vi.waitFor(() => expect(editor()?.textContent).toBe("const server = 1;"));
+    const remountedEditor = await vi.waitFor(() => {
+      const content = editor();
+      expect(content?.getAttribute("contenteditable")).toBe("true");
+      return content!;
+    });
+    remountedEditor.focus();
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
     );
-    expect(editor()?.textContent).toBe("const server = 1;");
+    expect(remountedEditor.textContent).toBe("const server = 1;");
   });
 
   it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
