@@ -356,6 +356,7 @@ export const User = {
     options?: {
       readonly signer?: Runner.HostRef;
       readonly tamperEnvironmentId?: string;
+      readonly hostClockOffsetSeconds?: number;
       readonly challenge?: string;
       readonly jti?: string;
       readonly notificationsEnabled?: boolean;
@@ -380,7 +381,7 @@ export const User = {
             message: "no link challenge available; call User.startLink first",
           });
         }
-        const now = yield* state.nowSeconds;
+        const now = (yield* state.nowSeconds) + (options?.hostClockOffsetSeconds ?? 0);
         let proof = yield* Crypto.signLinkProof({
           host: hostIdentity,
           ...(options?.signer ? { signer: state.ensureHost(options.signer) } : {}),
@@ -549,13 +550,18 @@ export const User = {
   connect: (
     user: Runner.UserRef,
     host: Runner.HostRef,
-    options?: { readonly dpop?: Runner.DpopRef },
+    options?: {
+      readonly dpop?: Runner.DpopRef;
+      readonly jti?: string;
+      readonly replayLast?: boolean;
+    },
   ): Runner.StoryStep =>
     step("user", `${user.userId} connects to ${host.id}`, (state) =>
       Effect.gen(function* () {
         const dpopRef = options?.dpop ?? DEFAULT_DPOP;
         const session = state.ensureDpop(dpopRef);
         yield* state.dpopHttp(user, dpopRef, "POST", `/v1/environments/${host.id}/connect`, {
+          ...options,
           body: { clientProofKeyThumbprint: session.key.thumbprint },
         });
       }),
