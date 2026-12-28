@@ -2045,6 +2045,7 @@ it.effect.each(["full", "targeted"] as const)(
       const nested = path.join(cwd, "nested");
       yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n*.log\n");
       const deleted = path.join(cwd, "deleted.log");
+      const intended = path.join(cwd, "intended.log");
       if (restore === "full") {
         // An older commit that untracked the file says nothing about the checkpoint.
         yield* fs.writeFileString(path.join(cwd, ".env"), "OLD\n");
@@ -2062,8 +2063,12 @@ it.effect.each(["full", "targeted"] as const)(
       yield* fs.makeDirectory(nested);
       yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
       yield* fs.writeFileString(path.join(nested, ".env"), "NESTED\n");
+      yield* fs.writeFileString(intended, "INTENDED\n");
+      // Later than every file written here.
+      yield* TestClock.setTime(2_000_000_000_000);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
+      yield* git(["add", "-f", "-N", "intended.log"]);
       if (restore === "targeted") yield* fs.writeFileString(deleted, "turn\n");
       yield* git(["add", "-f", ".env", "added.txt"]);
       if (restore === "full") {
@@ -2086,6 +2091,7 @@ it.effect.each(["full", "targeted"] as const)(
         );
       }
       assert.equal(yield* fs.readFileString(path.join(cwd, ".env")), "TOKEN\n");
+      assert.equal(yield* fs.readFileString(intended), "INTENDED\n");
       assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
       assert.isFalse(yield* fs.exists(deleted));
       assert.deepStrictEqual(yield* fs.readDirectory(nested), [".env"]);
@@ -2955,11 +2961,13 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-restore-" });
     const git = (args: ReadonlyArray<string>) => driver.execute({ operation: "test", cwd, args });
     yield* git(["init"]);
+    yield* git(["config", "core.eol", "lf"]);
     yield* git(["config", "user.email", "test@test.com"]);
     yield* git(["config", "user.name", "Test"]);
     yield* fileSystem.writeFileString(path.join(cwd, "keep.txt"), "original\n");
     yield* fileSystem.writeFileString(path.join(cwd, "deleted.txt"), "bring back\n");
     yield* fileSystem.writeFileString(path.join(cwd, "endings.txt"), "one\ntwo\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "edited-before.txt"), "committed\n");
     yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "excluded"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "excluded", "stay.txt"), "initial\n");
@@ -2972,7 +2980,27 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
       "* text=auto\n",
     );
     yield* fileSystem.writeFileString(path.join(cwd, "loose.txt"), "loose\n");
+    const untouched = ["edited-before.txt", "added-before.txt"];
+    for (const file of untouched) {
+      yield* fileSystem.writeFileString(path.join(cwd, file), "one\r\ntwo\n");
+    }
+    const assertUntouched = Effect.forEach(untouched, (file) =>
+      Effect.map(fileSystem.readFileString(path.join(cwd, file)), (contents) =>
+        assert.strictEqual(contents, "one\r\ntwo\n", file),
+      ),
+    );
 
+    // Same size and times as the file it replaces, like a copy on Windows: Git's stat check misses it.
+    const writeSameStat = Effect.fnUntraced(function* (contents: string) {
+      yield* fileSystem.writeFileString(path.join(cwd, "same-stat.txt"), contents);
+      yield* fileSystem.utimes(path.join(cwd, "same-stat.txt"), 1_000_000_000, 1_000_000_000);
+    });
+    yield* git(["config", "core.trustctime", "false"]);
+    yield* writeSameStat("mine\n");
+
+    // Later than every file written so far.
+    const capturedAt = 2_000_000_000_000;
+    yield* TestClock.setTime(capturedAt);
     const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/ordinal/0");
     const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/pre-rewind");
     yield* driver.checkpoints.captureCheckpoint({
@@ -2990,6 +3018,10 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     // Line-ending edits keep their blob, so only the files on disk show them.
     yield* fileSystem.writeFileString(path.join(cwd, "endings.txt"), "one\r\ntwo\r\n");
     yield* fileSystem.writeFileString(path.join(cwd, "loose.txt"), "loose\r\n");
+    for (const file of ["endings.txt", "loose.txt"]) {
+      yield* fileSystem.utimes(path.join(cwd, file), capturedAt / 1000, capturedAt / 1000);
+    }
+    yield* writeSameStat("turn\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "added", "sub"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "added", "sub", "new.txt"), "remove me\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "empty-dir", "inner"), { recursive: true });
@@ -3045,6 +3077,8 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
       "one\ntwo\n",
     );
     assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "loose.txt")), "loose\n");
+    assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "same-stat.txt")), "mine\n");
+    yield* assertUntouched;
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "added")));
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "empty-dir")));
     assert.strictEqual(
@@ -3080,6 +3114,11 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     const stagedAfter = yield* git(["diff", "--cached", "--name-only"]);
     assert.strictEqual(stagedAfter.stdout, "");
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "日本語.md")));
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({ ...folder, checkpointRef: targetRef }),
+    );
+    yield* assertUntouched;
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
