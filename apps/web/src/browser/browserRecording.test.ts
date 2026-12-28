@@ -236,7 +236,66 @@ describe("browser recording", () => {
     } as unknown as MediaStream);
 
     await vi.waitFor(() => expect(trackStop).toHaveBeenCalledOnce());
-    expect(stopScreencast).toHaveBeenCalled();
+    expect(stopScreencast).toHaveBeenCalledOnce();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it("waits for an in-flight grant before stopping exactly once", async () => {
+    const startGrant = Promise.withResolvers<void>();
+    startScreencast.mockImplementationOnce(async () => {
+      events.push("start-screencast");
+      await startGrant.promise;
+    });
+
+    const starting = startBrowserRecording("in-flight-grant-tab");
+    await vi.waitFor(() => expect(startScreencast).toHaveBeenCalledOnce());
+
+    const stopping = stopBrowserRecording("in-flight-grant-tab");
+    let stopSettled = false;
+    void stopping.then(() => {
+      stopSettled = true;
+    });
+    await Promise.resolve();
+    expect(stopSettled).toBe(false);
+    expect(stopScreencast).not.toHaveBeenCalled();
+
+    startGrant.resolve();
+    await expect(starting).rejects.toThrow();
+    await expect(stopping).resolves.toBeNull();
+    expect(stopScreencast).toHaveBeenCalledOnce();
+    expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
+  });
+
+  it("cleans up a failed capture so the next recording can start", async () => {
+    getDisplayMedia.mockRejectedValueOnce(new Error("capture failed"));
+
+    await expect(startBrowserRecording("failed-capture-tab")).rejects.toMatchObject({
+      operation: "capture-media-stream",
+    });
+    expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
+    expect(stopScreencast).toHaveBeenCalledOnce();
+
+    await expect(startBrowserRecording("failed-capture-tab")).resolves.toEqual(expect.any(String));
+    await expect(stopBrowserRecording("failed-capture-tab")).resolves.not.toBeNull();
+    expect(startScreencast).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows a later recording after cancelling a grant", async () => {
+    const startGrant = Promise.withResolvers<void>();
+    startScreencast.mockImplementationOnce(async () => {
+      events.push("start-screencast");
+      await startGrant.promise;
+    });
+
+    const starting = startBrowserRecording("later-recording-tab");
+    await vi.waitFor(() => expect(startScreencast).toHaveBeenCalledOnce());
+    const stopping = stopBrowserRecording("later-recording-tab");
+    startGrant.resolve();
+    await expect(starting).rejects.toThrow();
+    await expect(stopping).resolves.toBeNull();
+
+    await expect(startBrowserRecording("later-recording-tab")).resolves.toEqual(expect.any(String));
+    await expect(stopBrowserRecording("later-recording-tab")).resolves.not.toBeNull();
+    expect(save).toHaveBeenCalledOnce();
   });
 });
