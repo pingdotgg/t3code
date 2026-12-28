@@ -744,8 +744,8 @@ function savedThemePatch(
   return {
     patch: {
       customThemes: [...state.customThemes, theme],
-      preference: id,
-      halves: { light: null, dark: null },
+      // A new theme fills only its own half, so the other appearance keeps its theme.
+      halves: { ...state.halves, [dialog.appearance]: id },
     },
   };
 }

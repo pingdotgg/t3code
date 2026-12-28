@@ -116,3 +116,19 @@ it.effect("General's Language row switches the app's language live, search inclu
     yield* play.expect(Locator.text("Tastenkürzel zum Senden", { exact: false })).toExist();
   }).pipe(Effect.provide(settingsApp("/settings/general"))),
 );
+
+it.effect("creating a light theme keeps the dark theme in use, as apps/web (#66739)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.label("Use Grove dark mode"));
+    yield* play.click(HtmlLocator.label("Use light mode"));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    const editor = HtmlLocator.role("dialog", { name: "Create theme" });
+    yield* play.type(HtmlLocator.label("Theme name"), "Dawn");
+    yield* play.expect(HtmlLocator.label("Theme appearance")).toHaveText(/Light/);
+    yield* play.click(Locator.inside(editor, HtmlLocator.role("button", { name: "Create theme" })));
+    yield* play.expect(HtmlLocator.label("Use Dawn theme, currently active")).toExist();
+    yield* play.click(HtmlLocator.label("Use dark mode"));
+    yield* play.expect(HtmlLocator.label("Use Grove theme, currently active")).toExist();
+  }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
+);
