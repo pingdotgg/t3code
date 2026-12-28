@@ -1580,6 +1580,7 @@ const make = Effect.gen(function* () {
         attachments: [],
         idleCompaction: "onReturn",
         modelSelection,
+        deliveryIntent: "auto",
         dispatchMode: { type: "start_immediately" },
       }).pipe(
         Effect.mapError((cause) => new ComposerRequestError({ operation: "compact", cause })),
@@ -1633,7 +1634,9 @@ const make = Effect.gen(function* () {
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       modelSelection,
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(input.dispatchMode === "steer" ? { deliveryIntent: "steer" as const } : {}),
+      // apps/web's startThreadTurn: an unqueued message names how it meets a running turn, and
+      // the host reads a missing intent as a plain start.
+      ...(queued ? {} : { deliveryIntent: input.dispatchMode === "steer" ? "steer" : "auto" }),
       // After a compaction the message waits for it instead of steering it.
       dispatchMode: queued ? { type: "queue_after_active" } : { type: "start_immediately" },
     }).pipe(

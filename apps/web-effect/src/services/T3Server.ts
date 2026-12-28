@@ -565,6 +565,7 @@ const make = Effect.gen(function* () {
         instanceId: input.provider,
         model: input.model,
       },
+      deliveryIntent: "auto",
       dispatchMode: { type: "start_immediately" },
     }).pipe(
       inThreadOrder(input.threadId),
