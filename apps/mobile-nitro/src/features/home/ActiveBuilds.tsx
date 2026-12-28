@@ -5,6 +5,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, part, plural } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import { useEffect } from "react";
@@ -24,6 +25,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProgressTaskRows } from "../thread/ThreadProgressCard.tsx";
+import { BUILD_PILL_HEIGHT, buildPillLayout } from "./homeLayout.ts";
 
 const hostTasks = Atom.family((environmentId: EnvironmentId) =>
   Atom.map(serverEnvironment.progressTasks({ environmentId, input: {} }), (result) =>
@@ -45,9 +47,13 @@ function useBuildHosts() {
 }
 
 export function ActiveBuildsPill({
+  width,
+  bottomInset,
   noticeClearance,
   onClearanceChange,
 }: {
+  width: number;
+  bottomInset: number;
   noticeClearance: number;
   onClearanceChange: (height: number) => void;
 }) {
@@ -61,8 +67,18 @@ export function ActiveBuildsPill({
     m,
   );
   const insets = useSafeArea("left", "right");
-  const bottom = Math.max(useFloatingBottom(12), noticeClearance);
-  const clearance = summary.tasks.length ? bottom + 36 + 8 : 0;
+  const {
+    bottom,
+    side,
+    clearance: pillClearance,
+  } = buildPillLayout({
+    android: Platform.OS === "android",
+    bottomInset,
+    availableWidth: width - insets.left - insets.right,
+    floatingBottom: useFloatingBottom(12),
+    noticeClearance,
+  });
+  const clearance = summary.tasks.length ? pillClearance : 0;
   useEffect(() => {
     onClearanceChange(clearance);
     return () => onClearanceChange(0);
@@ -78,8 +94,8 @@ export function ActiveBuildsPill({
     <View
       layout={{
         position: "absolute",
-        left: insets.left + 16,
-        right: insets.right + 16,
+        left: insets.left + side,
+        right: insets.right + side,
         bottom,
         alignItems: "center",
       }}
@@ -90,7 +106,7 @@ export function ActiveBuildsPill({
           selectSplitDetail<DetailRoutes, "ActiveBuilds">(navigation, role, "ActiveBuilds")
         }
         layout={{
-          height: 36,
+          height: BUILD_PILL_HEIGHT,
           maxWidth: "100%",
           paddingHorizontal: 14,
           gap: 8,

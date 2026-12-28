@@ -165,6 +165,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { ActiveBuildsPill } from "./ActiveBuilds.tsx";
+import { androidFooterKey, hasAndroidComposeRow } from "./homeLayout.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -1442,15 +1443,18 @@ function ChatsContent() {
   const [noticeClearance, setNoticeClearance] = useState(0);
   // Only subscribe to the top safe area on iOS when rows could fit in one screen (shelf gap),
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
+  const footerKey = Platform.OS === "android" ? androidFooterKey(items) : undefined;
   const mightFitShelves =
     items.length * SHELF_MIN_HEIGHT < height &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+    (Platform.OS === "android"
+      ? footerKey !== undefined
+      : layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
   const topInset = useSafeArea(
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
   const bottomInset = useBottomInset();
   const listBottomPadding = useListBottomPadding(
-    LIST_END_GAP,
+    Platform.OS === "android" && hasAndroidComposeRow(bottomInset) ? 0 : LIST_END_GAP,
     Math.max(buildsClearance, noticeClearance),
   );
   const listHeight =
@@ -1652,9 +1656,11 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex((row) => row.type === "shelf");
-      if (firstShelf >= 0) {
-        next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
+      const gapIndex = next.findIndex(
+        (row) => row.type === "shelf" && (footerKey === undefined || row.key === footerKey),
+      );
+      if (gapIndex >= 0) {
+        next.splice(gapIndex, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
     }
     if (Platform.OS === "android") {
@@ -1685,6 +1691,7 @@ function ChatsContent() {
     environmentCount,
     rowChipsKey,
     rowChips,
+    footerKey,
     gap,
     items,
     jumpHintByKey,
@@ -1931,6 +1938,8 @@ function ChatsContent() {
       ) : null}
       {focused && !selectionMode && (
         <ActiveBuildsPill
+          width={width}
+          bottomInset={bottomInset}
           noticeClearance={noticeClearance}
           onClearanceChange={setBuildsClearance}
         />
