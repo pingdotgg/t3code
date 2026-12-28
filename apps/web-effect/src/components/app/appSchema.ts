@@ -404,6 +404,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedShortcut: { command: Schema.String },
   ChangedViewport: { narrow: Schema.Boolean },
   ChangedPanelSheet: { sheet: Schema.Boolean },
+  /** The open thread's right panel opened while the phone sidebar was open over it. */
+  OpenedRightPanel: {},
   ChangedRouteShortcuts: { values: Schema.Record(Schema.String, Schema.Boolean) },
   ChangedFocus: {
     focus: Schema.Struct({

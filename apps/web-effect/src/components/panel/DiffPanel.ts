@@ -6,6 +6,7 @@ import { compactCount } from "../../lib/diffStats.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
+import * as Query from "effect/ui/Query";
 import { CodeTop, sameCodeTop, trackCodeTop } from "../pullRequest/codeViewTop.ts";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -127,6 +128,7 @@ import { DesktopCopyFile } from "../../lib/desktop.ts";
 import { commentSendShortcut, isCommentSendKey } from "../../lib/keybindings.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
 import * as DiffQueries from "./diffQueries.ts";
+import { followOvertakenReads } from "./overtakenReads.ts";
 import { PatchFile } from "../../domain/patch.ts";
 import { ResizeHandle } from "./resize.ts";
 import { DiffFileHeaderSkeleton, DiffPanelLoadingState } from "./diffSkeletons.ts";
@@ -411,13 +413,35 @@ export const DiffPanelEvents = UiSchema.TaggedEnum({
 });
 export type DiffPanelEvents = typeof DiffPanelEvents.Type;
 
-/** Reads the shown git diff again, past its cached reads; the files shown stay until it answers. */
+/**
+ * Reads the shown git diff again, past its cached reads; the files shown stay until it answers.
+ * A workspace that keeps changing restarts a running read only once, as apps/web's.
+ */
 export class RefreshDiff extends Command.Service<RefreshDiff>()("t3/panel/RefreshDiff", {
   args: DiffQueries.GitComparison,
   success: Component.Noop,
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed((git) => DiffQueries.refreshGitDiff(git).pipe(Effect.as(Component.noop))),
+    Effect.gen(function* () {
+      const context = yield* Effect.context<DiffQueries.GitDiffStream | Query.Cache>();
+      const refresh = yield* followOvertakenReads<DiffQueries.GitComparison>({
+        id: (git) => JSON.stringify(git),
+        reading: (git) =>
+          DiffQueries.GitDiffStream.peek(git).pipe(
+            Effect.map((result) => result.waiting),
+            Effect.provideContext(context),
+          ),
+        ended: (git) =>
+          DiffQueries.GitDiffStream.changes(git).pipe(
+            Stream.filter((result) => !result.waiting),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.provideContext(context),
+          ),
+        restart: (git) => DiffQueries.refreshGitDiff(git).pipe(Effect.provideContext(context)),
+      });
+      return (git) => refresh(git).pipe(Effect.as(Component.noop));
+    }),
   );
 }
 
@@ -725,16 +749,14 @@ export const TrackDiffTop = Mount.makeStream(
   { args: { restore: Schema.NullOr(CodeTop), panelKey: Schema.String, scope: Schema.String } },
   (node: HTMLElement, initial, changes) =>
     Stream.unwrap(
-      Effect.map(AtomRegistry.AtomRegistry, (registry) => {
-        let latest = initial;
-        const leave = (top: CodeTop) =>
-          registry.set(DiffViewSession.atom, {
-            panelKey: latest.panelKey,
-            anchor: { scope: latest.scope, top },
-          });
-        const followed = changes.pipe(Stream.tap((next) => Effect.sync(() => (latest = next))));
-        return trackCodeTop(node, initial, followed, leave);
-      }),
+      Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+        trackCodeTop(node, initial, changes, {
+          save: (top, { panelKey, scope }) =>
+            registry.set(DiffViewSession.atom, { panelKey, anchor: { scope, top } }),
+          // A scope change keeps the list and replaces only its files.
+          moved: (from, to) => from.scope !== to.scope || from.panelKey !== to.panelKey,
+        }),
+      ),
     ),
 );
 

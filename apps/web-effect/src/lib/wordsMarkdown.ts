@@ -448,8 +448,10 @@ export function renderWordsHtml(
   math: MathSyntax = true,
   insights = false,
   preview: boolean | "text" = false,
+  /** apps/web's inert Markdown: raw HTML dropped, as a preview's. */
+  inert = false,
 ): string {
-  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math === "dollar" ? "\u0006" : math ? "" : "\u0002"}${insights ? "\u0003" : ""}${preview === "text" ? "\u0005" : preview ? "\u0004" : ""}${markdown}`;
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math === "dollar" ? "\u0006" : math ? "" : "\u0002"}${insights ? "\u0003" : ""}${preview === "text" ? "\u0005" : preview ? "\u0004" : ""}${inert ? "\u0007" : ""}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
@@ -463,6 +465,7 @@ export function renderWordsHtml(
     math,
     insights,
     preview,
+    inert,
   );
   if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
     const oldest = renderedHtmlCache.keys().next().value;
@@ -540,6 +543,7 @@ function renderUncachedWordsHtml(
   math: MathSyntax,
   insights: boolean,
   preview: boolean | "text",
+  inert: boolean,
 ): string {
   const html = unsanitizedWordsHtml(
     markdown,
@@ -548,6 +552,7 @@ function renderUncachedWordsHtml(
     math,
     insights,
     preview,
+    inert,
   );
   return html === null ? escapedMarkdownHtml(markdown) : DOMPurify.sanitize(html, sanitizeOptions);
 }
@@ -575,6 +580,7 @@ function unsanitizedWordsHtml(
   math: MathSyntax,
   insights: boolean,
   preview: boolean | "text",
+  inert = false,
 ): string | null {
   if (!ensureWordsInitialized()) return null;
   try {
@@ -591,7 +597,9 @@ function unsanitizedWordsHtml(
             cjk: true,
             ...(preview === "text" ? { escapeHtml: true } : { skipHtml: true }),
           }
-        : {}),
+        : inert
+          ? { skipHtml: true }
+          : {}),
     };
     const render = (source: string) => wordsHtml(source, options);
     // An agent's reply: a Codex question block that ends it renders without its `:::` lines.
@@ -1596,6 +1604,11 @@ const MarkdownArgs = {
   html: Schema.optional(Schema.String),
   /** A reply still streaming: its finished blocks stay drawn, as apps/web's ChatMarkdown keeps them. */
   streaming: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's inert Markdown, for saved documents: no raw HTML, links as their text, and images
+   * other than `attachment:` ones as their alt text, so it loads no URL and acts on no link.
+   */
+  inert: Schema.optional(Schema.Boolean),
 };
 
 interface MarkdownInput {
@@ -1621,6 +1634,7 @@ interface MarkdownInput {
   readonly mentions?: MarkdownMentions | undefined;
   readonly html?: string | undefined;
   readonly streaming?: boolean | undefined;
+  readonly inert?: boolean | undefined;
 }
 
 function openThreadLink(event: Event, threadPath: string) {
@@ -2015,6 +2029,19 @@ function resolvePageMedia(
   }
 }
 
+/** apps/web wordsHast's makeInert: what a saved document's Markdown may draw. */
+function makeInert(root: DocumentFragment) {
+  for (const link of root.querySelectorAll("a")) link.replaceWith(...link.childNodes);
+  for (const image of root.querySelectorAll("img")) {
+    if (image.getAttribute("src")?.startsWith("attachment:")) continue;
+    image.replaceWith(image.getAttribute("alt") ?? "");
+  }
+  for (const code of root.querySelectorAll("code")) {
+    if (code.parentElement?.tagName !== "PRE") code.replaceWith(code.textContent ?? "");
+    else if (code.classList.contains("language-mermaid")) code.className = "language-text";
+  }
+}
+
 /** `markdown`, which starts `offset` into the message, drawn into `node` in place of its children. */
 function drawSource(
   node: HTMLElement,
@@ -2036,8 +2063,11 @@ function drawSource(
         input.userMessage === true,
         input.changeRequest ? "dollar" : true,
         input.insights === true,
+        false,
+        input.inert === true,
       );
     restoreFenceMeta(template.content, markdown);
+    if (input.inert === true) makeInert(template.content);
     if (offset > 0) shiftSpeechOffsets(template.content, offset);
     resolvePageMedia(template.content, input.changeRequest ?? input.mediaPage);
     drawMath(template.content);
@@ -2068,7 +2098,9 @@ function drawSource(
     // apps/web's sourceControlContent: an issue's or change request's paths are its author's,
     // not this machine's, so they stay as written.
     const forgeContent = Boolean(input.changeRequest ?? input.mediaPage);
-    if (!forgeContent) autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
+    if (!forgeContent && input.inert !== true) {
+      autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
+    }
     if (input.userMessage !== true) {
       // A file piece's formulas are a few of the whole file's, which read aloud never reaches.
       if (input.html === undefined) tagSpeechMath(node, markdown, offset);
@@ -2197,6 +2229,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
   a.insights === b.insights &&
+  a.inert === b.inert &&
   a.html === b.html &&
   sameChips(a.contextChips, b.contextChips) &&
   (a.mentions === b.mentions || JSON.stringify(a.mentions) === JSON.stringify(b.mentions));
@@ -3303,6 +3336,8 @@ export const ChatMarkdown = Html.component({
     html: Schema.optional(Schema.String),
     /** See `MarkdownArgs.streaming`. */
     streaming: Schema.optional(Schema.Boolean),
+    /** See `MarkdownArgs.inert`. */
+    inert: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(TableCopy),
@@ -3685,6 +3720,7 @@ export const ChatMarkdown = Html.component({
             ...(props.mediaSizes ? { mediaSizes: props.mediaSizes } : {}),
             ...(props.attachedImages ? { attachedImages: props.attachedImages } : {}),
             ...(props.streaming === true ? { streaming: true } : {}),
+            ...(props.inert === true ? { inert: true } : {}),
           }).pipe(
             Mount.map((event) => {
               switch (event._tag) {

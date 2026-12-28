@@ -83,6 +83,7 @@
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
     "./orchestrationTiming": "./src/orchestrationTiming.ts",
     "./remote": "./src/remote.ts",
+    "./videoFullscreenFocus": "./src/videoFullscreenFocus.ts",
     "./relaySigning": "./src/relaySigning.ts",
     "./dpop": "./src/dpop.ts",
     "./desktopBootstrapToken": "./src/desktopBootstrapToken.ts",

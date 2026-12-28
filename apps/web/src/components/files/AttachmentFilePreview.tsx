@@ -50,7 +50,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { lazyPanel } from "~/lib/lazyPanel";
 import { cn } from "~/lib/utils";
-import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
+import { focusFullscreenVideo } from "@t3tools/shared/videoFullscreenFocus";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";

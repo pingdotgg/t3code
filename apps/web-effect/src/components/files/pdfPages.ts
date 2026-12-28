@@ -96,6 +96,8 @@ export const MountPdfPages = Mount.makeStream(
       allowLargeFile: Schema.Boolean,
       positionKey: Schema.NullOr(Schema.String),
       zoom: Schema.NullOr(Schema.Number),
+      /** Find stays open with a blank query: its page text stays read for the next one. */
+      findOpen: Schema.Boolean,
       query: Schema.String,
       jump: Schema.NullOr(Schema.Struct({ seq: Schema.Number, page: Schema.Number })),
       password: Schema.NullOr(Schema.Struct({ seq: Schema.Number, value: Schema.String })),
@@ -492,7 +494,7 @@ export const MountPdfPages = Mount.makeStream(
           const run = ++findRun;
           if (pdf === null) return;
           if (!query.trim()) {
-            findPages = null;
+            if (!args.findOpen) findPages = null;
             emit({ _tag: "Found", query, matches: [] });
             return;
           }
@@ -645,6 +647,7 @@ export const MountPdfPages = Mount.makeStream(
               submitPassword?.(next.password.value);
             }
             if (next.zoom !== previous.zoom && next.zoom !== zoom) applyZoom(next.zoom);
+            if (!next.findOpen && previous.findOpen) findPages = null;
             if (next.query !== previous.query) {
               for (const drawer of pageDrawers.values()) drawer.query();
               find(next.query);

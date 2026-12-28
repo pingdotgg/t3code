@@ -87,6 +87,7 @@ import { scopedNewThreadProject } from "./sidebar/appsWebSidebar.ts";
 import { newThreadRoute } from "./app/newThreadProject.ts";
 import { readTabProjectScopeKeys, readUiState } from "../lib/appsWebUiState.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
+import { rightPanelStoreAtom } from "./panel/rightPanelStore.ts";
 import { CloseAppModal } from "./app/appModalReturn.ts";
 import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
 import { ThreadAsk } from "./thread/messages.ts";
@@ -230,6 +231,29 @@ const visitTracker = (model: AppState) => {
   if (active === null) return false;
   return Subscription.make("thread-visit", [active.environmentId, active.threadId], () =>
     Stream.unwrap(Effect.map(T3Server.T3Server, (server) => server.trackThreadVisit(active))),
+  );
+};
+
+/**
+ * apps/web's useCloseMobileSidebarOnOpen: shortcuts, menus and agents all open the right panel
+ * through its store, so the phone sidebar follows the store, not one handler.
+ */
+const closeSidebarForPanel = (model: AppState) => {
+  const key = model.narrow === true && model.overlayOpen ? rightPanelKey(model) : null;
+  if (key === null) return false;
+  return Subscription.make("close-sidebar-for-panel", key, () =>
+    Stream.unwrap(
+      Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+        AtomRegistry.toStream(registry, rightPanelStoreAtom).pipe(
+          Stream.map((rightPanel) => rightPanelOpenIn({ rightPanel, terminal: {} }, key)),
+          Stream.changes,
+          // A panel already open when the sidebar opened stays under it.
+          Stream.drop(1),
+          Stream.filter((open) => open),
+          Stream.map(() => AppMessage.OpenedRightPanel()),
+        ),
+      ),
+    ),
   );
 };
 
@@ -1554,6 +1578,8 @@ export const AppNoDeps = Html.component({
         );
       },
       ChangedPanelSheet: ($, { sheet }) => $.evolve({ panelSheet: sheet }),
+      // apps/web's useCloseMobileSidebarOnOpen: the sidebar must not hide the panel that opened.
+      OpenedRightPanel: ($) => $.evolve({ overlayOpen: false }),
       // apps/web's ThreadTerminalStatusButton: the thread opens with that terminal showing. The
       // drawer is in the chat column: a maximized panel hides it and a sheet covers it.
       RequestedRevealThreadTerminal: ($, { thread, terminalId }) => {
@@ -2332,6 +2358,7 @@ export const AppNoDeps = Html.component({
           ),
         ),
         visitTracker(model),
+        closeSidebarForPanel(model),
         unlistedThread(model),
         tagHiddenThread(model),
         movedThreadDrafts(model),

@@ -189,3 +189,95 @@ it.live("the Diff comes back to the line it left in its scope, as apps/web (#657
     ),
   ),
 );
+
+it.live("the Diff comes back to the line it left after a scope change, as apps/web (#67408)", () =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    container.style.cssText = "height: 700px; width: 1400px; display: flex;";
+    yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+    const list = () => document.querySelector<HTMLElement>("[data-diff-scroll]");
+    const scopeButton = () =>
+      document.querySelector<HTMLElement>('button[aria-label^="Diff scope:"]');
+    const item = (label: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
+        (element) => element.textContent?.trim() === label,
+      ) ?? null;
+    const open = (label: string) =>
+      Effect.promise(async () => {
+        await poll(scopeButton).not.toBeNull();
+        scopeButton()!.click();
+        await poll(() => item(label)).not.toBeNull();
+      });
+    const pick = (label: string, shows: string) =>
+      Effect.gen(function* () {
+        yield* open(label);
+        yield* Effect.sync(() => item(label)!.click());
+        yield* Effect.promise(() =>
+          poll(() => document.querySelector(`[aria-label="${shows}"]`)).not.toBeNull(),
+        );
+      });
+    // Both scopes loaded once, so switching between them draws no loading state.
+    yield* pick("Uncommitted", "src/other.ts");
+    yield* pick("Changes", "src/f0.ts");
+    yield* Effect.promise(() =>
+      poll(() => {
+        const offset = belowHeader("src/f1.ts", 36);
+        const file = document.querySelector('[aria-label="src/f1.ts"]');
+        const scroller = list();
+        if (scroller !== null) {
+          scroller.scrollTop +=
+            offset ??
+            (file === null
+              ? 300
+              : file.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+        }
+        return offset;
+      }).toBe(0),
+    );
+    // One row down, then another scope in the frame the scroll reports in, well before it
+    // settles: the list stays mounted, so only the scope change can save line 37.
+    yield* open("Uncommitted");
+    yield* Effect.promise(async () => {
+      list()!.scrollTop += belowHeader("src/f1.ts", 37)!;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      item("Uncommitted")!.click();
+    });
+    yield* Effect.promise(() =>
+      poll(() => document.querySelector('[aria-label="src/f1.ts"]')).toBeNull(),
+    );
+    yield* open("Changes");
+    yield* Effect.sync(() => item("Changes")!.click());
+    yield* Effect.promise(() => poll(() => belowHeader("src/f1.ts", 37)).toBe(0));
+  }).pipe(
+    Effect.provide(
+      makeBrowserApp({
+        url: "/local/thread-1",
+        primary: {
+          shell: {
+            threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+          },
+          review: {
+            branch: { files: ["src/f0.ts", "src/f1.ts", "src/f2.ts"].map(wrapped) },
+            workingTree: { files: [wrapped("src/other.ts")] },
+          },
+        },
+        storage: {
+          local: {
+            "t3code:client-settings:v1": `{"diffFilesCollapsed":false,"wordWrap":true}`,
+            ...savedRightPanels({
+              "local:thread-1": {
+                surfaces: [{ id: "diff", kind: "diff" }],
+                activeSurfaceId: "diff",
+                isOpen: true,
+              },
+            }),
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer)),
+    ),
+  ),
+);

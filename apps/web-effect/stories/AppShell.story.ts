@@ -10,10 +10,13 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Stream from "effect/Stream";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppMessage } from "../src/components/app/appSchema.ts";
+import { withRightPanelOpen } from "../src/components/app/appState.ts";
+import { rightPanelStoreAtom } from "../src/components/panel/rightPanelStore.ts";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import type { PromptEditorEvent } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -222,6 +225,31 @@ it.effect(
       yield* play.expect(Locator.attr("data-sheet", "")).toExist();
       yield* play.fire(sheet, "cancel", {});
       yield* play.expect(Locator.attr("data-sheet", "")).toBeAbsent();
+    }).pipe(Effect.provide(Layer.merge(app({ url: "/local/thread-1" }), TestMediaQueries.layer))),
+);
+
+it.effect(
+  "on a phone the sidebar closes when the right panel opens, from any entry, as apps/web (#67172)",
+  () =>
+    Effect.gen(function* () {
+      yield* TestMediaQueries.set("(max-width: 767px)", true);
+      yield* TestMediaQueries.set("(max-width: 980px)", true);
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const setPanelOpen = (open: boolean) =>
+        Effect.sync(() =>
+          registry.set(
+            rightPanelStoreAtom,
+            withRightPanelOpen(registry.get(rightPanelStoreAtom), "local:thread-1", open),
+          ),
+        );
+      yield* setPanelOpen(false);
+      yield* play.click(button("Toggle main sidebar"));
+      yield* play.expect(localThread).toExist();
+      // An agent opens the panel through its store, as a shortcut or menu does.
+      yield* setPanelOpen(true);
+      yield* play.expect(Locator.attr("data-sheet", "")).toExist();
+      yield* play.expect(Locator.attr("data-slot", "sheet-backdrop")).toBeAbsent();
     }).pipe(Effect.provide(Layer.merge(app({ url: "/local/thread-1" }), TestMediaQueries.layer))),
 );
 

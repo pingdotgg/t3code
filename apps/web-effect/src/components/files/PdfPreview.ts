@@ -479,6 +479,7 @@ export const PdfPreview = Html.component({
           allowLargeFile: h.props.isLocalFile === true || model.allowLargeFile,
           positionKey: h.props.positionKey ?? null,
           zoom: model.zoom,
+          findOpen: model.findOpen,
           query: model.findOpen && model.findError === null ? model.query : "",
           jump: model.jump,
           password: model.password,
