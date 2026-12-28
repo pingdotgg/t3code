@@ -640,7 +640,8 @@ function trackDiffHunk() {
     const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
     if (header) remaining = Number(header[1] ?? 1) + Number(header[2] ?? 1);
     else if (remaining <= 0) return false;
-    else if (line.startsWith(" ")) remaining -= 2;
+    // Git also takes an empty line as context: copying often drops its only space.
+    else if (line === "" || line.startsWith(" ")) remaining -= 2;
     else if (/^[+-]/.test(line)) remaining -= 1;
     else if (!line.startsWith("\\ ")) remaining = -1;
     return remaining >= 0;
@@ -656,14 +657,15 @@ function trackDiffHunk() {
 function dropDiffHunkLines(doc: ProseMirrorNode, positions: Set<number>): void {
   const lineAt = (index: number) => {
     const node = doc.maybeChild(index);
-    return node?.type.name === "paragraph" ? paragraphText(node) : "";
+    // Any other block, or the end of the draft, ends a hunk.
+    return node?.type.name === "paragraph" ? paragraphText(node) : ".";
   };
   let scanned = 0;
   for (const pos of [...positions].sort((a, b) => a - b)) {
     const $pos = doc.resolve(pos);
     if ($pos.depth !== 0 || $pos.index() < scanned) continue;
     let header = $pos.index() - 1;
-    while (header >= scanned && /^[ +\-\\]/.test(lineAt(header))) header -= 1;
+    while (header >= scanned && /^(?:$|[ +\-\\])/.test(lineAt(header))) header -= 1;
     scanned = $pos.index() + 1;
     if (header < 0 || !lineAt(header).startsWith("@@ ")) continue;
     const inHunk = trackDiffHunk();
