@@ -7,14 +7,17 @@ import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 
 const THREAD = ThreadId.make("thread-1");
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -128,4 +131,25 @@ it.effect(
       yield* play.expect(floating).toBeAbsent();
       yield* play.expect(tab).toExist();
     }).pipe(Effect.provide(devicesApp(true, true))),
+);
+
+it.effect(
+  "a saved setting this build cannot read falls back to its default, and the rest still load, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const settings = yield* Stream.runHead(core.clientSettings);
+      assert.isFalse(Option.getOrThrow(settings).browserAutoShowFloatingPreview);
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: "/",
+          storage: {
+            local: {
+              "t3code:client-settings:v1": `{"browserAutoShowFloatingPreview":false,"followUpBehavior":"teleport"}`,
+            },
+          },
+        }),
+      ),
+    ),
 );

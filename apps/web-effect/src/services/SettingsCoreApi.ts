@@ -1,5 +1,4 @@
 import {
-  ClientSettingsSchema,
   DEFAULT_CLIENT_SETTINGS,
   ClientServerSettingsPatch,
   type ClientSettings,
@@ -41,6 +40,7 @@ import {
 } from "@t3tools/shared/thirdPartyLicenses";
 import { msg } from "gt-i18n";
 import { asText } from "../i18n/messages.ts";
+import { SavedClientSettings } from "@t3tools/shared/clientSettingsFile";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
@@ -500,7 +500,8 @@ const VOICE_CLEANUP_GRANT_KEY = "t3code:voice-cleanup-grant:v1";
 
 // apps/web's keys and formats; the voice grants and theme entries stay loosely typed so values
 // only apps/web writes survive a round trip.
-const storedClientSettings = storedJson(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+// One unreadable value falls back to its default instead of losing every setting.
+const storedClientSettings = storedJson(CLIENT_SETTINGS_STORAGE_KEY, SavedClientSettings);
 const storedTypographyAdvanced = storedJson(TYPOGRAPHY_ADVANCED_STORAGE_KEY, Schema.Boolean);
 // apps/web's useHiddenNavigationEntries key, so both apps hide the same links.
 const storedHiddenNavigationEntries = storedJson(
