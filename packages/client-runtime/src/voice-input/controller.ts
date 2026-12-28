@@ -479,6 +479,7 @@ export class VoiceInputController {
       }
 
       releasePlayback = this.dependencies.holdPlayback?.();
+      this.releasePlayback = releasePlayback;
       const permission = await this.dependencies.requestPermission();
       if (!this.isCurrent(operationToken)) return;
       if (this.dependencies.canStart?.() === false) return this.cancel();
@@ -533,8 +534,6 @@ export class VoiceInputController {
         );
       }
       this.dependencies.recorder.record();
-      this.releasePlayback = releasePlayback;
-      releasePlayback = undefined;
       this.setState({ phase: "recording", error: null, errorAction: null });
     } catch (error) {
       if (!this.isCurrent(operationToken)) return;
@@ -550,13 +549,17 @@ export class VoiceInputController {
           this.isCurrent(operationToken) &&
           (this.state.phase === "error" || this.state.phase === "idle")
         ) {
-          await this.releaseResources();
+          await this.releaseResources(undefined, this.state.phase === "error", releasePlayback);
         } else if (!this.isCurrent(operationToken) && !this.finishing) {
-          await this.releaseResources();
+          await this.releaseResources(undefined, false, releasePlayback);
         }
       }
       // Only now is the audio session free again; before that, mobile refuses playback.
-      releasePlayback?.(true);
+      if (this.state.phase === "error" || this.state.phase === "idle")
+        this.releasePlaybackHold(
+          this.isCurrent(operationToken) && this.state.phase === "error",
+          releasePlayback,
+        );
     }
   }
 
@@ -577,6 +580,7 @@ export class VoiceInputController {
       case "preparing":
         this.invalidateOperation();
         this.setState(IDLE_STATE);
+        this.releasePlaybackHold(false);
         return;
       case "recording":
         this.discardRecording(null);
@@ -604,6 +608,7 @@ export class VoiceInputController {
   ): Promise<void> | void {
     if (this.state.phase === "preparing") {
       this.invalidateOperation();
+      this.releasePlaybackHold(false);
       this.setFailure(failure, "retry");
       return;
     }
@@ -656,6 +661,7 @@ export class VoiceInputController {
       default:
         this.invalidateOperation();
         this.setState(IDLE_STATE);
+        this.releasePlaybackHold(false);
     }
   }
 
@@ -679,8 +685,13 @@ export class VoiceInputController {
         } catch {}
       }
       if (!alreadyStopped) await this.dependencies.recorder.stop();
-      if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
-      else await this.releaseAudioSession();
+      if (this.recordingHandler) {
+        pendingRelease = this.releaseAudioSession();
+        void pendingRelease.then(() => this.releasePlaybackHold(false));
+      } else {
+        await this.releaseAudioSession();
+        this.releasePlaybackHold(false);
+      }
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
@@ -831,7 +842,11 @@ export class VoiceInputController {
     await this.releaseResources();
   }
 
-  private async releaseResources(pendingRelease?: Promise<void>): Promise<void> {
+  private async releaseResources(
+    pendingRelease?: Promise<void>,
+    resumePlayback = false,
+    expectedPlaybackRelease?: (resume: boolean) => void,
+  ): Promise<void> {
     if (this.sessionToken) this.sessionToken.abandoned = true;
     if (pendingRelease) await pendingRelease;
     this.transcriptionAbortController?.abort();
@@ -850,6 +865,7 @@ export class VoiceInputController {
     this.recordingUri = null;
     this.deleteOwnedRecordings();
     await this.releaseAudioSession();
+    this.releasePlaybackHold(resumePlayback, expectedPlaybackRelease);
     releaseSession(this.sessionToken);
     this.sessionToken = null;
     this.capturedDraft = null;
@@ -876,13 +892,19 @@ export class VoiceInputController {
   }
 
   private async releaseAudioSession(): Promise<void> {
-    if (!this.recordingConfigured) return;
-    try {
-      await this.dependencies.releaseRecording();
-      this.recordingConfigured = false;
-    } catch {}
-    this.releasePlayback?.(false);
+    if (this.recordingConfigured) {
+      try {
+        await this.dependencies.releaseRecording();
+        this.recordingConfigured = false;
+      } catch {}
+    }
+  }
+
+  private releasePlaybackHold(resume: boolean, expected?: (resume: boolean) => void): void {
+    const release = this.releasePlayback;
+    if (expected !== undefined && release !== expected) return;
     this.releasePlayback = undefined;
+    release?.(resume);
   }
 
   private invalidateOperation(): void {

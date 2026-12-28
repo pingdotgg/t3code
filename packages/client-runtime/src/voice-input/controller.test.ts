@@ -168,11 +168,12 @@ describe("environment voice input", () => {
     });
     const first = controller.start();
     controller.cancel();
+    expect(events).toEqual(["hold 1", "release 1 false"]);
     const second = controller.start();
     permission.resolve({ granted: true, canAskAgain: true });
     await Promise.all([first, second]);
     expect(controller.currentState.phase).toBe("recording");
-    expect(events).toEqual(["hold 1", "hold 2", "release 1 true"]);
+    expect(events).toEqual(["hold 1", "release 1 false", "hold 2"]);
     await controller.stop();
     expect(events.at(-1)).toBe("release 2 false");
   });

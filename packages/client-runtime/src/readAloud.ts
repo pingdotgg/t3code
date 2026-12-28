@@ -526,6 +526,7 @@ export function createReadAloudController(
   let pausedByHold = false;
   // Starts up to this one were requested before a hold ended without resuming.
   let silencedRequest = 0;
+  let ignoredStartWhileHeld = false;
   // The spoken range of the chunk `playback` speaks, and the word it is on, for seeking. Its
   // audio begins at `chunkFrom`, after any lead-in that was spoken only for context.
   let chunkStart = 0;
@@ -626,7 +627,10 @@ export function createReadAloudController(
     host: ReadAloudHost = {},
   ) => {
     // A new reading would replace the held one and lose its place; a speed change keeps it.
-    if (holds > 0 && resumeAt === undefined) return;
+    if (holds > 0 && resumeAt === undefined) {
+      ignoredStartWhileHeld = true;
+      return;
+    }
     const request = ++requests;
     if (settings.provider !== "off" && settings.provider !== "system") platform.primeAudio?.();
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
@@ -779,6 +783,7 @@ export function createReadAloudController(
       if (disposing || !active) return;
       // An explicit pause, such as a page media start, takes over from the hold's pause.
       pausedByHold = false;
+      silencedRequest = 0;
       if (state.status !== "playing" && state.status !== "loading") return;
       paused = true;
       publish({ ...state, status: "paused" });
@@ -786,6 +791,7 @@ export function createReadAloudController(
     },
     async resume() {
       if (state.status !== "paused" || !active || holds > 0) return;
+      silencedRequest = 0;
       paused = false;
       if (resumePending) {
         const resume = resumePending;
@@ -830,6 +836,9 @@ export function createReadAloudController(
         paused = true;
         pausedByHold = true;
         publish({ ...state, status: "paused" });
+      } else if (state.status === "paused" && requests <= silencedRequest) {
+        pausedByHold = true;
+        publish(state);
       } else publish(state);
       // Interrupting a pending `play` can reject it, so a start still activating pauses after it.
       if (!starting) playback?.pause(true);
@@ -840,9 +849,10 @@ export function createReadAloudController(
         holds--;
         if (!resume) {
           pausedByHold = false;
-          silencedRequest = requests;
+          silencedRequest = ignoredStartWhileHeld ? 0 : requests;
         }
         if (holds > 0) return;
+        ignoredStartWhileHeld = false;
         if (pausedByHold) {
           pausedByHold = false;
           void controller.resume();
