@@ -308,12 +308,11 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
   if (timestampMs === null || state.model.length === 0) return [];
 
   const rawLast = infoRecord["last_token_usage"];
-  const hasLast = rawLast !== undefined && rawLast !== null;
   const rawCumulative = infoRecord["total_token_usage"];
   const hasCumulative = rawCumulative !== undefined && rawCumulative !== null;
-  // Session-start and rate-limit token_count events can carry an info object with no usage counters.
-  if (!hasLast && !hasCumulative) return [];
-  const last = hasLast ? readCodexTokenUsage(rawLast) : null;
+  // An event without counters reports no usage, so nothing was skipped.
+  if ((rawLast === undefined || rawLast === null) && !hasCumulative) return [];
+  const last = readCodexTokenUsage(rawLast);
   const cumulative = hasCumulative ? readCodexTokenUsage(rawCumulative) : null;
 
   if (isForkCopy(state, timestampMs)) {
@@ -342,7 +341,9 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     previous !== null &&
     CODEX_USAGE_FIELDS.every((key) => cumulative[key] === previous[key]);
   // A valid snapshot remains the next baseline even when its paired request is malformed.
-  if (cumulative !== null && !unchangedCumulative) rebaseCodexUsage(state, cumulative, timestampMs);
+  if (cumulative !== null) rebaseCodexUsage(state, cumulative, timestampMs);
+  // Codex repeats a snapshot on rate-limit refreshes; it still does not report the pending requests.
+  if (unchangedCumulative && pending !== undefined) state.unreportedRequests = pending;
   if (last === null || (hasCumulative && cumulative === null)) {
     noteMalformedRecord(state, timestampMs);
     return [];
@@ -355,9 +356,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     return [];
   }
 
-  if (unchangedCumulative) {
-    return [];
-  }
+  if (unchangedCumulative) return [];
 
   if (last.total_tokens !== last.input_tokens + last.output_tokens) {
     noteMalformedRecord(state, timestampMs);

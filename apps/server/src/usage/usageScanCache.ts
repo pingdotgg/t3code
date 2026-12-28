@@ -563,25 +563,26 @@ export function decodeScanCache(
       continue;
     }
     // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
-    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17–18 Grok turns/calls, v19 Claude
-    // thinking, v21/`grokTurnFallback` Grok costs/counts, `piCacheWrite1h`, `codexRepeatedSnapshot`.
+    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
+    // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
+    // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
     const legacy =
       (entry.p === "claude" && version < 19) ||
       (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
       (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
+          // Requests lost to a repeated Codex snapshot always show as skipped records.
           (entry.p === "codex" &&
-            (version < 14 ||
-              (version < 15 && malformedCount > 0) ||
-              root.codexRepeatedSnapshot !== true))));
+            (version < 14 || (root.codexRepeatedSnapshot !== true && malformedCount > 0)))));
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.
     if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
-    // Before v16 a Codex baseline can lack the time of its latest move, or carry an older one,
-    // and that time keeps a re-emitted older snapshot from billing twice. A grown file re-parses
-    // whole instead of resuming.
-    const resumable = !legacy && !undated && !(entry.p === "codex" && version < 16);
+    // Without `codexRepeatedSnapshot` a Codex state can lack requests still waiting for a snapshot
+    // and, before v16, the time of the baseline's latest move, which keeps a re-emitted older
+    // snapshot from billing twice. A grown file re-parses whole instead of resuming.
+    const resumable =
+      !legacy && !undated && !(entry.p === "codex" && root.codexRepeatedSnapshot !== true);
 
     const provider = entry.p;
     const sessionId = typeof entry.session === "number" ? sessions[entry.session] : undefined;
