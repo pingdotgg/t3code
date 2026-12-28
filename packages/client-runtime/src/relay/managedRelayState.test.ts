@@ -3,17 +3,21 @@ import {
   type RelayHostRequest,
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
+  type RelayPresenceState,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, vi } from "vite-plus/test";
 
 import { hostRequestNotice, hostRequestPollMs } from "./hostRequestNotice.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import {
+  createManagedRelayQueryManager,
   createManagedRelaySession,
   deregisterManagedRelayEnvironment,
   ManagedRelaySessionError,
@@ -158,6 +162,52 @@ describe("hostRequestNotice", () => {
 
 describe("createManagedRelayQueryManager", () => {
   afterEach(resetRegistry);
+
+  it("lists join requests when presence says so, and polls without it", async () => {
+    vi.useFakeTimers();
+    try {
+      let lists = 0;
+      const relay = createClient({
+        listHostRequests: () => Effect.sync(() => (lists++, [])),
+      });
+      const presence = Atom.make<RelayPresenceState | null>(null).pipe(Atom.keepAlive);
+      const queries = createManagedRelayQueryManager(
+        Atom.runtime(Layer.succeed(ManagedRelay.ManagedRelayClient, relay)),
+        { presenceAtom: presence },
+      );
+      const says = (hostRequests: number) =>
+        registry.set(presence, {
+          type: "state",
+          environments: 1,
+          hostRequests,
+          online: [],
+          offline: [],
+        });
+      const listsDuring = async (ms: number) => {
+        lists = 0;
+        await vi.advanceTimersByTimeAsync(ms);
+        return lists;
+      };
+      setSession();
+      registry.mount(queries.hostRequestsAtom("account-1"));
+      await listsDuring(100);
+      expect(await listsDuring(60_000)).toBe(6);
+
+      says(1);
+      expect(await listsDuring(9 * 60_000)).toBe(0);
+      says(2);
+      expect(await listsDuring(1_000)).toBe(1);
+      // A message that got lost is made up for within 20 minutes.
+      expect(await listsDuring(21 * 60_000)).toBeGreaterThan(0);
+
+      registry.set(presence, null);
+      expect(await listsDuring(60_000)).toBeGreaterThanOrEqual(5);
+      says(3);
+      expect(await listsDuring(1_000)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it.effect("rejects deregistration after the account changes", () =>
     Effect.gen(function* () {

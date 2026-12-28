@@ -28,6 +28,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
   only to relay registrations and must never discard directly paired environments.
+- [Presence](19_connect-activity.md#presence) lets T3 Connect say when a host comes or goes. It only
+  prompts a status check, and a host that answers it gets its retry early. It never marks a route as
+  failed or holds back a retry, because a client without presence must behave the same.
 - The [connection layer](../../packages/client-runtime/src/connection/layer.ts) saves every
   compatible environment the T3 Connect account lists, so clients connect to all of them without
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The

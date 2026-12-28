@@ -146,6 +146,8 @@ export interface ClientStoryState {
   readonly runtimeContext: () => Context.Context<StoryRuntimeServices>;
   /** Build an Effect Layer providing the currently booted real runtime services (for `Atom.runtime`). */
   readonly runtimeLayer: () => Layer.Layer<StoryRuntimeServices>;
+  /** Stops the client runtime until `restart`. */
+  readonly stop: Effect.Effect<void>;
   /** Restart the client runtime cleanly against the exact same persisted `storage`. */
   readonly restart: (
     overrideConnection?: ConnectionLayer.ConnectionLayerOptions,
@@ -277,6 +279,9 @@ const runStory = Effect.fn("ClientStory.run")(function* (
 
   const webSocketConstructor: Socket.WebSocketConstructor["Service"] = (url, wsOptions) => {
     const origin = normalizeOrigin(url);
+    if (origin === relay.origin) {
+      return relay.presence.open(url, wsOptions) as unknown as globalThis.WebSocket;
+    }
     let host = hostByOrigin.get(origin);
     if (host === undefined) {
       for (const candidate of hosts.values()) {
@@ -306,14 +311,17 @@ const runStory = Effect.fn("ClientStory.run")(function* (
   let runtimeScope: Scope.Closeable | undefined;
   let builtContext: Context.Context<StoryRuntimeServices> | undefined;
 
+  const stopRuntime = Effect.suspend(() => {
+    if (runtimeScope === undefined) return Effect.void;
+    const running = runtimeScope;
+    runtimeScope = undefined;
+    builtContext = undefined;
+    return Scope.close(running, Exit.void);
+  });
   const bootRuntime = Effect.fn("ClientStory.bootRuntime")(function* (
     connectionOptions: ConnectionLayer.ConnectionLayerOptions = options.connection ?? {},
   ) {
-    if (runtimeScope !== undefined) {
-      yield* Scope.close(runtimeScope, Exit.void);
-      runtimeScope = undefined;
-      builtContext = undefined;
-    }
+    yield* stopRuntime;
     const nextScope = yield* Scope.make();
     const layerHttp = RpcHttp.layerRemoteHttpClient(fetchFn);
     const layerFetch = Layer.succeed(FetchHttpClient.Fetch, fetchFn);
@@ -490,6 +498,7 @@ const runStory = Effect.fn("ClientStory.run")(function* (
     runtimeContext: requireContext,
     runtimeLayer: () => Layer.succeedContext(requireContext()),
     restart: bootRuntime,
+    stop: stopRuntime,
     awaitState,
     currentState,
     currentPrepared,

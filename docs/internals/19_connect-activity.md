@@ -110,3 +110,24 @@ Publishes that arrive during a move are told to retry within seconds.
   may not have arrived. A card is sent again without sound. A device with only push notifications
   can miss that alert, because repeating it could ring twice.
 - **Everything is checked again at send time:** the watermark, the link, the preferences and the token.
+
+## Presence
+
+Hosts and signed-in clients hold one socket each to their account's object, so that nobody has to
+ask what changed. It carries no permission and no content.
+
+- **It is a hint.** A connect never waits for it or is refused because of it. An object that restarts
+  loses its sockets without noticing, so a missing socket proves nothing. Only a host whose socket
+  was seen closing is reported offline, and clients still ask that host's status once to confirm.
+- **One message holds the whole state:** who is online or offline, and two counters that rise when
+  the environment list or the join requests change. A client that missed messages compares counters
+  after reconnecting. Nothing needs to be replayed.
+- **Clients keep a slow safety check.** While connected they still ask now and then, at a random
+  interval. Without a connection they ask as often as before.
+- **An open socket must cost nothing.** The runtime answers pings without waking the object, which
+  hibernates in between. Deploying the activity Worker drops every socket at once, so clients and
+  hosts spread their first retry over two minutes.
+- **Sockets outlive the sign-in that opened them.** Nothing tells the object about a sign-out
+  elsewhere, so a client's socket is closed after 12 hours. Unlinking closes a host's at once.
+- **The request skips the router.** Any middleware that adds a header to an upgrade response loses
+  the socket. The relay checks who is calling and tells the object, which never sees the token.

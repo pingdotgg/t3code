@@ -38,6 +38,8 @@ import * as Schema from "effect/Schema";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
+import * as ActivityObjects from "../activity/ActivityObjects.ts";
+import * as ActivityShadow from "../activity/ActivityShadow.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import { relayHostRequestAddresses, relayHostRequests } from "../persistence/schema.ts";
@@ -513,6 +515,9 @@ const make = Effect.gen(function* () {
   const relayTokens = yield* RelayTokens.RelayTokens;
   const linker = yield* EnvironmentLinker.EnvironmentLinker;
   const config = yield* RelayConfiguration.RelayConfiguration;
+  const identity = yield* IdentityProvider.IdentityProvider;
+  const objects = yield* ActivityObjects.ActivityObjects;
+  const background = yield* ActivityShadow.ActivityBackground;
   const signature = yield* Signature.Signature;
   const random = yield* SecureRandom.SecureRandom;
   const audience = normalizeRelayIssuer(config.relayIssuer);
@@ -620,6 +625,23 @@ const make = Effect.gen(function* () {
     return row;
   });
 
+  // After the response, so its timing says nothing about whether the address has an account.
+  const tellAccounts = <E>(userIds: Effect.Effect<ReadonlyArray<string>, E>) =>
+    config.presenceEnabled === true
+      ? background.run(
+          userIds.pipe(
+            Effect.flatMap(
+              Effect.forEach((userId) => objects.hostRequestsChanged({ userId }), {
+                discard: true,
+              }),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not tell an account about a join request", { cause }),
+            ),
+          ),
+        )
+      : Effect.void;
+
   const create: HostRequests["Service"]["create"] = Effect.fn("relay.host_requests.create")(
     function* (input) {
       const unverified = yield* decodeRelayJwt(input.proof).pipe(
@@ -672,6 +694,9 @@ const make = Effect.gen(function* () {
         windowStart: DateTime.formatIso(DateTime.subtract(createdAt, { hours: 24 })),
       });
       if (outcome._tag === "rate_limited") return yield* new HostRequestRateLimited({});
+      if (outcome._tag === "created") {
+        yield* tellAccounts(identity.findUserIdsByEmail(payload.address));
+      }
       return hostView(outcome.row, now);
     },
   );
@@ -797,6 +822,7 @@ const make = Effect.gen(function* () {
         },
       });
       if (approved === null) return yield* conflict(row.requestId);
+      yield* tellAccounts(Effect.succeed([input.userId]));
       return toClientRecord(approved, nowText);
     },
   );
@@ -814,6 +840,7 @@ const make = Effect.gen(function* () {
         set: { decidedAt: now },
       });
       if (rejected === null) return yield* conflict(row.requestId);
+      yield* tellAccounts(Effect.succeed([input.userId]));
       return toClientRecord(rejected, now);
     },
   );

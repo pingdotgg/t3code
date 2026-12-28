@@ -4,9 +4,12 @@ import {
   RelayAccessTokenType,
   RelayMobileClientId,
   type RelayClientEnvironmentRecord,
+  RELAY_PRESENCE_PING,
+  RELAY_PRESENCE_PONG,
   type RelayEnvironmentConnectResponse,
   type RelayEnvironmentStatusResponse,
   type RelayManagedEndpoint,
+  type RelayPresenceState,
 } from "@t3tools/contracts/relay";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -16,11 +19,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import * as ManagedRelay from "../src/relay/managedRelay.ts";
-import type { FakeHost } from "./FakeHost.ts";
+import { type FakeHost, FakeWebSocket } from "./FakeHost.ts";
 
 const decodeUnknownJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -115,6 +119,15 @@ export interface FakeRelay {
   /** Set a global gate/fault on `/v1/environments` list requests. */
   setListGate: (gate: Deferred.Deferred<void> | null) => void;
   handleFetch: (url: URL, init: RequestInit) => Promise<Response>;
+  /** Presence is off until a story sets its state, as at a relay that doesn't have it. */
+  readonly presence: {
+    /** Every socket a client opened, with what it offered. */
+    readonly sockets: Array<{ readonly socket: FakeWebSocket; readonly options: unknown }>;
+    /** Stops answering pings and new sockets, like a network path that died without a word. */
+    silent: boolean;
+    readonly set: (state: RelayPresenceState | null) => void;
+    readonly open: (url: string, options: unknown) => FakeWebSocket;
+  };
   readonly layerClient: Layer.Layer<
     ManagedRelay.ManagedRelayClient,
     never,
@@ -173,6 +186,42 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   let tokenSeq = 0;
   const bootstrapCredentials: Array<string> = [];
   let listGate: Deferred.Deferred<void> | null = null;
+
+  const presenceFrames = yield* Queue.unbounded<void>();
+  let presenceState: RelayPresenceState | null = null;
+  const presence: FakeRelay["presence"] = {
+    sockets: [],
+    silent: false,
+    set: (state) => {
+      presenceState = state;
+      for (const { socket } of presence.sockets) {
+        if (state === null) socket.serverClose(1006);
+        else socket.sendJson(state);
+      }
+    },
+    open: (url, options) => {
+      const socket = new FakeWebSocket({
+        url,
+        sentChanges: presenceFrames,
+        onClientSend: (from, data) => {
+          if (data === RELAY_PRESENCE_PING && !presence.silent) {
+            from.serverMessage(RELAY_PRESENCE_PONG);
+          }
+        },
+        onClientClose: () => undefined,
+      });
+      presence.sockets.push({ socket, options });
+      // The client adds its listeners after the constructor returns.
+      Effect.runForkWith(services)(
+        Effect.sync(() => {
+          if (presenceState === null || presence.silent) return socket.failHandshake();
+          socket.open();
+          socket.sendJson(presenceState);
+        }).pipe(Effect.delay(0), Effect.forkIn(scope)),
+      );
+      return socket;
+    },
+  };
 
   const linkHost: FakeRelay["linkHost"] = (host, options) => {
     const httpBaseUrl = options?.httpBaseUrl ?? host.httpBaseUrl;
@@ -346,6 +395,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       listGate = gate;
     },
     handleFetch,
+    presence,
     layerClient: ManagedRelay.layer({
       relayUrl,
       clientId: RelayMobileClientId,

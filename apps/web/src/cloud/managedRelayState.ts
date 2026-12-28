@@ -54,6 +54,7 @@ const managedRelayAtomRuntime = Atom.runtime(
 );
 
 const managedRelayQueryManager = createManagedRelayQueryManager(managedRelayAtomRuntime, {
+  presenceAtom: relayEnvironmentDiscovery.presenceAtom,
   onHostLinked: (registry) =>
     void runAtomCommand(registry, relayEnvironmentDiscovery.refreshAfterMutation, undefined),
 });
@@ -122,9 +123,7 @@ function mute(accountId: string, rejectedId?: string) {
 }
 
 const pollingHostRequests = Atom.family(({ accountId, ms }: { accountId: string; ms: number }) =>
-  managedRelayQueryManager
-    .hostRequestListAtom(accountId)
-    .pipe(revalidateOnMount(ms), Atom.withRefresh(ms)),
+  managedRelayQueryManager.polledHostRequestsAtom({ accountId, ms }).pipe(revalidateOnMount(ms)),
 );
 
 export function useHostRequestNotice(accountId: string) {

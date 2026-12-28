@@ -1,13 +1,14 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { RelayHostRequest } from "@t3tools/contracts/relay";
+import type { RelayHostRequest, RelayPresenceState } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -21,6 +22,9 @@ import { relayProtectedErrorText } from "./errorPresentation.ts";
 const DEFAULT_STALE_TIME_MS = 15_000;
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
 const HOST_REQUESTS_POLL_MS = 10_000;
+// While presence reports new requests, polling only covers a message that got lost. Fixed per app
+// start, so clients that connect together don't ask together.
+const HOST_REQUESTS_WITH_PRESENCE_POLL_MS = 10 * 60_000 * (1 + Effect.runSync(Random.next));
 const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
 // Clerk retries a failed token request itself, but waits 3 s before the first
 // retry and longer before each next one. A fresh request usually answers at
@@ -338,6 +342,8 @@ export function createManagedRelayQueryManager(
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
     readonly onQueryEvent?: (event: ManagedRelayQueryEvent) => void;
+    /** What T3 Connect says about the account, or null while it says nothing. */
+    readonly presenceAtom?: Atom.Atom<RelayPresenceState | null>;
     /** Refresh discovery when a machine may have joined. */
     readonly onHostLinked?: (registry: AtomRegistry.AtomRegistry) => void;
   },
@@ -486,6 +492,33 @@ export function createManagedRelayQueryManager(
       );
   });
 
+  const presenceAtom = options?.presenceAtom ?? Atom.make<RelayPresenceState | null>(null);
+  const hasPresenceAtom = Atom.map(presenceAtom, (presence) => presence !== null);
+  /** Reads the list every `ms`, or only when presence says something changed. */
+  const polledHostRequestsAtom = Atom.family(
+    ({ accountId, ms }: { readonly accountId: string; readonly ms: number }) => {
+      const list = hostRequestListAtom(accountId);
+      let seen: RelayPresenceState | null = null;
+      return Atom.transform(list, (get) => {
+        get.subscribe(
+          presenceAtom,
+          (presence) => {
+            if (presence === null) return;
+            const isNews =
+              seen !== null &&
+              (seen.hostRequests !== presence.hostRequests ||
+                seen.environments !== presence.environments);
+            seen = presence;
+            if (isNews) get.registry.refresh(list);
+          },
+          { immediate: true },
+        );
+        const interval = get(hasPresenceAtom) ? HOST_REQUESTS_WITH_PRESENCE_POLL_MS : ms;
+        return get(list.pipe(Atom.withRefresh(interval)));
+      });
+    },
+  );
+
   /** Approves for the exact key the user was shown, or rejects, then reloads the list. */
   const decideHostRequest = Effect.fn("clientRuntime.managedRelaySession.decideHostRequest")(
     function* (
@@ -522,9 +555,9 @@ export function createManagedRelayQueryManager(
     devicesAtom,
     t3ChatLinkAtom,
     hostRequestListAtom,
-    hostRequestsAtom: Atom.family((accountId: string) =>
-      hostRequestListAtom(accountId).pipe(Atom.withRefresh(HOST_REQUESTS_POLL_MS)),
-    ),
+    polledHostRequestsAtom,
+    hostRequestsAtom: (accountId: string) =>
+      polledHostRequestsAtom({ accountId, ms: HOST_REQUESTS_POLL_MS }),
     decideHostRequest,
     refreshHostRequests(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(hostRequestListAtom(accountId));

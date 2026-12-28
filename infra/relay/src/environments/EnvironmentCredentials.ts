@@ -83,6 +83,8 @@ export interface EnvironmentCredentialPrincipal {
   /** The account the environment is linked to, and who sends its activity. */
   readonly userId: string;
   readonly sender: "postgres" | "object";
+  /** The account's object already gets copies of its permissions. */
+  readonly isCopied: boolean;
 }
 
 /** The principal of the current request, for handlers that need more than the shared contract. */
@@ -154,6 +156,9 @@ export function __resetCredentialCachesForTest(): void {
   isolateAcceptedCredentials.clear();
 }
 
+/** Tells a host's credential from an account token. */
+export const ENVIRONMENT_CREDENTIAL_PREFIX = "t3env_";
+
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
   const random = yield* SecureRandom.SecureRandom;
@@ -171,7 +176,7 @@ const make = Effect.gen(function* () {
     const secret = yield* randomTokenPart(3);
     return {
       credentialId,
-      token: `t3env_${credentialId}_${secret}`,
+      token: `${ENVIRONMENT_CREDENTIAL_PREFIX}${credentialId}_${secret}`,
     };
   });
 
@@ -325,6 +330,7 @@ const make = Effect.gen(function* () {
         environmentPublicKey: row.environmentPublicKey,
         userId: row.userId,
         sender: PermissionOutbox.isSentByObject(row.mode) ? "object" : "postgres",
+        isCopied: row.mode !== null && row.mode !== "off",
       };
       isolateAcceptedCredentials.set(credentialHash, principal, nowMs);
       return Option.some(principal);

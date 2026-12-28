@@ -1,0 +1,126 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { PRESENCE_EXPIRED, PRESENCE_UNLINKED } from "../src/activity/accountPresence.ts";
+import type { FakePresenceSocket } from "../testkit/story/ActivityWorker.ts";
+import * as Story from "../testkit/story/Story.ts";
+
+describe("Spec: Presence", () => {
+  const story = Story.make({ name: "presence", config: { presenceEnabled: true } });
+  const sockets = new Map<string, FakePresenceSocket>();
+  const socket = (name: string) => sockets.get(name)!;
+
+  const connect = (name: string, headers: (state: Story.StoryState) => Record<string, string>) =>
+    Story.do(`${name} connects`, (state) =>
+      state.ctx.connectPresence({ upgrade: "websocket", ...headers(state) }).pipe(
+        Effect.map((answer) => {
+          expect(answer.status).toBe(200);
+          sockets.set(name, answer.socket!);
+        }),
+      ),
+    );
+  const connectHost = (name: string, host: Story.HostRef) =>
+    connect(name, (state) => ({
+      authorization: `Bearer ${state.getLinkedHost(host).environmentCredential}`,
+    }));
+  const connectClient = (name: string, user: Story.UserRef) =>
+    connect(name, (state) => ({
+      "sec-websocket-protocol": `t3-presence, ${state.ensureUser(user).sessionToken}`,
+    }));
+  const disconnect = (name: string) =>
+    Story.do(`${name} drops`, ({ ctx }) => ctx.activity.disconnect(socket(name)));
+  const expectState = (label: string, name: string, expected: Record<string, unknown>) =>
+    Story.expect(label, () => {
+      expect(socket(name).received.at(-1)).toMatchObject(expected);
+    });
+
+  const alice = Story.User.ref("user_presence", { email: "alice@example.test" });
+  const bob = Story.User.ref("user_presence_b");
+  const laptop = Story.Host.ref("env-laptop");
+  const server = Story.Host.ref("env-server");
+  const manual = { managedTunnelsEnabled: false } as const;
+
+  it.effect("tells an account's clients which hosts are connected and when its lists change", () =>
+    story(
+      Story.User.link(alice, laptop, manual),
+      connectHost("laptop", laptop),
+      connectClient("phone", alice),
+      expectState("a new client hears the current state", "phone", {
+        online: ["env-laptop"],
+        offline: [],
+      }),
+      disconnect("laptop"),
+      expectState("a host seen leaving is offline", "phone", {
+        online: [],
+        offline: ["env-laptop"],
+      }),
+      connectHost("laptop", laptop),
+      expectState("and online again", "phone", { online: ["env-laptop"], offline: [] }),
+
+      Story.User.link(alice, server, manual),
+      Story.expect("a new machine changes the list, and is neither online nor offline", () => {
+        const [before, after] = socket("phone").received.slice(-2);
+        expect(after!.environments).toBeGreaterThan(before!.environments);
+        expect(after).toMatchObject({ online: ["env-laptop"], offline: [] });
+      }),
+      Story.Host.requestEnrollment(Story.Host.ref("env-joining"), {
+        address: "alice@example.test",
+      }),
+      Story.expect("a join request reaches the account it names", () => {
+        const [before, after] = socket("phone").received.slice(-2);
+        expect(after!.hostRequests).toBe(before!.hostRequests + 1);
+      }),
+
+      // Unlinking ends the host's socket, and other accounts hear nothing of any of this.
+      connectClient("other phone", bob),
+      Story.User.unlink(alice, laptop),
+      Story.expect("the unlinked host is cut off", () => {
+        expect(socket("laptop").closedWith).toBe(PRESENCE_UNLINKED);
+        expect(socket("phone").received.at(-1)).toMatchObject({ online: [], offline: [] });
+        expect(socket("other phone").received).toHaveLength(1);
+      }),
+
+      Story.advance("13 hours"),
+      connectHost("server", server),
+      Story.expect("a client has to sign in again after half a day", () => {
+        expect(socket("phone").closedWith).toBe(PRESENCE_EXPIRED);
+      }),
+    ),
+  );
+
+  it.effect("lets in only an account's own hosts and clients", () =>
+    story(
+      Story.User.link(alice, laptop, manual),
+      Story.expect("strangers are refused", ({ ctx }) =>
+        Effect.gen(function* () {
+          const upgrade = { upgrade: "websocket" };
+          const attempts = [
+            upgrade,
+            { ...upgrade, authorization: "Bearer t3env_unknown" },
+            { ...upgrade, authorization: "Bearer not-a-token" },
+            { ...upgrade, "sec-websocket-protocol": "t3-presence, not-a-token" },
+          ];
+          for (const headers of attempts) {
+            expect((yield* ctx.connectPresence(headers)).status).toBe(401);
+          }
+          expect(ctx.activity.sockets).toEqual([]);
+        }),
+      ),
+      // Some native clients can set headers, but no subprotocols.
+      connect("native app", (state) => ({
+        authorization: `Bearer ${state.ensureUser(alice).sessionToken}`,
+      })),
+      expectState("a native client is a client", "native app", { online: [], offline: [] }),
+    ),
+  );
+
+  it.effect("lets in nobody unless it is turned on", () =>
+    Story.make({ name: "presence-off" })(
+      Story.expect("the path does not exist", ({ ctx }) =>
+        ctx
+          .connectPresence({ upgrade: "websocket" })
+          .pipe(Effect.map(({ status }) => expect(status).toBe(404))),
+      ),
+    ),
+  );
+});

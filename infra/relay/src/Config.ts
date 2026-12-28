@@ -68,6 +68,12 @@ export interface ApnsCredentials {
   readonly environment: ApnsEnvironment;
 }
 
+/** Whether hosts and clients can keep a presence socket open. */
+export const presenceEnabledConfig = Config.String("RELAY_PRESENCE").pipe(
+  Config.withDefault("off"),
+  Config.map((value) => value.trim() === "on"),
+);
+
 export interface PushCredentials {
   readonly apns: ApnsCredentials | null;
   readonly fcmServiceAccount: Redacted.Redacted<string> | undefined;
@@ -124,6 +130,7 @@ export class RelayConfiguration extends Context.Service<
     readonly t3Chat?: T3ChatSettings;
     readonly activityShadowPercent?: number;
     readonly activityObjectsPercent?: number;
+    readonly presenceEnabled?: boolean;
   }
 >()("t3code-relay/Config/RelayConfiguration") {}
 

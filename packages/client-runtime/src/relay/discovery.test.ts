@@ -3,6 +3,7 @@ import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
+  RelayPresenceState,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -24,6 +25,7 @@ import * as Connectivity from "../connection/connectivity.ts";
 import { ConnectionBlockedError, type NetworkStatus } from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as RelayEnvironmentDiscovery from "./discovery.ts";
+import * as AccountPresence from "./presence.ts";
 import { createRelayEnvironmentDiscoveryAtoms } from "../state/relayDiscovery.ts";
 
 const environments = [
@@ -226,7 +228,15 @@ describe("RelayEnvironmentDiscovery", () => {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         const atoms = createRelayEnvironmentDiscoveryAtoms(
           Atom.runtime(
-            Layer.succeed(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, discovery),
+            Layer.mergeAll(
+              Layer.succeed(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, discovery),
+              Layer.effect(
+                AccountPresence.AccountPresence,
+                Effect.map(SubscriptionRef.make<RelayPresenceState | null>(null), (state) => ({
+                  state,
+                })),
+              ),
+            ),
           ),
         );
         const registry = AtomRegistry.make();

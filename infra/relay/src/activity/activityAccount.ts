@@ -22,6 +22,8 @@ import {
 import * as ActivityAccountStore from "./ActivityAccountStore.ts";
 import { deliverDue, type PushSender } from "./activityDelivery.ts";
 import * as ActivityDeliveryStore from "./ActivityDeliveryStore.ts";
+import { makeAccountPresence, type PresenceHost } from "./accountPresence.ts";
+import * as PresenceStore from "./PresenceStore.ts";
 import type { TokenHolder } from "./PushTokenOwnerStore.ts";
 import { observePublish, type PublishObservation } from "./shadowPublish.ts";
 import { claimDeviceTokens, tokenDigest } from "./tokenClaims.ts";
@@ -58,11 +60,8 @@ export type PublishAnswer =
 const encodePreferences = Schema.encodeSync(Schema.fromJsonString(RelayAgentAwarenessPreferences));
 
 /** What an account object needs from the place it runs in. */
-export interface AccountHost<R> {
+export interface AccountHost<R> extends PresenceHost<R> {
   readonly userId: string;
-  readonly run: <A, E>(
-    effect: Effect.Effect<A, E, SqlClient.SqlClient | R>,
-  ) => Effect.Effect<A, never, R>;
   /** Wakes the object at `at`, or never. Joins the open transaction. */
   readonly setAlarm: (at: number | null) => Effect.Effect<void, never, R>;
   readonly getAlarm: Effect.Effect<number | null, never, R>;
@@ -82,11 +81,15 @@ export interface AccountHost<R> {
 }
 
 export const migrate: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient> =
-  ActivityAccountStore.migrate.pipe(Effect.andThen(ActivityDeliveryStore.migrate));
+  ActivityAccountStore.migrate.pipe(
+    Effect.andThen(ActivityDeliveryStore.migrate),
+    Effect.andThen(PresenceStore.migrate),
+  );
 
 /** One account's activity, independent of Durable Objects so tests can run the same code. */
 export const makeActivityAccount = <R>(host: AccountHost<R>) => {
   const { run, userId } = host;
+  const presence = makeAccountPresence(host);
   const holderOf = (deviceId: string): TokenHolder => ({ userId, deviceId });
   const isFresh = Effect.gen(function* () {
     return isCopyFresh(yield* host.readWatermark, userId, yield* Clock.currentTimeMillis);
@@ -131,6 +134,7 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
 
   const applyCopy = Effect.fn("relay.activity_account.apply_copy")(function* (copy: AccountCopy) {
     const before = yield* run(ActivityAccountStore.account);
+    const linkedBefore = (yield* run(ActivityAccountStore.links)).map((link) => link.environmentId);
     if (copy.mode === "deleted") {
       yield* Effect.forEach(yield* run(ActivityAccountStore.devices), releaseTokens, {
         discard: true,
@@ -165,6 +169,7 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
         if (state !== null && state.threads.length > 0) yield* wakeForPruning;
       }),
     );
+    yield* presence.linksChanged(linkedBefore);
     const { generation, mode } = yield* run(ActivityAccountStore.account);
     yield* Effect.annotateCurrentSpan({
       "relay.activity_account.mode": mode,
@@ -226,6 +231,7 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
   });
 
   return {
+    presence,
     applyCopy,
     publish,
     observePublish: Effect.fn("relay.activity_account.observe_publish")(function* (

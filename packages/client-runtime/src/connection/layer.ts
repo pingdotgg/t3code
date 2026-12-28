@@ -16,6 +16,7 @@ import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
+import * as AccountPresence from "../relay/presence.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 
@@ -199,11 +200,20 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const presence = yield* AccountPresence.AccountPresence;
       return yield* RelayEnvironmentDiscovery.make({
         readRelayGeneration: registry.relayGeneration,
+        presence: presence.state,
       });
     }),
-  ).pipe(Layer.provide(layerRegistry));
+  ).pipe(
+    Layer.provide(layerRegistry),
+    Layer.provideMerge(
+      AccountPresence.layerWithOptions(
+        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
+      ),
+    ),
+  );
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
     layerDiscovery,

@@ -9,7 +9,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Headers from "effect/http/Headers";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+
+import { RELAY_PRESENCE_PROTOCOL } from "@t3tools/contracts/relay";
 
 import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as ActivityAccountObject from "./activity/ActivityAccountObject.ts";
@@ -17,6 +21,7 @@ import * as ActivityObjects from "./activity/ActivityObjects.ts";
 import * as ActivityShadow from "./activity/ActivityShadow.ts";
 import * as PermissionWatermarkObject from "./activity/PermissionWatermarkObject.ts";
 import * as PushTokenOwnerObject from "./activity/PushTokenOwnerObject.ts";
+import { encodePresenceVisitor, PRESENCE_VISITOR_HEADER } from "./activity/presenceVisitor.ts";
 import { tokenDigest } from "./activity/tokenClaims.ts";
 import { Activity } from "./activityWorker.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
@@ -40,6 +45,7 @@ import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider
 import * as ManagedEndpointReleaseQueue from "./environments/ManagedEndpointReleaseQueue.ts";
 import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
+import * as Presence from "./http/presence.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
@@ -186,6 +192,7 @@ export const layer = Api.make(
     const pushTokenOwners = yield* PushTokenOwnerObject.PushTokenOwnerObject.from(Activity);
     const activityShadowPercent = yield* RelayConfiguration.activityShadowPercentConfig;
     const activityObjectsPercent = yield* RelayConfiguration.activityObjectsPercentConfig;
+    const presenceEnabled = yield* RelayConfiguration.presenceEnabledConfig;
     const mobileTelemetryRateLimit = yield* Cloudflare.RateLimit("MOBILE_TELEMETRY_RATE_LIMIT", {
       namespaceId: 1003,
       simple: {
@@ -259,6 +266,7 @@ export const layer = Api.make(
         managedEndpointConnectorTokenKey: yield* connectorTokenKey,
         activityShadowPercent,
         activityObjectsPercent,
+        presenceEnabled,
         ...(t3ChatLinkSecret
           ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
           : {}),
@@ -342,6 +350,25 @@ export const layer = Api.make(
       ),
       readAccount: Effect.fn("ActivityObjects.readAccount")(({ userId }) =>
         accountObject(userId).read().pipe(activityCall("read-account")),
+      ),
+      openPresence: Effect.fn("ActivityObjects.openPresence")(({ userId, visitor, request }) =>
+        accountObject(userId)
+          .fetch(
+            request.modify({
+              headers: Headers.fromInput({
+                upgrade: "websocket",
+                // The object must not see the client's token, only who the relay says it is.
+                ...(request.headers["sec-websocket-protocol"] !== undefined
+                  ? { "sec-websocket-protocol": RELAY_PRESENCE_PROTOCOL }
+                  : {}),
+                [PRESENCE_VISITOR_HEADER]: encodePresenceVisitor(visitor),
+              }),
+            }),
+          )
+          .pipe(Effect.orDie, activityCall("open-presence")),
+      ),
+      hostRequestsChanged: Effect.fn("ActivityObjects.hostRequestsChanged")(({ userId }) =>
+        accountObject(userId).hostRequestsChanged().pipe(activityCall("host-requests-changed")),
       ),
       claimToken: Effect.fn("ActivityObjects.claimToken")(function* (input) {
         const { platform, kind, token } = input.token;
@@ -640,6 +667,13 @@ export const layer = Api.make(
 
     // Tags every request span with the deployed version, so errors split cleanly across deploys.
     const fetch = RelayRuntime.makeRelayHttpEffect(layerApp).pipe(
+      Effect.map((handleRequest) =>
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (!Presence.isPresenceRequest(request)) return yield* handleRequest;
+          return yield* Presence.handlePresence.pipe(Effect.provide(layerRuntime));
+        }),
+      ),
       Effect.map((handle) =>
         Effect.flatMap(versionMetadata, ({ id, tag }) =>
           handle.pipe(

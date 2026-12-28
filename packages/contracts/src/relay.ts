@@ -1494,6 +1494,31 @@ const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
   )
   .annotate(OpenApi.Description, "Receive mobile app telemetry from expo-observe.");
 
+/**
+ * One open socket per host and per signed-in client, so neither has to ask what changed. Hosts send
+ * their environment credential as a bearer token, and clients their account token. A client that
+ * can't set headers offers `RELAY_PRESENCE_PROTOCOL` and the token as the socket's subprotocols.
+ */
+export const RELAY_PRESENCE_PATH = "/v1/presence";
+export const RELAY_PRESENCE_PROTOCOL = "t3-presence";
+/** The relay answers this without waking the account, so both ends notice a dead connection. */
+export const RELAY_PRESENCE_PING = "ping";
+export const RELAY_PRESENCE_PONG = "pong";
+
+/**
+ * The account's current state, sent when a client connects and whenever it changes. The counters
+ * only say that a list changed. `online` and `offline` are hints: a host in neither list, or a
+ * missing message, says nothing about whether it can be reached.
+ */
+export const RelayPresenceState = Schema.Struct({
+  type: Schema.Literal("state"),
+  environments: Schema.Int,
+  hostRequests: Schema.Int,
+  online: Schema.Array(Schema.String),
+  offline: Schema.Array(Schema.String),
+});
+export type RelayPresenceState = typeof RelayPresenceState.Type;
+
 // Clerk signs with Svix headers; the handler reads raw bytes to verify the signature.
 const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")
   .add(HttpApiEndpoint.post("clerk", "/v1/webhooks/clerk"))

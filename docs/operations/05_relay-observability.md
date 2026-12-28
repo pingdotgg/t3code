@@ -37,6 +37,15 @@ Threshold monitors in [`infra/relay/src/monitoring.ts`](../../infra/relay/src/mo
 - **Watch** `relay.activity_account.answer` on publishes (mostly `accepted`; steady `retry` means stale copies), `relay.delivery.result` on sends, and `relay.delivery.copy_stale`.
 - **Everything pauses at once** when the permission proof is late. Check `relay.permission_feed.round` first. If Postgres is stalled, this is expected, and hosts catch up by themselves.
 
+## Presence
+
+`RELAY_PRESENCE=on` lets hosts and apps keep a [presence socket](../internals/19_connect-activity.md#presence) open, which replaces most of their polling. Set the `production` variable and run `Deploy T3 Connect relay` on `main`. Any other value turns it off, drops every open socket, and everyone polls as before. It works without the two activity percentages, but copies the permissions of every account whose host connects.
+
+- **Hosts and apps find out by themselves.** They try a relay without presence about once an hour, so expect connections to build up over that time. Restarting the app or the host tries at once.
+- **Is it accepting connections?** `relay.presence.connect` spans carry `relay.presence.role`. A steady error rate there is safe for users, but means they poll.
+- **After a deploy** every socket reconnects within two minutes. Each host costs one indexed Postgres read, and apps cost none. Watch database CPU on the first deploys.
+- **Is it helping?** Requests to `/v1/environments`, `/v1/environments/:id/status` and `/v1/client/host-requests` should fall as apps update.
+
 ## Mobile crashes and errors
 
 The mobile app sends `expo-observe` telemetry to the relay (`/v1/mobile/observe`), which forwards logs, metrics, and spans to Axiom and symbolicates release Hermes JS stacks using source maps from R2 (`relay.symbolication.status` records the outcome).

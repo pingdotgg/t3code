@@ -16,7 +16,12 @@ import * as ClerkHttpClient from "./ClerkHttpClient.ts";
 export class IdentityProviderError extends Schema.TaggedError<IdentityProviderError>()(
   "IdentityProviderError",
   {
-    operation: Schema.Literals(["verify_session_token", "verify_oauth_token", "get_user"]),
+    operation: Schema.Literals([
+      "verify_session_token",
+      "verify_oauth_token",
+      "get_user",
+      "find_users",
+    ]),
     cause: Schema.Defect(),
   },
 ) {
@@ -42,6 +47,10 @@ export class IdentityProvider extends Context.Service<
     readonly getUserEmails: (
       userId: string,
     ) => Effect.Effect<IdentityUserEmails, IdentityProviderError>;
+    /** The accounts that have verified this address. */
+    readonly findUserIdsByEmail: (
+      email: string,
+    ) => Effect.Effect<ReadonlyArray<string>, IdentityProviderError>;
   }
 >()("t3code-relay/auth/IdentityProvider") {}
 
@@ -81,6 +90,8 @@ const ClerkUser = Schema.Struct({
     }),
   ),
 });
+
+const ClerkUserWithId = Schema.Struct({ ...ClerkUser.fields, id: Schema.String });
 
 class ClerkTokenRejected extends Schema.TaggedError<ClerkTokenRejected>()("ClerkTokenRejected", {
   reason: Schema.Literals([
@@ -201,6 +212,26 @@ const makeClerk = Effect.gen(function* () {
       Effect.mapError(
         (cause) => new IdentityProviderError({ operation: "verify_oauth_token", cause }),
       ),
+    ),
+    findUserIdsByEmail: Effect.fn("IdentityProvider.findUserIdsByEmail")(
+      function* (email) {
+        const users = yield* clerk
+          .get("/v1/users", { urlParams: { email_address: email } })
+          .pipe(
+            Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Array(ClerkUserWithId))),
+            Effect.timeout("10 seconds"),
+          );
+        return users
+          .filter((user) =>
+            user.email_addresses.some(
+              (address) =>
+                address.email_address.toLowerCase() === email.toLowerCase() &&
+                address.verification?.status === "verified",
+            ),
+          )
+          .map((user) => user.id);
+      },
+      Effect.mapError((cause) => new IdentityProviderError({ operation: "find_users", cause })),
     ),
     getUserEmails: Effect.fn("IdentityProvider.getUserEmails")(
       function* (userId) {

@@ -4,10 +4,13 @@ import type {
 } from "@t3tools/contracts/relay";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import type * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Schema from "effect/Schema";
 
 import type { AccountCopy, DeviceCopy, Watermark } from "./accountCopy.ts";
 import type { AccountPublish, AppliedCopy, PublishAnswer } from "./activityAccount.ts";
+import type { PresenceVisitor } from "./PresenceStore.ts";
 import type { TokenHolder } from "./PushTokenOwnerStore.ts";
 import type { PublishComparison, PublishObservation } from "./shadowPublish.ts";
 import type { TokenKind } from "./tokenClaims.ts";
@@ -25,6 +28,8 @@ export class ActivityObjectError extends Schema.TaggedError<ActivityObjectError>
       "unregister-device",
       "read-account",
       "claim-token",
+      "open-presence",
+      "host-requests-changed",
     ]),
     cause: Schema.Defect(),
   },
@@ -80,6 +85,13 @@ export class ActivityObjects extends Context.Service<
       readonly aggregate: RelayAgentActivityAggregateState | null;
       readonly devices: ReadonlyArray<DeviceCopy>;
     } | null>;
+    /** Opens a presence socket at the account's object. */
+    readonly openPresence: (input: {
+      readonly userId: string;
+      readonly visitor: PresenceVisitor;
+      readonly request: HttpServerRequest.HttpServerRequest;
+    }) => Answer<HttpServerResponse.HttpServerResponse>;
+    readonly hostRequestsChanged: (input: { readonly userId: string }) => Answer<void>;
     /** Gives a token to a device that Postgres keeps, so no object sends to it any more. */
     readonly claimToken: (input: {
       readonly token: DeviceToken;

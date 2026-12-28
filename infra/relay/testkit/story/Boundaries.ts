@@ -25,7 +25,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
-import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -62,6 +62,7 @@ import * as CloudMintSigner from "../../src/auth/CloudMintSigner.ts";
 import { refreshDeliveryProof } from "../../src/hooks/deliveryProof.ts";
 import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
 import { relayActivityAccounts, relayEnvironmentLinks } from "../../src/persistence/schema.ts";
+import * as Presence from "../../src/http/presence.ts";
 import * as RelayRuntime from "../../src/runtime.ts";
 import * as PGliteRelayDb from "../PGliteRelayDb.ts";
 import { makeFakeActivityWorker } from "./ActivityWorker.ts";
@@ -508,6 +509,12 @@ const makeFakeIdentityProvider = () => {
             }),
           );
     },
+    findUserIdsByEmail: (email) =>
+      Effect.sync(() =>
+        [...users].flatMap(([userId, user]) =>
+          user.verifiedEmails.includes(email) ? [userId] : [],
+        ),
+      ),
     getUserEmails: (userId) => {
       emailLookups.push(userId);
       const user = users.get(userId);
@@ -1167,6 +1174,22 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     };
   });
 
+  /** Asks for a presence socket the way the Worker handles it, ahead of the router. */
+  const connectPresence = Effect.fn("RelayStory.connectPresence")(function* (
+    headers: Record<string, string>,
+  ) {
+    const request = HttpServerRequest.fromWeb(
+      new Request(`${Crypto.TEST_RELAY_ISSUER}/v1/presence`, { headers }),
+    );
+    const response = yield* run(
+      Presence.handlePresence.pipe(
+        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+      ),
+    );
+    yield* copyAccounts();
+    return { status: response.status, socket: activity.sockets.at(-1) };
+  });
+
   const drainApnsQueue = Effect.fn("RelayStory.drainApnsQueue")(function* () {
     const batch = apnsJobs.splice(0, apnsJobs.length);
     if (batch.length === 0) return { processed: 0, batch };
@@ -1254,6 +1277,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     run,
     runCron,
     copyAccounts,
+    connectPresence,
     verifyActivityCopies,
     drainApnsQueue,
     drainFcmQueue,

@@ -1,10 +1,13 @@
+import { RelayPresenceState } from "@t3tools/contracts/relay";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -14,6 +17,7 @@ import * as ActivityObjects from "../../src/activity/ActivityObjects.ts";
 import * as ActivityShadow from "../../src/activity/ActivityShadow.ts";
 import * as PermissionWatermarkStore from "../../src/activity/PermissionWatermarkStore.ts";
 import { makePushTransport } from "../../src/activity/pushTransport.ts";
+import type { PresenceVisitor } from "../../src/activity/PresenceStore.ts";
 import * as PushTokenOwnerStore from "../../src/activity/PushTokenOwnerStore.ts";
 import type { PublishComparison } from "../../src/activity/shadowPublish.ts";
 import { tokenDigest } from "../../src/activity/tokenClaims.ts";
@@ -23,6 +27,18 @@ import * as FcmAssertionSigner from "../../src/agentActivity/FcmAssertionSigner.
 import * as FcmClient from "../../src/agentActivity/FcmClient.ts";
 import type * as RelayConfiguration from "../../src/Config.ts";
 import * as WebCrypto from "../../src/WebCrypto.ts";
+
+const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(RelayPresenceState));
+
+export interface FakePresenceSocket {
+  readonly userId: string;
+  readonly visitor: PresenceVisitor;
+  readonly openedAt: number;
+  readonly received: Array<RelayPresenceState>;
+  closedWith: number | null;
+  readonly send: (message: string) => Effect.Effect<void>;
+  readonly close: (code: number, reason: string) => Effect.Effect<void>;
+}
 
 /** One in-memory SQLite database per object, running the objects' real stores. */
 const makeObjects = (
@@ -76,9 +92,14 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
     ).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient))),
   );
 
+  const sockets: Array<FakePresenceSocket> = [];
+
   const makeAccount = Effect.fnUntraced(function* (userId: string) {
     return ActivityAccount.makeActivityAccount<never>({
       userId,
+      sockets: Effect.sync(() =>
+        sockets.filter((socket) => socket.userId === userId && socket.closedWith === null),
+      ),
       run: (effect) => accounts.run(userId, effect),
       getAlarm: Effect.sync(() => alarms.get(userId) ?? null),
       setAlarm: (at) =>
@@ -139,6 +160,28 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
     unregisterDevice: ({ userId, deviceId }) =>
       call("unregister-device", userId, (account) => account.unregisterDevice(deviceId)),
     readAccount: ({ userId }) => call("read-account", userId, (account) => account.read()),
+    openPresence: ({ userId, visitor }) =>
+      call("open-presence", userId, (account) =>
+        Effect.gen(function* () {
+          const socket: FakePresenceSocket = {
+            userId,
+            visitor,
+            openedAt: yield* Clock.currentTimeMillis,
+            received: [],
+            closedWith: null,
+            send: (message) => Effect.sync(() => void socket.received.push(decodeState(message))),
+            close: (code) =>
+              Effect.sync(() => {
+                socket.closedWith = code;
+              }),
+          };
+          sockets.push(socket);
+          yield* account.presence.opened(socket);
+          return HttpServerResponse.empty({ status: 200 });
+        }),
+      ),
+    hostRequestsChanged: ({ userId }) =>
+      call("host-requests-changed", userId, (account) => account.presence.hostRequestsChanged()),
     claimToken: Effect.fnUntraced(function* ({ token, ...claim }) {
       const digest = yield* tokenDigest(token.platform, token.kind, token.token);
       return yield* tokenOwners.run(digest, PushTokenOwnerStore.claim(claim));
@@ -165,6 +208,12 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
 
   return {
     accounts,
+    sockets,
+    /** The host or client goes away, and the platform tells the object. */
+    disconnect: Effect.fnUntraced(function* (socket: FakePresenceSocket) {
+      socket.closedWith ??= 1006;
+      yield* (yield* makeAccount(socket.userId)).presence.closed(socket.visitor);
+    }),
     tokenHolder: (token: ActivityObjects.DeviceToken) =>
       tokenDigest(token.platform, token.kind, token.token).pipe(
         Effect.flatMap((digest) => tokenOwners.run(digest, PushTokenOwnerStore.holder)),

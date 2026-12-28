@@ -531,7 +531,13 @@ export const Shell = {
   },
 
   setClock(epochMs = NOW): StoryStep {
-    return doStep(`set clock to ${epochMs}`, () => TestClock.setTime(epochMs));
+    // The app starts after the jump, or it would live through every retry in between.
+    return doStep(`set clock to ${epochMs}`, (state) =>
+      state.stop.pipe(
+        Effect.andThen(TestClock.setTime(epochMs)),
+        Effect.andThen(Effect.suspend(() => state.restart())),
+      ),
+    );
   },
 
   open(box: HostRef, options: ShellOpenOptions = {}): StoryStep {

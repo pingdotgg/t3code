@@ -3,6 +3,7 @@ import { translatableDetail } from "../errors/translatable.ts";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
+  RelayPresenceState,
 } from "@t3tools/contracts/relay";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import {
@@ -14,6 +15,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -120,9 +122,23 @@ const relayAccountId = Effect.fn("clientRuntime.discovery.relayAccountId")(funct
 });
 
 const FOCUS_CHECK_COOLDOWN_MS = 30_000;
+/** While presence reports every change, focus asks only this rarely, in case it missed one. */
+const PRESENCE_FOCUS_CHECK_MS = 15 * 60_000;
+// A host connects to presence before its tunnel is up, and leaves before the tunnel is gone.
+const PRESENCE_CHECKS = 3;
+const PRESENCE_CHECK_INTERVAL = "10 seconds";
+
+const presenceOf = (presence: RelayPresenceState, environmentId: string) =>
+  presence.online.includes(environmentId)
+    ? "online"
+    : presence.offline.includes(environmentId)
+      ? "offline"
+      : undefined;
 
 export interface RelayEnvironmentDiscoveryOptions {
   readonly readRelayGeneration?: Effect.Effect<number>;
+  /** What T3 Connect says about the account's hosts, or null while it says nothing. */
+  readonly presence?: SubscriptionRef.SubscriptionRef<RelayPresenceState | null>;
 }
 
 /** @public */
@@ -134,12 +150,14 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   const connectivity = yield* Connectivity.Connectivity;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const state = yield* SubscriptionRef.make(EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
+  const scope = yield* Effect.scope;
   const refreshLock = yield* Semaphore.make(1);
   const foregroundCheckLock = yield* Semaphore.make(1);
   const registrationCheckRequested = yield* Ref.make(false);
   const focusCheckRequested = yield* Ref.make(false);
   const focusCooldownEndsAtMs = yield* Ref.make(0);
   const focusCheckScheduled = yield* Ref.make(false);
+  const presenceSufficesUntilMs = yield* Ref.make(0);
   const hasRefreshed = yield* Ref.make(false);
   const accountGeneration = yield* Ref.make(0);
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
@@ -253,9 +271,27 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         return;
       }
     }
+    const now = yield* Clock.currentTimeMillis;
+    yield* Ref.set(focusCooldownEndsAtMs, now + FOCUS_CHECK_COOLDOWN_MS);
     yield* Ref.set(
-      focusCooldownEndsAtMs,
-      (yield* Clock.currentTimeMillis) + FOCUS_CHECK_COOLDOWN_MS,
+      presenceSufficesUntilMs,
+      now + PRESENCE_FOCUS_CHECK_MS * (1 + (yield* Random.next)),
+    );
+  });
+
+  // Hosts too old for presence, or that disagree with it, still need asking.
+  const presenceSuffices = Effect.gen(function* () {
+    if (options?.presence === undefined) return false;
+    const presence = yield* SubscriptionRef.get(options.presence);
+    const current = yield* SubscriptionRef.get(state);
+    return (
+      presence !== null &&
+      current.listed &&
+      Option.isNone(current.error) &&
+      (yield* Clock.currentTimeMillis) < (yield* Ref.get(presenceSufficesUntilMs)) &&
+      [...current.environments].every(
+        ([environmentId, entry]) => entry.availability === presenceOf(presence, environmentId),
+      )
     );
   });
 
@@ -434,6 +470,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
       if (!(yield* Ref.get(focusCheckRequested))) {
         return;
       }
+      if (yield* presenceSuffices) {
+        yield* Ref.set(focusCheckRequested, false);
+        return;
+      }
       const remaining = yield* focusCooldownRemainingMs;
       if (remaining > 0) {
         if (!(yield* Ref.getAndSet(focusCheckScheduled, true))) {
@@ -486,6 +526,64 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     ),
     Effect.forkScoped,
   );
+
+  if (options?.presence !== undefined) {
+    let listVersion: number | undefined;
+    const lastPresence = new Map<string, "online" | "offline">();
+    const unchecked = new Set<string>();
+
+    const checkHosts = Effect.gen(function* () {
+      const generation = yield* Ref.get(accountGeneration);
+      const { environments } = yield* SubscriptionRef.get(state);
+      const hosts = [...unchecked].flatMap((id) => environments.get(id)?.environment ?? []);
+      if (hosts.length === 0) return;
+      const clerkToken = yield* session.clerkToken;
+      yield* Effect.forEach(hosts, (host) => refreshStatus(generation, clerkToken, host), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+      const checked = (yield* SubscriptionRef.get(state)).environments;
+      for (const id of unchecked) {
+        if (checked.get(id)?.availability === lastPresence.get(id)) unchecked.delete(id);
+      }
+    }).pipe(
+      Effect.catch((error) => Effect.logDebug("Could not check hosts after a change", { error })),
+    );
+
+    yield* SubscriptionRef.changes(options.presence).pipe(
+      Stream.filter((presence) => presence !== null),
+      // A newer message replaces checks that are still waiting. The hosts stay in `unchecked`.
+      Stream.switchMap((presence) =>
+        Stream.fromEffect(
+          Effect.gen(function* () {
+            const listChanged = listVersion !== undefined && listVersion !== presence.environments;
+            listVersion = presence.environments;
+            if (listChanged) {
+              yield* Ref.set(registrationCheckRequested, true);
+              yield* requestRegistrationChecks.pipe(Effect.forkIn(scope));
+            }
+            for (const [id, entry] of (yield* SubscriptionRef.get(state)).environments) {
+              const now = presenceOf(presence, id);
+              if (now === undefined) continue;
+              const before = lastPresence.get(id);
+              lastPresence.set(id, now);
+              const isNews =
+                before === undefined
+                  ? entry.availability !== "checking" && entry.availability !== now
+                  : before !== now;
+              if (isNews) unchecked.add(id);
+            }
+            for (let check = 0; check < PRESENCE_CHECKS && unchecked.size > 0; check += 1) {
+              if (check > 0) yield* Effect.sleep(PRESENCE_CHECK_INTERVAL);
+              yield* checkHosts;
+            }
+          }),
+        ),
+      ),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+  }
 
   return RelayEnvironmentDiscovery.of({ state, refresh });
 });

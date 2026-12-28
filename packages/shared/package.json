@@ -120,6 +120,7 @@
     "./composerContextClipboard": "./src/composerContextClipboard.ts",
     "./terminalLabels": "./src/terminalLabels.ts",
     "./relayClient": "./src/relayClient.ts",
+    "./relayPresence": "./src/relayPresence.ts",
     "./relayTracing": "./src/relayTracing.ts",
     "./preview": "./src/preview.ts",
     "./previewViewport": "./src/previewViewport.ts",
