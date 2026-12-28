@@ -554,7 +554,6 @@ it.live("retries a provider rollback commit after projection commit", () =>
         folders,
         write,
         fileSystem,
-        taskFolder,
         rollbackCommits,
         failNextRollbackCommit,
         rollbackThreadCalls,
@@ -661,7 +660,7 @@ it.live("retries a provider rollback commit after projection commit", () =>
 
       // The next rewind must first recover the pending provider commit. Its file restore then
       // fails, so the recovered native state must remain and the new rewind must stay retryable.
-      const last = taskFolder.repositories.at(-1)!.worktreePath;
+      const last = folders.api;
       const lock = path.resolve(
         last,
         yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
