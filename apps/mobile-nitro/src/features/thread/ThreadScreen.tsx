@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
@@ -65,7 +66,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
@@ -140,7 +141,11 @@ import {
 } from "../../state/threads.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
-import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
+import {
+  notifyClipboardWriteStart,
+  randomUUID,
+  subscribeClipboardWriteStart,
+} from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -1576,6 +1581,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
   const { environmentId, threadId } = threadRef;
+  const project = useAtomValue(
+    projectAtomOrNone(environmentId, projection?.thread.projectId ?? null),
+  );
   const theme = useTheme();
   const m = useMessages();
   const locale = useLocale();
@@ -1713,6 +1721,96 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true
       ? preparationActions.workLocallyRunId
       : null;
+  const setupMessage = projection?.messages.find((message) => message.role === "user");
+  const [localResendBusy, setLocalResendBusy] = useState(false);
+  const handleWorkLocally = async () => {
+    if (project === null || projection === null || setupMessage === undefined || localResendBusy)
+      return;
+    setLocalResendBusy(true);
+    try {
+      const cancelled = await runAtomCommand(
+        appAtomRegistry,
+        vcsEnvironment.cancelWorktreeSetup,
+        { environmentId, input: { threadId } },
+        { reportFailure: false },
+      );
+      if (cancelled._tag !== "Success") {
+        if (!isAtomCommandInterrupted(cancelled)) {
+          const error = squashAtomCommandFailure(cancelled);
+          void showAlert(
+            m(msg("The action could not be completed.")),
+            errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+          );
+        }
+        return;
+      }
+      if (!cancelled.value.cancelled) return;
+      const targetThreadId = ThreadId.make(randomUUID());
+      const commandId = CommandId.make(randomUUID());
+      const messageId = MessageId.make(randomUUID());
+      const modelSelection = projection.thread.modelSelection;
+      const title = deriveThreadTitleSeed(
+        { text: setupMessage.text, attachments: setupMessage.attachments },
+        m,
+      );
+      const createdAt = new Date().toISOString();
+      const started = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.startTurn,
+        {
+          environmentId,
+          input: {
+            commandId,
+            creationSource: "mobile",
+            threadId: targetThreadId,
+            message: {
+              messageId,
+              role: "user",
+              text: setupMessage.text,
+              attachments: setupMessage.attachments,
+              ...(setupMessage.context ? { context: setupMessage.context } : {}),
+            },
+            modelSelection,
+            titleSeed: title,
+            runtimeMode: projection.thread.runtimeMode,
+            interactionMode: projection.thread.interactionMode,
+            bootstrap: {
+              createThread: {
+                projectId: project.id,
+                title,
+                modelSelection,
+                runtimeMode: projection.thread.runtimeMode,
+                interactionMode: projection.thread.interactionMode,
+                branch: null,
+                worktreePath: null,
+                createdAt,
+              },
+            },
+            createdAt,
+          },
+        },
+        { reportFailure: false },
+      );
+      if (started._tag !== "Success") {
+        if (!isAtomCommandInterrupted(started)) {
+          const error = squashAtomCommandFailure(started);
+          void showAlert(
+            m(msg("The action could not be completed.")),
+            errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+          );
+        }
+        return;
+      }
+      navigation.replace("Thread", {
+        environmentId,
+        threadId: targetThreadId,
+        title,
+        subtitle: project.title,
+      });
+    } finally {
+      setLocalResendBusy(false);
+    }
+  };
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
@@ -1739,16 +1837,38 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
                 { reportFailure: false },
               ),
             onWorkLocally:
-              localRunId === null
-                ? null
-                : () =>
+              localRunId !== null
+                ? () => {
                     void runAtomCommand(
                       appAtomRegistry,
                       threadEnvironment.retryWorkspacePreparation,
                       { environmentId, input: { threadId, runId: localRunId, workLocally: true } },
-                    ),
+                      { reportFailure: false },
+                    ).then((result) => {
+                      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                        const error = squashAtomCommandFailure(result);
+                        void showAlert(
+                          m(msg("The action could not be completed.")),
+                          errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+                        );
+                      }
+                    });
+                  }
+                : project !== null && setupMessage !== undefined
+                  ? () => void handleWorkLocally()
+                  : null,
           },
-    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId, localRunId],
+    [
+      worktreeSetupSnapshot,
+      setupTurnStarted,
+      environmentId,
+      threadId,
+      localRunId,
+      project,
+      setupMessage,
+      m,
+      handleWorkLocally,
+    ],
   );
   const preparingWorktree =
     worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);

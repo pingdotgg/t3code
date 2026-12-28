@@ -1416,7 +1416,18 @@ function ThreadRouteContent(
       environmentId: selectedThread.environmentId,
       input: { threadId: selectedThread.id },
     });
-    if (result._tag !== "Success" || !result.value.cancelled) {
+    if (result._tag !== "Success") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(
+          gt`The action could not be completed.`,
+          errorDisplayMessage(error, m) ?? gt`Try again.`,
+        );
+      }
+      localResendBusy.current = false;
+      return;
+    }
+    if (!result.value.cancelled) {
       localResendBusy.current = false;
       return;
     }
@@ -1445,7 +1456,16 @@ function ThreadRouteContent(
       ),
     });
     localResendBusy.current = false;
-    if (launched._tag !== "Success") return;
+    if (launched._tag !== "Success") {
+      if (!isAtomCommandInterrupted(launched)) {
+        const error = squashAtomCommandFailure(launched);
+        Dialog.alert(
+          gt`The action could not be completed.`,
+          errorDisplayMessage(error, m) ?? gt`Try again.`,
+        );
+      }
+      return;
+    }
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: selectedThread.environmentId,
       threadTitle: selectedThread.title,
@@ -1471,11 +1491,20 @@ function ThreadRouteContent(
   // starts over in a new local thread.
   const workLocally =
     selectedThread && localRunId !== null
-      ? () =>
+      ? () => {
           void retryPreparation({
             environmentId: selectedThread.environmentId,
             input: { threadId: selectedThread.id, runId: localRunId, workLocally: true },
-          })
+          }).then((result) => {
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              Dialog.alert(
+                gt`The action could not be completed.`,
+                errorDisplayMessage(error, m) ?? gt`Try again.`,
+              );
+            }
+          });
+        }
       : setupMessage && selectedThreadProject
         ? handleWorkLocally
         : null;

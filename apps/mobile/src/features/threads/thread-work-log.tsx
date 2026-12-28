@@ -1,5 +1,6 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
   WorkLogLabel,
@@ -66,6 +67,11 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
@@ -1067,7 +1073,17 @@ function WorkspacePreparationButtons(props: {
     void retry({
       environmentId: props.environmentId,
       input: { threadId: props.threadId, runId: props.runId, workLocally },
-    }).finally(() => setBusy(false));
+    })
+      .then((result) => {
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          Dialog.alert(
+            gt`The action could not be completed.`,
+            errorDisplayMessage(error, gt) ?? gt`Try again.`,
+          );
+        }
+      })
+      .finally(() => setBusy(false));
   };
   return (
     <View

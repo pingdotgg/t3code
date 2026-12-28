@@ -1561,10 +1561,25 @@ function WorkspacePreparationButtons(props: {
   const [busy, setBusy] = useState(false);
   const press = (workLocally: boolean) => {
     setBusy(true);
-    void runAtomCommand(appAtomRegistry, threadEnvironment.retryWorkspacePreparation, {
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, runId, workLocally },
-    }).finally(() => setBusy(false));
+    void runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.retryWorkspacePreparation,
+      {
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, runId, workLocally },
+      },
+      { reportFailure: false },
+    )
+      .then((result) => {
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          alert(
+            m(msg("The action could not be completed.")),
+            errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+          );
+        }
+      })
+      .finally(() => setBusy(false));
   };
   return (
     <View

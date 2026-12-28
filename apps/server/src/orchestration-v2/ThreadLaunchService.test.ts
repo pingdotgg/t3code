@@ -1,4 +1,8 @@
 import { assert, it } from "@effect/vitest";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the checkout hook signals through a FIFO.
+import * as NodeChildProcess from "node:child_process";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the checkout hook signals through a FIFO.
+import * as NodeFSP from "node:fs/promises";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
@@ -1175,6 +1179,7 @@ it.live.each(["failed", "running"] as const)(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const failed = setup !== "running";
+        let hookStarted: string | null = null;
         if (failed) {
           yield* git.execute({
             operation: "launch-test",
@@ -1183,8 +1188,21 @@ it.live.each(["failed", "running"] as const)(
           });
         } else {
           // The hook keeps the checkout running until the setup is cancelled.
+          hookStarted = `${repo}/hook-started`;
+          const fifo = hookStarted;
+          yield* Effect.promise(
+            () =>
+              new Promise<void>((resolve, reject) =>
+                NodeChildProcess.execFile("mkfifo", [fifo], (error) =>
+                  error ? reject(error) : resolve(),
+                ),
+              ),
+          );
           const hook = `${repo}/.git/hooks/post-checkout`;
-          yield* fs.writeFileString(hook, "#!/bin/sh\nexec sleep 30\n");
+          yield* fs.writeFileString(
+            hook,
+            `#!/bin/sh\nprintf started > "${hookStarted}"\nsleep 30\n`,
+          );
           yield* fs.chmod(hook, 0o755);
         }
         const fixture = makeLaunchFixture({ workspaceRoot: repo });
@@ -1205,15 +1223,7 @@ it.live.each(["failed", "running"] as const)(
           );
           yield* failed
             ? preparationSettled(threadId)
-            : setups.stream({ threadId }).pipe(
-                Stream.filter(
-                  (snapshot) =>
-                    snapshot?.stages.some(
-                      (stage) => stage.id === "checkout" && stage.status === "running",
-                    ) === true,
-                ),
-                Stream.runHead,
-              );
+            : Effect.promise(() => NodeFSP.readFile(hookStarted!, "utf8"));
           yield* threads.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make("send:held"),
