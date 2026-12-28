@@ -3642,6 +3642,7 @@
   "d496164500ab1b6d": "Caminho indisponível",
   "aed3c03f29d8a756": "Esta thread não tem um caminho de workspace para copiar.",
   "4bc62b1c19ddcfc8": ["Arquivar a thread \"", ["title"], "\"?"],
+  "c7195184e891c7b1": ["Isso encerra os processos em execução no terminal e apaga os históricos deles: ", ["labels"], "."],
   "0b4cbe90b5ec4cd8": "Thread arquivada, mas a navegação falhou",
   "bce781677dec6069": "Falha ao arquivar a thread",
   "5e26a7ec14a66804": ["Excluir a thread \"", ["title"], "\"?"],

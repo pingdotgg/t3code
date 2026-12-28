@@ -34,6 +34,7 @@ import {
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { confirmThreadArchive } from "../lib/terminalCloseConfirm";
 import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -111,7 +112,6 @@ export function useThreadActionMenu(input: {
   });
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
-  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
@@ -394,12 +394,7 @@ export function useThreadActionMenu(input: {
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
         case "archive": {
-          if (confirmThreadArchive) {
-            const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(m(msg`Archive thread "${{ title: thread.title }}"?`)),
-            );
-            if (confirmed._tag === "Failure" || !confirmed.value) return;
-          }
+          if (!(await confirmThreadArchive(threadRef, thread.title))) return;
           let didArchive = false;
           const result = await archiveThread(threadRef, {
             onArchived: () => {

@@ -3678,6 +3678,7 @@
   "d496164500ab1b6d": "Ruta no disponible",
   "aed3c03f29d8a756": "Este hilo no tiene una ruta de espacio de trabajo para copiar.",
   "4bc62b1c19ddcfc8": ["¿Archivar el hilo \"", ["title"], "\"?"],
+  "c7195184e891c7b1": ["Esto detiene los procesos en ejecución de la terminal y borra sus historiales: ", ["labels"], "."],
   "0b4cbe90b5ec4cd8": "Hilo archivado, pero falló la navegación",
   "bce781677dec6069": "No se pudo archivar el hilo",
   "5e26a7ec14a66804": ["¿Eliminar el hilo \"", ["title"], "\"?"],

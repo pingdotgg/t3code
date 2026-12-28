@@ -1,8 +1,14 @@
+import { AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { getMessages, msg, plural, part } from "gt-react";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readEnvironmentScope } from "~/state/session";
+import { knownTerminalSessionsAtom } from "~/state/terminalSessions";
 
 const pendingConfirmations = new Map<Window, number>();
 
@@ -59,4 +65,40 @@ export async function confirmTerminalClose(
     if (remaining === 0) pendingConfirmations.delete(view);
     else pendingConfirmations.set(view, remaining);
   }
+}
+
+/** Archiving closes the thread's terminals, so this also stands in for the terminal close question. */
+export async function confirmThreadArchive(
+  { environmentId, threadId }: ScopedThreadRef,
+  title: string,
+): Promise<boolean> {
+  const m = await getMessages();
+  let settings = { confirmThreadArchive: false, confirmTerminalClose: true };
+  try {
+    await ensureClientSettingsHydrated();
+    settings = getClientSettings();
+  } catch {
+    // If saved settings cannot be read, keep the destructive confirmation.
+  }
+  const sessions =
+    settings.confirmTerminalClose && readEnvironmentScope(environmentId, AuthTerminalReadScope)
+      ? appAtomRegistry.get(knownTerminalSessionsAtom(environmentId, threadId))
+      : null;
+  const labels = (sessions ?? [])
+    .filter(({ state }) => state.hasRunningSubprocess)
+    .map(
+      ({ target, state }) =>
+        `"${resolveTerminalSessionLabel(target.terminalId, state.summary, m)}"`,
+    );
+  const question = m(msg`Archive thread "${{ title }}"?`);
+  if (labels.length > 0) {
+    const consequence = m(
+      msg`This stops running terminal processes and clears their histories: ${{ labels: labels.join(", ") }}.`,
+    );
+    return (
+      (await requestConfirmDialog(`${question}\n${consequence}`, { variant: "destructive" })) ??
+      false
+    );
+  }
+  return !settings.confirmThreadArchive || ((await requestConfirmDialog(question)) ?? false);
 }

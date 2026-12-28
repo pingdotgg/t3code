@@ -3704,6 +3704,7 @@
   "d496164500ab1b6d": "Chemin indisponible",
   "aed3c03f29d8a756": "Ce fil n’a pas de chemin d’espace de travail à copier.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
+  "c7195184e891c7b1": ["Cela arrête les processus de terminal en cours et efface leurs historiques : ", ["labels"], "."],
   "0b4cbe90b5ec4cd8": "Fil archivé, mais la navigation a échoué",
   "bce781677dec6069": "Échec de l’archivage du fil",
   "5e26a7ec14a66804": ["Supprimer le fil « ", ["title"], " » ?"],

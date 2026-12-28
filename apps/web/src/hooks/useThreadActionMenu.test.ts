@@ -128,6 +128,7 @@ vi.mock("../components/Sidebar.snooze", () => ({
     presets.find((preset) => preset.id === id),
   snoozeWakeDescription: () => "later",
 }));
+vi.mock("../lib/terminalCloseConfirm", () => ({ confirmThreadArchive: async () => true }));
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
 }));
@@ -138,7 +139,6 @@ vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
       confirmThreadDelete: true,
-      confirmThreadArchive: true,
       timestampFormat: "12-hour",
     }),
 }));

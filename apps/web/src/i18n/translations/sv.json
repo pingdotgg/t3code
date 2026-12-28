@@ -3448,6 +3448,7 @@
   "d496164500ab1b6d": "Sökvägen är inte tillgänglig",
   "aed3c03f29d8a756": "Den här tråden har ingen sökväg till arbetsytan att kopiera.",
   "4bc62b1c19ddcfc8": ["Arkivera tråden ”", ["title"], "”?"],
+  "c7195184e891c7b1": ["Det här stoppar körande terminalprocesser och rensar deras historik: ", ["labels"], "."],
   "0b4cbe90b5ec4cd8": "Tråden arkiverades, men navigeringen misslyckades",
   "bce781677dec6069": "Det gick inte att arkivera tråden",
   "5e26a7ec14a66804": ["Ta bort tråden ”", ["title"], "”?"],

@@ -3846,6 +3846,7 @@
   "d496164500ab1b6d": "Pfad nicht verfügbar",
   "aed3c03f29d8a756": "Dieser Thread hat keinen Arbeitsbereichspfad zum Kopieren.",
   "4bc62b1c19ddcfc8": ["Thread „", ["title"], "“ archivieren?"],
+  "c7195184e891c7b1": ["Dadurch werden laufende Terminalprozesse gestoppt und ihre Verläufe gelöscht: ", ["labels"], "."],
   "0b4cbe90b5ec4cd8": "Thread archiviert, aber die Navigation ist fehlgeschlagen",
   "bce781677dec6069": "Thread konnte nicht archiviert werden",
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
