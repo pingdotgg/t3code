@@ -376,7 +376,7 @@ export function buildMenuItems(
       providerDisplayName: option.providerLabel,
       name: option.modelLabel,
       slug: option.model,
-    })).map((option) => ({
+    })).map(({ candidate: option }) => ({
       kind: "model" as const,
       id: `model:${option.provider}:${option.model}`,
       label: option.modelLabel,

@@ -81,6 +81,7 @@ import {
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
 import {
   linkedAdminDir,
+  PAUSED_OPERATION_STATES,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./worktreeRemoval.ts";
@@ -1011,7 +1012,7 @@ function isMissingWorktreeStderr(stderr: string): boolean {
 }
 
 // Checkout stderr lists the blocking file paths, so only these fixed diagnoses
-// may replace the generic failure message.
+// and a missing worktree's folder may replace the generic failure message.
 const CHECKOUT_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
   [
     /^error: Your local changes to the following files would be overwritten by checkout:/m,
@@ -1032,7 +1033,15 @@ const CHECKOUT_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
   ],
 ];
 
-function checkoutFailureDetail(stderr: string, reason: GitCommandFailureReason | null): string {
+function checkoutFailureDetail(
+  stderr: string,
+  reason: GitCommandFailureReason | null,
+  missingWorktree: string | undefined,
+): string {
+  // Not `git worktree prune`: it also drops worktrees that were only moved, with their staged changes.
+  if (missingWorktree !== undefined) {
+    return `Worktree missing. If moved: git worktree repair <new folder>. If deleted: git worktree remove <folder>. Folder: ${missingWorktree}`;
+  }
   if (reason === "branch_checked_out_in_worktree") {
     return "This branch is already checked out in another worktree. Use that worktree, switch its branch, or remove it first.";
   }
@@ -1134,6 +1143,17 @@ function isHttpTransferFailure(stderr: string): boolean {
     .split(/\r?\n/)
     .some((line) =>
       /^(?:error: RPC failed; curl \d+ |fatal: unable to access .+: Operation too slow\b)/i.test(
+        line.trim(),
+      ),
+    );
+}
+
+// Covers an SSH connection the other side dropped, not a refused connection, key or host key.
+function isSshConnectionDrop(stderr: string): boolean {
+  return stderr
+    .split(/\r?\n/)
+    .some((line) =>
+      /^(?:(?:kex|ssh)_exchange_identification: .*\bConnection (?:closed|reset) by\b|Connection (?:closed|reset) by \S+ port \d+|Connection to \S+ closed by remote host\b|Read from remote host \S+: Connection reset by peer\b|client_loop: (?:send disconnect|ssh_packet_write_poll): )/i.test(
         line.trim(),
       ),
     );
@@ -3360,37 +3380,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Plain components only: no traversal, no reftable `.invalid` placeholder, no lock names.
   const isPlainRefComponent = (component: string) =>
     /^[\w-][\w+-]*(?:\.[\w+-]+)*$/.test(component) && !component.endsWith(".lock");
-  // Reads `ref: refs/heads/<name>` from this checkout's HEAD without starting Git, and only
-  // when `symbolic-ref HEAD` would print it unchanged: the branch is a loose ref holding an
-  // object ID, or has no loose file because it is packed or unborn (a packed ref is never
-  // symbolic). Undefined defers every other layout or state to Git.
   type CheckoutLayout = Pick<
     GitRepositoryPaths,
     "gitDir" | "gitCommonDir" | "physicalCwd" | "worktreeRoot"
   >;
+  const readCheckoutHead = Effect.fnUntraced(function* (cwd: string, repository: CheckoutLayout) {
+    const { gitDir, physicalCwd, worktreeRoot } = repository;
+    if (gitDir === null || physicalCwd === null || worktreeRoot === null) return undefined;
+    // The cached layout belongs to the directory the cwd resolved to when it was read.
+    if ((yield* resolvePhysicalCwd(cwd)) !== physicalCwd) return undefined;
+    // Below the root, a repository created later in between owns the cwd; only Git sees it.
+    if (path.relative(worktreeRoot, physicalCwd) !== "") return undefined;
+    if ((yield* fileSystem.stat(physicalCwd)).type !== "Directory") return undefined;
+    const dotGit = path.join(worktreeRoot, ".git");
+    const dotGitType = (yield* fileSystem.lstat(dotGit)).type;
+    const gitFile = dotGitType === "File" ? yield* readBoundedMetadataFile(dotGit, 4_096) : null;
+    const linkedGitDir = gitFile === null ? undefined : /^gitdir: ([^\n]+)\n?$/.exec(gitFile)?.[1];
+    const checkoutGitDir =
+      dotGitType === "Directory"
+        ? dotGit
+        : linkedGitDir === undefined
+          ? null
+          : path.resolve(worktreeRoot, linkedGitDir);
+    if (checkoutGitDir === null || path.normalize(checkoutGitDir) !== gitDir) return undefined;
+    return yield* readBoundedMetadataFile(path.join(gitDir, "HEAD"), 4_096);
+  });
+  // Reads `ref: refs/heads/<name>` from this checkout's HEAD without starting Git, and only
+  // when `symbolic-ref HEAD` would print it unchanged: the branch is a loose ref holding an
+  // object ID, or has no loose file because it is packed or unborn (a packed ref is never
+  // symbolic). Undefined defers every other layout or state to Git.
   const readCurrentBranchFromMetadata = Effect.fn("GitVcsDriver.readCurrentBranchFromMetadata")(
-    function* (cwd: string, repository: CheckoutLayout) {
-      const { gitDir, gitCommonDir, physicalCwd, worktreeRoot } = repository;
-      if (gitDir === null || physicalCwd === null || worktreeRoot === null) return undefined;
-      // The cached layout belongs to the directory the cwd resolved to when it was read.
-      if ((yield* resolvePhysicalCwd(cwd)) !== physicalCwd) return undefined;
-      // Below the root, a repository created later in between owns the cwd; only Git sees it.
-      if (path.relative(worktreeRoot, physicalCwd) !== "") return undefined;
-      if ((yield* fileSystem.stat(physicalCwd)).type !== "Directory") return undefined;
-      const dotGit = path.join(worktreeRoot, ".git");
-      const dotGitType = (yield* fileSystem.lstat(dotGit)).type;
-      const gitFile = dotGitType === "File" ? yield* readBoundedMetadataFile(dotGit, 4_096) : null;
-      const linkedGitDir =
-        gitFile === null ? undefined : /^gitdir: ([^\n]+)\n?$/.exec(gitFile)?.[1];
-      const checkoutGitDir =
-        dotGitType === "Directory"
-          ? dotGit
-          : linkedGitDir === undefined
-            ? null
-            : path.resolve(worktreeRoot, linkedGitDir);
-      if (checkoutGitDir === null || path.normalize(checkoutGitDir) !== gitDir) return undefined;
-      const head = yield* readBoundedMetadataFile(path.join(gitDir, "HEAD"), 4_096);
-      const branch = head === null ? undefined : /^ref: refs\/heads\/([^\n]+)\n?$/.exec(head)?.[1];
+    function* (cwd: string, repository: CheckoutLayout, knownHead?: string) {
+      const { gitCommonDir } = repository;
+      const head = knownHead ?? (yield* readCheckoutHead(cwd, repository));
+      if (!head) return undefined;
+      const branch = /^ref: refs\/heads\/([^\n]+)\n?$/.exec(head)?.[1];
       const components = branch?.split("/") ?? [];
       if (branch === undefined || !components.every(isPlainRefComponent)) return undefined;
       const loose = yield* readBoundedMetadataFile(
@@ -3570,24 +3594,90 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
   });
 
+  // Excluding checkpoint matches from Git's output still walks their loose refs on Windows.
+  // Collect sibling prefixes, including custom ones, so Git can skip that directory entirely.
+  // Untraced: readBranchPickerRefs' span covers both reads.
+  const readPickerRefScope = Effect.fnUntraced(
+    function* (cwd: string) {
+      if (hostPlatform !== "win32") return null;
+      const layout = yield* resolveRepositoryPaths(cwd);
+      if (!layout?.gitDir) return null;
+      const head = yield* readCheckoutHead(cwd, layout);
+      if (!head) return null;
+      const detached = /^(?:[a-f0-9]{40}|[a-f0-9]{64})\n?$/.test(head);
+      // A symbolic branch can change targets without changing HEAD. Let Git resolve the chain.
+      if (!detached && (yield* readCurrentBranchFromMetadata(cwd, layout, head)) === undefined)
+        return null;
+      const common = layout.gitCommonDir;
+      if (yield* fileSystem.exists(path.join(common, "reftable"))) return null;
+      const prefixes = new Set([
+        "refs/heads",
+        "refs/remotes",
+        "refs/tags",
+        "refs/replace",
+        "refs/bisect",
+        "refs/worktree",
+        "refs/rewritten",
+      ]);
+      const parents = ["refs", "refs/t3", "refs/t3/orchestration-v2"];
+      for (const parent of parents) {
+        const entries = yield* fileSystem
+          .readDirectory(path.join(common, parent))
+          .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
+        for (const name of entries) {
+          const ref = parent + "/" + name;
+          if (parents.includes(ref) || ref === CHECKPOINT_REFS_PREFIX) continue;
+          if (!isPlainRefComponent(name)) return null;
+          prefixes.add(ref);
+        }
+      }
+      // Packed refs can have no corresponding loose directory.
+      const packed = yield* readBoundedMetadataFile(
+        path.join(common, "packed-refs"),
+        1_048_576,
+      ).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+      if (packed === null) return null;
+      for (const line of packed.split("\n")) {
+        if (!line || line.startsWith("#") || line.startsWith("^")) continue;
+        const ref = line.slice(line.indexOf(" ") + 1);
+        if (ref.startsWith(CHECKPOINT_REFS_PREFIX_SLASH)) continue;
+        // Match the same sibling as a loose ref. Asking Git for all of refs/t3 walks checkpoints.
+        const parent = parents.findLast((dir) => ref.startsWith(dir + "/"));
+        if (!parent) return null;
+        const name = ref.slice(parent.length + 1).split("/", 1)[0];
+        if (!name || !isPlainRefComponent(name)) return null;
+        const prefix = parent + "/" + name;
+        if (parents.includes(prefix) || prefix === CHECKPOINT_REFS_PREFIX) return null;
+        prefixes.add(prefix);
+      }
+      // A checkout with many custom namespaces can exceed the Windows command line limit.
+      if ([...prefixes].join(" ").length > 16_384) return null;
+      return { head, detached, prefixes };
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
   const readBranchPickerRefs = Effect.fn("GitVcsDriver.readBranchPickerRefs")(
     function* (cwd: string) {
       // show-ref checks that every object exists, even for private checkpoints we discard.
       // Git 2.45+ can enumerate HEAD and refs together without opening their objects.
-      const includeRootRefs = yield* gitAtLeast(cwd, 45);
+      const scope = yield* readPickerRefScope(cwd);
+      const includeRootRefs = !scope && (yield* gitAtLeast(cwd, 45));
       const result = yield* executeGit(
         "GitVcsDriver.readBranchPickerRefs",
         cwd,
-        includeRootRefs
-          ? [
-              "for-each-ref",
-              "--include-root-refs",
-              "--format=%(objectname) %(refname)",
-              `--exclude=${CHECKPOINT_REFS_PREFIX_SLASH}**`,
-              "HEAD",
-              "refs/",
-            ]
-          : ["show-ref", "--head"],
+        scope
+          ? ["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)", ...scope.prefixes]
+          : includeRootRefs
+            ? [
+                "for-each-ref",
+                "--include-root-refs",
+                "--format=%(objectname) %(refname)",
+                `--exclude=${CHECKPOINT_REFS_PREFIX_SLASH}**`,
+                "HEAD",
+                "refs/",
+              ]
+            : ["show-ref", "--head"],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
@@ -3599,7 +3689,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (
         result.exitCode !== 0 ||
         result.stdoutTruncated ||
-        !result.stdout ||
+        (!result.stdout && !scope?.detached) ||
         result.stderrTruncated ||
         result.stderr.split(/\r?\n/).some((line) => {
           if (line === "" || /^\d{2}:\d{2}:\d{2}\.\d+\s+\S+:\d+\s+/.test(line)) return false;
@@ -3614,24 +3704,43 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ) {
         return null;
       }
-      const visibleRefs = includeRootRefs
-        ? result.stdout
-        : filterPrivateCheckpointRefs(result.stdout);
-      const symbolicHead = yield* executeGit(
-        "GitVcsDriver.readBranchPickerRefs",
-        cwd,
-        ["symbolic-ref", "--quiet", "HEAD"],
-        { allowNonZeroExit: true },
-      );
-      // Exit 1 means detached HEAD; other failures require a full status read.
-      if (symbolicHead.exitCode !== 0 && symbolicHead.exitCode !== 1) return null;
+      const visibleRefs =
+        scope || includeRootRefs ? result.stdout : filterPrivateCheckpointRefs(result.stdout);
+      const marked = scope && /(?:^|\n)\*/.test(visibleRefs);
+      // Git can miss a new namespace or mark a branch just before HEAD detaches.
+      if (scope) {
+        const after = yield* readPickerRefScope(cwd);
+        if (
+          !after ||
+          after.head !== scope.head ||
+          after.prefixes.size !== scope.prefixes.size ||
+          !after.prefixes.isSubsetOf(scope.prefixes)
+        )
+          return null;
+      }
+      let identity = "";
+      if (scope?.detached) {
+        if (marked) return null;
+        identity = scope.head;
+      } else if (!marked) {
+        // An unborn branch has no ref for %(HEAD) to mark.
+        const symbolicHead = yield* executeGit(
+          "GitVcsDriver.readBranchPickerRefs",
+          cwd,
+          ["symbolic-ref", "--quiet", "HEAD"],
+          { allowNonZeroExit: true },
+        );
+        // Exit 1 means detached HEAD; other failures require a full status read.
+        if (symbolicHead.exitCode !== 0 && (scope || symbolicHead.exitCode !== 1)) return null;
+        identity = symbolicHead.stdout;
+      }
       // Deepening a shallow clone changes ancestry without moving refs.
       const gitCommonDir = yield* resolveGitCommonDir(cwd);
       const shallowPath = path.join(gitCommonDir, "shallow");
       const shallow = (yield* fileSystem.exists(shallowPath))
         ? yield* fileSystem.readFileString(shallowPath)
         : "";
-      return `${visibleRefs}\0${symbolicHead.stdout}\0${shallow}`;
+      return `${visibleRefs}\0${identity}\0${shallow}`;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -6530,6 +6639,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               });
             }
           }
+          // `strip` drops lines that start with "#", even the subject. Other messages keep `strip`,
+          // which also removes the comments a hook adds, and skip the config reads.
+          const stripsMessageLine =
+            /^#/m.test(`${subject}\n${body}`) &&
+            (yield* readConfigValue(cwd, "commit.cleanup")) === "strip" &&
+            ((yield* readConfigValue(cwd, "core.commentChar")) ?? "#") === "#";
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
@@ -6538,6 +6653,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "-c",
             "i18n.commitEncoding=UTF-8",
             "commit",
+            ...(stripsMessageLine ? ["--cleanup=whitespace"] : []),
             "-m",
             subject,
           ];
@@ -11400,13 +11516,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     // A concurrent commit can leave status clean. Recheck the detached HEAD under Git's lock
     // and hold it through removal. Reftable uses a placeholder HEAD and ignores this lock.
-    const head = path.join(path.dirname(marker), "HEAD");
+    const admin = path.dirname(marker);
+    const head = path.join(admin, "HEAD");
     const lock = `${head}.lock`;
     yield* Effect.acquireUseRelease(
       fileSystem.writeFile(lock, new Uint8Array(), { flag: "wx" }),
       () =>
         Effect.gen(function* () {
           if ((yield* readBoundedMetadataFile(head, 128)) !== `${commit}\n`) return;
+          const entries = yield* fileSystem.readDirectory(admin);
+          if (PAUSED_OPERATION_STATES.some((state) => entries.includes(state))) return;
           yield* removeWorktree({ cwd, path: folder });
         }),
       () => fileSystem.remove(lock).pipe(Effect.ignore),
@@ -11773,10 +11892,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return run(stallBoundedEnv).pipe(
         Effect.flatMap((result) => {
           if (result.exitCode === 0) return Effect.succeed(result);
-          // A fetch that lost a ref to another fetch (say, the status poll) or a
-          // stalled socket succeeds on a rerun. The low-speed limit also aborts a
-          // remote that is slow but alive, so the one rerun drops it.
-          if (isRefLockFailure(result.stderr) || isHttpTransferFailure(result.stderr)) {
+          // A fetch that lost a ref to another fetch (say, the status poll), a stalled
+          // socket or a dropped SSH connection succeeds on a rerun. The low-speed limit also
+          // aborts a remote that is slow but alive, so the one rerun drops it.
+          if (
+            isRefLockFailure(result.stderr) ||
+            isHttpTransferFailure(result.stderr) ||
+            isSshConnectionDrop(result.stderr)
+          ) {
             return run(options.env);
           }
           return Effect.succeed(result);
@@ -12381,6 +12504,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (checkoutResult.exitCode !== 0) {
         const reason = classifyGitFailure(checkoutResult.stderr);
+        // Git prints control characters in a folder name as `?`, so such a name proves nothing.
+        const holder =
+          reason === "branch_checked_out_in_worktree"
+            ? /(?:^|\n)fatal: '[^ ]+' is already (?:used by worktree|checked out) at '([^\n?\ufffd]+)'\s*$/.exec(
+                checkoutResult.stderr,
+              )?.[1]
+            : undefined;
+        // A drive that hangs or cannot be read does not prove the folder is gone.
+        const holderExists =
+          holder === undefined ||
+          (yield* fileSystem.exists(holder).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.orElseSucceed(() => true),
+          ));
         return yield* new GitCommandError({
           ...gitCommandContext({
             operation: "GitVcsDriver.switchRef.checkout",
@@ -12388,7 +12525,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             args: [...checkoutArgs, "--"],
           }),
           ...(reason === null ? {} : { reason }),
-          detail: checkoutFailureDetail(checkoutResult.stderr, reason),
+          detail: checkoutFailureDetail(
+            checkoutResult.stderr,
+            reason,
+            holderExists ? undefined : holder,
+          ),
           ...(checkoutResult.exitCode === null ? {} : { exitCode: checkoutResult.exitCode }),
           stdoutLength: checkoutResult.stdout.length,
           stderrLength: checkoutResult.stderr.length,

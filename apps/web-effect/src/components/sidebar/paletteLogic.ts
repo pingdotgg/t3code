@@ -6,7 +6,7 @@ import {
   foldSearchQuery,
   isMessagePhraseMatch,
   isMessageWordMatch,
-  isWholeNameMatch,
+  isNamePhraseMatch,
   PALETTE_MESSAGE_LIMIT,
   rankSearchGroups,
   projectSearchPathTerm,
@@ -2230,7 +2230,7 @@ function searchGroups(
     )) {
       if (exact.length + rest.length >= limit) break;
       const wholeName =
-        !item.secondary && phraseThreads.size > 0 && isWholeNameMatch(match.quality);
+        !item.secondary && phraseThreads.size > 0 && isNamePhraseMatch(match.quality);
       if (!wholeName && item.thread && phraseThreads.has(item.thread)) continue;
       const explain = "explain" in match ? match.explain : undefined;
       const hint = item.thread && typeof explain === "function" ? explain() : undefined;
