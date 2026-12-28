@@ -81,6 +81,20 @@ function deriveRepositoryRelativeProjectPath(
   return separator === "\\" ? relativePath.replaceAll("\\", "/") : relativePath;
 }
 
+export function sameRepositoryFolder(
+  source: EnvironmentProject | null,
+  target: EnvironmentProject,
+): boolean {
+  if (!source?.repositoryIdentity || !target.repositoryIdentity) return false;
+  if (
+    repositoryGroupingKeyOf(source.repositoryIdentity) !==
+    repositoryGroupingKeyOf(target.repositoryIdentity)
+  )
+    return false;
+  const folder = deriveRepositoryRelativeProjectPath(source);
+  return folder !== null && folder === deriveRepositoryRelativeProjectPath(target);
+}
+
 /** The project's workspace root is its repository's git top-level, not a sub-folder. */
 export function isRepositoryRootProject(
   project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
