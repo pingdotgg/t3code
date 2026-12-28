@@ -2231,6 +2231,7 @@ export const make = Effect.gen(function* () {
                   ).pipe(
                     Effect.map(({ ref, rules }) => [...requiredCheckNames({ ...ref, rules })]),
                     Effect.tap((names) => Cache.set(requiredChecksByBranch, key, names)),
+                    Effect.timeout(REQUIRED_CHECKS_TIMEOUT),
                     Effect.catch((error) => unread(error).pipe(Effect.as([]))),
                   ),
               }),

@@ -25,6 +25,7 @@ export {
   DEFAULT_PR_LIST_CONTROLS,
   PR_LIST_PAGE_SIZE,
   appendPullRequestListPage,
+  continuedReloadPullRequestListInput,
   distinctIgnoringCase,
   filterPullRequestList,
   includesIgnoringCase,

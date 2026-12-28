@@ -463,28 +463,33 @@ export interface PullRequestListPages {
   readonly stale?: boolean;
 }
 
+const repositoryOf = (entry: PullRequestListEntry) =>
+  `${entry.host.toLowerCase()}:${entry.repository.toLowerCase()}`;
+
 /**
- * The rows a refreshed head leaves standing. A list is newest update first, so a row the head
- * lacks, though it is newer than the oldest one the head has of its repository, has left the list.
+ * The rows a refreshed head leaves standing. Hosts order their lists differently (by update, by
+ * creation), but rows that did not change keep their order. So when the head now reaches an
+ * unchanged row that used to be on a later page, a row of that repository that the head used to
+ * have and no longer has did not slide down: it left the list. Later pages wait for the re-read.
  */
 function heldPastPullRequestListHead(
-  held: ReadonlyArray<PullRequestListEntry>,
+  previous: PullRequestListPages,
   head: ReadonlyArray<PullRequestListEntry>,
 ) {
-  const repositoryOf = (entry: PullRequestListEntry) =>
-    `${entry.host.toLowerCase()}:${entry.repository.toLowerCase()}`;
-  const updatedAtOf = (entry: PullRequestListEntry) => Date.parse(entry.updatedAt) || 0;
+  const before = new Set(previous.head.entries.map(pullRequestListKey));
+  const held = new Map(previous.entries.map((entry) => [pullRequestListKey(entry), entry]));
   const listed = new Set(head.map(pullRequestListKey));
-  const oldest = new Map<string, number>();
+  const reached = new Set<string>();
   for (const entry of head) {
-    const repository = repositoryOf(entry);
-    oldest.set(repository, Math.min(oldest.get(repository) ?? Infinity, updatedAtOf(entry)));
+    const key = pullRequestListKey(entry);
+    if (!before.has(key) && held.get(key)?.updatedAt === entry.updatedAt) {
+      reached.add(repositoryOf(entry));
+    }
   }
-  return held.filter(
-    (entry) =>
-      listed.has(pullRequestListKey(entry)) ||
-      updatedAtOf(entry) <= (oldest.get(repositoryOf(entry)) ?? Infinity),
-  );
+  return previous.entries.filter((entry) => {
+    const key = pullRequestListKey(entry);
+    return listed.has(key) || !before.has(key) || !reached.has(repositoryOf(entry));
+  });
 }
 
 export function pullRequestListHead(
@@ -497,7 +502,7 @@ export function pullRequestListHead(
         ...previous,
         head,
         entries: mergePullRequestListEntries(
-          heldPastPullRequestListHead(previous.entries, head.entries),
+          heldPastPullRequestListHead(previous, head.entries),
           head.entries,
         ),
         stale: true,
@@ -556,21 +561,56 @@ export function reloadPullRequestListInput(
   return { ...input, limit: Math.min(Math.max(loaded, PR_LIST_PAGE_SIZE), PR_LIST_MAX_LIMIT) };
 }
 
-/** The pages after {@link reloadPullRequestListInput} answered: a row it lacks has left the list. */
+/** The read that follows {@link reloadPullRequestListInput} when its answer stopped short. */
+export function continuedReloadPullRequestListInput(
+  pages: PullRequestListPages,
+  answer: Pick<PullRequestListResult, "entries" | "nextCursors">,
+  input: PullRequestListInput,
+): PullRequestListInput | null {
+  const missing = pages.entries.length - answer.entries.length;
+  if (missing <= 0 || Object.keys(answer.nextCursors).length === 0) return null;
+  const limit = Math.ceil(missing / PR_LIST_PAGE_SIZE) * PR_LIST_PAGE_SIZE;
+  return { ...input, limit: Math.min(limit, PR_LIST_MAX_LIMIT), cursors: answer.nextCursors };
+}
+
+/**
+ * The pages after the re-read answered: a row it lacks has left the list. An answer that says
+ * more follows only vouches for as many rows of a repository as it has, so a repository it read
+ * less far than was loaded keeps its rows.
+ */
 export function reloadedPullRequestListPages(
   previous: PullRequestListPages,
-  page: PullRequestListResult,
-  input: PullRequestListInput,
+  answer: Pick<PullRequestListResult, "entries" | "nextCursors" | "truncated">,
+  limit: number,
 ): PullRequestListPages {
-  const listed = new Set(page.entries.map(pullRequestListKey));
+  const listed = new Set(answer.entries.map(pullRequestListKey));
+  const more = answer.truncated || Object.keys(answer.nextCursors).length > 0;
+  const rows = (entries: ReadonlyArray<PullRequestListEntry>) => {
+    const counts = new Map<string, number>();
+    for (const entry of entries) {
+      counts.set(repositoryOf(entry), (counts.get(repositoryOf(entry)) ?? 0) + 1);
+    }
+    return counts;
+  };
+  const loaded = rows(previous.entries);
+  const read = rows(answer.entries);
+  const { stale: _reloaded, ...pages } = previous;
   return {
-    head: previous.head,
-    entries: mergePullRequestListEntries(previous.entries, page.entries).filter((entry) =>
-      listed.has(pullRequestListKey(entry)),
+    ...pages,
+    entries: mergePullRequestListEntries(previous.entries, answer.entries).filter(
+      (entry) =>
+        listed.has(pullRequestListKey(entry)) ||
+        (more && (read.get(repositoryOf(entry)) ?? 0) < (loaded.get(repositoryOf(entry)) ?? 0)),
     ),
-    nextCursors: page.nextCursors,
-    truncated: page.truncated,
-    limit: input.limit ?? PR_LIST_PAGE_SIZE,
+    nextCursors: answer.nextCursors,
+    truncated: answer.truncated,
+    limit,
     continued: true,
   };
+}
+
+/** Pages whose re-read failed: they stay as they are until the next head. */
+export function unreloadedPullRequestListPages(previous: PullRequestListPages) {
+  const { stale: _unread, ...pages } = previous;
+  return pages;
 }

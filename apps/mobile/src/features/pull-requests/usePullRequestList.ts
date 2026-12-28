@@ -252,11 +252,15 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
   const reloadAtom = reloadFamily(scopeKey);
   useAtomMount(reloadAtom);
   useAtomMount(headsFamily(scopeKey));
-  useAtomSubscribe(headsFamily(scopeKey), () => {
+  const reloadStale = () => {
     if (registry.get(refreshAtom).waiting || registry.get(reloadAtom).waiting) return;
-    if (targets.some((target) => currentPages((atom) => registry.get(atom), target)?.stale))
+    if (targets.some((target) => currentPages((atom) => registry.get(atom), target)?.stale)) {
       registry.set(reloadAtom, undefined);
-  });
+    }
+  };
+  useAtomSubscribe(headsFamily(scopeKey), reloadStale);
+  // A head that arrived while a reload ran was skipped above: its list is still stale.
+  useAtomSubscribe(reloadAtom, reloadStale);
 
   // Read from the registry, not the render: a second onEndReached before React re-renders must
   // see the load the first one started.

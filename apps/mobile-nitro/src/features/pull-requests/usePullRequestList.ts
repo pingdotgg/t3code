@@ -268,14 +268,17 @@ export function usePullRequestList(
   const reloadAtom = reloadFamily(scopeKey);
   useAtomMount(reloadAtom);
   useAtomMount(headsFamily(scopeKey));
-  useAtomSubscribe(headsFamily(scopeKey), () => {
+  const reloadStale = () => {
     if (appAtomRegistry.get(refreshAtom).waiting || appAtomRegistry.get(reloadAtom).waiting) return;
     if (
       targets.some((target) => currentPages((atom) => appAtomRegistry.get(atom), target)?.stale)
     ) {
       appAtomRegistry.set(reloadAtom, undefined);
     }
-  });
+  };
+  useAtomSubscribe(headsFamily(scopeKey), reloadStale);
+  // A head that arrived while a reload ran was skipped above: its list is still stale.
+  useAtomSubscribe(reloadAtom, reloadStale);
 
   const loadMore = (retry = false) => {
     const pageResult = appAtomRegistry.get(pageAtom);

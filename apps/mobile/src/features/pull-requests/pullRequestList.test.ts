@@ -4,6 +4,7 @@ import type { PullRequestListEntry, PullRequestListResult } from "@t3tools/contr
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   appendPullRequestListPage,
+  continuedReloadPullRequestListInput,
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
   mergePullRequestListEntries,
@@ -121,16 +122,21 @@ describe("mobile PR list pagination", () => {
     const refreshed = pullRequestListHead(continued, page([entry(4), entry(2)], { repo: "next" }));
     expect(refreshed.entries.map((row) => row.number)).toEqual([4, 2, 1]);
   });
-  it("keeps another repository's later pages when a head refreshes", () => {
-    const other = { repository: "org/other" };
+  it("keeps later-page rows a refreshed head lacks, whatever order the host lists in", () => {
+    // A host that lists by creation: #2 is older than the head's rows but was updated after them.
+    const late = entry(2, { updatedAt: "2026-10-27T00:00:00Z" });
     const first = pullRequestListHead(null, page([entry(9), entry(8)], { repo: "first" }));
-    const continued = appendPullRequestListPage(first, page([entry(5, other)]), {
-      state: "open",
-      cursors: first.nextCursors,
-    });
-    const refreshed = pullRequestListHead(continued, page([entry(9), entry(2)]));
-    expect(refreshed.entries.map((row) => row.number)).toEqual([9, 5, 2]);
+    const continued = appendPullRequestListPage(
+      first,
+      page([late, entry(5, { repository: "org/other" })]),
+      { state: "open", cursors: first.nextCursors },
+    );
+    const refreshed = pullRequestListHead(continued, page([entry(9), entry(8)], { repo: "next" }));
+    expect(refreshed.entries.map((row) => row.number)).toEqual([2, 9, 8, 5]);
     expect(refreshed.stale).toBe(true);
+    // #8 is gone from the head, which reaches no row from a later page: it may only have slid.
+    const slid = pullRequestListHead(continued, page([entry(10), entry(9)], { repo: "next" }));
+    expect(slid.entries.map((row) => row.number)).toEqual([2, 10, 9, 8, 5]);
   });
   it("reads the loaded pages again after a head refresh and drops the rows that left", () => {
     const first = pullRequestListHead(null, page([entry(4), entry(3)], { repo: "first" }));
@@ -144,8 +150,8 @@ describe("mobile PR list pagination", () => {
     // #2 merged on the host: it was on the second page, which the head says nothing about.
     const reloaded = reloadedPullRequestListPages(
       stale,
-      page([entry(4), entry(3), entry(1, { checksState: "failing" })], { repo: "after" }),
-      input,
+      page([entry(4), entry(3), entry(1, { checksState: "failing" })]),
+      PR_LIST_PAGE_SIZE,
     );
     expect(reloaded.entries.map((row) => [row.number, row.checksState])).toEqual([
       [4, undefined],
@@ -153,8 +159,37 @@ describe("mobile PR list pagination", () => {
       [1, "failing"],
     ]);
     expect(reloaded.stale).toBeUndefined();
-    expect(reloaded.nextCursors).toEqual({ repo: "after" });
     expect(pullRequestListHead(reloaded, stale.head)).toBe(reloaded);
+  });
+  it("keeps the rows past a re-read that stopped short of them", () => {
+    const rows = Array.from({ length: 130 }, (_, index) =>
+      entry(index + 1, { updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 130 - index)).toISOString() }),
+    );
+    const loaded = rows.slice(0, 120);
+    const first = pullRequestListHead(null, page(loaded.slice(0, 30), { repo: "first" }));
+    const continued = appendPullRequestListPage(first, page(loaded.slice(30), { repo: "end" }), {
+      state: "open",
+      cursors: first.nextCursors,
+    });
+    const stale = pullRequestListHead(continued, page(loaded.slice(0, 30), { repo: "next" }));
+    // The host answers a hundred rows at most, and #50 merged.
+    const answer = page(
+      rows.slice(0, 100).filter((row) => row.number !== 50),
+      { repo: "at-100" },
+    );
+    expect(continuedReloadPullRequestListInput(stale, answer, { state: "open" })).toEqual({
+      state: "open",
+      limit: 30,
+      cursors: { repo: "at-100" },
+    });
+    // Had the continuation failed, the answer could not tell which of the 120 rows left.
+    expect(reloadedPullRequestListPages(stale, answer, 120).entries).toHaveLength(120);
+    // It reaches past what was loaded, so nothing is left to keep on trust.
+    const whole = page([...answer.entries, ...rows.slice(100)], { repo: "at-130" });
+    expect(continuedReloadPullRequestListInput(stale, whole, { state: "open" })).toBeNull();
+    const reloaded = reloadedPullRequestListPages(stale, whole, 120);
+    expect(reloaded.entries).toHaveLength(129);
+    expect(reloaded.entries.map((row) => row.number)).not.toContain(50);
   });
 });
 

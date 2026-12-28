@@ -21,6 +21,7 @@ import type {
 export {
   PR_LIST_PAGE_SIZE,
   appendPullRequestListPage,
+  continuedReloadPullRequestListInput,
   mergePullRequestListEntries,
   nextPullRequestListInput,
   pullRequestListHead,

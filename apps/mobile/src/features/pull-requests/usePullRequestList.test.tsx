@@ -1,6 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestListInput, PullRequestListResult } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestListEntry,
+  PullRequestListInput,
+  PullRequestListResult,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,6 +13,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 type ListOverride = (
   input: PullRequestListInput,
+  environmentId: string,
 ) => Partial<PullRequestListResult> | Promise<Partial<PullRequestListResult>>;
 const mocks = vi.hoisted(() => ({ failPage: false, onList: null as ListOverride | null }));
 
@@ -47,7 +53,7 @@ vi.mock("../../state/pull-requests", async () => {
           );
         if (target.input.cursors && mocks.failPage)
           return Effect.fail(new PullRequestListTestError({ message: "Page failed." }));
-        const answer = mocks.onList?.(target.input);
+        const answer = mocks.onList?.(target.input, target.environmentId);
         const merge = (patch: Partial<PullRequestListResult>) => ({ ...page({}), ...patch });
         return answer instanceof Promise
           ? Effect.promise(() => answer.then(merge))
@@ -102,7 +108,7 @@ function setup(ids: readonly string[], onList: ListOverride | null = null) {
     );
   });
   return {
-    refreshHead: () => registry.refresh(composerPullRequests.list(targets[0]!)),
+    refreshHead: (index = 0) => registry.refresh(composerPullRequests.list(targets[index]!)),
     get latest() {
       return latest;
     },
@@ -142,4 +148,55 @@ it("keeps load-more failures retryable", async () => {
   expect(probe.latest.loadMoreError).toBeNull();
   expect(probe.latest.hasMore).toBe(false);
   expect(probe.latest.continued).toBe(true);
+});
+
+it("reloads the later pages of every environment whose head refreshed, however they arrive", async () => {
+  const row = (number: number): PullRequestListEntry => ({
+    number,
+    provider: SourceControlProviderKind.make("github"),
+    host: "github.com",
+    repository: "org/repo",
+    projectId: "project" as PullRequestListEntry["projectId"],
+    projectTitle: "Project",
+    title: `Change ${number}`,
+    url: `https://github.com/org/repo/pull/${number}`,
+    author: null,
+    headBranch: `branch-${number}`,
+    baseBranch: "main",
+    state: "open",
+    isDraft: false,
+    mergeability: "unknown",
+    additions: 1,
+    deletions: 1,
+    createdAt: "2026-10-01T00:00:00Z",
+    updatedAt: `2026-10-0${number}T00:00:00Z`,
+    viewerReviewRequested: false,
+    labels: [],
+  });
+  // #2 of environment "b" merges on the host after both lists loaded two pages.
+  let merged = false;
+  let answerReload = () => {};
+  const reloadOfA = new Promise<void>((resolve) => {
+    answerReload = resolve;
+  });
+  using probe = setup(["a", "b"], (input, environmentId) => {
+    if (input.cursors) return { entries: [row(2), row(1)] };
+    if (input.limit === undefined)
+      return { entries: [row(4), row(3)], nextCursors: { repo: "next" }, truncated: true };
+    const entries = [row(4), row(3), ...(merged && environmentId === "b" ? [] : [row(2)]), row(1)];
+    return environmentId === "a" ? reloadOfA.then(() => ({ entries })) : { entries };
+  });
+  await act(async () => probe.latest.onRefresh());
+  await act(async () => probe.latest.loadMore());
+  expect(probe.latest.entries).toHaveLength(8);
+
+  merged = true;
+  await act(async () => probe.refreshHead(0));
+  // "b" answers its new head while the re-read of "a" is still on its way.
+  await act(async () => probe.refreshHead(1));
+  expect(probe.latest.entries).toHaveLength(8);
+  await act(async () => answerReload());
+  expect(
+    probe.latest.entries.map((entry) => `${entry.environmentId}#${entry.number}`).toSorted(),
+  ).toEqual(["a#1", "a#2", "a#3", "a#4", "b#1", "b#3", "b#4"]);
 });

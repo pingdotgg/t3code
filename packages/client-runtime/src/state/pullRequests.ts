@@ -62,10 +62,15 @@ import {
   revalidateOnMount,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
+import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
 import {
+  PR_LIST_PAGE_SIZE,
+  continuedReloadPullRequestListInput,
+  mergePullRequestListEntries,
   reloadPullRequestListInput,
   reloadedPullRequestListPages,
   shownPullRequestListPages,
+  unreloadedPullRequestListPages,
   type PullRequestListPages,
 } from "../pullRequestList.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
@@ -255,10 +260,13 @@ export function pullRequestHostAnswer<A>(reader: Atom.Atom<A>): Atom.Atom<A> {
   return (uneditedReaders.get(reader) ?? reader) as Atom.Atom<A>;
 }
 
+const LIST_READ_TIMEOUT = "45 seconds";
+const RELOAD_CONTINUATIONS = 5;
+
 /**
- * A refreshed head only vouches for a list's first page. Reads again, in one request per list,
- * everything loaded past it, so a row merged or closed on a later page leaves and the others show
- * their current status.
+ * A refreshed head only vouches for a list's first page. Reads again everything loaded past it,
+ * so a row merged or closed on a later page leaves and the others show their current status.
+ * A list whose head moves again meanwhile stays stale, for the caller to reload once more.
  */
 export async function reloadStalePullRequestListPages<
   Target extends { readonly input: PullRequestListInput },
@@ -278,24 +286,45 @@ export async function reloadStalePullRequestListPages<
       registry.get(atoms.pages(target)),
       AsyncResult.getOrElse(registry.get(pullRequestHostAnswer(atoms.list(target))), () => null),
     );
+  const read = async (target: Target, input: PullRequestListInput) => {
+    const response = await executeAtomQuery(
+      registry,
+      pullRequestHostAnswer(atoms.list({ ...target, input })),
+      { signal, refresh: true, reportFailure: false },
+    );
+    // An environment that could not read a project answers without its rows.
+    return response._tag === "Failure" || response.value.errors.length > 0 ? null : response.value;
+  };
   await Promise.all(
     targets.map(async (target) => {
       const stale = shown(target);
       if (!stale?.stale) return;
       const input = reloadPullRequestListInput(stale, target.input);
-      const response = await executeAtomQuery(
-        registry,
-        pullRequestHostAnswer(atoms.list({ ...target, input })),
-        { signal, refresh: true, reportFailure: false },
-      );
+      const first = await read(target, input);
+      let answer: Pick<PullRequestListResult, "entries" | "nextCursors" | "truncated"> | null =
+        first;
+      // A host can stop short of the limit and say where to carry on from.
+      for (let round = 0; answer !== null && round < RELOAD_CONTINUATIONS; round++) {
+        const next = continuedReloadPullRequestListInput(stale, answer, target.input);
+        if (next === null || signal.aborted) break;
+        const page = await read(target, next);
+        if (page === null || page.entries.length === 0) break;
+        answer = {
+          entries: mergePullRequestListEntries(answer.entries, page.entries),
+          nextCursors: page.nextCursors,
+          truncated: page.truncated,
+        };
+      }
       const pages = shown(target);
-      // An environment that could not read a project answers without its rows, which are kept.
-      if (signal.aborted || response._tag === "Failure" || response.value.errors.length > 0) return;
-      if (pages)
+      if (signal.aborted || pages === null) return;
+      if (answer === null) {
+        registry.set(atoms.pages(target), unreloadedPullRequestListPages(pages));
+      } else if (pages.head === stale.head || pages.head === first) {
         registry.set(
           atoms.pages(target),
-          reloadedPullRequestListPages(pages, response.value, input),
+          reloadedPullRequestListPages(pages, answer, input.limit ?? PR_LIST_PAGE_SIZE),
         );
+      }
     }),
   );
 }
@@ -2018,6 +2047,27 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         label: listLabel,
         persistence: listPersistence,
         tag: WS_METHODS.pullRequestsList,
+        // A connection can stay up while one read never answers, and a list would then load
+        // without end. Failing it lets the list say so and be asked again.
+        execute: (input) =>
+          request(WS_METHODS.pullRequestsList, input).pipe(
+            Effect.timeoutOrElse({
+              duration: LIST_READ_TIMEOUT,
+              orElse: () =>
+                EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+                  Effect.flatMap((supervisor) =>
+                    Effect.fail(
+                      new EnvironmentRpcUnavailableError({
+                        environmentId: supervisor.target.environmentId,
+                        ...translatableMessage(
+                          msg`${{ host: supervisor.target.label }} took too long to list pull requests.`,
+                        ),
+                      }),
+                    ),
+                  ),
+                ),
+            }),
+          ),
         staleTimeMs: 30_000,
         refreshTrigger: ({ environmentId, input }) =>
           input.cursors === undefined ? listRefreshTrigger({ environmentId, input }) : undefined,

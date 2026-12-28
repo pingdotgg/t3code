@@ -459,6 +459,11 @@ export function PullRequestsScreen(
                 }
                 variant="plain"
               />
+              {result.error ? (
+                <View className="items-center pt-4">
+                  <Button label={gt`Try again`} onPress={result.onRefresh} />
+                </View>
+              ) : null}
             </View>
           )
         }

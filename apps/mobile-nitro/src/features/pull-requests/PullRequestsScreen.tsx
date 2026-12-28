@@ -82,7 +82,12 @@ type Rows = {
     readonly selected: boolean;
   };
   notice: { readonly message: string };
-  message: { readonly icon: string; readonly title: string; readonly detail: string };
+  message: {
+    readonly icon: string;
+    readonly title: string;
+    readonly detail: string;
+    readonly retry?: true;
+  };
   skeleton: { readonly index: number };
   more: { readonly loading: boolean; readonly error: string | null };
 };
@@ -127,7 +132,8 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   message: (left, right) =>
     left.data.icon === right.data.icon &&
     left.data.title === right.data.title &&
-    left.data.detail === right.data.detail,
+    left.data.detail === right.data.detail &&
+    left.data.retry === right.data.retry,
   skeleton: (left, right) => left.data.index === right.data.index,
   more: (left, right) =>
     left.data.loading === right.data.loading && left.data.error === right.data.error,
@@ -149,7 +155,21 @@ function sameListItem<Key extends keyof Rows & string>(
 const LoadMoreContext = createContext<{
   readonly loadMore: () => void;
   readonly retry: () => void;
-}>({ loadMore: () => {}, retry: () => {} });
+  readonly refresh: () => void;
+}>({ loadMore: () => {}, retry: () => {}, refresh: () => {} });
+
+function MessageRow(props: Rows["message"]) {
+  const m = useMessages();
+  const { refresh } = useContext(LoadMoreContext);
+  return (
+    <ListMessage
+      icon={props.icon}
+      title={props.title}
+      detail={props.detail}
+      {...(props.retry ? { actionLabel: m(msg("Try again")), onAction: refresh } : {})}
+    />
+  );
+}
 
 function MoreRow(props: Rows["more"]) {
   const { loadMore, retry } = useContext(LoadMoreContext);
@@ -169,9 +189,7 @@ const renderers: ListRenderers<Rows> = {
     <PullRequestRow entry={item.data.entry} selected={item.data.selected} />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
-  message: ({ item }) => (
-    <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
-  ),
+  message: ({ item }) => <MessageRow {...item.data} />,
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   more: ({ item }) => <MoreRow loading={item.data.loading} error={item.data.error} />,
 };
@@ -342,11 +360,12 @@ export function PullRequestsScreen() {
                 title: m(msg("Environment offline")),
                 detail: m(msg("Reconnect to load pull requests that aren't saved on this device.")),
               }
-            : listing === null && list.failures.length > 0
+            : list.failures.length > 0
               ? {
                   icon: "exclamationmark.triangle",
                   title: m(msg("Couldn't load pull requests")),
                   detail: list.failures.join("\n"),
+                  retry: true as const,
                 }
               : {
                   icon: "arrow.triangle.pull",
@@ -372,10 +391,11 @@ export function PullRequestsScreen() {
   const notices = useMemo(
     () =>
       pullRequestListNotices(
-        list.loadMoreError === null && listing !== null ? list.failures : [],
+        // With no rows the failures are the list's own message, which offers to try again.
+        list.loadMoreError === null && listing !== null && entries.length > 0 ? list.failures : [],
         listing?.errors ?? [],
       ),
-    [list.failures, list.loadMoreError, listing],
+    [entries.length, list.failures, list.loadMoreError, listing],
   );
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
@@ -448,8 +468,9 @@ export function PullRequestsScreen() {
     () => ({
       loadMore: () => loadMore(false),
       retry: () => loadMore(true),
+      refresh: onRefresh,
     }),
-    [loadMore],
+    [loadMore, onRefresh],
   );
   const listBottomPadding = useListBottomPadding(24);
   const pullRequestsList = useMemo(
