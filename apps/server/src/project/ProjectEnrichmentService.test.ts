@@ -1,11 +1,8 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -14,8 +11,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProjectEnrichment from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
-import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 const identity = (workspaceRoot: string, version = 1): RepositoryIdentity => ({
   canonicalKey: `example.test/v${version}${workspaceRoot}`,
@@ -53,62 +48,7 @@ const layer = (
 ) =>
   Layer.effect(ProjectEnrichment.ProjectEnrichmentService, ProjectEnrichment.make(options)).pipe(
     Layer.provide(metadataLayer),
-    Layer.provide(NodeServices.layer),
   );
-
-it.effect("background enrichment makes no file call into a Linux FUSE mount", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const local = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-enrichment-local-" });
-    const mountPoint = "/mnt/drive";
-    const entered: Array<string> = [];
-    const record =
-      <A, E>(call: (file: string) => Effect.Effect<A, E>) =>
-      (file: string) =>
-        Effect.suspend(() => {
-          if (file.startsWith(mountPoint)) entered.push(file);
-          return call(file);
-        });
-    const mounted = FileSystem.FileSystem.of({
-      ...fileSystem,
-      stat: record(fileSystem.stat),
-      exists: record(fileSystem.exists),
-      readLink: record(fileSystem.readLink),
-      readFileString: (file, encoding) =>
-        file === "/proc/self/mountinfo"
-          ? Effect.succeed(`98 27 0:51 / ${mountPoint} rw - fuse.rclone gdrive: rw\n`)
-          : record((target) => fileSystem.readFileString(target, encoding))(file),
-    });
-    const layerRealResolvers = Layer.effect(
-      ProjectEnrichment.ProjectEnrichmentService,
-      ProjectEnrichment.make({ concurrency: 1 }),
-    ).pipe(
-      Layer.provide(
-        Layer.merge(
-          RepositoryIdentityResolver.layer,
-          ProjectFaviconResolver.layer.pipe(
-            Layer.provide(WorkspacePaths.layer),
-            Layer.provide(T3ProjectFileLoader.layer),
-          ),
-        ),
-      ),
-      Layer.provide(Layer.succeed(FileSystem.FileSystem, mounted)),
-    );
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
-      const available = yield* service.getAvailable(`${mountPoint}/project`);
-      assert.isFalse(available.repositoryIdentityResolved);
-      // Each lane has one worker here, so the local folder resolves after the mounted project.
-      yield* service.request(local);
-      yield* waitForAvailable(service, local, (value) => value.repositoryIdentityResolved);
-      assert.deepEqual(entered, []);
-    }).pipe(
-      Effect.provide(layerRealResolvers),
-      Effect.provideService(HostProcess.Platform, "linux"),
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
 
 it.effect("publishes repository completion while favicon enrichment is still pending", () =>
   Effect.gen(function* () {

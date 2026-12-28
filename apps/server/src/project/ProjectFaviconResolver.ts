@@ -8,7 +8,6 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -434,12 +433,6 @@ const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const projectFileLoader = yield* T3ProjectFileLoader.T3ProjectFileLoader;
 
-  const isOnFuseMount = (target: string) =>
-    WorkspacePaths.isOnFuseMount(target).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-
   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href.trim())) return [];
@@ -486,7 +479,12 @@ const make = Effect.gen(function* () {
       if (Option.isNone(candidate)) {
         continue;
       }
-      const stats = yield* optionOnMissing(fileSystem.stat(candidate.value.absolutePath)).pipe(
+      const stats = yield* optionOnMissing(
+        WorkspacePaths.projectFolderProbe(
+          projectCwd,
+          fileSystem.stat(candidate.value.absolutePath),
+        ),
+      ).pipe(
         Effect.mapError(
           (cause) =>
             new ProjectFaviconResolutionError({
@@ -525,7 +523,9 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    const stats = yield* optionOnMissing(fileSystem.stat(sourcePath.absolutePath)).pipe(
+    const stats = yield* optionOnMissing(
+      WorkspacePaths.projectFolderProbe(projectCwd, fileSystem.stat(sourcePath.absolutePath)),
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -569,28 +569,14 @@ const make = Effect.gen(function* () {
     return yield* findExistingFile(projectCwd, candidates, "workspace");
   });
 
-  // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
-  // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
-  // rest finish on their own after a hit rather than being interrupted into failed trace spans.
-  const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
-    items: ReadonlyArray<A>,
-    probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
-  ) {
-    const fibers = yield* Effect.forEach(items, (item) => Effect.forkDetach(probe(item)));
-    for (const fiber of fibers) {
-      const found = yield* Fiber.join(fiber);
-      if (found) {
-        return found;
-      }
-    }
-    return null;
-  });
-
   const resolvePathUncached = Effect.fn("ProjectFaviconResolver.resolvePathUncached")(function* (
     cwd: string,
     faviconPath?: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
-    const projectCwd = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(
+    const projectCwd = yield* WorkspacePaths.projectFolderProbe(
+      cwd,
+      workspacePaths.normalizeWorkspaceRoot(cwd),
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -600,8 +586,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    // A chosen icon can be an absolute path outside the project.
-    if (faviconPath !== undefined && !(yield* isOnFuseMount(faviconPath))) {
+    if (faviconPath !== undefined) {
       const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem");
       if (existing) {
         return existing;
@@ -630,18 +615,18 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
-      findExistingFile(projectCwd, [candidate], "workspace"),
-    );
+    // One at a time: a file call can't be cancelled, so each one started at once into a stalled
+    // folder would hold a thread. The folder's probe would queue them anyway.
+    const wellKnown = yield* findExistingFile(projectCwd, FAVICON_CANDIDATES, "workspace");
     if (wellKnown) {
       return wellKnown;
     }
 
-    const sourceDeclared = yield* firstInOrder(ICON_SOURCE_FILES, (sourceFile) =>
-      findIconFromSource(projectCwd, sourceFile),
-    );
-    if (sourceDeclared) {
-      return sourceDeclared;
+    for (const sourceFile of ICON_SOURCE_FILES) {
+      const sourceDeclared = yield* findIconFromSource(projectCwd, sourceFile);
+      if (sourceDeclared) {
+        return sourceDeclared;
+      }
     }
 
     return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
@@ -668,22 +653,15 @@ const make = Effect.gen(function* () {
   const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
     "ProjectFaviconResolver.resolvePath",
   )(function* (cwd, faviconPath) {
-    // Icons are optional, and a file call into a stalled FUSE mount never returns. Only a chosen
-    // image stored off the mount can be checked without one.
-    if (yield* isOnFuseMount(cwd)) {
-      return faviconPath !== undefined &&
-        path.isAbsolute(faviconPath) &&
-        !(yield* isOnFuseMount(faviconPath))
-        ? yield* findExistingFile(cwd, [faviconPath], "filesystem")
-        : null;
-    }
     const key = faviconCacheKey(cwd, faviconPath);
     const cached = yield* Cache.get(faviconCache, key);
     if (cached === null) {
       return null;
     }
 
-    const stats = yield* optionOnMissing(fileSystem.stat(cached)).pipe(
+    const stats = yield* optionOnMissing(
+      WorkspacePaths.projectFolderProbe(cwd, fileSystem.stat(cached)),
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({

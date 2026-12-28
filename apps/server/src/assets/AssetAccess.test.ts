@@ -21,7 +21,9 @@ import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon"
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -1578,79 +1580,49 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "issues no icon from a Linux FUSE mount without a file call, except one chosen off the mount",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-fuse-" });
-        yield* fileSystem.writeFileString(path.join(root, "favicon.svg"), "<svg>a</svg>");
-        const issuedBefore = yield* issueAssetUrl({
-          resource: { _tag: "project-favicon", cwd: root },
-        });
-        const [token, fileName] = issuedBefore.relativeUrl
-          .slice(`${ASSET_ROUTE_PREFIX}/`.length)
-          .split("/");
+  it.effect("holds one file call for icons of a project folder that stops answering", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stalled = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-stalled-" });
+      const healthy = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-healthy-" });
+      yield* fileSystem.writeFileString(path.join(healthy, "favicon.svg"), "<svg>a</svg>");
+      let callsIntoStalled = 0;
+      const entered = yield* Deferred.make<void>();
+      const stalledFileSystem = FileSystem.FileSystem.of({
+        ...fileSystem,
+        stat: (file) =>
+          file === stalled
+            ? Effect.suspend(() => {
+                callsIntoStalled++;
+                return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
+              })
+            : fileSystem.stat(file),
+      });
+      const issue = (cwd: string) => issueAssetUrl({ resource: { _tag: "project-favicon", cwd } });
 
-        const chosenIcon = path.join(
-          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-chosen-" }),
-          "logo.svg",
+      yield* Effect.gen(function* () {
+        const first = yield* issue(stalled).pipe(
+          Effect.flip,
+          Effect.forkChild({ startImmediately: true }),
         );
-        yield* fileSystem.writeFileString(chosenIcon, "<svg>b</svg>");
-        const canonicalRoot = yield* fileSystem.realPath(root);
-        const enteredMount = (file: string) =>
-          file.startsWith(root) || file.startsWith(canonicalRoot)
-            ? Effect.die(`file call into ${file}`)
-            : undefined;
-        const mounted = FileSystem.FileSystem.of({
-          ...fileSystem,
-          stat: (file) => enteredMount(file) ?? fileSystem.stat(file),
-          realPath: (file) => enteredMount(file) ?? fileSystem.realPath(file),
-          readFile: (file) => enteredMount(file) ?? fileSystem.readFile(file),
-          readFileString: (file, encoding) =>
-            file === "/proc/self/mountinfo"
-              ? Effect.succeed(
-                  [root, canonicalRoot]
-                    .map(
-                      (mountPoint) =>
-                        `98 27 0:51 / ${mountPoint.replaceAll("\\", "\\134")} rw - fuse.rclone gdrive: rw\n`,
-                    )
-                    .join(""),
-                )
-              : fileSystem.readFileString(file, encoding),
-        });
-
-        yield* Effect.gen(function* () {
-          const issued = yield* issueAssetUrl({
-            resource: { _tag: "project-favicon", cwd: root },
-          });
-          expect(issued.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`)).toBe(true);
-          expect(yield* resolveAsset(token!, fileName!)).toBeNull();
-
-          const chosen = yield* issueAssetUrl({
-            resource: { _tag: "project-favicon", cwd: root },
-            projectFaviconPath: chosenIcon,
-          });
-          const [chosenToken, chosenFileName] = chosen.relativeUrl
-            .slice(`${ASSET_ROUTE_PREFIX}/`.length)
-            .split("/");
-          expect(yield* resolveAsset(chosenToken!, chosenFileName!)).toEqual({
-            kind: "file",
-            path: yield* fileSystem.realPath(chosenIcon),
-          });
-        }).pipe(
-          // Fresh: the suite's resolver is already built on the real file system.
-          Effect.provide(
-            Layer.fresh(ProjectFaviconResolver.layer).pipe(
-              Layer.provide(Layer.fresh(WorkspacePaths.layer)),
-              Layer.provide(Layer.fresh(T3ProjectFileLoader.layer)),
-            ),
+        yield* Deferred.await(entered);
+        yield* TestClock.adjust("10 seconds");
+        expect((yield* Fiber.join(first))._tag).toBe("AssetWorkspaceRootNormalizationError");
+        yield* issue(stalled).pipe(Effect.flip);
+        expect(callsIntoStalled).toBe(1);
+        expect((yield* issue(healthy)).sourcePath).toBe("favicon.svg");
+      }).pipe(
+        // Fresh: the suite's layers are already built on the real file system.
+        Effect.provide(
+          Layer.fresh(ProjectFaviconResolver.layer).pipe(
+            Layer.provideMerge(Layer.fresh(WorkspacePaths.layer)),
+            Layer.provide(Layer.fresh(T3ProjectFileLoader.layer)),
           ),
-          Effect.provideService(FileSystem.FileSystem, mounted),
-          Effect.provideService(HostProcess.Platform, "linux"),
-        );
-      }).pipe(Effect.provide(layerTest)),
+        ),
+        Effect.provideService(FileSystem.FileSystem, stalledFileSystem),
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("serves a host's credentialed media through that host's driver", () => {

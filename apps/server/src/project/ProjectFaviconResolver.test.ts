@@ -1,13 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-
-import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -60,64 +61,56 @@ const makeRecordingTracer = () => {
   return { ended, tracer };
 };
 
-// A folder on a FUSE mount, where every file call fails the test instead of waiting forever.
-const layerFuseMounted = (mountPoint: string) =>
-  // Fresh: the suite's layers are already built on the real file system.
-  Layer.fresh(ProjectFaviconResolver.layer).pipe(
-    Layer.provide(Layer.fresh(WorkspacePaths.layer)),
-    Layer.provide(Layer.fresh(T3ProjectFileLoader.layer)),
-    Layer.provide(
-      Layer.effect(
-        FileSystem.FileSystem,
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const enteredMount = (file: string) =>
-            file.startsWith(mountPoint) ? Effect.die(`file call into ${file}`) : undefined;
-          return FileSystem.FileSystem.of({
-            ...fileSystem,
-            stat: (file) => enteredMount(file) ?? fileSystem.stat(file),
-            readFileString: (file, encoding) =>
-              file === "/proc/self/mountinfo"
-                ? Effect.succeed(
-                    [
-                      "27 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
-                      `98 27 0:51 / ${mountPoint.replaceAll("\\", "\\134").replaceAll(" ", "\\040")} rw,nosuid,nodev - fuse.rclone gdrive: rw,user_id=1000`,
-                      "",
-                    ].join("\n"),
-                  )
-                : (enteredMount(file) ?? fileSystem.readFileString(file, encoding)),
-          });
-        }),
-      ),
-    ),
-    Layer.provideMerge(Layer.succeed(HostProcess.Platform, "linux")),
-  );
-
 it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
-  describe("FUSE mounts", () => {
-    it.effect(
-      "makes no file call into a Linux FUSE mount and keeps a chosen icon stored off it",
-      () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const mountPoint = path.join(yield* makeTempDir, "Google Drive");
-          const cwd = path.join(mountPoint, "project");
-          yield* writeTextFile(cwd, "favicon.svg", "<svg>favicon</svg>");
-          const local = yield* makeTempDir;
-          yield* writeTextFile(local, "favicon.svg", "<svg>favicon</svg>");
+  describe("stalled folders", () => {
+    it.effect("holds one file call in a folder that stops answering, and other folders work", () =>
+      Effect.gen(function* () {
+        const realFileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stalled = yield* makeTempDir;
+        const healthy = yield* makeTempDir;
+        yield* writeTextFile(healthy, "favicon.svg", "<svg>favicon</svg>");
+        let callsIntoStalled = 0;
+        const entered = yield* Deferred.make<void>();
+        // Fresh: the suite's resolver is already built on the real file system.
+        const layerStalled = Layer.fresh(ProjectFaviconResolver.layer).pipe(
+          Layer.provide(Layer.fresh(WorkspacePaths.layer)),
+          Layer.provide(Layer.fresh(T3ProjectFileLoader.layer)),
+          Layer.provide(
+            Layer.succeed(
+              FileSystem.FileSystem,
+              FileSystem.FileSystem.of({
+                ...realFileSystem,
+                stat: (file) =>
+                  file.startsWith(`${stalled}${path.sep}`)
+                    ? Effect.suspend(() => {
+                        callsIntoStalled++;
+                        return Deferred.succeed(entered, undefined).pipe(
+                          Effect.andThen(Effect.never),
+                        );
+                      })
+                    : realFileSystem.stat(file),
+              }),
+            ),
+          ),
+        );
 
-          yield* Effect.gen(function* () {
-            const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-            expect(yield* resolver.resolvePath(cwd)).toBeNull();
-            expect(yield* resolver.resolvePath(cwd, path.join(local, "favicon.svg"))).toBe(
-              path.join(local, "favicon.svg"),
-            );
-            // A sibling whose name starts with the mount point's is not on the mount.
-            expect(yield* resolver.resolvePath(local, path.join(cwd, "favicon.svg"))).toBe(
-              path.join(local, "favicon.svg"),
-            );
-          }).pipe(Effect.provide(layerFuseMounted(mountPoint)));
-        }),
+        yield* Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const lookup = yield* resolver
+            .resolvePath(stalled)
+            .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(entered);
+          yield* TestClock.adjust("10 seconds");
+          expect((yield* Fiber.join(lookup)).operation).toBe("stat-candidate");
+          expect(callsIntoStalled).toBe(1);
+
+          // The first call never returned, so the next lookup fails without starting another.
+          yield* resolver.resolvePath(stalled).pipe(Effect.flip);
+          expect(callsIntoStalled).toBe(1);
+          expect(yield* resolver.resolvePath(healthy)).toBe(path.join(healthy, "favicon.svg"));
+        }).pipe(Effect.provide(layerStalled));
+      }),
     );
   });
 

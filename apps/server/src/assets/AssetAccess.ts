@@ -789,20 +789,18 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
-      // No file call may enter a FUSE mount for an icon, so its root is taken as given. The
-      // resolver then finds at most a chosen image stored off the mount.
-      const onFuseMount = yield* WorkspacePaths.isOnFuseMount(input.resource.cwd);
-      const workspaceRoot = onFuseMount
-        ? input.resource.cwd
-        : yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
-            Effect.mapError(
-              (cause) =>
-                new AssetWorkspaceRootNormalizationError({
-                  resource: input.resource,
-                  cause,
-                }),
-            ),
-          );
+      const workspaceRoot = yield* WorkspacePaths.projectFolderProbe(
+        input.resource.cwd,
+        workspacePaths.normalizeWorkspaceRoot(input.resource.cwd),
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new AssetWorkspaceRootNormalizationError({
+              resource: input.resource,
+              cause,
+            }),
+        ),
+      );
       const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
       // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
       // Once it lands, a miss cached before (by enrichment) is stale too.
@@ -868,17 +866,15 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           : {
               version: 1,
               kind: "project-favicon",
-              workspaceRoot: onFuseMount
-                ? workspaceRoot
-                : yield* canonicalPath(workspaceRoot).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new AssetWorkspaceResolutionError({
-                          resource: input.resource,
-                          cause,
-                        }),
-                    ),
-                  ),
+              workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AssetWorkspaceResolutionError({
+                      resource: input.resource,
+                      cause,
+                    }),
+                ),
+              ),
               relativePath,
               expiresAt,
             };
@@ -1072,8 +1068,6 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   if (claims.kind === "project-favicon") {
     if (claims.relativePath === null) return null;
-    // A URL issued before the folder was known to be on a FUSE mount.
-    if (yield* WorkspacePaths.isOnFuseMount(claims.workspaceRoot)) return null;
     const faviconPath = yield* resolveCanonicalWorkspaceFileForRequest({
       workspaceRoot: claims.workspaceRoot,
       relativePath: claims.relativePath,
@@ -1082,7 +1076,6 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   }
 
   if (claims.kind === "project-favicon-external") {
-    if (yield* WorkspacePaths.isOnFuseMount(claims.filePath)) return null;
     const faviconPath = yield* resolveCanonicalFile(claims.filePath).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to resolve canonical asset path.", {

@@ -129,10 +129,16 @@ const PROJECT_FILE_TIMEOUT_MS = 10_000;
 // So one runs at a time and keeps the permit until it returns, also after its caller gave up. The
 // limit counts from when a call gets the permit: slow calls queue, all fail while one is overdue.
 // WorkspaceFolders limits its scans apart from this, because turns wait for those.
-const projectFilePermit = Semaphore.makeUnsafe(1);
-let projectFileCallStartedAt: number | undefined;
-export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
+interface FileProbe {
+  readonly permit: Semaphore.Semaphore;
+  startedAt: number | undefined;
+}
+const makeFileProbe = (): FileProbe => ({ permit: Semaphore.makeUnsafe(1), startedAt: undefined });
+
+const probeWith = Effect.fnUntraced(function* <A, E, R>(
+  probe: FileProbe,
   call: Effect.Effect<A, E, R>,
+  settled: Effect.Effect<void>,
 ) {
   const timedOut = PlatformError.systemError({
     _tag: "TimedOut",
@@ -142,22 +148,23 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
   const overdue = Effect.gen(function* () {
     while (true) {
       const now = yield* Clock.currentTimeMillis;
-      const remaining = (projectFileCallStartedAt ?? now) + PROJECT_FILE_TIMEOUT_MS - now;
+      const remaining = (probe.startedAt ?? now) + PROJECT_FILE_TIMEOUT_MS - now;
       if (remaining <= 0) return yield* timedOut;
       yield* Effect.sleep(remaining);
     }
   });
   const held = Effect.gen(function* () {
-    projectFileCallStartedAt = yield* Clock.currentTimeMillis;
+    probe.startedAt = yield* Clock.currentTimeMillis;
     return yield* call;
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {
-        projectFileCallStartedAt = undefined;
+        probe.startedAt = undefined;
       }),
     ),
     Effect.uninterruptible,
-    projectFilePermit.withPermit,
+    probe.permit.withPermit,
+    Effect.ensuring(settled),
   );
   return yield* Effect.acquireUseRelease(
     Effect.forkDetach(held),
@@ -166,57 +173,27 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
   );
 });
 
-const FUSE_MOUNTS_TTL_MS = 10_000;
-const fuseMountReads = new WeakMap<
-  FileSystem.FileSystem,
-  { readonly expiresAt: number; readonly mountPoints: Fiber.Fiber<ReadonlyArray<string>> }
->();
+const projectFiles = makeFileProbe();
+export const projectFileProbe = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+  probeWith(projectFiles, call, Effect.void);
 
-// A line is `<id> <parent> <dev> <root> <mount point> <options> - <type> <source> <options>`,
-// with space, tab, newline and backslash in the mount point written as octal escapes.
-const fuseMountPoints = (mountInfo: string) =>
-  mountInfo.split("\n").flatMap((line) => {
-    const [mount, fileSystemFields] = line.split(" - ");
-    const mountPoint = mount?.split(" ")[4];
-    const type = fileSystemFields?.split(" ")[0];
-    if (mountPoint === undefined || (type !== "fuse" && !type?.startsWith("fuse."))) return [];
-    return [
-      mountPoint.replace(/\\([0-7]{3})/g, (_, octal: string) =>
-        String.fromCharCode(Number.parseInt(octal, 8)),
-      ),
-    ];
+// The same limit per project folder, for the `stat` calls of icon lookup: a stalled folder holds one
+// thread, not all four, and other folders' lookups don't wait for it. An entry lives until its
+// last call returned, so a folder whose call is stuck keeps failing fast instead of starting more.
+const projectFolders = new Map<string, { readonly probe: FileProbe; calls: number }>();
+export const projectFolderProbe = <A, E, R>(folder: string, call: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    const entry = projectFolders.get(folder) ?? { probe: makeFileProbe(), calls: 0 };
+    projectFolders.set(folder, entry);
+    entry.calls++;
+    return probeWith(
+      entry.probe,
+      call,
+      Effect.sync(() => {
+        if (--entry.calls === 0) projectFolders.delete(folder);
+      }),
+    );
   });
-
-// A file call into a FUSE mount (rclone, sshfs) waits in the kernel for its daemon and can't be
-// cancelled or frozen: a stalled one holds a libuv thread and fails every suspend. So optional work
-// asks this first. It matches by name, and reads the mount table at most once per ten seconds; the
-// kernel answers that itself. `fuseblk` (NTFS, exFAT) is a local disk. Untraced: a map read.
-export const isOnFuseMount = Effect.fnUntraced(function* (target: string) {
-  if ((yield* HostProcess.Platform) !== "linux") return false;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const now = yield* Clock.currentTimeMillis;
-  let read = fuseMountReads.get(fileSystem);
-  if (read === undefined || read.expiresAt <= now) {
-    read = {
-      expiresAt: now + FUSE_MOUNTS_TTL_MS,
-      mountPoints: yield* Effect.forkDetach(
-        fileSystem.readFileString("/proc/self/mountinfo").pipe(
-          Effect.map(fuseMountPoints),
-          Effect.orElseSucceed((): ReadonlyArray<string> => []),
-        ),
-      ),
-    };
-    fuseMountReads.set(fileSystem, read);
-  }
-  const mountPoints = yield* Fiber.join(read.mountPoints);
-  const resolved = path.resolve(expandHomePath(target, yield* HostProcess.HomeDirectory));
-  return mountPoints.some(
-    (mountPoint) =>
-      resolved === mountPoint ||
-      resolved.startsWith(mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`),
-  );
-});
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
