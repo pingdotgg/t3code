@@ -286,6 +286,15 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
+  it("reports a conflict the first read finds while the watch waits for checks", () => {
+    const first = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksPending: true }),
+      detail({ checks: [], mergeability: "conflicting" }),
+      noRemarks,
+    );
+    assert.deepEqual(first.changes, [{ kind: "conflicting" }]);
+  });
+
   it("reports remarks after the watch started while baselining checks and conflicts", () => {
     const green = detail({
       checks: [check("test", "success")],
