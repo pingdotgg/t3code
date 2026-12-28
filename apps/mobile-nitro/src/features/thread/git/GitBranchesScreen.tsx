@@ -179,7 +179,8 @@ export function GitBranchesScreen() {
               : {})}
         >
           {branches.map((branch) => {
-            const elsewhere = branch.worktreePath !== null && branch.worktreePath !== cwd;
+            const elsewhere =
+              !branch.current && branch.worktreePath !== null && branch.worktreePath !== cwd;
             return (
               <ChoiceRow
                 key={branch.name}
