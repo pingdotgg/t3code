@@ -1,4 +1,12 @@
 {
+  "4a73addfba33d2e8": "Quadrate",
+  "12e60a73fb110baf": "Symbole",
+  "e121f6483a0f9d1c": "Zeichen für erledigte Schritte",
+  "039a90c6fe8b8ad9": "tool aufruf symbole icons quadrate punkte raster pixel zeichen erledigt fertig schritte",
+  "3bdf33a99e98fbb3": "Das Zeichen neben einem erledigten Schritt. Laufende Schritte zeigen immer bewegte Quadrate.",
+  "59df7fcb411c5502": "„Braucht dich“ und „In Arbeit“ über den Ordnern",
+  "84500be061f111fc": "beta schlichte seitenleiste ordner status bereiche oben laufend aufmerksamkeit",
+  "5931ccd71aa0b1b2": "Threads, die dich brauchen oder laufen, rücken über die Ordner und kehren danach zurück.",
   "dbb8688c3c66f463": "Erstellt für T3 Code",
   "488894c9b68517b1": "Automatische Updates",
   "f03431561ec6c1d5": "Installiert neue Versionen von Better T3, während du weg bist.",
