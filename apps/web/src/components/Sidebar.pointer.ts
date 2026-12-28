@@ -8,6 +8,11 @@ type Options = {
   distance: number;
   /** The handle is `touch-none`: the browser never scrolls with a finger that starts there. */
   touchNone?: boolean;
+  /**
+   * Start only on a second move in a row past `distance`. In macOS fullscreen on a second display,
+   * Electron follows a press near the top edge with one move far from the pointer (electron#55100).
+   */
+  ignoreLoneMove?: boolean;
   onAttach: (sensor: SidebarPointerSensor) => void;
   onFinish: (started: boolean) => void;
   /** Return true to claim the move and hide this position from sorting. */
@@ -33,6 +38,7 @@ export class SidebarPointerSensor {
   autoScrollEnabled = true;
   private phase: "pending" | "dragging" | "finished" = "pending";
   private movesPastSlop = 0;
+  private movesPastDistance = 0;
   private readonly pointer: PointerEvent;
   private readonly document: Document;
   private readonly window: Window;
@@ -83,10 +89,12 @@ export class SidebarPointerSensor {
         y: event.clientY - this.pointer.clientY,
       };
       const distance = Math.hypot(offset.x, offset.y);
+      this.movesPastDistance =
+        distance > this.props.options.distance ? this.movesPastDistance + 1 : 0;
       const starts =
         this.pointer.pointerType === "touch" && !this.props.options.touchNone
           ? distance > TOUCH_SLOP && ++this.movesPastSlop > TOUCH_MOVES_BEFORE_DRAG
-          : distance > this.props.options.distance;
+          : this.movesPastDistance > (this.props.options.ignoreLoneMove ? 1 : 0);
       if (!starts) {
         this.props.onPending(
           this.props.active,
