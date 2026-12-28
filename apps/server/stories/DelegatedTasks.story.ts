@@ -517,11 +517,30 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect.each([{ answered: false }, { answered: true }])(
-    "[#67638] offers a result again only when a restart cut its task_status call (answered: $answered)",
-    ({ answered }) => {
+  it.effect.each([
+    { through: "tool", answered: false },
+    { through: "terminal", answered: false },
+    { through: "terminal", answered: true },
+  ])(
+    "[#67638] offers a result again only when a restart cut its task_status call ($through, answered: $answered)",
+    ({ through, answered }) => {
       const parent = Thread.ref("cut-read-parent");
       const child = Thread.ref("cut-read-child");
+      const taskId = "node:delegated-task:delegated-restart-regressions-on%3Adelegate%3A3";
+      const readResult = (status: "running" | "completed") =>
+        Story.emit(
+          Provider.turnItem(parent, {
+            id: "read-result",
+            status,
+            ...(through === "tool"
+              ? { type: "dynamic_tool", toolName: "mcp__t3-code__task_status", input: { taskId } }
+              : {
+                  type: "command_execution",
+                  input: `'{"taskId":"${taskId}"}' | & $env:T3_ACP_MCP_CALL task_status -`,
+                  ...(status === "completed" ? { output: "REVIEW_RESULT" } : {}),
+                }),
+          }),
+        );
       return autoContinueStory(
         Story.runningTurn(parent, "delegate a review"),
         Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
@@ -532,22 +551,11 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
         Story.runs(parent, ["running", "queued"]),
 
-        // task_status commits its acknowledgement, then the server stops before it answers.
+        // task_status commits its acknowledgement before it answers.
+        Story.projection(parent, (p) => assert.equal(p.subagents[0]?.id, taskId)),
+        readResult("running"),
         Story.when(Thread.acknowledgeDelegated(parent, child)),
-        ...(answered
-          ? [
-              Story.advance("1 second"),
-              Story.emit(
-                Provider.turnItem(parent, {
-                  id: "read-result",
-                  type: "dynamic_tool",
-                  toolName: "task_status",
-                  input: {},
-                  status: "completed",
-                }),
-              ),
-            ]
-          : []),
+        ...(answered ? [readResult("completed")] : []),
         Story.reconcile("startup", { abortInFlightCalls: true }),
         Story.turnStarts(parent, /Continue where you left off/),
         Story.emit(Provider.turnCompleted(parent)),

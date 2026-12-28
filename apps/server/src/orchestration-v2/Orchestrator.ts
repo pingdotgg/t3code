@@ -4836,18 +4836,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Delegated task ${command.taskId} is not an app-owned task of thread ${command.parentThreadId}.`,
       });
     }
-    const now = yield* DateTime.now;
     // Resolving a shared answer ends this task's eligibility to take over a
     // cancelled wake. Keep it disposed so it cannot become a second owner.
     const resolution =
       command.type === "delegated_task.completion-delivery.acknowledge" &&
       task.completionDelivery?.state !== "disposed"
-        ? {
-            state: "acknowledged" as const,
-            observedByRunId: command.observedByRunId,
-            observedAt: DateTime.toEpochMillis(now),
-          }
+        ? { state: "acknowledged" as const, observedByRunId: command.observedByRunId }
         : { state: "disposed" as const, observedByRunId: null };
+    const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const {
       runs: [parentRun],

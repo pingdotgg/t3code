@@ -1,6 +1,7 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  NodeId,
   ThreadId,
   type ProviderThreadId,
   type RunAttemptId,
@@ -22,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -214,6 +216,16 @@ function resolveStaleBackgroundItemProviderInstanceId(
   return projection.providerThreads[0]?.providerInstanceId ?? projection.thread.providerInstanceId;
 }
 
+const TASK_ID_IN_COMMAND = /\\?"taskId\\?"\s*:\s*\\?"([^"\\]+)/;
+
+/** The task a T3 tool call names: directly, through the `tool_call` proxy, or in a terminal fallback. */
+function calledTaskId(input: unknown): string | undefined {
+  if (typeof input === "string") return TASK_ID_IN_COMMAND.exec(input)?.[1];
+  if (Predicate.hasProperty(input, "taskId"))
+    return typeof input.taskId === "string" ? input.taskId : undefined;
+  return Predicate.hasProperty(input, "arguments") ? calledTaskId(input.arguments) : undefined;
+}
+
 const cancelledItem = (
   item: OrchestrationV2ThreadProjection["turnItems"][number],
   now: DateTime.Utc,
@@ -327,44 +339,40 @@ export const make = Effect.gen(function* () {
 
   /**
    * task_status acknowledges a result before its answer reaches the agent, so a stop in between
-   * loses both the answer and the wake. Results a cut run asked for but shows no sign of having
-   * received are owed again; startup offers every delivery reserved here.
+   * loses both the answer and the wake. A result acknowledged for a call that is still open when
+   * its run is cut is owed again; startup offers every delivery reserved here.
    */
   const reopenUnreadResults = Effect.fn("ProviderRuntimeRecoveryService.reopenUnreadResults")(
     function* (
       thread: OrchestrationV2ThreadProjection["thread"],
+      openItems: OrchestrationV2ThreadProjection["turnItems"],
       cutRuns: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const threadId = thread.id;
-      const startedRunIds = cutRuns.flatMap((run) => (run.startedAt === null ? [] : [run.id]));
-      if (startedRunIds.length === 0 || thread.archivedAt !== null || thread.deletedAt !== null)
-        return [];
-      const { subagents } = yield* projections.getThreadRecords(threadId, ["subagents"], {
-        subagentObservedByRunIds: startedRunIds,
+      const calls = openItems.flatMap((item) => {
+        if (item.type !== "dynamic_tool" && item.type !== "command_execution") return [];
+        const { runId, startedAt } = item;
+        if (startedAt === null || !cutRuns.some((run) => run.id === runId)) return [];
+        const taskId = calledTaskId(item.input);
+        return taskId === undefined ? [] : [{ taskId, runId, startedAt }];
       });
-      if (subagents.length === 0) return [];
-      const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
-        turnItemRunIds: startedRunIds,
-        turnItemTypes: ["dynamic_tool", "assistant_message", "reasoning"],
+      if (calls.length === 0 || thread.archivedAt !== null || thread.deletedAt !== null) return [];
+      const { subagents } = yield* projections.getThreadRecords(threadId, ["subagents"], {
+        subagentIds: calls.map((call) => NodeId.make(call.taskId)),
       });
       const unread: Array<OrchestrationV2Subagent> = [];
       for (const task of subagents) {
-        const { observedByRunId, observedAt } = task.completionDelivery ?? {};
-        if (task.origin !== "app_owned" || observedByRunId == null || observedAt === undefined)
-          continue;
-        const received = turnItems.some((item) => {
-          if (item.runId !== observedByRunId) return false;
-          // A finished call, or anything the agent wrote next, proves the answer arrived.
-          const at =
-            item.type !== "dynamic_tool"
-              ? item.startedAt
-              : item.status === "completed"
-                ? item.completedAt
-                : null;
-          return at !== null && DateTime.toEpochMillis(at) > observedAt;
-        });
-        if (received || (yield* projections.hasRunInterruptRequest(threadId, observedByRunId)))
-          continue;
+        const delivery = task.completionDelivery;
+        if (task.origin !== "app_owned" || delivery?.state !== "acknowledged") continue;
+        // An acknowledgement older than the call belongs to an earlier read that was answered.
+        const call = calls.find(
+          (candidate) =>
+            candidate.taskId === task.id &&
+            candidate.runId === delivery.observedByRunId &&
+            DateTime.isGreaterThanOrEqualTo(task.updatedAt, candidate.startedAt),
+        );
+        if (call === undefined || call.runId === null) continue;
+        if (yield* projections.hasRunInterruptRequest(threadId, call.runId)) continue;
         unread.push(task);
       }
       const owed: Array<{
@@ -1168,7 +1176,11 @@ export const make = Effect.gen(function* () {
           payload: { ...task, completionWake: "always", updatedAt: now },
         });
       }
-      for (const { parentRun, tasks } of yield* reopenUnreadResults(projection.thread, runs)) {
+      for (const { parentRun, tasks } of yield* reopenUnreadResults(
+        projection.thread,
+        projection.turnItems,
+        runs,
+      )) {
         for (const task of tasks) {
           events.push({
             id: yield* allocateEventId(),

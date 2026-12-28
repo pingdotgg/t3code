@@ -738,8 +738,6 @@ export interface ProjectionRecordFilter {
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly subagentStatuses?: ReadonlyArray<OrchestrationV2Subagent["status"]>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
-  /** Only tasks whose result one of these runs acknowledged. */
-  readonly subagentObservedByRunIds?: ReadonlyArray<RunId>;
   readonly subagentRemoteResult?: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -6599,7 +6597,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               filter?.subagentRunIds,
               filter?.subagentStatuses,
               filter?.subagentChildThreadIds,
-              filter?.subagentObservedByRunIds,
             ))
             ? Effect.succeed([])
             : window === undefined
@@ -6621,20 +6618,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.subagentStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.subagentStatuses)}))`}
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
-              ${
-                filter?.subagentObservedByRunIds === undefined
-                  ? sql``
-                  : sql`AND subagent.rowid IN (
-                      -- Finds the acknowledged tasks without loading the prompts of the others.
-                      SELECT rowid FROM orchestration_v2_projection_subagents
-                        INDEXED BY orchestration_v2_projection_subagents_settled_idx
-                      WHERE thread_id = ${threadId} AND completion_delivery_state = 'acknowledged'
-                    )
-                    AND CASE WHEN json_valid(payload_json)
-                      THEN json_extract(payload_json, '$.completionDelivery.observedByRunId')
-                        IN (SELECT value FROM json_each(${encodeIdList(filter.subagentObservedByRunIds)}))
-                      ELSE 1 END`
-              }
               ${
                 filter?.subagentRemoteResult === undefined
                   ? sql``
