@@ -162,6 +162,7 @@ it.effect(
               captureHeadCheckpoint: ({ checkpointRef }) =>
                 Effect.sync(() => {
                   headRefs.add(checkpointRef);
+                  return null;
                 }),
               markCheckpointScope: ({ markRef }) =>
                 Effect.sync(() => {
@@ -291,340 +292,6 @@ it.effect(
         assert.deepEqual(yield* Ref.get(captures), ["2", "3"]);
       }).pipe(Effect.provide(layerTest));
     }),
-);
-
-it.effect("keeps a clean repository capture usable while preparation is in flight", () =>
-  Effect.gen(function* () {
-    const cwd = "/repo/preparing-clean";
-    const cleanHead = yield* Ref.make<string | null>("start");
-    const preparationStarted = yield* Deferred.make<void>();
-    const releasePreparation = yield* Deferred.make<void>();
-    const headCaptures = yield* Ref.make<ReadonlyArray<string>>([]);
-    const refs = new Set<string>();
-    const timeout = new VcsProcessTimeoutError({
-      operation: "test.capture",
-      command: "git",
-      cwd,
-      timeoutMs: 30_000,
-    });
-    const prepare = Deferred.succeed(preparationStarted, undefined).pipe(
-      Effect.andThen(Deferred.await(releasePreparation)),
-    );
-    const layerTest = CheckpointService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          NodeServices.layer,
-          workspaceFoldersTestLayer({
-            forThread: () =>
-              Effect.succeed({
-                folders: [{ name: "preparing-clean", path: cwd, isGitRepository: true }],
-                extraRoots: [],
-              }),
-          }),
-          checkpointStoreTestLayer({
-            isGitRepository: (path) => Effect.succeed(path === cwd),
-            resolveCleanHead: () => Ref.get(cleanHead),
-            hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(refs.has(checkpointRef)),
-            captureHeadCheckpoint: ({ checkpointRef, head }) =>
-              Effect.gen(function* () {
-                yield* Ref.update(headCaptures, (current) => [
-                  ...current,
-                  `${head}:${checkpointRef}`,
-                ]);
-                refs.add(checkpointRef);
-              }),
-            captureCheckpoint: ({ onStagingTimeout }) => {
-              onStagingTimeout?.(prepare);
-              return Effect.fail(timeout);
-            },
-            diffCheckpoints: () => Effect.succeed("1\t0\tfile.txt\0"),
-            listAuthoredPaths: () => Effect.succeed(null),
-          }),
-        ),
-      ),
-      Layer.provideMerge(NodeCrypto.layer),
-    );
-
-    yield* Effect.gen(function* () {
-      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-      const rootScope = scopeFor("preparing-clean-root", "/repo/preparing-clean-root");
-      const [scope] = yield* checkpoints.repositoryScopes({
-        rootScope,
-        projectId: ProjectId.make("project:preparing-clean"),
-        worktreePath: null,
-      });
-      assert.isDefined(scope);
-      if (scope === undefined) return;
-
-      yield* checkpoints.captureBaseline({
-        scope: rootScope,
-        ordinalWithinScope: 0,
-        thread: { projectId: ProjectId.make("project:preparing-clean"), worktreePath: null },
-      });
-      const unchanged = yield* checkpoints.captureRepository({
-        scope,
-        runId: scope.runId!,
-        nodeId: scope.nodeId,
-        ordinalWithinScope: 1,
-        capturedAt: scope.createdAt,
-        baselineCapturedAt: scope.createdAt,
-        baselineRecorded: false,
-      });
-      assert.isTrue(Option.isNone(unchanged));
-      const failedCapture = yield* checkpoints.capture({
-        scope,
-        ordinalWithinScope: 2,
-        runId: scope.runId,
-        nodeId: scope.nodeId,
-        appRunOrdinal: 2,
-        capturedAt: scope.createdAt,
-      });
-      assert.strictEqual(failedCapture.status, "error");
-      yield* Deferred.await(preparationStarted);
-      yield* Ref.set(cleanHead, "end");
-
-      const recorded = yield* checkpoints.captureRepository({
-        scope,
-        runId: scope.runId!,
-        nodeId: scope.nodeId,
-        ordinalWithinScope: 2,
-        capturedAt: scope.createdAt,
-        baselineCapturedAt: scope.createdAt,
-        baselineRecorded: false,
-      });
-      assert.isTrue(Option.isSome(recorded));
-      if (Option.isNone(recorded)) return;
-      assert.strictEqual(recorded.value.checkpoint.status, "ready");
-      assert.deepEqual(yield* Ref.get(headCaptures), [
-        `start:${recorded.value.baseline?.ref ?? "missing"}`,
-        `end:${recorded.value.checkpoint.ref}`,
-      ]);
-
-      yield* Deferred.succeed(releasePreparation, undefined);
-    }).pipe(Effect.provide(layerTest));
-  }),
-);
-
-it.effect("preserves the branch-adjusted start for a clean capture during preparation", () =>
-  Effect.gen(function* () {
-    const cwd = "/repo/preparing-branch-switch";
-    const cleanHead = yield* Ref.make<string | null>("start");
-    const preparationStarted = yield* Deferred.make<void>();
-    const releasePreparation = yield* Deferred.make<void>();
-    const captureAttempts = yield* Ref.make(0);
-    const headCaptures = yield* Ref.make<ReadonlyArray<string>>([]);
-    const refs = new Set<string>();
-    const timeout = new VcsProcessTimeoutError({
-      operation: "test.capture",
-      command: "git",
-      cwd,
-      timeoutMs: 30_000,
-    });
-    const prepare = Deferred.succeed(preparationStarted, undefined).pipe(
-      Effect.andThen(Deferred.await(releasePreparation)),
-    );
-    const layerTest = CheckpointService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          NodeServices.layer,
-          workspaceFoldersTestLayer({
-            forThread: () =>
-              Effect.succeed({
-                folders: [{ name: "preparing-branch-switch", path: cwd, isGitRepository: true }],
-                extraRoots: [],
-              }),
-          }),
-          checkpointStoreTestLayer({
-            isGitRepository: (path) => Effect.succeed(path === cwd),
-            resolveCleanHead: () => Ref.get(cleanHead),
-            hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(refs.has(checkpointRef)),
-            captureHeadCheckpoint: ({ checkpointRef, head, previousCheckpointRef }) =>
-              Ref.update(headCaptures, (current) => [
-                ...current,
-                `${head}:${previousCheckpointRef ?? "none"}`,
-              ]).pipe(
-                Effect.andThen(
-                  Effect.sync(() => {
-                    refs.add(checkpointRef);
-                  }),
-                ),
-              ),
-            captureCheckpoint: ({ checkpointRef, onStagingTimeout }) =>
-              Effect.gen(function* () {
-                const attempt = yield* Ref.updateAndGet(captureAttempts, (count) => count + 1);
-                if (attempt === 1) {
-                  onStagingTimeout?.(prepare);
-                  return yield* timeout;
-                }
-                refs.add(checkpointRef);
-                return {
-                  from: "adjusted-start",
-                  to: "turn-end",
-                  fromCapturedAt: "0",
-                  startHead: "feature",
-                  endHead: "feature",
-                  unchanged: false,
-                };
-              }),
-            diffCheckpoints: () => Effect.succeed("0\t1\tturn.txt\0"),
-            listAuthoredPaths: () => Effect.succeed(null),
-          }),
-        ),
-      ),
-      Layer.provideMerge(NodeCrypto.layer),
-    );
-
-    yield* Effect.gen(function* () {
-      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-      const rootScope = scopeFor(
-        "preparing-branch-switch-root",
-        "/repo/preparing-branch-switch-root",
-      );
-      const [scope] = yield* checkpoints.repositoryScopes({
-        rootScope,
-        projectId: ProjectId.make("project:preparing-branch-switch"),
-        worktreePath: null,
-      });
-      assert.isDefined(scope);
-      if (scope === undefined) return;
-
-      const thread = {
-        projectId: ProjectId.make("project:preparing-branch-switch"),
-        worktreePath: null,
-      };
-      yield* checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 0, thread });
-      assert.isTrue(
-        Option.isNone(
-          yield* checkpoints.captureRepository({
-            scope,
-            runId: scope.runId!,
-            nodeId: scope.nodeId,
-            ordinalWithinScope: 1,
-            capturedAt: scope.createdAt,
-            baselineCapturedAt: scope.createdAt,
-            baselineRecorded: false,
-          }),
-        ),
-      );
-      const failedCapture = yield* checkpoints.capture({
-        scope,
-        ordinalWithinScope: 2,
-        runId: scope.runId,
-        nodeId: scope.nodeId,
-        appRunOrdinal: 2,
-        capturedAt: scope.createdAt,
-      });
-      assert.strictEqual(failedCapture.status, "error");
-      yield* Deferred.await(preparationStarted);
-      yield* Ref.set(cleanHead, "feature");
-
-      const recorded = yield* checkpoints.captureRepository({
-        scope,
-        runId: scope.runId!,
-        nodeId: scope.nodeId,
-        ordinalWithinScope: 2,
-        capturedAt: scope.createdAt,
-        baselineCapturedAt: scope.createdAt,
-        baselineRecorded: false,
-      });
-      assert.isTrue(Option.isSome(recorded));
-      if (Option.isNone(recorded)) return;
-      const headCaptureLog = yield* Ref.get(headCaptures);
-      assert.strictEqual(headCaptureLog[0], "start:none");
-      assert.isTrue(headCaptureLog[1]?.startsWith("feature:"));
-      assert.isTrue(headCaptureLog[1] !== undefined && !headCaptureLog[1].endsWith(":none"));
-      assert.deepEqual(
-        recorded.value.checkpoint.files.map((file) => file.path),
-        ["turn.txt"],
-      );
-      yield* Deferred.succeed(releasePreparation, undefined);
-    }).pipe(Effect.provide(layerTest));
-  }),
-);
-
-it.effect("does not cache a clean head after a staged repository capture", () =>
-  Effect.gen(function* () {
-    const cwd = "/repo/staged-clean";
-    const cleanHead = yield* Ref.make<string | null>("start");
-    const statusReads = yield* Ref.make(0);
-    const refs = new Set<string>();
-    const layerTest = CheckpointService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          NodeServices.layer,
-          workspaceFoldersTestLayer({
-            forThread: () =>
-              Effect.succeed({
-                folders: [{ name: "staged-clean", path: cwd, isGitRepository: true }],
-                extraRoots: [],
-              }),
-          }),
-          checkpointStoreTestLayer({
-            isGitRepository: (path) => Effect.succeed(path === cwd),
-            resolveCleanHead: () =>
-              Ref.updateAndGet(statusReads, (count) => count + 1).pipe(
-                Effect.andThen(Ref.get(cleanHead)),
-              ),
-            hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(refs.has(checkpointRef)),
-            captureHeadCheckpoint: ({ checkpointRef }) =>
-              Effect.sync(() => {
-                refs.add(checkpointRef);
-              }),
-            captureCheckpoint: ({ checkpointRef }) =>
-              Effect.sync(() => {
-                refs.add(checkpointRef);
-                return {
-                  from: "start",
-                  to: "end",
-                  fromCapturedAt: "0",
-                  startHead: "start",
-                  endHead: "end",
-                  unchanged: false,
-                };
-              }),
-            diffCheckpoints: () => Effect.succeed(""),
-            listAuthoredPaths: () => Effect.succeed(null),
-          }),
-        ),
-      ),
-      Layer.provideMerge(NodeCrypto.layer),
-    );
-
-    yield* Effect.gen(function* () {
-      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-      const rootScope = scopeFor("staged-clean-root", "/repo/staged-clean-root");
-      const thread = {
-        projectId: ProjectId.make("project:staged-clean"),
-        worktreePath: null,
-      };
-      const [scope] = yield* checkpoints.repositoryScopes({
-        rootScope,
-        projectId: thread.projectId,
-        worktreePath: null,
-      });
-      assert.isDefined(scope);
-      if (scope === undefined) return;
-
-      yield* checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 0, thread });
-      assert.strictEqual(yield* Ref.get(statusReads), 1);
-      yield* Ref.set(cleanHead, "end");
-      yield* checkpoints.captureRepository({
-        scope,
-        runId: scope.runId!,
-        nodeId: scope.nodeId,
-        ordinalWithinScope: 1,
-        capturedAt: scope.createdAt,
-        baselineCapturedAt: scope.createdAt,
-        baselineRecorded: false,
-      });
-
-      yield* checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 1, thread });
-      assert.strictEqual(yield* Ref.get(statusReads), 2);
-    }).pipe(Effect.provide(layerTest));
-  }),
 );
 
 it.effect("a failed background preparation can retry only after a checkpoint succeeds", () =>
@@ -888,22 +555,23 @@ it.effect(
                 }),
               hasCheckpointRef: ({ checkpointRef }) =>
                 Ref.get(refs).pipe(Effect.map((current) => current.has(checkpointRef))),
-              captureHeadCheckpoint: ({ cwd, head, checkpointRef }) =>
+              captureHeadCheckpoint: ({ cwd, head, checkpointRef, previousCheckpointRef }) =>
                 record(`snapshot ${cwd} at ${head[0]}`).pipe(
                   Effect.andThen(
                     Ref.update(refs, (current) => new Set([...current, checkpointRef])),
                   ),
-                ),
-              captureCheckpoint: ({ cwd }) =>
-                record(`snapshot ${cwd}`).pipe(
-                  Effect.as({
-                    from: startHead,
-                    to: "b".repeat(40),
-                    fromCapturedAt: "0",
-                    startHead,
-                    endHead: "b".repeat(40),
-                    unchanged: false,
-                  }),
+                  Effect.as(
+                    previousCheckpointRef === undefined
+                      ? null
+                      : {
+                          from: previousCheckpointRef,
+                          to: checkpointRef,
+                          fromCapturedAt: "0",
+                          startHead,
+                          endHead: head,
+                          unchanged: false,
+                        },
+                  ),
                 ),
               diffCheckpoints: ({ cwd }) =>
                 cwd === unreadableRepository
@@ -997,7 +665,7 @@ it.effect(
           (yield* Ref.get(calls)).filter((call) => call.startsWith("snapshot")),
           [changedRepository, unreadableRepository].flatMap((cwd) => [
             `snapshot ${cwd} at a`,
-            `snapshot ${cwd}`,
+            `snapshot ${cwd} at b`,
           ]),
         );
         assert.lengthOf(

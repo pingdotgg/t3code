@@ -86,10 +86,13 @@ export class CheckpointStore extends Context.Service<
      */
     readonly resolveCleanHead: (cwd: string) => Effect.Effect<string | null, CheckpointStoreError>;
 
-    /** Snapshots a folder that was clean at `head` from that commit, without reading its files. */
+    /**
+     * Snapshots a folder that was clean at `head` from that commit, without reading its files.
+     * Returns the range as `captureCheckpoint` does.
+     */
     readonly captureHeadCheckpoint: (
       input: CaptureHeadCheckpointInput,
-    ) => Effect.Effect<void, CheckpointStoreError>;
+    ) => Effect.Effect<VcsCheckpointRange | null, CheckpointStoreError>;
 
     readonly hasCheckpointRef: (
       input: Omit<RestoreCheckpointInput, "fallbackToHead">,
