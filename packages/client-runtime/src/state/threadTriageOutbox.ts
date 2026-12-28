@@ -1,12 +1,10 @@
-import {
-  CommandId,
-  type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -64,6 +62,15 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
 
+/** `stored` with the entries `current` already holds: storage decodes new objects on every read. */
+function reuseEntries(current: PendingThreadTriages, stored: PendingThreadTriages) {
+  const held = new Map(current.map((entry) => [entry.commandId, entry]));
+  return stored.map((entry) => {
+    const same = held.get(entry.commandId);
+    return same !== undefined && same.attempted === entry.attempted ? same : entry;
+  });
+}
+
 /** The queued action as seen before the server took it; the thread itself when it cannot apply. */
 const applyQueuedTriage = (
   thread: OrchestrationV2ThreadShell,
@@ -87,7 +94,10 @@ export function applyQueuedTriages(
     ...snapshot,
     threads: snapshot.threads.map((thread) => {
       const entry = byThread.get(thread.id);
-      return entry === undefined ? thread : applyQueuedTriage(thread, entry.action, entry.queuedAt);
+      if (entry === undefined) return thread;
+      return ThreadShellUpdates.applyOnce(entry, thread, (row) =>
+        applyQueuedTriage(row, entry.action, entry.queuedAt),
+      );
     }),
   };
 }
@@ -124,7 +134,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     store.update(change).pipe(
       Effect.tap((stored) =>
         SubscriptionRef.update(entries, (current) =>
-          sameEntries(current, stored) ? current : stored,
+          sameEntries(current, stored) ? current : reuseEntries(current, stored),
         ),
       ),
       order.withPermit,

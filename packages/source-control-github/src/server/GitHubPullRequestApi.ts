@@ -18,21 +18,27 @@ import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { GraphQLClient, GraphQLClientError, GraphQLGroup, GraphQLResolver } from "effect/graphql";
-import { HttpClient } from "effect/http";
+import * as Predicate from "effect/Predicate";
+import * as Base64 from "effect/encoding/Base64";
+import * as GraphQL from "effect/graphql/GraphQL";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
+import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
+import * as HttpClient from "effect/http/HttpClient";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   resolvePullRequestAuthorFilter,
-  PositiveInt,
   PullRequestMergeMethod,
-  TrimmedNonEmptyString,
   type PullRequestAction,
   type PullRequestStackHead,
   type PullRequestActor,
@@ -55,7 +61,7 @@ import {
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateMethod,
   type PullRequestPreview,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubRest from "./GitHubRest.ts";
@@ -69,13 +75,18 @@ import {
 } from "./pullRequestBatches.graphql.ts";
 import {
   PullRequestMutationsGraphQLGroup,
-  type PullRequestActionSummary,
+  type PullRequestActionSummaryBase,
 } from "./pullRequestMutations.graphql.ts";
 import {
   PullRequestActionState,
   PullRequestActionStateEnterprise,
+  type PullRequestActionStateLegacy,
   PullRequestCore,
+  type PullRequestCoreLegacy,
+  PullRequestChecks,
+  PullRequestCheckContexts,
   PullRequestCoreEnterprise,
+  PullRequestOverview,
   PullRequestReadsGraphQLGroup,
   type PullRequestMergeRules,
   type RepositoryMergeMethods,
@@ -88,15 +99,20 @@ import {
   buildReviewSubmission,
   buildReviewerRequest,
   decodeCommitFilesJson,
-  pullRequestChecksFromContexts,
   decodeWorkflowRunsJson,
   decodeUnfinishedWorkflowRunsJson,
+  toHeadWorkflowRuns,
+  toPullRequestChecksRead,
+  type GitHubPullRequestChecksRead,
+  toJobsAwaitingReview,
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
   isSubjectOfPullRequest,
   LenientPullRequestList,
+  LenientPullRequestListLegacy,
   LenientPullRequestSearch,
+  LenientPullRequestSearchLegacy,
   LenientPullRequestSearchWithStacks,
   pageRows,
   pullRequestLookup,
@@ -145,6 +161,8 @@ import {
   type GitHubPullRequestStack,
   type GitHubReviewThreadComments,
   type GitHubWorkflowRunApproval,
+  type GitHubUnfinishedWorkflowRun,
+  type UnfinishedWorkflowRunRead,
   type GitHubReviewThreadEntry,
   type GitHubReviewThreadPage,
   type GitHubViewerAccess,
@@ -404,15 +422,20 @@ const isRefusedCheckContext = ({ path, type, message }: GraphQLClientError.Graph
   type === "FORBIDDEN" &&
   (message === "Resource not accessible by personal access token" ||
     message === "Resource not accessible by integration") &&
-  (path?.length === 8 || (path?.length === 10 && path[8] === "nodes" && isIndex(path[9]))) &&
-  path[0] === "repository" &&
+  path?.[0] === "repository" &&
   path[1] === "pullRequest" &&
-  path[2] === "commits" &&
-  path[3] === "nodes" &&
-  isIndex(path[4]) &&
-  path[5] === "commit" &&
-  path[6] === "statusCheckRollup" &&
-  path[7] === "contexts";
+  (path[2] === "potentialMergeCommit"
+    ? isCheckContextsPath(path.slice(3))
+    : path[2] === "commits" &&
+      path[3] === "nodes" &&
+      isIndex(path[4]) &&
+      path[5] === "commit" &&
+      isCheckContextsPath(path.slice(6)));
+
+const isCheckContextsPath = (path: ReadonlyArray<unknown>) =>
+  path[0] === "statusCheckRollup" &&
+  path[1] === "contexts" &&
+  (path.length === 2 || (path.length === 4 && path[2] === "nodes" && isIndex(path[3])));
 
 const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
@@ -422,6 +445,14 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   error.reason.errors.every(
     (graphQlError) => isMissingPullRef(graphQlError) || isRefusedRequestedReviewer(graphQlError),
   );
+
+// Check suites need access to checks, which a pull request with only commit statuses does not.
+const isRefusedCheckSuites = ({ path, type }: GraphQLClientError.GraphQLError) =>
+  type === "FORBIDDEN" &&
+  path?.[0] === "repository" &&
+  path[1] === "pullRequest" &&
+  path[2] === "commits" &&
+  path[6] === "checkSuites";
 
 const isRefusedCheckContexts = <E>(
   error: E,
@@ -433,31 +464,43 @@ const isRefusedCheckContexts = <E>(
   error.reason.errors.some(isRefusedCheckContext) &&
   error.reason.errors.every(
     (entry) =>
-      isRefusedCheckContext(entry) || isRefusedRequestedReviewer(entry) || isMissingPullRef(entry),
+      isRefusedCheckContext(entry) ||
+      isRefusedCheckSuites(entry) ||
+      isRefusedRequestedReviewer(entry) ||
+      isMissingPullRef(entry),
   );
 
-const isMissingPullRefOnly = <E>(
-  error: E,
-): error is E &
-  GraphQLClientError.GraphQLClientError & { readonly reason: GraphQLClientError.ResponseError } =>
-  isGraphQlClientError(error) &&
-  error.reason._tag === "ResponseError" &&
-  error.reason.status === 200 &&
-  error.reason.errors.every(isMissingPullRef);
+/** Keeps the rest of an answer in which every error is one `tolerated` accepts. */
+const tolerating =
+  (tolerated: (error: GraphQLClientError.GraphQLError) => boolean) =>
+  <A, R2>(decode: (data: unknown) => Effect.Effect<A, Schema.SchemaError, R2>) =>
+  <E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.catchIf(
+        (
+          error,
+        ): error is E &
+          GraphQLClientError.GraphQLClientError & {
+            readonly reason: GraphQLClientError.ResponseError;
+          } =>
+          isGraphQlClientError(error) &&
+          error.reason._tag === "ResponseError" &&
+          error.reason.status === 200 &&
+          error.reason.errors.every(tolerated),
+        (error) => decode(error.reason.data).pipe(Effect.mapError(() => error)),
+      ),
+    );
 
 /**
  * GitHub can lack `refs/pull/<number>/head` for a pull request it otherwise answers, and then
  * fails only the comparison against it. The rest of that answer stands, its comparison unknown.
  */
-const toleratingMissingPullRef =
-  <A, R2>(decode: (data: unknown) => Effect.Effect<A, Schema.SchemaError, R2>) =>
-  <E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.catchIf(isMissingPullRefOnly, (error) =>
-        decode(error.reason.data).pipe(Effect.mapError(() => error)),
-      ),
-    );
+const toleratingMissingPullRef = tolerating(isMissingPullRef);
+const toleratingRefusedCheckSuites = tolerating(isRefusedCheckSuites);
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
+const decodePullRequestOverview = Schema.decodeUnknownEffect(PullRequestOverview.result);
+const decodePullRequestChecks = Schema.decodeUnknownEffect(PullRequestChecks.result);
+const decodePullRequestCheckContexts = Schema.decodeUnknownEffect(PullRequestCheckContexts.result);
 const decodePullRequestCoreEnterprise = Schema.decodeUnknownEffect(
   PullRequestCoreEnterprise.result,
 );
@@ -530,6 +573,8 @@ const FILES_VIEWED_MAX_PAGES = 5;
 const FILES_VIEWED_PER_REQUEST = 100;
 
 const NODE_ID_CACHE_CAPACITY = 128;
+const SEARCH_SEEN_ROWS_TO_ABSORB = 10;
+const SEARCH_SLICE_ROWS = 25;
 
 const REVIEW_THREAD_PAGES = 10;
 const CHECK_CONTEXT_PAGES = 10;
@@ -639,6 +684,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      /** Whether search covers the repository, asked only when search finds nothing in it. */
+      readonly searchCovers?: Effect.Effect<boolean, GitHubPullRequestApiError> | undefined;
     }) => Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestApiError>;
 
     readonly searchPullRequests: (input: {
@@ -652,6 +699,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderAcrossListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      /** Rows without mergeability, labels and review requests, which GitHub is slow to answer. */
+      readonly brief?: boolean | undefined;
     }) => Effect.Effect<GitHubPullRequestSearchBatch, GitHubPullRequestApiError>;
 
     /** The next `searchPullRequests` asks for everything, also of rows that did not move. */
@@ -696,6 +745,14 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApiError>;
 
+    /** The state and checks alone, or null when answering takes the whole detail. */
+    readonly getPullRequestChecks: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<GitHubPullRequestChecksRead | null, GitHubPullRequestApiError>;
+
     readonly getPullRequestPreview: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -717,13 +774,14 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly isCrossRepository: boolean;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
 
-    /** The head's workflow runs that have not finished, the latest 100. */
+    /** The head's workflow runs that have not finished: `runs` when already read, or the latest 100. */
     readonly listUnfinishedWorkflowRuns: (input: {
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
       readonly headSha: string;
-    }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
+      readonly runs?: ReadonlyArray<UnfinishedWorkflowRunRead> | undefined;
+    }) => Effect.Effect<ReadonlyArray<GitHubUnfinishedWorkflowRun>, GitHubPullRequestApiError>;
 
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
@@ -836,6 +894,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly allowReserve?: boolean | undefined;
+      /** Fails as `GitHubSubjectScopeError` when this thread is on another pull request. */
+      readonly threadId?: string | undefined;
     }) => Effect.Effect<GitHubViewerAccess, GitHubPullRequestApiError>;
 
     readonly listReviewerCandidates: (input: {
@@ -957,6 +1017,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly threadId: string;
+      /** `getViewerAccess` has already matched the thread to this pull request. */
+      readonly threadVerified?: boolean | undefined;
       readonly body: string;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
@@ -966,6 +1028,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly threadId: string;
+      /** `getViewerAccess` has already matched the thread to this pull request. */
+      readonly threadVerified?: boolean | undefined;
       readonly resolved: boolean;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
@@ -1227,12 +1291,24 @@ interface MergeRuleRef {
   readonly refUpdateRule?: { readonly requiresLinearHistory: boolean } | null | undefined;
 }
 
+// graphqlgen omits introspection fields. GHES 3.12 added this type alongside review
+// minimization, so its absence identifies the older PR schema without querying a repository.
+const PullRequestSchema = GraphQL.query("PullRequestSchema", {
+  document: 'query PullRequestSchema{__type(name:"RemovedFromMergeQueueEvent"){name}}',
+  result: Schema.Struct({
+    __type: Schema.NullOr(Schema.Struct({ name: Schema.Literal("RemovedFromMergeQueueEvent") })),
+  }),
+});
+
 const PullRequestGraphQLGroup = GraphQLGroup.merge(
   PullRequestBatchesGraphQLGroup,
   GraphQLGroup.make(
+    PullRequestSchema,
     LenientPullRequestSearch,
+    LenientPullRequestSearchLegacy,
     LenientPullRequestSearchWithStacks,
     LenientPullRequestList,
+    LenientPullRequestListLegacy,
   ),
   PullRequestReadsGraphQLGroup,
   PullRequestReviewsGraphQLGroup,
@@ -1244,6 +1320,7 @@ interface RestReadInput<A> {
   readonly host: string;
   readonly operation: string;
   readonly path: string;
+  readonly allowReserve?: boolean;
   readonly decode: (raw: string) => Result.Result<A, unknown>;
 }
 
@@ -1521,17 +1598,20 @@ export const make = Effect.gen(function* () {
     readonly host: string;
     readonly number: number;
     readonly threadId: string;
+    readonly threadVerified?: boolean | undefined;
     readonly operation: string;
   }) =>
-    subjectBelongsToPullRequest({ ...input, subjectId: input.threadId }).pipe(
-      Effect.flatMap((belongs) =>
-        belongs
-          ? Effect.void
-          : Effect.fail(
-              new GitHubSubjectScopeError({ cwd: input.cwd, operation: input.operation }),
-            ),
-      ),
-    );
+    input.threadVerified === true
+      ? Effect.void
+      : subjectBelongsToPullRequest({ ...input, subjectId: input.threadId }).pipe(
+          Effect.flatMap((belongs) =>
+            belongs
+              ? Effect.void
+              : Effect.fail(
+                  new GitHubSubjectScopeError({ cwd: input.cwd, operation: input.operation }),
+                ),
+          ),
+        );
 
   const decodeWith = <A>(
     cwd: string,
@@ -1548,7 +1628,12 @@ export const make = Effect.gen(function* () {
   /** A REST read whose JSON answer is decoded the same way. */
   const restRead = <A>(input: RestReadInput<A>): Effect.Effect<A, GitHubPullRequestApiError> =>
     api
-      .rest({ host: input.host, operation: input.operation, path: input.path })
+      .rest({
+        host: input.host,
+        operation: input.operation,
+        path: input.path,
+        ...(input.allowReserve && { allowReserve: true }),
+      })
       .pipe(
         Effect.flatMap((response) =>
           decodeWith(input.cwd, input.operation, input.decode, response.body),
@@ -1569,7 +1654,7 @@ export const make = Effect.gen(function* () {
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
-    const { token, fingerprint } = yield* api.credential(host);
+    const { token, fingerprint, source } = yield* api.credential(host);
     const key = `${fingerprint}\0${host}\0${input.operation}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
     const response = yield* api
@@ -1584,6 +1669,7 @@ export const make = Effect.gen(function* () {
           host,
           token,
           credentialFingerprint: fingerprint,
+          ...(source === undefined ? {} : { source }),
         }),
       );
     if (response.status === 304 && Option.isSome(previous)) {
@@ -1754,48 +1840,134 @@ export const make = Effect.gen(function* () {
       return { oldContents, newContents };
     });
 
-  /** Older Enterprise servers may lack `isRequired`. */
-  const asksRequired = (host: string) => host.toLowerCase() === "github.com";
-
   /** GitHub Enterprise Cloud (`*.ghe.com`) has merge queues like github.com. */
-  const asksMergeQueue = (host: string) => {
+  const isCloud = (host: string) => {
     const normalized = normalizeHost(host);
     return normalized === "github.com" || normalized.endsWith(".ghe.com");
   };
 
+  // GHES 3.9–3.11 validate even skipped fields. Resolve the version once per host, before
+  // choosing a document, so a write never has to be retried with a different mutation.
+  const decodeMeta = Schema.decodeUnknownOption(
+    Schema.fromJsonString(
+      Schema.Struct({
+        installed_version: Schema.optional(Schema.String),
+      }),
+    ),
+  );
+  const legacyHosts = yield* Cache.makeWith(
+    Effect.fn("GitHubPullRequestApi.detectLegacySchema")(function* (host: string) {
+      const version = yield* api.rest({ host, operation: "getGitHubVersion", path: "meta" }).pipe(
+        Effect.map(
+          ({ headers, body }) =>
+            headers["x-github-enterprise-version"] ??
+            Option.getOrUndefined(decodeMeta(body))?.installed_version,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const release = version?.trim().match(/^(\d+)\.(\d+)(?:\.|$)/);
+      if (release) return Number(release[1]) === 3 && Number(release[2]) < 12;
+
+      // A proxy may block /meta while allowing GraphQL.
+      const schema = yield* client
+        .PullRequestSchema({})
+        .pipe(GitHubGraphQlClient.call({ host, operation: "getPullRequestSchema" }));
+      return schema.__type === null;
+    }),
+    {
+      capacity: 128,
+      timeToLive: (exit) => (exit._tag === "Failure" ? 0 : "1 hour"),
+    },
+  );
+  const isLegacy = Effect.fn("GitHubPullRequestApi.isLegacy")(function* (host: string) {
+    if (isCloud(host)) return false;
+    // If both probes fail, preserve the existing modern behavior without caching that guess.
+    return yield* Cache.get(legacyHosts, normalizeHost(host)).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
+  const compareEnterpriseBase = Effect.fn("GitHubPullRequestApi.compareEnterpriseBase")(function* (
+    input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly operation: string;
+      readonly repository: string;
+      readonly allowReserve: boolean;
+    },
+    pr: {
+      readonly baseRef: { readonly target: { readonly oid: string } | null } | null;
+      readonly headRefOid: string;
+    },
+  ) {
+    // baseRefOid is a snapshot. Compare the live branch tip, including when rechecking a write.
+    const base = pr.baseRef?.target?.oid;
+    if (!base) {
+      return yield* readError(
+        input.cwd,
+        input.operation,
+        new Error("Pull request base branch is unavailable."),
+      );
+    }
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const result = yield* restRead({
+      ...input,
+      path: `repos/${owner}/${name}/compare/${base}...${pr.headRefOid}?per_page=1`,
+      decode: decodeJsonResult(
+        Schema.Struct({ behind_by: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+      ),
+    });
+    return result.behind_by;
+  });
+
   /**
-   * Every check context of the head commit, a page at a time, for a rollup the detail read cut at
+   * Every check context of the selected commit, a page at a time, for a rollup the detail read cut at
    * its first hundred. Each page names the head it read, so a push mid-walk fails rather than
    * mixing two revisions' checks.
    */
   const readAllCheckContexts = Effect.fn("GitHubPullRequestApi.readAllCheckContexts")(function* (
     input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestDetail"]>[0],
+    legacy: boolean,
     first: NonNullable<ReturnType<typeof toPullRequestCheckContextsPage>>,
   ) {
     const { owner, name } = parseRepositorySelector(input.repository);
     const contexts = [...first.contexts];
     let after = first.nextCursor;
     for (let page = 1; after !== null && page < CHECK_CONTEXT_PAGES; page++) {
-      const result = yield* client.PullRequestCheckContexts({
+      const variables = {
         owner,
         name,
         number: input.number,
-        required: asksRequired(input.host),
+        required: isCloud(input.host),
         after,
-      });
+      };
+      const result = yield* legacy
+        ? client.PullRequestCheckContextsLegacy(variables)
+        : client.PullRequestCheckContexts({
+            ...variables,
+            workflowRuns: false,
+            mergeChecks: first.mergeSha !== null,
+            ...(first.mergeSha === null ? {} : { after: null, mergeAfter: after }),
+          });
       const next = toPullRequestCheckContextsPage(result);
-      if (next === null || next.headSha !== first.headSha) {
+      if (
+        next === null ||
+        next.headSha !== first.headSha ||
+        next.baseBranch !== first.baseBranch ||
+        next.mergeSha !== first.mergeSha
+      ) {
         return yield* readError(
           input.cwd,
           "getPullRequestDetail",
-          new Error("Pull request head changed while reading checks."),
+          new Error("Pull request base or commit changed while reading checks."),
         );
       }
       if (next.nextCursor === after) return { contexts, truncated: true };
       contexts.push(...next.contexts);
+      if (!next.truncated) return { contexts, truncated: false };
       after = next.nextCursor;
     }
-    return { contexts, truncated: first.nextCursor === null || after !== null };
+    return { contexts, truncated: true };
   });
 
   // GitHub refuses a requested-reviewer list holding a team the viewer cannot see. Remember the
@@ -1828,48 +2000,59 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const readBranchRules = Effect.fn("GitHubPullRequestApi.readBranchRules")(function* (
+    target: Parameters<typeof graphql>[0] & { readonly repository: string },
+    branch: string,
+    prefetched?: {
+      readonly repository: RepositoryMergeMethods;
+      readonly ref: MergeRuleRef | null;
+    },
+  ) {
+    const { owner, name } = parseRepositorySelector(target.repository);
+    const readPage = (after: string | null) =>
+      client.PullRequestBaseMergeRules({ owner, name, ref: `refs/heads/${branch}`, after }).pipe(
+        graphql(target),
+        Effect.map((result) => result.repository),
+        Effect.flatMap(found(target)),
+        Effect.map((repository) => ({ repository, ref: repository.ref })),
+      );
+    const first = prefetched ?? (yield* readPage(null));
+    const initial = first.ref?.rules;
+    if (!initial?.pageInfo.hasNextPage) return { ...first, rules: initial ?? null };
+    let rules: PullRequestMergeRules = initial;
+    const nodes = [...(rules.nodes ?? [])];
+    const seen = new Set<string>();
+    while (rules.pageInfo.hasNextPage) {
+      const after: string | null = rules.pageInfo.endCursor;
+      if (after === null || seen.has(after)) {
+        return yield* readError(target.cwd, target.operation, new Error("Invalid rules cursor."));
+      }
+      seen.add(after);
+      const next = yield* readPage(after);
+      rules = yield* found(target)(next.ref?.rules ?? null);
+      nodes.push(...(rules.nodes ?? []));
+    }
+    return { ...first, rules: { ...rules, nodes } };
+  });
+
   const readBranchMergeCapabilities = Effect.fn("GitHubPullRequestApi.readBranchMergeCapabilities")(
-    function* (
-      target: Parameters<typeof graphql>[0] & { readonly repository: string },
-      branch: string,
-      prefetched?: {
-        readonly repository: RepositoryMergeMethods;
-        readonly ref: MergeRuleRef | null;
-      },
-    ) {
-      const { owner, name } = parseRepositorySelector(target.repository);
-      const readPage = (after: string | null) =>
-        client.PullRequestBaseMergeRules({ owner, name, ref: `refs/heads/${branch}`, after }).pipe(
-          graphql(target),
-          Effect.map((result) => result.repository),
-          Effect.flatMap(found(target)),
-          Effect.map((repository) => ({ repository, ref: repository.ref })),
-        );
-      const first = prefetched ?? (yield* readPage(null));
-      let capabilities = toRepositoryMergeCapabilities(first.repository);
-      if (first.ref?.refUpdateRule?.requiresLinearHistory) {
-        capabilities = { ...capabilities, merge: false };
-      }
-      let rules: PullRequestMergeRules | null | undefined = first.ref?.rules;
-      const seen = new Set<string>();
-      while (rules != null) {
-        capabilities = applyPullRequestMergeRules(capabilities, rules);
-        if (!rules.pageInfo.hasNextPage) break;
-        const after: string | null = rules.pageInfo.endCursor;
-        if (after === null || seen.has(after)) {
-          return yield* readError(target.cwd, target.operation, new Error("Invalid rules cursor."));
-        }
-        seen.add(after);
-        const next = yield* readPage(after);
-        rules = yield* found(target)(next.ref?.rules ?? null);
-      }
-      return capabilities;
+    function* (...args: Parameters<typeof readBranchRules>) {
+      const { repository, ref, rules } = yield* readBranchRules(...args);
+      const capabilities = toRepositoryMergeCapabilities(repository);
+      return applyPullRequestMergeRules(
+        ref?.refUpdateRule?.requiresLinearHistory
+          ? { ...capabilities, merge: false }
+          : capabilities,
+        rules,
+      );
     },
   );
 
   const readPullRequestMergeCapabilities = (
     target: Parameters<typeof readBranchMergeCapabilities>[0],
-    repository: RepositoryMergeMethods,
+    repository: RepositoryMergeMethods & {
+      readonly defaultBranchRef?: (MergeRuleRef & { readonly name: string }) | null;
+    },
     pr: {
       readonly baseRefName: string;
       readonly baseRef: MergeRuleRef | null;
@@ -1877,10 +2060,16 @@ export const make = Effect.gen(function* () {
     },
   ) => {
     const branch = pr.stack?.baseRefName ?? pr.baseRefName;
+    const ref =
+      branch === pr.baseRefName
+        ? pr.baseRef
+        : repository.defaultBranchRef?.name === branch
+          ? repository.defaultBranchRef
+          : undefined;
     return readBranchMergeCapabilities(
       target,
       branch,
-      branch === pr.baseRefName ? { repository, ref: pr.baseRef } : undefined,
+      ref === undefined ? undefined : { repository, ref },
     );
   };
 
@@ -1897,6 +2086,50 @@ export const make = Effect.gen(function* () {
     lookup: (_key: string) => Effect.void,
   });
 
+  const readHeadChecks = (subject: {
+    readonly owner: string;
+    readonly name: string;
+    readonly number: number;
+  }) =>
+    client
+      .PullRequestCheckContexts({
+        ...subject,
+        required: true,
+        after: null,
+        workflowRuns: true,
+        mergeChecks: true,
+      })
+      .pipe(toleratingRefusedCheckSuites(decodePullRequestCheckContexts));
+
+  const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
+    "GitHubPullRequestApi.getPullRequestChecks",
+  )(function* (input) {
+    if (input.host.toLowerCase() !== "github.com") return null;
+    if (yield* Cache.has(refusedChecks, yield* refusalKey(input))) return null;
+    const { owner, name } = parseRepositorySelector(input.repository);
+    return yield* client
+      .PullRequestChecks({
+        owner,
+        name,
+        number: input.number,
+        required: true,
+        after: null,
+        workflowRuns: true,
+        mergeChecks: true,
+      })
+      .pipe(
+        toleratingRefusedCheckSuites(decodePullRequestChecks),
+        Effect.map(toPullRequestChecksRead),
+        // The detail read knows what to show, and remembers the refusal.
+        Effect.catchIf(isRefusedCheckContexts, () => Effect.succeed(null)),
+        graphql({
+          ...input,
+          operation: "getPullRequestChecks",
+          allowReserve: yield* SourceControlRateLimit.Interactive,
+        }),
+      );
+  });
+
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = Effect.fn(
     "GitHubPullRequestApi.getPullRequestDetail",
   )(function* (input) {
@@ -1907,44 +2140,103 @@ export const make = Effect.gen(function* () {
       allowReserve: yield* SourceControlRateLimit.Interactive,
     };
     const githubDotCom = input.host.toLowerCase() === "github.com";
+    const legacy = yield* isLegacy(input.host);
     const key = yield* refusalKey(input);
     const reviewerKey = `${key}\0${input.number}`;
-    const readCore = (detailedChecks: boolean, requestedReviewers: number) => {
+    const readCore = Effect.fn("GitHubPullRequestApi.readCore")(function* (
+      detailedChecks: boolean,
+      requestedReviewers: number,
+    ) {
+      const common = { owner, name, number: input.number, requestedReviewers, detailedChecks };
+      if (legacy) return yield* client.PullRequestCoreLegacy(common);
+      const cloud = isCloud(input.host);
       const variables = {
-        owner,
-        name,
-        number: input.number,
+        ...common,
         headRef: `refs/pull/${input.number}/head`,
-        required: asksRequired(input.host),
-        requestedReviewers,
-        detailedChecks,
-        mergeQueue: asksMergeQueue(input.host),
+        required: cloud,
+        mergeQueue: cloud,
       };
-      return githubDotCom
+      return yield* githubDotCom
         ? client
             .PullRequestCore({ ...variables, branchRules: true })
             .pipe(toleratingMissingPullRef(decodePullRequestCore))
         : client
             .PullRequestCoreEnterprise(variables)
             .pipe(toleratingMissingPullRef(decodePullRequestCoreEnterprise));
-    };
+    });
+    // A retarget can change the required checks without changing the head commit.
+    const readCoreParts = Effect.fn("GitHubPullRequestApi.readCoreParts")(function* () {
+      const subject = { owner, name, number: input.number };
+      const [overview, mergeState, checks] = yield* Effect.all(
+        [
+          readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
+            client
+              .PullRequestOverview({
+                ...subject,
+                headRef: `refs/pull/${input.number}/head`,
+                requestedReviewers,
+                mergeQueue: true,
+              })
+              .pipe(toleratingMissingPullRef(decodePullRequestOverview)),
+          ),
+          client.PullRequestMergeState(subject),
+          readHeadChecks(subject),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const pr = overview.repository?.pullRequest;
+      const state = mergeState.repository?.pullRequest;
+      const head = checks.repository?.pullRequest;
+      if (overview.repository == null || pr == null || state == null || head == null) return null;
+      if (
+        state.headRefOid !== pr.headRefOid ||
+        head.headRefOid !== pr.headRefOid ||
+        state.baseRefName !== pr.baseRefName ||
+        head.baseRefName !== pr.baseRefName
+      )
+        return null;
+      const result: PullRequestCore.Result = {
+        repository: {
+          ...overview.repository,
+          pullRequest: {
+            ...pr,
+            ...state,
+            commits: head.commits,
+            potentialMergeCommit: head.potentialMergeCommit ?? null,
+          },
+        },
+      };
+      return { result, workflowRuns: toHeadWorkflowRuns(checks) };
+    });
     const read = Effect.fn("GitHubPullRequestApi.readCoreWithChecks")(function* (
       detailedChecks: boolean,
     ) {
-      const result: PullRequestCore.Result = yield* readRequestedReviewers(
-        reviewerKey,
-        100,
-        (requestedReviewers) => readCore(detailedChecks, requestedReviewers),
-      );
-      let core = yield* found(target)(toPullRequestCore(result));
-      if (core.checksTruncated) {
-        const all = yield* readAllCheckContexts(input, toPullRequestCheckContextsPage(result)!);
-        core = {
-          ...core,
-          ...pullRequestChecksFromContexts(all.contexts),
-          checksTruncated: all.truncated,
+      const parts = githubDotCom && detailedChecks ? yield* readCoreParts() : null;
+      let result: PullRequestCore.Result | PullRequestCoreLegacy.Result =
+        parts?.result ??
+        (yield* readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
+          readCore(detailedChecks, requestedReviewers),
+        ));
+      const repository = result.repository;
+      const pr = repository?.pullRequest;
+      if (repository && pr && "mergeStateStatus" in pr && pr.baseRef?.rules?.pageInfo.hasNextPage) {
+        const { rules } = yield* readBranchRules(target, pr.baseRefName, {
+          repository,
+          ref: pr.baseRef,
+        });
+        result = {
+          repository: { ...repository, pullRequest: { ...pr, baseRef: { ...pr.baseRef, rules } } },
         };
       }
+      const first = toPullRequestCheckContextsPage(result);
+      const all =
+        first?.nextCursor != null
+          ? yield* readAllCheckContexts(input, legacy, first)
+          : (first ?? undefined);
+      const core = {
+        ...(yield* found(target)(toPullRequestCore(result, all))),
+        workflowRuns: parts?.workflowRuns,
+      };
       return { core, repository: result.repository };
     });
 
@@ -1963,7 +2255,22 @@ export const make = Effect.gen(function* () {
         );
     const { core, repository } = yield* detail.pipe(graphql(target));
     const pr = repository?.pullRequest;
-    if (!githubDotCom || repository == null || pr == null) return core;
+    if (repository == null || pr == null) return core;
+    if (!("viewerCanUpdateBranch" in pr)) {
+      if (core.state !== "open") return core;
+      const behindBy = yield* compareEnterpriseBase(target, pr);
+      return {
+        ...core,
+        comparison: {
+          behindBy,
+          viewerCanUpdate:
+            behindBy > 0 &&
+            pr.headRepository?.viewerPermission != null &&
+            core.viewerAccess.canDeleteBranch === true,
+        },
+      };
+    }
+    if (!githubDotCom) return core;
     const mergeCapabilities = yield* readPullRequestMergeCapabilities(target, repository, pr);
     return { ...core, viewerAccess: { ...core.viewerAccess, mergeCapabilities } };
   });
@@ -2103,27 +2410,31 @@ export const make = Effect.gen(function* () {
     });
 
   const simpleActionMutations = {
-    ready: (pullRequestId: string) =>
-      client
-        .MarkPullRequestReadyForReview({ pullRequestId })
-        .pipe(Effect.map((result) => result.markPullRequestReadyForReview?.pullRequest)),
-    draft: (pullRequestId: string) =>
-      client
-        .ConvertPullRequestToDraft({ pullRequestId })
-        .pipe(Effect.map((result) => result.convertPullRequestToDraft?.pullRequest)),
-    close: (pullRequestId: string) =>
-      client
-        .ClosePullRequest({ pullRequestId })
-        .pipe(Effect.map((result) => result.closePullRequest?.pullRequest)),
-    reopen: (pullRequestId: string) =>
-      client
-        .ReopenPullRequest({ pullRequestId })
-        .pipe(Effect.map((result) => result.reopenPullRequest?.pullRequest)),
+    ready: (pullRequestId: string, legacy: boolean) =>
+      (legacy
+        ? client.MarkPullRequestReadyForReviewLegacy({ pullRequestId })
+        : client.MarkPullRequestReadyForReview({ pullRequestId })
+      ).pipe(Effect.map((result) => result.markPullRequestReadyForReview?.pullRequest)),
+    draft: (pullRequestId: string, legacy: boolean) =>
+      (legacy
+        ? client.ConvertPullRequestToDraftLegacy({ pullRequestId })
+        : client.ConvertPullRequestToDraft({ pullRequestId })
+      ).pipe(Effect.map((result) => result.convertPullRequestToDraft?.pullRequest)),
+    close: (pullRequestId: string, legacy: boolean) =>
+      (legacy
+        ? client.ClosePullRequestLegacy({ pullRequestId })
+        : client.ClosePullRequest({ pullRequestId })
+      ).pipe(Effect.map((result) => result.closePullRequest?.pullRequest)),
+    reopen: (pullRequestId: string, legacy: boolean) =>
+      (legacy
+        ? client.ReopenPullRequestLegacy({ pullRequestId })
+        : client.ReopenPullRequest({ pullRequestId })
+      ).pipe(Effect.map((result) => result.reopenPullRequest?.pullRequest)),
   } satisfies Partial<Record<PullRequestAction, unknown>>;
 
   /** The mutation already landed, so a reply that does not decode only loses the summary. */
   const actionSummary = <E, R>(
-    effect: Effect.Effect<PullRequestActionSummary | null | undefined, E, R>,
+    effect: Effect.Effect<PullRequestActionSummaryBase | null | undefined, E, R>,
   ) =>
     effect.pipe(
       Effect.map(toPullRequestActionSummary),
@@ -2132,6 +2443,54 @@ export const make = Effect.gen(function* () {
         () => Effect.void,
       ),
     );
+
+  const searchWithStacks = (list: {
+    readonly q: string;
+    readonly first: number;
+    readonly after: string | null;
+    readonly brief: boolean;
+  }) =>
+    client
+      .PullRequestSearchWithStacks({ ...list, stats: false })
+      .pipe(Effect.map(({ search }) => search));
+
+  /**
+   * The first rows of a search, read side by side: GitHub takes as long as it has rows to resolve.
+   * Its search cursors are row offsets, which it does not promise, so each slice also reads the
+   * next one's first row. Null when those differ or GitHub refuses a cursor.
+   */
+  const searchInSlices = Effect.fnUntraced(
+    function* ({ q, first }: { readonly q: string; readonly first: number }) {
+      const slices = yield* Effect.forEach(
+        Arr.range(0, Math.ceil(first / SEARCH_SLICE_ROWS) - 1),
+        (index) => {
+          const start = index * SEARCH_SLICE_ROWS;
+          return searchWithStacks({
+            q,
+            first: Math.min(SEARCH_SLICE_ROWS + 1, first - start),
+            after: start === 0 ? null : Base64.encode(`cursor:${start}`),
+            brief: true,
+          });
+        },
+        { concurrency: "unbounded" },
+      );
+      const joined = slices.every(
+        ({ nodes }, index) =>
+          index === slices.length - 1 ||
+          Equal.equals(nodes?.[SEARCH_SLICE_ROWS], slices[index + 1]?.nodes?.[0]),
+      );
+      const last = slices.findLast(({ nodes }) => nodes?.length) ?? slices[0];
+      if (!joined || last === undefined) return null;
+      return {
+        pageInfo: last.pageInfo,
+        nodes: slices.flatMap(({ nodes }) => nodes?.slice(0, SEARCH_SLICE_ROWS) ?? []),
+      };
+    },
+    Effect.catchIf(
+      (error) => isGraphQlClientError(error) && error.reason._tag === "ResponseError",
+      () => Effect.succeed(null),
+    ),
+  );
 
   /** Preserve policy errors; map not-found per lookup and other failures to read errors. */
   const batchedRead = <A, E, R>(
@@ -2170,16 +2529,20 @@ export const make = Effect.gen(function* () {
     RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
     RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
   );
+  const legacySummaryResolver = GraphQLResolver.aliased(client.PullRequestSummaryLegacy, {
+    batchKey: GitHubGraphQlClient.batchKey,
+  }).pipe(
+    RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
+    RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
+  );
   const stackedSummaryResolver = GraphQLResolver.aliased(client.PullRequestSummaryWithStacks, {
     batchKey: GitHubGraphQlClient.batchKey,
   }).pipe(
     RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
     RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
   );
-  const getPullRequestSummary: GitHubPullRequestApi["Service"]["getPullRequestSummary"] = Effect.fn(
-    "GitHubPullRequestApi.getPullRequestSummary",
-  )(
-    function* (input) {
+  const readPullRequestSummary = Effect.fn("GitHubPullRequestApi.readPullRequestSummary")(
+    function* (input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestSummary"]>[0]) {
       const lookup = pullRequestLookup(input);
       if (lookup === null) {
         return yield* new GitHubRepositorySelectorError({
@@ -2189,8 +2552,30 @@ export const make = Effect.gen(function* () {
       }
       const result =
         input.host.toLowerCase() === "github.com"
-          ? yield* GraphQLResolver.request(lookup, stackedSummaryResolver)
-          : yield* GraphQLResolver.request(lookup, summaryResolver);
+          ? yield* GraphQLResolver.request(
+              { ...lookup, detailedChecks: true },
+              stackedSummaryResolver,
+            ).pipe(
+              Effect.catchIf(
+                (error) =>
+                  isGraphQlClientError(error) &&
+                  error.reason._tag === "ResponseError" &&
+                  error.reason.errors.some(
+                    ({ type, path }) =>
+                      type === "FORBIDDEN" &&
+                      path?.[1] === "pullRequest" &&
+                      isCheckContextsPath(path.slice(path[2] === "potentialMergeCommit" ? 3 : 2)),
+                  ),
+                () =>
+                  GraphQLResolver.request(
+                    { ...lookup, detailedChecks: false },
+                    stackedSummaryResolver,
+                  ),
+              ),
+            )
+          : (yield* isLegacy(input.host))
+            ? yield* GraphQLResolver.request(lookup, legacySummaryResolver)
+            : yield* GraphQLResolver.request(lookup, summaryResolver);
       const pullRequest = result.repository?.pullRequest;
       if (pullRequest == null) {
         return yield* new GitHubRequestPolicy.GitHubApiNotFoundError({
@@ -2199,7 +2584,29 @@ export const make = Effect.gen(function* () {
           ...(result.repository == null ? {} : { repositoryVisible: true }),
         });
       }
-      return toPullRequestSummary(pullRequest);
+      return pullRequest;
+    },
+  );
+
+  const getPullRequestSummary: GitHubPullRequestApi["Service"]["getPullRequestSummary"] = Effect.fn(
+    "GitHubPullRequestApi.getPullRequestSummary",
+  )(
+    function* (input) {
+      const pullRequest = yield* readPullRequestSummary(input);
+      const summary = toPullRequestSummary(pullRequest);
+      if (summary.checksState !== undefined || !("headRefOid" in pullRequest)) return summary;
+      const detail = yield* getPullRequestDetail(input);
+      if (
+        summary.baseBranch !== detail.baseBranch ||
+        pullRequest.headRefOid !== detail.headSha ||
+        summary.state !== detail.state
+      ) {
+        // A push or retarget invalidates the earlier summary. Retry once and leave
+        // checks unknown if the new summary is also incomplete.
+        const fresh = toPullRequestSummary(yield* readPullRequestSummary(input));
+        return { ...fresh, checksState: fresh.checksState ?? null };
+      }
+      return { ...summary, checksState: detail.checksState };
     },
     (effect, input) =>
       effect.pipe((effect) =>
@@ -2214,14 +2621,28 @@ export const make = Effect.gen(function* () {
     RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
     RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
   );
+  const legacyWatchFingerprintResolver = GraphQLResolver.aliased(
+    client.PullRequestWatchFingerprintLegacy,
+    {
+      batchKey: GitHubGraphQlClient.batchKey,
+    },
+  ).pipe(
+    RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
+    RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
+  );
   const getPullRequestWatchFingerprint: GitHubPullRequestApi["Service"]["getPullRequestWatchFingerprint"] =
     (input) => {
       const lookup = pullRequestLookup(input);
       if (lookup === null) return Effect.succeed(null);
-      return GraphQLResolver.request(
-        { ...lookup, mergeQueue: asksMergeQueue(input.host) },
-        watchFingerprintResolver,
-      ).pipe(
+      return isLegacy(input.host).pipe(
+        Effect.flatMap((legacy) =>
+          legacy
+            ? GraphQLResolver.request(lookup, legacyWatchFingerprintResolver)
+            : GraphQLResolver.request(
+                { ...lookup, mergeQueue: isCloud(input.host) },
+                watchFingerprintResolver,
+              ),
+        ),
         Effect.map((result) => {
           const pullRequest = result.repository?.pullRequest;
           return pullRequest == null ? null : toPullRequestWatchFingerprint(pullRequest);
@@ -2251,17 +2672,15 @@ export const make = Effect.gen(function* () {
       return getRoutingIdentity(input).pipe(Effect.map((identity) => identity.viewer));
     }),
 
-    listPullRequests: Effect.fn("GitHubPullRequestApi.listPullRequests")(function (input) {
+    listPullRequests: Effect.fn("GitHubPullRequestApi.listPullRequests")(function* (input) {
       const fallbackMaxRows = Math.max(input.limit + 1, PULL_REQUEST_FALLBACK_MAX_ROWS);
       const { owner, name } = parseRepositorySelector(input.repository);
       const query = searchQuery({ ...input, repositories: [input.repository] });
       if (query === null) {
-        return Effect.fail(
-          new GitHubRepositorySelectorError({
-            cwd: input.cwd,
-            operation: "listPullRequests",
-          }),
-        );
+        return yield* new GitHubRepositorySelectorError({
+          cwd: input.cwd,
+          operation: "listPullRequests",
+        });
       }
       const target = { cwd: input.cwd, host: input.host, operation: "listPullRequests" };
       const toPage = (
@@ -2273,6 +2692,7 @@ export const make = Effect.gen(function* () {
         pageInfo: { hasNextPage: page.endCursor !== null, endCursor: page.endCursor },
       });
       const stacks = input.host.toLowerCase() === "github.com";
+      const legacy = yield* isLegacy(input.host);
       // Search cannot exclude numbers, so the rows already delivered at the boundary come back
       // first; read past them so they do not use up the limit.
       const seenAt = new Set(input.cursor?.seenAt ?? []);
@@ -2290,28 +2710,26 @@ export const make = Effect.gen(function* () {
           continues ? requestedRows : fallbackMaxRows,
           (after, rows) =>
             (continues
-              ? client
-                  .PullRequestSearch({
-                    q: query,
-                    first: pageRows(rows),
-                    after,
-                    stats: true,
-                  })
-                  .pipe(Effect.map((result) => toPage(toPullRequestRows(result.search))))
-              : client
-                  .PullRequestList({
-                    owner,
-                    name,
-                    states: LIST_STATES[input.state],
-                    first: pageRows(after === null ? Math.min(rows, requestedRows) : rows),
-                    after,
-                    stats: true,
-                  })
-                  .pipe(
-                    Effect.map((result) =>
-                      toPage(toPullRequestRows(result.repository?.pullRequests)),
-                    ),
-                  )
+              ? (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
+                  q: query,
+                  first: pageRows(rows),
+                  after,
+                  stats: true,
+                  brief: false,
+                }).pipe(Effect.map((result) => toPage(toPullRequestRows(result.search, legacy))))
+              : (legacy ? client.PullRequestListLegacy : client.PullRequestList)({
+                  owner,
+                  name,
+                  states: LIST_STATES[input.state],
+                  first: pageRows(after === null ? Math.min(rows, requestedRows) : rows),
+                  after,
+                  stats: true,
+                  brief: false,
+                }).pipe(
+                  Effect.map((result) =>
+                    toPage(toPullRequestRows(result.repository?.pullRequests, legacy)),
+                  ),
+                )
             ).pipe(graphql(target)),
           (items) => !continues && matches(items).length >= input.limit,
         ).pipe(
@@ -2336,7 +2754,12 @@ export const make = Effect.gen(function* () {
       const listed = read(true).pipe(
         Effect.matchEffect({
           onSuccess: (batch) =>
-            batch.items.length > 0 || !listingServes ? Effect.succeed(batch) : read(false),
+            batch.items.length > 0 || !listingServes
+              ? Effect.succeed(batch)
+              : (input.searchCovers ?? Effect.succeed(false)).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.flatMap((covered) => (covered ? Effect.succeed(batch) : read(false))),
+                ),
           onFailure: (error) =>
             listingServes && isGitHubServerError(error) ? read(false) : Effect.fail(error),
         }),
@@ -2380,7 +2803,7 @@ export const make = Effect.gen(function* () {
       // the credential that request carried. A personal credential is pinned for the whole
       // read, so a token changed mid-read does not split it; the app keeps the policy's fallback.
       const host = normalizeHost(input.host);
-      return api.credential(host).pipe(
+      return yield* api.credential(host).pipe(
         Effect.flatMap(({ token, fingerprint, source, account }) =>
           source === undefined || source === "app"
             ? listed
@@ -2413,24 +2836,37 @@ export const make = Effect.gen(function* () {
         ),
       );
       const stacks = input.host.toLowerCase() === "github.com";
+      const legacy = yield* isLegacy(input.host);
+      const brief = input.brief === true;
       let endedShort = false;
+      const wanted = Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS) + seenAt.size;
       const {
         items: rawItems,
         rawCount,
         truncated,
       } = yield* collect(
-        Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS) + seenAt.size,
+        // A full page says whether more follow. A second request for the few rows that delivered
+        // ones displaced takes about a second, so the batch comes back that much short instead.
+        seenAt.size <= SEARCH_SEEN_ROWS_TO_ABSORB
+          ? Math.min(wanted, PULL_REQUEST_SEARCH_MAX_ROWS)
+          : wanted,
         (after, rows) => {
           const list = { q: query, first: pageRows(rows), after };
-          const whole = (
-            stacks
-              ? client.PullRequestSearchWithStacks({ ...list, stats: false })
-              : client.PullRequestSearch({ ...list, stats: false })
-          ).pipe(Effect.map(({ search }) => search));
-          return (stacks ? lists.search(list, whole) : whole).pipe(
+          const whole = stacks
+            ? searchWithStacks({ ...list, brief })
+            : (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
+                ...list,
+                stats: false,
+                brief,
+              }).pipe(Effect.map(({ search }) => search));
+          const inSlices =
+            stacks && brief && after === null && list.first > 2 * SEARCH_SLICE_ROWS
+              ? searchInSlices(list).pipe(Effect.filterOrElse(Predicate.isNotNull, () => whole))
+              : whole;
+          return (stacks && !brief ? lists.search(list, whole) : inSlices).pipe(
             graphql({ ...input, operation: "searchPullRequests" }),
             Effect.map((search) => {
-              const page = toPullRequestRows(search);
+              const page = toPullRequestRows(search, legacy);
               // A short page that says it has more is where this read stops, not a gap to read past.
               const short = page.endCursor !== null && page.rawCount < pageRows(rows);
               if (short) endedShort = true;
@@ -2507,6 +2943,7 @@ export const make = Effect.gen(function* () {
     pullRequestEvents: yield* GitHubPullRequestEvents.make,
 
     getPullRequestDetail,
+    getPullRequestChecks,
     getPullRequestPreview: Effect.fn("GitHubPullRequestApi.getPullRequestPreview")(
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
@@ -2522,16 +2959,43 @@ export const make = Effect.gen(function* () {
     ),
     listWorkflowRunsRequiringApproval,
     listUnfinishedWorkflowRuns: Effect.fn("GitHubPullRequestApi.listUnfinishedWorkflowRuns")(
-      function (input) {
+      function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
-        // Read with every pull request detail, so revalidate it.
-        return revalidatedRestRead({
-          cwd: input.cwd,
-          host: input.host,
-          operation: "listUnfinishedWorkflowRuns",
-          path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
-          decode: decodeUnfinishedWorkflowRunsJson,
-        });
+        const operation = "listUnfinishedWorkflowRuns";
+        // Hosts whose checks do not bring the runs ask with every detail, so revalidate.
+        const runs =
+          input.runs ??
+          (yield* revalidatedRestRead({
+            cwd: input.cwd,
+            host: input.host,
+            operation,
+            path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
+            decode: decodeUnfinishedWorkflowRunsJson,
+          }));
+        const ids = runs.flatMap((run) => run.waitingNodeId ?? []);
+        if (ids.length === 0) return runs;
+        const heldJobs = isCloud(input.host)
+          ? yield* client.WaitingWorkflowRuns({ ids }).pipe(
+              graphql({ ...input, operation }),
+              Effect.map(toJobsAwaitingReview),
+              Effect.catchIf(
+                (error) =>
+                  error._tag !== "GitHubApiRateLimitError" &&
+                  error._tag !== "SourceControlRateLimitPausedError",
+                () => Effect.undefined,
+              ),
+            )
+          : undefined;
+        // Name the held jobs as the check rollup does, so a hold reads the same from either.
+        return runs.flatMap(
+          ({ waitingNodeId, ...run }): ReadonlyArray<GitHubUnfinishedWorkflowRun> =>
+            heldJobs?.get(waitingNodeId ?? "")?.map((job) => ({
+              ...run,
+              name: job.name,
+              url: job.detailsUrl ?? run.url,
+              status: "action-required",
+            })) ?? [run],
+        );
       },
     ),
 
@@ -2614,39 +3078,43 @@ export const make = Effect.gen(function* () {
         let reviewsAfter: string | null = cursor?.reviewsAfter ?? null;
         let threadsAfter: string | null = null;
         let dismissalsAfter: string | null = null;
+        const legacy = yield* isLegacy(input.host);
         const repeatedComment = trackCursors(commentsAfter);
         const repeatedReview = trackCursors(reviewsAfter);
         const repeatedThread = trackCursors();
         const repeatedDismissal = trackCursors();
         for (let page = 0; page < REVIEW_THREAD_PAGES; page++) {
           const initial = page === 0 && cursor === undefined;
-          const read: NonNullable<ReturnType<typeof toConversationPage>> = yield* client
-            .PullRequestConversation({
-              owner,
-              name,
-              number: input.number,
-              withComments: initial || commentsAfter !== null,
-              commentsAfter,
-              withReviews: initial || reviewsAfter !== null,
-              reviewsAfter,
-              withThreads: initial || threadsAfter !== null,
-              threadsAfter,
-              withDismissals:
-                initial || (page === 0 && reviewsAfter !== null) || dismissalsAfter !== null,
-              dismissalsAfter,
-            })
-            .pipe(
-              graphql({
-                ...target,
-                ...(initial && {
-                  onResponseDate: (time: number) => {
-                    remarksReadAt = time;
-                  },
-                }),
+          const variables = {
+            owner,
+            name,
+            number: input.number,
+            withComments: initial || commentsAfter !== null,
+            commentsAfter,
+            withReviews: initial || reviewsAfter !== null,
+            reviewsAfter,
+            withThreads: initial || threadsAfter !== null,
+            threadsAfter,
+            withDismissals:
+              initial || (page === 0 && reviewsAfter !== null) || dismissalsAfter !== null,
+            dismissalsAfter,
+          };
+          const read: NonNullable<ReturnType<typeof toConversationPage>> = yield* (
+            legacy
+              ? client.PullRequestConversationLegacy(variables)
+              : client.PullRequestConversation(variables)
+          ).pipe(
+            graphql({
+              ...target,
+              ...(initial && {
+                onResponseDate: (time: number) => {
+                  remarksReadAt = time;
+                },
               }),
-              Effect.map(toConversationPage),
-              Effect.flatMap(found(target)),
-            );
+            }),
+            Effect.map(toConversationPage),
+            Effect.flatMap(found(target)),
+          );
           if (
             read.missingCursor ||
             repeatedComment(read.commentsAfter) ||
@@ -2696,25 +3164,29 @@ export const make = Effect.gen(function* () {
         let withComments = true;
         let withReviews = true;
         const target = { ...input, operation: "getPullRequestActivity" };
+        const legacy = yield* isLegacy(input.host);
         const readPage = Effect.fn("GitHubPullRequestApi.readActivityPage")(function* (
           page: number,
         ) {
-          const read: GitHubPullRequestActivityPage = yield* client
-            .PullRequestActivity({
-              owner,
-              name,
-              number: input.number,
-              head: page === 0,
-              withComments,
-              commentsAfter,
-              withReviews,
-              reviewsAfter,
-            })
-            .pipe(
-              graphql(target),
-              Effect.map(toPullRequestActivityPage),
-              Effect.flatMap(found(target)),
-            );
+          const variables = {
+            owner,
+            name,
+            number: input.number,
+            head: page === 0,
+            withComments,
+            commentsAfter,
+            withReviews,
+            reviewsAfter,
+          };
+          const read: GitHubPullRequestActivityPage = yield* (
+            legacy
+              ? client.PullRequestActivityLegacy(variables)
+              : client.PullRequestActivity(variables)
+          ).pipe(
+            graphql(target),
+            Effect.map(toPullRequestActivityPage),
+            Effect.flatMap(found(target)),
+          );
           if (page === 0) {
             author = read.author ?? null;
             commits = read.commits ?? [];
@@ -2889,11 +3361,17 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
         const target = { ...input, operation: "listReviewThreadComments" };
+        const legacy = yield* isLegacy(input.host);
         const first: GitHubReviewThreadPage = yield* readRequestedReviewers(
           `${yield* refusalKey(input)}\0${input.number}`,
           50,
           (requestedReviewers) =>
-            client.ReviewThreads({ owner, name, number: input.number, requestedReviewers }),
+            Effect.gen(function* () {
+              const variables = { owner, name, number: input.number, requestedReviewers };
+              return yield* legacy
+                ? client.ReviewThreadsLegacy(variables)
+                : client.ReviewThreads(variables);
+            }),
         ).pipe(graphql(target), Effect.map(toReviewThreadPage), Effect.flatMap(found(target)));
         const entries: GitHubReviewThreadEntry[] = [...first.threads];
         const avatarsByLogin = new Map(first.avatarsByLogin);
@@ -2981,27 +3459,37 @@ export const make = Effect.gen(function* () {
 
     getViewerAccess: Effect.fn("GitHubPullRequestApi.getViewerAccess")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
-      const operation = "getViewerAccess";
-      return client
-        .ViewerPermissions({ owner, name, number: input.number })
-        .pipe(
-          graphql({ ...input, operation }),
-          Effect.map(toViewerPermissions),
-          Effect.flatMap(found({ ...input, operation })),
-        );
+      const target = { ...input, operation: "getViewerAccess" };
+      const variables = { owner, name, number: input.number };
+      const access =
+        input.threadId === undefined
+          ? client
+              .ViewerPermissions(variables)
+              .pipe(graphql(target), Effect.map(toViewerPermissions))
+          : client.SubjectPermissions({ ...variables, subjectId: input.threadId }).pipe(
+              graphql(target),
+              Effect.filterOrFail(
+                isSubjectOfPullRequest,
+                () => new GitHubSubjectScopeError(target),
+              ),
+              Effect.map(toViewerPermissions),
+            );
+      return access.pipe(Effect.flatMap(found(target)));
     }),
 
     listReviewerCandidates: Effect.fn("GitHubPullRequestApi.listReviewerCandidates")(
-      function (input) {
+      function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
         const operation = "listReviewerCandidates";
-        return client
-          .ReviewerCandidates({ owner, name, number: input.number, query: input.query ?? null })
-          .pipe(
-            graphql({ ...input, operation, allowReserve: true }),
-            Effect.map((result) => toReviewerCandidates(result, input.query)),
-            Effect.flatMap(found({ ...input, operation })),
-          );
+        const legacy = yield* isLegacy(input.host);
+        const variables = { owner, name, number: input.number, query: input.query ?? null };
+        return yield* (
+          legacy ? client.ReviewerCandidatesLegacy(variables) : client.ReviewerCandidates(variables)
+        ).pipe(
+          graphql({ ...input, operation, allowReserve: true }),
+          Effect.map((result) => toReviewerCandidates(result, input.query)),
+          Effect.flatMap(found({ ...input, operation })),
+        );
       },
     ),
 
@@ -3346,20 +3834,18 @@ export const make = Effect.gen(function* () {
         );
       }
       const action = input.action;
-      if (action in simpleActionMutations) {
-        const mutate = simpleActionMutations[action as keyof typeof simpleActionMutations];
-        return pullRequestNodeId({ ...input, operation: "runPullRequestAction" }).pipe(
-          Effect.flatMap((pullRequestId) =>
-            actionSummary(mutate(pullRequestId)).pipe(
-              graphql({ ...input, operation: "runPullRequestAction" }),
-            ),
-          ),
-        );
-      }
       return Effect.gen(function* () {
+        const target = { ...input, operation: "runPullRequestAction" };
+        const legacy = yield* isLegacy(input.host).pipe(
+          Effect.provideService(SourceControlRateLimit.Interactive, true),
+        );
+        if (action in simpleActionMutations) {
+          const mutate = simpleActionMutations[action as keyof typeof simpleActionMutations];
+          const pullRequestId = yield* pullRequestNodeId(target);
+          return yield* actionSummary(mutate(pullRequestId, legacy)).pipe(graphql(target));
+        }
         const { owner, name } = parseRepositorySelector(input.repository);
         // Fresh head and merge-queue state determine the mutation's revision and route.
-        const target = { ...input, operation: "runPullRequestAction" };
         const variables = {
           owner,
           name,
@@ -3377,12 +3863,26 @@ export const make = Effect.gen(function* () {
             : client
                 .PullRequestActionStateEnterprise(variables)
                 .pipe(toleratingMissingPullRef(decodePullRequestActionStateEnterprise));
-        const repository = yield* read.pipe(
-          graphql({ ...target, allowReserve: true }),
-          Effect.map((result: PullRequestActionState.Result) => result.repository),
-          Effect.flatMap(found(target)),
-        );
-        const state = yield* found(target)(repository.pullRequest);
+        const send = graphql({ ...target, allowReserve: true });
+        const result: PullRequestActionState.Result | PullRequestActionStateLegacy.Result = legacy
+          ? yield* client
+              .PullRequestActionStateLegacy({ owner, name, number: input.number })
+              .pipe(send)
+          : yield* read.pipe(send);
+        const repository = yield* found(target)(result.repository);
+
+        const raw = yield* found(target)(repository.pullRequest);
+        const state =
+          "isInMergeQueue" in raw
+            ? raw
+            : {
+                ...raw,
+                isInMergeQueue: false,
+                isMergeQueueEnabled: false,
+                stack: null,
+                mergeStateStatus: "UNKNOWN" as const,
+                baseRef: null,
+              };
         if (action === "disable-auto-merge") {
           return yield* actionSummary(
             state.isInMergeQueue
@@ -3391,13 +3891,34 @@ export const make = Effect.gen(function* () {
                   .pipe(
                     Effect.map((result) => result.dequeuePullRequest?.mergeQueueEntry?.pullRequest),
                   )
-              : client
-                  .DisablePullRequestAutoMerge({ pullRequestId: state.id })
-                  .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
+              : (legacy
+                  ? client.DisablePullRequestAutoMergeLegacy({ pullRequestId: state.id })
+                  : client.DisablePullRequestAutoMerge({ pullRequestId: state.id })
+                ).pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
           ).pipe(graphql(target));
         }
         if (action === "update-branch") {
-          if (state.baseRef?.compare?.behindBy === 0) return;
+          if (!("isInMergeQueue" in raw)) {
+            if (input.updateMethod === "rebase")
+              return yield* new GitHubMergeMethodUnavailableError({
+                branch: raw.baseRefName,
+                requested: "rebase",
+                allowed: ["merge"],
+              });
+            const behindBy = yield* compareEnterpriseBase({ ...target, allowReserve: true }, raw);
+            if (behindBy === 0) return;
+            return yield* client
+              .UpdatePullRequestBranchLegacy({
+                pullRequestId: raw.id,
+                expectedHeadOid: raw.headRefOid,
+              })
+              .pipe(
+                Effect.map((result) => result.updatePullRequestBranch?.pullRequest),
+                actionSummary,
+                graphql(target),
+              );
+          }
+          if (raw.baseRef?.compare?.behindBy === 0) return;
           return yield* client
             .UpdatePullRequestBranch({
               pullRequestId: state.id,
@@ -3442,20 +3963,23 @@ export const make = Effect.gen(function* () {
           input.removeAgentCreditsOnMerge === true &&
           method !== "rebase"
         ) {
-          const message = yield* client
-            .PullRequestMergeMessage({
-              owner,
-              name,
-              number: input.number,
-              method: GRAPHQL_MERGE_METHODS[method],
-            })
-            .pipe(
-              graphql({ ...target, allowReserve: true }),
-              Effect.map((result) => result.repository?.pullRequest ?? null),
-              Effect.flatMap(found(target)),
-            );
+          const messageVariables = {
+            owner,
+            name,
+            number: input.number,
+            method: GRAPHQL_MERGE_METHODS[method],
+          };
+          const message = yield* (
+            legacy
+              ? client.PullRequestMergeMessageLegacy(messageVariables)
+              : client.PullRequestMergeMessage(messageVariables)
+          ).pipe(
+            graphql({ ...target, allowReserve: true }),
+            Effect.map((result) => result.repository?.pullRequest ?? null),
+            Effect.flatMap(found(target)),
+          );
           // GitHub's merge queue chooses its own message and ignores custom text.
-          if (!message.isMergeQueueEnabled) {
+          if (!("isMergeQueueEnabled" in message) || !message.isMergeQueueEnabled) {
             const cleaned = removeAgentCredits(message.viewerMergeBodyText);
             if (cleaned !== message.viewerMergeBodyText) {
               body = cleaned;
@@ -3474,12 +3998,14 @@ export const make = Effect.gen(function* () {
         };
         return yield* actionSummary(
           auto
-            ? client
-                .EnablePullRequestAutoMerge({ input: merge })
-                .pipe(Effect.map((result) => result.enablePullRequestAutoMerge?.pullRequest))
-            : client
-                .MergePullRequest({ input: merge })
-                .pipe(Effect.map((result) => result.mergePullRequest?.pullRequest)),
+            ? (legacy
+                ? client.EnablePullRequestAutoMergeLegacy({ input: merge })
+                : client.EnablePullRequestAutoMerge({ input: merge })
+              ).pipe(Effect.map((result) => result.enablePullRequestAutoMerge?.pullRequest))
+            : (legacy
+                ? client.MergePullRequestLegacy({ input: merge })
+                : client.MergePullRequest({ input: merge })
+              ).pipe(Effect.map((result) => result.mergePullRequest?.pullRequest)),
         ).pipe(graphql(target));
       });
     }),
@@ -3828,21 +4354,23 @@ export const make = Effect.gen(function* () {
     }),
 
     updatePullRequest: Effect.fn("GitHubPullRequestApi.updatePullRequest")(function (input) {
-      return pullRequestNodeId({ ...input, operation: "updatePullRequest" }).pipe(
-        Effect.flatMap((pullRequestId) =>
-          client
-            .UpdatePullRequest({
-              pullRequestId,
-              ...(input.maintainerCanModify === undefined
-                ? {}
-                : { maintainerCanModify: input.maintainerCanModify }),
-              ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.body === undefined ? {} : { body: input.body }),
-            })
-            .pipe(graphql({ ...input, operation: "updatePullRequest" })),
-        ),
-        Effect.asVoid,
-      );
+      const { owner, name } = parseRepositorySelector(input.repository);
+      return api
+        .rest({
+          host: input.host,
+          operation: "updatePullRequest",
+          method: "PATCH",
+          path: `repos/${owner}/${name}/pulls/${input.number}`,
+          body: {
+            ...(input.maintainerCanModify === undefined
+              ? {}
+              : { maintainer_can_modify: input.maintainerCanModify }),
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.body === undefined ? {} : { body: input.body }),
+          },
+          discardSuccessBody: true,
+        })
+        .pipe(Effect.asVoid);
     }),
 
     updateComment: Effect.fn("GitHubPullRequestApi.updateComment")(function (input) {

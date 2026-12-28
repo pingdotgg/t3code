@@ -1,3 +1,4 @@
+import { nextCodeFence } from "@t3tools/shared/composerCodeFence";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 
 export interface ComposerListEdit {
@@ -350,21 +351,26 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
     }
     return { start: line.start, end, replacement, cursorAfter };
   }
-  const insertion = `\n${nextMarkerText(parsed.marker)}`;
-  const cursorAfter = cursor + insertion.length;
   const { marker } = parsed;
+  const tick = cursor === markerEnd ? /\[[xX]\]\s*$/.exec(value.slice(line.start, cursor)) : null;
+  const start = tick ? line.start + tick.index : cursor;
+  // Splitting before a ticked task's text adds the new item above it, so the tick moves down.
+  const insertion = tick
+    ? `${tick[0].replace(/x/i, " ")}\n${nextMarkerText(marker).replace("[ ]", tick[0].trimEnd())}`
+    : `\n${nextMarkerText(marker)}`;
+  const cursorAfter = start + insertion.length;
   if (marker.kind === "ordered") {
     const renumbered = renumberFollowingItems(value, line.end, marker, tokens);
     if (renumbered) {
       return {
-        start: cursor,
+        start,
         end: renumbered.end,
         replacement: insertion + value.slice(cursor, line.end) + renumbered.text,
         cursorAfter,
       };
     }
   }
-  return { start: cursor, end: cursor, replacement: insertion, cursorAfter };
+  return { start, end: cursor, replacement: insertion, cursorAfter };
 }
 
 function isValidRange(value: string, start: number, end: number): boolean {
@@ -377,9 +383,10 @@ function isValidRange(value: string, start: number, end: number): boolean {
   );
 }
 
-function lineStartAt(value: string, index: number): number {
-  let start = 0;
-  for (let line = 0; line < index; line += 1) start = value.indexOf("\n", start) + 1;
+// Walks from one line's start to the start of the line `lines` below it, or above when negative.
+function lineStartFrom(value: string, start: number, lines: number): number {
+  for (; lines > 0; lines -= 1) start = value.indexOf("\n", start) + 1;
+  for (; lines < 0; lines += 1) start = start < 2 ? 0 : value.lastIndexOf("\n", start - 2) + 1;
   return start;
 }
 
@@ -402,7 +409,11 @@ function editSelectedLines(
   let endFromLineEnd = 0;
   let endAtLineStart = false;
   let lastSelected = 0;
+  let fence: string | undefined;
+  let tokenIndex = 0;
+  const originalStarts: number[] = [];
   for (let lineStart = 0, index = 0; lineStart <= value.length; index += 1) {
+    originalStarts.push(lineStart);
     const nextBreak = value.indexOf("\n", lineStart);
     const lineEnd = nextBreak === -1 ? value.length : nextBreak;
     if (lineStart <= end && end <= lineEnd) {
@@ -410,12 +421,18 @@ function editSelectedLines(
       endFromLineEnd = lineEnd - end;
       endAtLineStart = end === lineStart;
     }
+    // Newlines inside a chip cannot start a fence or list item.
+    while (tokens[tokenIndex] && tokens[tokenIndex]!.end <= lineStart) tokenIndex += 1;
+    const token = tokens[tokenIndex];
+    const line = token && token.start < lineStart ? "" : value.slice(lineStart, lineEnd);
+    // The selection can start inside a block whose opening fence is above it.
+    fence = nextCodeFence(line, fence);
     // A selection ending at the start of a line does not select that line.
     if (lineEnd >= start && lineStart < end) {
       lastSelected = index;
-      const parsed = parseListMarker(value.slice(lineStart, lineEnd));
+      const parsed = fence ? null : parseListMarker(line);
       if (parsed && (parsed.marker.indent || parsed.marker.kind === "ordered")) flatBullets = false;
-      if (!parsed || isInsideInlineToken(tokens, lineStart)) {
+      if (!parsed) {
         open.length = 0;
       } else {
         const width = indentWidth(parsed.marker.indent);
@@ -430,6 +447,10 @@ function editSelectedLines(
     lineStart = nextBreak + 1;
   }
   let next = value;
+  // An edit never moves its own line's start or any above it, so the last edited line stays a
+  // valid place to walk from. Walking from the top for every line is quadratic.
+  let known = { index: 0, start: 0 };
+  const nextLineStart = (index: number) => lineStartFrom(next, known.start, index - known.index);
   const shifts = new Map<number, number>();
   // Children follow their parent's content column, which moves further than its indent when
   // renumbering widens or narrows the marker (9. -> 10.).
@@ -438,11 +459,11 @@ function editSelectedLines(
   // Shifts are measured from the original text, where children's widths were recorded, because
   // an earlier edit can already have moved a line by renumbering its siblings.
   const shiftAt = (index: number) =>
-    contentColumnAt(next, lineStartAt(next, index)) -
-    contentColumnAt(value, lineStartAt(value, index));
+    contentColumnAt(next, nextLineStart(index)) - contentColumnAt(value, originalStarts[index]!);
   const editAt = (index: number) => {
-    const lineStart = lineStartAt(next, index);
-    const edit = editLine(next, lineStart, currentLine(next, lineStartAt(next, lastSelected)).end);
+    const lineStart = nextLineStart(index);
+    known = { index, start: lineStart };
+    const edit = editLine(next, lineStart, currentLine(next, nextLineStart(lastSelected)).end);
     if (!edit) return;
     next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
     shifts.set(index, shiftAt(index));
@@ -457,7 +478,8 @@ function editSelectedLines(
       shifts.set(child.index, 0);
       return;
     }
-    const lineStart = lineStartAt(next, child.index);
+    const lineStart = nextLineStart(child.index);
+    known = { index: child.index, start: lineStart };
     const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
     next =
       next.slice(0, lineStart) +
@@ -503,7 +525,7 @@ function editSelectedLines(
   ) {
     suffix += 1;
   }
-  const endLineStart = lineStartAt(next, endLine);
+  const endLineStart = nextLineStart(endLine);
   const endLineBreak = next.indexOf("\n", endLineStart);
   const endLineEnd = endLineBreak === -1 ? next.length : endLineBreak;
   return {

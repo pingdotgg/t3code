@@ -1,15 +1,17 @@
-import {
-  EnvironmentId,
-  type GitActionProgressEvent,
-  type GitRunStackedActionResult,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  GitActionProgressEvent,
+  GitRunStackedActionResult,
+  VcsStatusResult,
+} from "@t3tools/contracts/git";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type * as Persistence from "../platform/persistence.ts";
@@ -289,7 +291,7 @@ describe("vcsActionState", () => {
     }),
   );
 
-  it("tracks finite mutations without letting an older completion clear newer state", async () => {
+  it("tracks finite mutations without letting an older completion or a refresh clear newer state", async () => {
     const runtime = Atom.runtime(Layer.empty) as unknown as Atom.AtomRuntime<
       EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore,
       never
@@ -320,6 +322,20 @@ describe("vcsActionState", () => {
       () => secondAction,
     );
     const secondActionId = registry.get(manager.stateAtom(target)).actionId;
+
+    let finishRefresh!: () => void;
+    const refresh = manager.track(
+      registry,
+      target,
+      { operation: "refresh_status", label: "Refreshing source control status" },
+      () =>
+        new Promise<AtomCommandResult<string, never>>((resolve) => {
+          finishRefresh = () => resolve(AsyncResult.success("refreshed"));
+        }),
+    );
+    expect(registry.get(manager.stateAtom(target)).operation).toBe("switch_ref");
+    finishRefresh();
+    expect(await refresh).toMatchObject({ _tag: "Success", value: "refreshed" });
 
     finishFirst();
     await first;

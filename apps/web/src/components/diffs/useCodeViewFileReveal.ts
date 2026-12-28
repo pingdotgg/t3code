@@ -4,11 +4,12 @@ import type {
   FileDiffMetadata,
   SelectionSide,
 } from "@pierre/diffs";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 
 interface FileRevealHandle {
   getInstance():
     | {
+        getScrollTop?(): number;
         getRenderedItems?(): readonly {
           id: string;
           instance: {
@@ -60,7 +61,10 @@ const REVEAL_CONTEXT_LINES = 10;
  * positioned once it does. A reveal belongs to the diff it was asked of, so a viewer remounted for
  * another diff scope, which no longer holds the file, drops it.
  */
-export function createCodeViewFileReveal() {
+export function createCodeViewFileReveal(
+  commit?: () => void,
+  afterDraw: (run: () => void) => void = (run) => run(),
+) {
   let viewer: FileRevealHandle | null = null;
   let detachedInstance: object | undefined;
   let pending: {
@@ -68,10 +72,13 @@ export function createCodeViewFileReveal() {
     range?: SelectedLineRange;
     positionedFile?: boolean;
     loadingFile?: boolean;
-    settling?: boolean;
+    scrolledFrom?: number | undefined;
   } | null = null;
-  const flush = () => {
-    if (pending === null || viewer === null) return;
+  let commitsAsked = 0;
+  let commitsDone = 0;
+  let flushQueued = false;
+  const position = () => {
+    if (pending === null || viewer === null || commitsDone < commitsAsked) return;
     const item = viewer.getItem(pending.id);
     if (!viewer.getInstance() || item === undefined || item.collapsed === true) return;
     const renderedItems = viewer.getInstance()?.getRenderedItems?.();
@@ -135,15 +142,30 @@ export function createCodeViewFileReveal() {
       )
         return;
     }
-    const target = pending;
-    // The diff's first load can remount the viewer or re-render it right after this scroll, which
-    // loses it; the range is positioned once more on the next render that can hold it.
-    pending = target.range && !target.settling ? { ...target, settling: true } : null;
-    viewer.scrollTo(
-      target.range
-        ? { type: "range", id: target.id, range: target.range, align: "center" }
-        : { type: "item", id: target.id, align: "start" },
-    );
+    const { id, range } = pending;
+    if (range === undefined) {
+      pending = null;
+      viewer.scrollTo({ type: "item", id, align: "start" });
+      return;
+    }
+    // Rows are measured as they are drawn, which moves the range again, and the diff's first load
+    // can remount the viewer. Repeat until a scroll leaves the view where it was.
+    const top = viewer.getInstance()?.getScrollTop?.();
+    if ("scrolledFrom" in pending && pending.scrolledFrom === top) {
+      pending = null;
+      return;
+    }
+    pending.scrolledFrom = top;
+    viewer.scrollTo({ type: "range", id, range, align: "center" });
+    flush();
+  };
+  const flush = () => {
+    if (flushQueued) return;
+    flushQueued = true;
+    afterDraw(() => {
+      flushQueued = false;
+      position();
+    });
   };
   return {
     attach(next: FileRevealHandle | null) {
@@ -159,28 +181,40 @@ export function createCodeViewFileReveal() {
             // A new instance starts at the top and from the patch, so it must position and expand again.
             pending.positionedFile = false;
             pending.loadingFile = false;
+            delete pending.scrolledFrom;
           }
         }
         detachedInstance = undefined;
       }
       viewer = next;
-      flush();
     },
     request(fileKey: string, range?: SelectedLineRange) {
       pending = { id: fileKey, ...(range ? { range } : {}) };
-      flush();
+      // The viewer commits pending React state while it draws a scroll, then restores the position
+      // from before it, so nothing scrolls until the selection that comes with a range commits.
+      if (range && commit) {
+        commitsAsked += 1;
+        commit();
+      } else flush();
     },
     /** The user scrolled; a reveal still being positioned must not pull them back. */
     cancel() {
       pending = null;
     },
     flush,
+    committed(count: number) {
+      commitsDone = count;
+      flush();
+    },
   };
 }
 
 export function useCodeViewFileReveal() {
-  const [reveal] = useState(createCodeViewFileReveal);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested file that loads off screen is positioned here
-  useEffect(() => reveal.flush());
+  const [commits, commit] = useReducer((count: number) => count + 1, 0);
+  // The viewer calls `flush` halfway through a draw, and the rest of that draw loses a scroll
+  // started there. A frame asked for after a scroll also runs after the draw of that scroll.
+  const [reveal] = useState(() => createCodeViewFileReveal(commit, requestAnimationFrame));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested range, or a file that loads off screen, is positioned here
+  useEffect(() => reveal.committed(commits));
   return reveal;
 }
