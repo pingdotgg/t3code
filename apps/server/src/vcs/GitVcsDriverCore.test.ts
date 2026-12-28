@@ -11194,21 +11194,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* initRepoWithCommit(cwd);
         yield* writeTextFile(cwd, "override.txt", "override\n");
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        const error = yield* driver
-          .commit(cwd, "Empty override", "", { stage: {} })
-          .pipe(Effect.flip);
+        const hostEnv = yield* HostProcess.Environment;
+        const error = yield* driver.commit(cwd, "Empty override", "", { stage: {} }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...hostEnv,
+            GIT_AUTHOR_NAME: "",
+            GIT_COMMITTER_NAME: "",
+          }),
+          Effect.flip,
+        );
 
         if (error._tag !== "GitCommandError") throw new Error(`Unexpected error: ${error._tag}`);
         assert.equal(error.reason, "identity_unknown");
         assert.include(error.detail, "GIT_AUTHOR_NAME");
         assert.include(error.detail, "GIT_COMMITTER_NAME");
-      }).pipe(
-        Effect.provideService(HostProcess.Environment, {
-          ...process.env,
-          GIT_AUTHOR_NAME: "",
-          GIT_COMMITTER_NAME: "",
-        }),
-      ),
+      }),
     );
 
     it.effect.each([false])(
