@@ -355,10 +355,11 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
 function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
   const url = canonicalizeGitCafePullRequestUrl(summary.url);
   if (url === link.url) return null;
-  // A host that reports a different address (e.g. a Forgejo ROOT_URL) would move the link to
-  // another key, so the next sweep could not find it again and would keep re-reading it.
-  const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
-  return parsed !== undefined && threadPullRequestKeysEqual(parsed, link) ? url : null;
+  if (sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number !== link.number) return null;
+  // A link's key is read through its URL, so a URL that changes the key would make the saved
+  // link unfindable. One under a subpath names another repository but leaves the key alone.
+  const key = normalizeThreadPullRequestKey(link);
+  return threadPullRequestKeysEqual({ ...key, url }, key) ? url : null;
 }
 
 function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {

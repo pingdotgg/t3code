@@ -837,25 +837,43 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
-  it.effect("keeps the linked address when the host reports another host's address", () =>
+  it.effect("saves a merged link once when the host reports another address", () =>
     Effect.gen(function* () {
+      const linkUrl = (number: number) => `http://127.0.0.1:3000/owner/repository/pulls/${number}`;
+      const subpathUrl = "http://127.0.0.1:3000/gitea/owner/repository/pulls/6";
+      const linkedThread = (id: string, number: number) =>
+        makeSyncThread(id, {
+          pullRequests: [makeLink(number, null, { host: "127.0.0.1:3000", url: linkUrl(number) })],
+        });
       const fixture = yield* makeHarness({
-        threads: [makeSyncThread("alternate", { pullRequests: [makeLink(5)] })],
+        threads: [linkedThread("other-host", 5), linkedThread("subpath", 6)],
         summary: (input) =>
           Effect.succeed(
             makeSummary(input, {
-              url: `https://gitlab.com/${input.repository}/-/merge_requests/${input.number}`,
+              provider: SourceControlProviderKind.make("forgejo"),
+              url: input.number === 5 ? "http://forgejo:3000/owner/repository/pulls/5" : subpathUrl,
+              state: "merged",
+              mergedAt: "2026-08-27T00:00:00.000Z",
             }),
           ),
       });
 
       yield* Effect.gen(function* () {
-        yield* startAndSweep(fixture);
+        const reactor = yield* startAndSweep(fixture);
+        yield* sweepAgain(fixture, reactor);
 
-        const commands = yield* Ref.get(fixture.syncCommands);
-        assert.strictEqual(commands.length, 1);
-        assert.strictEqual(commands[0]!.host, "github.com");
-        assert.isFalse("url" in commands[0]!);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const savedLink = (id: string) =>
+          projections
+            .getThread(ThreadId.make(id))
+            .pipe(
+              Effect.map(({ pullRequests }) =>
+                pullRequests?.map((link) => [link.url, link.snapshot?.state]),
+              ),
+            );
+        assert.deepStrictEqual(yield* savedLink("other-host"), [[linkUrl(5), "merged"]]);
+        assert.deepStrictEqual(yield* savedLink("subpath"), [[subpathUrl, "merged"]]);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
