@@ -21,15 +21,10 @@ const lastReadOf = (lastRead: LastRead, registry: AtomRegistry.AtomRegistry) => 
   return byQuery;
 };
 
-// The registry keys serializable atoms' nodes by their key, not the atom.
-const hasNode = (registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unknown>) =>
-  registry.getNodes().has(Atom.isSerializable(atom) ? atom[Atom.SerializableTypeId].key : atom);
-
 // A query's own node can go with its last reader while the atom it takes its value from
-// (an environment query's cache, on an idle TTL) still holds the value.
+// (an environment query's cache, on an idle TTL) still holds the value. `has` finds it there.
 const isCached = (registry: AtomRegistry.AtomRegistry, query: Atom.Atom<unknown>) =>
-  hasNode(registry, query) ||
-  (query.initialValueTarget !== undefined && hasNode(registry, query.initialValueTarget));
+  registry.has(query);
 
 const isWaiting = (value: unknown) => AsyncResult.isAsyncResult(value) && value.waiting;
 
