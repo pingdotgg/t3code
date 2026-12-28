@@ -154,39 +154,61 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  it.effect(
-    "a header upgrade nobody answers makes way for T3 Connect as fast as a ticket did",
-    () => {
-      const relay = "https://two-routes.example.test";
-      const direct = "http://100.64.1.20:3773";
-      const box = Story.Host.define("env-two-routes", {
-        label: "Two Routes",
-        httpBaseUrl: direct,
-        aliasOrigins: [relay],
-        dpopEnabled: true,
-      });
-      return Story.make({
-        name: "unanswered-header-upgrade-relay-fallback",
-        connection: { directWebSocketHeaders: "dpop" },
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [box],
-      })(
-        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
-        Story.Client.pair(box),
-        Story.Client.registerRelay(box),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Connection.setEndpoint(box, { origin: direct, socketOpenSilent: true }),
-        Story.Host.dropSockets(box, { code: 1012 }),
-        Connection.stepUntil(box, {
-          step: "100 millis",
-          maxSteps: 120,
-          connected: true,
-          preparedUrl: relay,
-        }),
-        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: relay } }),
-      );
-    },
-  );
+  // The limits are those of the ticket request: 10 s, or 3 s with a cached T3 Connect token.
+  for (const { route, maxSteps } of [
+    { route: "paired", maxSteps: 120 },
+    { route: "learned", maxSteps: 45 },
+  ] as const) {
+    it.effect(
+      `a header upgrade nobody answers on a ${route} route makes way for T3 Connect`,
+      () => {
+        const relay = "https://two-routes.example.test";
+        const direct = "http://192.168.1.60:3773";
+        const paired = route === "paired";
+        const box = Story.Host.define("env-two-routes", {
+          label: "Two Routes",
+          httpBaseUrl: paired ? direct : relay,
+          aliasOrigins: [paired ? relay : direct],
+          dpopEnabled: true,
+        });
+        return Story.make({
+          name: `unanswered-header-upgrade-${route}-route`,
+          connection: { directWebSocketHeaders: "dpop" },
+          initialCloudAccount: { accountId: "account-1" },
+          hosts: [box],
+        })(
+          Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+          ...(paired ? [Story.Client.pair(box)] : []),
+          Story.Client.registerRelay(box),
+          Story.Client.awaitConnected(box, { minGeneration: 1 }),
+          ...(paired
+            ? []
+            : [
+                Connection.pushDiscovery(box, {
+                  directEndpoints: [{ httpBaseUrl: direct, kind: "lan" as const }],
+                }),
+                Connection.stepUntil(box, {
+                  step: "100 millis",
+                  maxSteps: 20,
+                  preparedUrl: direct,
+                }),
+              ]),
+          Connection.expectState(box, { prepared: { httpBaseUrlContains: direct } }),
+          Story.advance("31 seconds"),
+          Connection.setEndpoint(box, { origin: direct, socketOpenSilent: true }),
+          Story.Host.dropSockets(box, { code: 1012 }),
+          Story.Client.awaitPhase(box, "backoff"),
+          Connection.stepUntil(box, {
+            step: "100 millis",
+            maxSteps,
+            connected: true,
+            preparedUrl: relay,
+          }),
+          Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: relay } }),
+        );
+      },
+    );
+  }
 
   it.effect(
     "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",
