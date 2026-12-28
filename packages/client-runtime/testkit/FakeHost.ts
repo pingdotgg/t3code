@@ -260,6 +260,8 @@ export interface HostEndpointBehavior {
   failSocketOpen: boolean;
   /** Fail the handshake of sockets that authenticate with upgrade headers, as a proxy that drops them does. */
   rejectSocketHeaders: boolean;
+  /** Never answer the handshake of sockets with upgrade headers. */
+  ignoreSocketHeaders: boolean;
   /** Hold WebSocket open silently (never fires `open`). */
   socketOpenSilent: boolean;
   /** Delay before firing `open` on new sockets. */
@@ -280,6 +282,7 @@ const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   descriptorOverride: null,
   failSocketOpen: false,
   rejectSocketHeaders: false,
+  ignoreSocketHeaders: false,
   socketOpenSilent: false,
   socketOpenDelay: null,
   socketSilent: false,
@@ -988,7 +991,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     sockets.push(socket);
     Queue.offerUnsafe(socketChanges, undefined);
 
-    if (behavior.socketOpenSilent) {
+    if (behavior.socketOpenSilent || (behavior.ignoreSocketHeaders && headers !== undefined)) {
       return socket;
     }
     if (behavior.failSocketOpen || (behavior.rejectSocketHeaders && headers !== undefined)) {

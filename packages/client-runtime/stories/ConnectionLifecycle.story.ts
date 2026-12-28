@@ -211,6 +211,30 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   }
 
   it.effect(
+    "a header upgrade nobody answers on the only route gets a ticket in the same attempt",
+    () => {
+      const box = Story.Host.define("env-only-route", {
+        label: "Only Route",
+        httpBaseUrl: "http://192.168.1.61:3773",
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "unanswered-header-upgrade-only-route",
+        connection: { directWebSocketHeaders: "dpop" },
+        hosts: [box],
+      })(
+        Story.Client.pair(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.setEndpoint(box, { ignoreSocketHeaders: true }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 110, connected: true }),
+        Connection.expectState(box, { phase: "connected" }),
+      );
+    },
+  );
+
+  it.effect(
     "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",
     () => {
       const direct = Story.Host.define("env-direct", {
