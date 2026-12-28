@@ -11797,6 +11797,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return { headCommit: lockedHead, moved: false, onTarget: false };
         }
 
+        // Resolving a conflict with our version can leave status clean. Moving HEAD now
+        // would change the parent of the commit that finishes the operation.
+        const entries = yield* fileSystem
+          .readDirectory(path.dirname(indexPath))
+          .pipe(Effect.orElseSucceed(() => null));
+        const skip = { headCommit, moved: false, onTarget: false };
+        if (!entries || PAUSED_OPERATION_STATES.some((state) => entries.includes(state)))
+          return skip;
+        // Reftable stores these two heads as refs instead of files.
+        if (entries.includes("reftable")) {
+          for (const ref of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+            const result = yield* executeGit(
+              "GitVcsDriver.refreshCheckedOutBranch.operationRef",
+              input.cwd,
+              ["show-ref", "--exists", ref],
+              { allowNonZeroExit: true },
+            );
+            if (result.exitCode !== 2) return skip;
+          }
+        }
+
         if (!isAncestor) {
           // Retain the reset-away commit; rewritten remote heads no longer provide a path back.
           yield* executeGit(
