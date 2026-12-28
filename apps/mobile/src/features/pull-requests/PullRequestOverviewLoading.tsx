@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { Chip } from "../../components/ui/Chip";
 import { PullRequestSectionHeading } from "./PullRequestSectionHeading";
 import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts/pullRequest";
@@ -101,7 +102,7 @@ export function PullRequestOverviewLoading({
       {"labels" in summary && summary.labels.length ? (
         <View className="flex-row flex-wrap gap-2">
           {summary.labels.map((label) => (
-            <Chip key={label.name} label={label.name} size="small" />
+            <Chip key={label.name} label={expandGithubEmojiAliases(label.name)} size="small" />
           ))}
         </View>
       ) : null}

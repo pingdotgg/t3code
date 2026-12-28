@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { useAtomValue } from "@effect/atom-react";
 import {
   pullRequestFilterChoices,
@@ -165,7 +166,7 @@ export function PullRequestFilterSearchScreen() {
             {rows.map((row) => (
               <ChoiceRow
                 key={row.toLowerCase()}
-                title={row}
+                title={kind === "labels" ? expandGithubEmojiAliases(row) : row}
                 selected={isSelected(row)}
                 dot={kind === "labels" ? (colors[row.toLowerCase()] ?? null) : undefined}
                 onPress={() => choose(row)}

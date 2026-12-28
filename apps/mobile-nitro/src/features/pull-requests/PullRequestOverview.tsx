@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -1051,7 +1052,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
               />
             ) : null}
             <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-              {label.name}
+              {expandGithubEmojiAliases(label.name)}
             </Text>
           </View>
         );
@@ -1246,7 +1247,7 @@ export function PullRequestOverviewLoading(props: {
                 style={{ background: labelColor(label.color) ?? theme.subtle, cornerRadius: 16 }}
               >
                 <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                  {label.name}
+                  {expandGithubEmojiAliases(label.name)}
                 </Text>
               </View>
             ))}

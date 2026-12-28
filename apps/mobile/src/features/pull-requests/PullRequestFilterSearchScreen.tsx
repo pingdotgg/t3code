@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -160,7 +161,7 @@ export function PullRequestFilterSearchScreen({
           contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
           renderItem={({ item, index }) => (
             <SelectionRow
-              title={item}
+              title={kind === "labels" ? expandGithubEmojiAliases(item) : item}
               role={kind === "labels" ? "checkbox" : "radio"}
               selected={isSelected(item)}
               isFirst={index === 0}

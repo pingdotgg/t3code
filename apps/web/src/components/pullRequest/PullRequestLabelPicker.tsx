@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestLabelCandidate, PullRequestRef } from "@t3tools/contracts/pullRequest";
@@ -119,7 +120,7 @@ export function PullRequestLabelPicker({
               {...(dot ? { style: { backgroundColor: dot } } : {})}
             />
             <span dir="auto" className="min-w-0 flex-1 truncate">
-              {candidate.name}
+              {expandGithubEmojiAliases(candidate.name)}
               {candidate.description ? (
                 <span className="text-muted-foreground">
                   {" "}

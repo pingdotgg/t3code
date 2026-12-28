@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { pullRequestLabelColor } from "@t3tools/client-runtime/pull-request-list";
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
@@ -191,7 +192,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         iosRenderer="core-text"
         layout={visible && styles ? LABEL_TEXT_GAP_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
       >
-        {label ? label.name : ""}
+        {label ? expandGithubEmojiAliases(label.name) : ""}
       </Text>
     </View>
   );

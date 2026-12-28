@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
@@ -138,7 +139,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           }
           renderItem={({ item, index }) => (
             <SelectionRow
-              title={item.name}
+              title={expandGithubEmojiAliases(item.name)}
               {...(item.description ? { subtitle: withTextDirectionMark(item.description) } : {})}
               role="checkbox"
               // Sent when the sheet closes; a failure puts the host's answer back.

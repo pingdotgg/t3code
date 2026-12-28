@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_PR_LIST_CONTROLS,
@@ -251,7 +252,7 @@ export function usePullRequestListFilters(props: {
     },
     ...labels.map((label) => ({
       id: id("label", label),
-      title: label,
+      title: expandGithubEmojiAliases(label),
       group: m(msg({ context: "filter menu" })`Labels`),
       on: includesIgnoringCase(selectedLabels, label),
     })),

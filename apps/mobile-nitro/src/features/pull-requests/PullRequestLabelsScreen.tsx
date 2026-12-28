@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { useAtomValue } from "@effect/atom-react";
 import {
   changeBatches,
@@ -182,7 +183,7 @@ export function PullRequestLabelsScreen() {
               return (
                 <SelectionRow
                   key={label.name}
-                  title={label.name}
+                  title={expandGithubEmojiAliases(label.name)}
                   {...(label.description
                     ? { subtitle: withTextDirectionMark(label.description) }
                     : {})}

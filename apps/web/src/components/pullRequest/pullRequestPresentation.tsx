@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { Spinner } from "~/components/ui/spinner";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -56,6 +57,7 @@ export function PullRequestLabelChip({
   children?: ReactNode;
 }) {
   const color = pullRequestLabelColor(label.color);
+  const name = expandGithubEmojiAliases(label.name);
   const badge = (
     <Badge
       size={size}
@@ -64,8 +66,8 @@ export function PullRequestLabelChip({
       {...(focusable && label.description ? { tabIndex: 0 } : {})}
       {...(color ? { style: { "--label": color } as CSSProperties } : {})}
     >
-      <span className="truncate" dir={textDirection(label.name)}>
-        {label.name}
+      <span className="truncate" dir={textDirection(name)}>
+        {name}
       </span>
       {label.description ? <span className="sr-only">: {label.description}</span> : null}
       {children}

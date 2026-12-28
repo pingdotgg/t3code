@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -486,6 +487,7 @@ function PullRequestLabelChoices({
         {visible.map((option) => {
           const key = option.name.toLowerCase();
           const dot = pullRequestLabelColor(option.color);
+          const name = expandGithubEmojiAliases(option.name);
           return (
             <MenuCheckboxItem
               key={key}
@@ -504,11 +506,8 @@ function PullRequestLabelChoices({
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span
-                  className="min-w-0 flex-1 truncate text-left"
-                  dir={textDirection(option.name)}
-                >
-                  {option.name}
+                <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(name)}>
+                  {name}
                 </span>
                 {option.count > 0 ? (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">

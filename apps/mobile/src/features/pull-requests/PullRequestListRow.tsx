@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages, select } from "gt-react-native";
@@ -48,7 +49,7 @@ export function ListRowLabel(props: {
         <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }} />
       ) : null}
       <Text className={cn("shrink text-2xs font-t3-medium", props.textClassName)} numberOfLines={1}>
-        {props.label.name}
+        {expandGithubEmojiAliases(props.label.name)}
       </Text>
     </View>
   );
@@ -134,7 +135,9 @@ export const PullRequestListRow = memo(
               item.stack
                 ? gt`stack ${{ position: item.stack.position }} of ${{ size: item.stack.size }}`
                 : null,
-              item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
+              item.labels.length
+                ? item.labels.map((label) => expandGithubEmojiAliases(label.name)).join(", ")
+                : null,
               pullRequestListDiffStatsLabel(item, m),
             ]
               .filter((part) => part !== null)

@@ -4,6 +4,8 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
+import { expandGithubEmojiAliases } from "./pullRequestMarkdown.ts";
+
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<
   string,
@@ -63,7 +65,11 @@ export function matchingPullRequestLabels<
 >(labels: ReadonlyArray<T>, query: string): ReadonlyArray<T> {
   const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return labels;
-  return labels.filter((label) =>
-    foldPullRequestCompletionSearch(`${label.name} ${label.description ?? ""}`).includes(needle),
+  const matches = (name: string, description: string | null) =>
+    foldPullRequestCompletionSearch(`${name} ${description ?? ""}`).includes(needle);
+  return labels.filter(
+    ({ name, description }) =>
+      matches(name, description) ||
+      (name.includes(":") && matches(expandGithubEmojiAliases(name), description)),
   );
 }

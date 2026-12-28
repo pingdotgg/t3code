@@ -701,6 +701,7 @@ const textSymbol = /^\P{Emoji_Presentation}$/u;
 export function githubEmojiAliases(
   text: string,
 ): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
+  if (!text.includes(":")) return [];
   githubEmojiByAlias ??= new Map(
     Object.entries(githubShortcodes).flatMap(([hexcode, aliases]) => {
       const symbol = String.fromCodePoint(

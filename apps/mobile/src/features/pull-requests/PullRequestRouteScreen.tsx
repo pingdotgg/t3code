@@ -1,3 +1,4 @@
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import {
   isFileDiffCollapsed,
   withFileDiffFold,
@@ -350,7 +351,7 @@ function PullRequestLabels(props: {
               <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
             ) : null}
             <Text textRole="caption" className="shrink text-foreground-muted" numberOfLines={1}>
-              {label.name}
+              {expandGithubEmojiAliases(label.name)}
             </Text>
           </View>
         );
