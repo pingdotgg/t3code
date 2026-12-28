@@ -208,7 +208,7 @@ export function isThreadTriageAction(action: string): boolean {
 }
 
 /** Lists the groups to join. With none to join, the entry opens the dialog for a new group. */
-export function buildGroupMenuItems(
+function buildGroupMenuItems(
   state: {
     readonly grouped: boolean;
     readonly groups: ReadonlyArray<ThreadGroup>;
