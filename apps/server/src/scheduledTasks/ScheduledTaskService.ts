@@ -12,6 +12,7 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/contracts/managedPolicy";
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
@@ -78,6 +79,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestExecutedRun,
@@ -86,7 +88,10 @@ import {
   usageLimitNoticeResetAt,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { MAX_OVERDUE_ARM_MS } from "../orchestration-v2/usageLimitRecovery.ts";
+import {
+  limitRecoveryCommand,
+  MAX_OVERDUE_ARM_MS,
+} from "../orchestration-v2/usageLimitRecovery.ts";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
@@ -293,6 +298,7 @@ interface ScheduledTaskRow {
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly last_run_queued: number;
+  readonly pending_outcome_thread_id: string | null;
   readonly pending_outcome_message_id: MessageId | null;
   readonly run_count: number;
   readonly gate_script: string | null;
@@ -390,8 +396,8 @@ const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
 const USAGE_LIMIT_HOLD_ERROR =
   "The thread is at its usage limit. This task runs after the limit resets.";
-// Auto-resume continues the limited turn at the reset and is dropped if another run starts first.
-const USAGE_LIMIT_RESUME_HEAD_START = "15 seconds";
+// Several recovery sweeps, so a turn that resumes at the reset does so first.
+const USAGE_LIMIT_RECHECK = "15 seconds";
 const UNSUCCESSFUL_RUN_ERRORS = {
   failed: "The run failed.",
   interrupted: "The run was stopped.",
@@ -399,15 +405,17 @@ const UNSUCCESSFUL_RUN_ERRORS = {
   rolled_back: "The run was rolled back.",
 } as const;
 
-/** When a one-time run stopped by a usage limit may start; null without a reset still ahead. */
-function usageLimitRetryAt(
-  resetAt: string | null | undefined,
-  now: DateTime.DateTime,
-): DateTime.DateTime | null {
-  const reset = resetAt == null ? Option.none() : DateTime.make(resetAt);
-  return Option.isSome(reset) && DateTime.toEpochMillis(reset.value) > DateTime.toEpochMillis(now)
-    ? DateTime.addDuration(reset.value, USAGE_LIMIT_RESUME_HEAD_START)
-    : null;
+/** Usage-limit recovery will continue `runId` in its thread, now or once a snooze ends. */
+function resumesLimitedRun(
+  thread: Pick<OrchestrationV2AppThread, "archivedAt" | "settledOverride" | "limitRecovery">,
+  runId: RunId,
+): boolean {
+  return (
+    thread.limitRecovery?.runId === runId &&
+    thread.limitRecovery.autoResume &&
+    thread.archivedAt === null &&
+    thread.settledOverride !== "settled"
+  );
 }
 
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
@@ -611,6 +619,7 @@ export const layer = Layer.effect(
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
@@ -693,6 +702,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         last_run_queued,
+        pending_outcome_thread_id,
         pending_outcome_message_id,
         run_count,
         gate_script,
@@ -740,6 +750,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         last_run_queued,
+        pending_outcome_thread_id,
         pending_outcome_message_id,
         run_count,
         gate_script,
@@ -765,6 +776,7 @@ export const layer = Layer.effect(
           yield* decodeRow(row, origin === undefined ? yield* readWebhookOrigin : origin),
         ),
         pendingMessageId: row.pending_outcome_message_id,
+        pendingThreadId: row.pending_outcome_thread_id,
       };
     });
 
@@ -1142,15 +1154,23 @@ export const layer = Layer.effect(
             : null;
     });
 
-    // When a bound one-time run may start, if its thread's provider reported a later reset.
-    // Without a reported reset, only sending shows whether the limit has lifted.
+    // When a one-time run that a usage limit would refuse, or that would replace the thread's own
+    // recovery from it, may be tried again. `retrying`: the task's last run is still watched in
+    // this thread. Without a reported reset, only sending shows whether the limit has lifted.
     const usageLimitHoldUntil = Effect.fn("ScheduledTaskService.usageLimitHoldUntil")(function* (
       threadId: ThreadId,
       now: DateTime.DateTime,
+      retrying: boolean,
     ) {
       const shell = yield* threadManagement.getThreadShell(threadId);
       const runId = shell?.latestRunId;
-      if (shell == null || runId == null || shell.lastErrorClass !== "usage_limit") return null;
+      if (shell == null || runId == null) return null;
+      const recheckAt = DateTime.addDuration(now, USAGE_LIMIT_RECHECK);
+      // The watch drops the retry for a continuation, and lets it go once another run replaced it.
+      if (retrying && (shell.status !== "failed" || resumesLimitedRun(shell, runId))) {
+        return recheckAt;
+      }
+      if (shell.lastErrorClass !== "usage_limit") return null;
       const nowMs = DateTime.toEpochMillis(now);
       const resetAt = usageLimitNoticeResetAt({
         runId,
@@ -1161,8 +1181,15 @@ export const layer = Layer.effect(
           shell.snoozedUntil == null ? null : DateTime.toEpochMillis(shell.snoozedUntil),
         nowMs,
       });
-      const retryAt = usageLimitRetryAt(resetAt, now);
-      if (retryAt === null) return null;
+      const reset = resetAt === null ? Option.none() : DateTime.make(resetAt);
+      if (Option.isNone(reset)) return null;
+      if (DateTime.toEpochMillis(reset.value) <= nowMs) {
+        // Both come due at once after sleep or a restart, and a run sent first ends the recovery.
+        const { autoResumeLimitedThreads } = yield* serverSettings.getSettings;
+        return limitRecoveryCommand(shell, autoResumeLimitedThreads, nowMs) === null
+          ? null
+          : recheckAt;
+      }
       // The thread may have switched to a provider that is not limited.
       const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"], {
         runIds: [runId],
@@ -1170,7 +1197,7 @@ export const layer = Layer.effect(
       return runs.some(
         (run) => run.id === runId && run.providerInstanceId === shell.modelSelection.instanceId,
       )
-        ? retryAt
+        ? DateTime.addDuration(reset.value, USAGE_LIMIT_RECHECK)
         : null;
     });
 
@@ -1231,6 +1258,17 @@ export const layer = Layer.effect(
             ${fromContinuation ? sql`` : sql`AND last_run_error = ${HELD_OCCURRENCE_ERROR}`}
           RETURNING task_id
         `.pipe(Effect.map((rows) => rows.length > 0));
+      // The one-time task's retry after a usage limit. Null while the thread itself recovers.
+      const setRetry = (retryAt: DateTime.DateTime | null) => {
+        const next = retryAt === null ? null : iso(retryAt);
+        return sql`
+          UPDATE scheduled_tasks SET next_run_at = ${next}
+          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND pending_outcome_message_id = ${messageId}
+            AND enabled = 1 AND ${usedOnce} AND next_run_at IS NOT ${next}
+          RETURNING task_id
+        `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
+      };
       const readRunsFrom = (startRunId: RunId) =>
         threadManagement
           .getProjectThreadRecords(thread, ["runs"], { latestRunLimit: 25 })
@@ -1407,6 +1445,7 @@ export const layer = Layer.effect(
           if (cleared || unqueued || removed.length > 0) yield* notifyChanged;
           return yield* finished;
         }
+        const waitFromSequence = yield* threadManagement.getThreadEventSequence(threadId);
         // A cancelled queued run never delivered its message, so it fails like any other end.
         // Only the run's failed errors feed latestRootProviderFailure; a long-lived task
         // thread holds tens of thousands of items.
@@ -1421,17 +1460,10 @@ export const layer = Layer.effect(
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);
-        // A continuation of this run drops the retry again, so the prompt is not sent twice.
-        const retryAt =
-          run.status === "failed" && failure?.class === "usage_limit"
-            ? usageLimitRetryAt(failure.resetAt, yield* DateTime.now)
-            : null;
         // Clears Queued in the same write, so no read sees the run as succeeded meanwhile.
         const updated = yield* sql`
           UPDATE scheduled_tasks
-          SET last_run_status = 'failed', last_run_error = ${error}, last_run_queued = 0,
-              next_run_at = CASE WHEN enabled = 1 AND ${usedOnce}
-                THEN ${retryAt === null ? null : iso(retryAt)} ELSE next_run_at END
+          SET last_run_status = 'failed', last_run_error = ${error}, last_run_queued = 0
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
             AND (last_run_status = 'succeeded'
@@ -1440,9 +1472,19 @@ export const layer = Layer.effect(
           RETURNING task_id
         `;
         if (updated.length > 0 || (yield* markQueued(false))) yield* notifyChanged;
+        const limited = run.status === "failed" && failure?.class === "usage_limit";
+        const reportedReset =
+          limited && failure?.resetAt != null ? DateTime.make(failure.resetAt) : Option.none();
+        // Only a turn from before the reset leaves the prompt undone; after it, the thread moved on.
+        const retryIfBeforeReset = (at: DateTime.DateTime) =>
+          Option.isSome(reportedReset) &&
+          DateTime.toEpochMillis(at) < DateTime.toEpochMillis(reportedReset.value)
+            ? setRetry(DateTime.addDuration(reportedReset.value, USAGE_LIMIT_RECHECK))
+            : Effect.void;
+        if (!limited) yield* setRetry(null);
+        else if (undelivered) yield* retryIfBeforeReset(yield* DateTime.now);
         // Usage-limit recovery continues the thread in a new run; keep following until it settles.
-        if (run.status === "failed" && !undelivered && failure?.class === "usage_limit") {
-          const waitFromSequence = yield* threadManagement.getThreadEventSequence(threadId);
+        if (limited && !undelivered) {
           const latestShell = yield* threadManagement.getThreadShell(threadId);
           if (latestShell === null || latestShell.deletedAt !== null) return yield* finished;
           const afterRuns = yield* readRunsFrom(messageRunId);
@@ -1450,7 +1492,13 @@ export const layer = Layer.effect(
             ? afterRuns
             : [...afterRuns, run];
           if (followContinuation(run, mergedRuns).id !== run.id) continue;
-          if (latestExecutedRun(mergedRuns)?.id !== run.id) return yield* finished;
+          const latest = latestExecutedRun(mergedRuns);
+          if (latest !== null && latest.id !== run.id) {
+            yield* retryIfBeforeReset(latest.requestedAt);
+            return yield* finished;
+          }
+          const resumes = resumesLimitedRun(latestShell, run.id);
+          yield* resumes ? setRetry(null) : retryIfBeforeReset(yield* DateTime.now);
           const chain = usageLimitContinuationChain(run, mergedRuns);
           const chainItems =
             chain.length <= 1
@@ -1477,6 +1525,17 @@ export const layer = Layer.effect(
                 Stream.filter(
                   ({ event }) =>
                     event.type === "thread.deleted" ||
+                    ((event.type === "thread.metadata-updated" ||
+                      event.type === "thread.settled" ||
+                      event.type === "thread.unsettled" ||
+                      event.type === "thread.archived" ||
+                      event.type === "thread.unarchived") &&
+                      resumesLimitedRun(event.payload, run.id) !== resumes) ||
+                    // Codex can report the reset just after the turn failed on it.
+                    (event.type === "turn-item.updated" &&
+                      event.payload.type === "error" &&
+                      event.payload.runId === run.id &&
+                      event.payload.failure.resetAt !== failure?.resetAt) ||
                     (event.type === "run.created" && event.payload.id !== run.id) ||
                     (event.type === "run.updated" &&
                       event.payload.id !== run.id &&
@@ -1595,7 +1654,7 @@ export const layer = Layer.effect(
           }
           return { task, threadId: null, dispatchFailed: false };
         }
-        const { task: active, pendingMessageId } = found;
+        const { task: active, pendingMessageId, pendingThreadId } = found;
         if (
           webhook !== undefined &&
           (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId} AND state = 'completed'`.pipe(
@@ -1692,13 +1751,22 @@ export const layer = Layer.effect(
           }
         }
         // A one-time task has no later occurrence, so a run the limit would refuse waits instead.
-        const checksUsageLimit =
-          trigger === "scheduled" && active.schedule.type === "once" && active.threadId !== null;
-        if (checksUsageLimit && active.threadId !== null) {
-          const holdUntil = yield* usageLimitHoldUntil(
-            ThreadId.make(active.threadId),
-            startedAt,
-          ).pipe(Effect.orElseSucceed(() => null));
+        if (trigger === "scheduled" && active.schedule.type === "once") {
+          const retryThreadId =
+            pendingMessageId !== null &&
+            active.lastRunAt !== null &&
+            Date.parse(active.lastRunAt) >= Date.parse(active.schedule.runAt)
+              ? pendingThreadId
+              : null;
+          const limitedThreadId = retryThreadId ?? active.threadId;
+          const holdUntil =
+            limitedThreadId === null
+              ? null
+              : yield* usageLimitHoldUntil(
+                  ThreadId.make(limitedThreadId),
+                  startedAt,
+                  retryThreadId !== null,
+                ).pipe(Effect.orElseSucceed(() => null));
           if (holdUntil !== null) {
             yield* rescheduleMissedRun(
               active,
@@ -1726,9 +1794,7 @@ export const layer = Layer.effect(
         }
         // A pause or edit while the checks above awaited wins; the next poll reads the saved task.
         if (
-          (checksQueuedRun ||
-            checksUsageLimit ||
-            (trigger === "scheduled" && active.gateScript !== undefined)) &&
+          (checksQueuedRun || (trigger === "scheduled" && active.gateScript !== undefined)) &&
           (yield* findTask(active.id))?.updatedAt !== active.updatedAt
         ) {
           return { task: active, threadId: null, dispatchFailed: false };

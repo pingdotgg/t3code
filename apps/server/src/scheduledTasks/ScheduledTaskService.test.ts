@@ -13,6 +13,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   reportedScheduledRunStatus,
@@ -45,6 +46,7 @@ import {
 } from "../../testkit/ScheduledTaskHarness.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -1246,54 +1248,99 @@ it.effect("a one-time task due before its thread's usage limit resets starts no 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect.each([{ resumed: false }, { resumed: true }])(
-  "a one-time run stopped by a usage limit runs again after the reset (resumed: $resumed)",
-  ({ resumed }) =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
-      const sql = yield* SqlClient.SqlClient;
-      const projectId = ProjectId.make("project:test");
-      const threadId = ThreadId.make("thread:hits-limit");
-      const layer = makeScheduledTaskServiceLayer({ sql });
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* seedThread(threadId, projectId);
-        yield* service.upsert({
-          id: ScheduledTaskId.make("task:hits-limit"),
-          title: "Release notes",
-          prompt: "Draft the release notes",
-          enabled: true,
-          schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
-          projectId,
-          threadId,
-          workspaceStrategy: { type: "root" },
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        });
-        const taskWhen = (matches: (task: ScheduledTask) => boolean) =>
-          service.subscribeList().pipe(
-            Stream.filter(({ tasks }) => tasks[0] !== undefined && matches(tasks[0])),
-            Stream.runHead,
-            Effect.map((found) => Option.getOrThrow(found).tasks[0]!),
-          );
-        const dispatched = yield* Effect.forkChild(
-          taskWhen((task) => task.lastRunStatus === "succeeded"),
+/** A one-time task whose own run hits a usage limit at 07:02, with both real workers swept by hand. */
+const withLimitedOnce = <A, E>(
+  options: {
+    readonly newThread?: boolean;
+    readonly autoResume?: boolean;
+    readonly resetAt?: string;
+  },
+  body: (test: {
+    readonly service: ScheduledTaskService.ScheduledTaskService["Service"];
+    readonly threads: ThreadManagementService.ThreadManagementService["Service"];
+    readonly write: EventSink.EventSinkV2["Service"]["write"];
+    readonly threadId: ThreadId;
+    readonly run: OrchestrationV2Run;
+    readonly sweep: (name: "scheduled-tasks" | "usage-limit-recovery") => Effect.Effect<void>;
+    readonly taskWhen: (matches: (task: ScheduledTask) => boolean) => Effect.Effect<ScheduledTask>;
+    readonly reportReset: (resetAt: string | undefined) => Effect.Effect<void>;
+    readonly prompts: Effect.Effect<ReadonlyArray<string>>;
+  }) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const boundThreadId = ThreadId.make("thread:hits-limit");
+    const sweeps = new Map<string, Effect.Effect<void>>();
+    const depsLayer = makeScheduledTaskServiceLayer({
+      sql,
+      settings: { autoResumeLimitedThreads: options.autoResume === true },
+      scheduler: {
+        register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+          Effect.gen(function* () {
+            const context = yield* Effect.context<R>();
+            sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+          }),
+      },
+    });
+    const layer = UsageLimitRecoveryWorker.layer.pipe(Layer.provideMerge(depsLayer));
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const sweep = (name: string) => Effect.suspend(() => sweeps.get(name)!);
+      const taskWhen = (matches: (task: ScheduledTask) => boolean) =>
+        service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0] !== undefined && matches(tasks[0])),
+          Stream.runHead,
+          Effect.map((found) => Option.getOrThrow(found).tasks[0]!),
+          Effect.orDie,
         );
-        yield* TestClock.adjust("2 minutes");
-        yield* Fiber.join(dispatched);
-        const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
-        const run = runs[0]!;
-        const failedAt = yield* DateTime.now;
+      yield* sql`INSERT INTO projection_projects ${sql.insert({
+        project_id: projectId,
+        title: "Project",
+        workspace_root: "/repo",
+        scripts_json: "[]",
+        created_at: "2026-11-01T07:00:00.000Z",
+        updated_at: "2026-11-01T07:00:00.000Z",
+      })}`;
+      yield* seedThread(boundThreadId, projectId);
+      yield* service.upsert({
+        id: ScheduledTaskId.make("task:hits-limit"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId: options.newThread ? null : boundThreadId,
+        ...(options.newThread ? { threadMode: "new_thread" as const } : {}),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* TestClock.adjust("2 minutes");
+      yield* sweep("scheduled-tasks");
+      yield* taskWhen((task) => {
+        if (task.lastRunStatus === "failed") throw new Error(task.lastRunError ?? "");
+        return task.lastRunStatus === "succeeded";
+      });
+      const [pending] = yield* sql<{ readonly thread_id: ThreadId }>`
+        SELECT pending_outcome_thread_id AS thread_id FROM scheduled_tasks`;
+      const threadId = pending!.thread_id;
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+      const run = runs[0]!;
+      const failedAt = yield* DateTime.now;
+      const reportReset = Effect.fnUntraced(function* (resetAt: string | undefined) {
+        const updatedAt = yield* DateTime.now;
         yield* eventSink.write({
           events: [
             {
-              id: EventId.make("seed:hits-limit:error"),
+              id: EventId.make(`seed:hits-limit:error:${resetAt}`),
               type: "turn-item.updated",
               threadId,
-              occurredAt: failedAt,
+              occurredAt: updatedAt,
               payload: {
                 id: TurnItemId.make("turn-item:hits-limit:error"),
                 threadId,
@@ -1308,60 +1355,160 @@ it.effect.each([{ resumed: false }, { resumed: true }])(
                 title: null,
                 startedAt: failedAt,
                 completedAt: failedAt,
-                updatedAt: failedAt,
+                updatedAt,
                 type: "error",
                 failure: {
                   class: "usage_limit",
                   message: "You've hit your 5-hour limit",
                   code: null,
                   retryable: true,
-                  resetAt: "2026-11-01T08:00:00.000Z",
+                  ...(resetAt === undefined ? {} : { resetAt }),
                 },
               },
             },
-            {
-              id: EventId.make("seed:hits-limit:failed"),
-              type: "run.updated",
-              threadId,
-              occurredAt: failedAt,
-              payload: { ...run, status: "failed", completedAt: failedAt },
-            },
           ],
         });
-        const failed = yield* taskWhen((task) => task.lastRunStatus === "failed");
-        assert.equal(failed.nextRunAt, "2026-11-01T08:00:15.000Z");
-        assert.equal(failed.lastRunError, "You've hit your 5-hour limit");
-
-        if (resumed) {
-          yield* eventSink.write({
-            events: [
-              {
-                id: EventId.make("seed:hits-limit:resumed"),
-                type: "run.created",
-                threadId,
-                occurredAt: failedAt,
-                payload: makeRun(threadId, RunId.make("run:resumed"), failedAt, {
-                  ordinal: run.ordinal + 1,
-                  status: "running",
-                  usageLimitContinuationOfRunId: run.id,
-                }),
-              },
-            ],
-          });
-          const continued = yield* taskWhen((task) => task.lastRunStatus === "succeeded");
-          assert.isNull(continued.nextRunAt);
-          return;
-        }
-        const sentAgain = yield* Effect.forkChild(taskWhen((task) => task.runCount === 2));
-        yield* TestClock.adjust("1 hour");
-        assert.isNull((yield* Fiber.join(sentAgain)).nextRunAt);
-        const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"]);
-        assert.lengthOf(
-          messages.filter((message) => message.text === "Draft the release notes"),
-          2,
+      }, Effect.orDie);
+      yield* reportReset(options.resetAt);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:hits-limit:failed"),
+            type: "run.updated",
+            threadId,
+            occurredAt: failedAt,
+            payload: { ...run, status: "failed", completedAt: failedAt },
+          },
+        ],
+      });
+      const prompts = Effect.gen(function* () {
+        const shells = yield* threads.listProjectThreads({
+          projectId,
+          includeSubagents: false,
+        });
+        const all = yield* Effect.forEach(shells, (shell) =>
+          threads.getThreadRecords(shell.id, ["messages"]),
         );
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+        return all.flatMap(({ messages }) => messages.map((message) => message.text));
+      }).pipe(Effect.orDie);
+      yield* body({
+        service,
+        threads,
+        write: eventSink.write,
+        threadId,
+        run,
+        sweep,
+        taskWhen,
+        reportReset,
+        prompts,
+      });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+
+const RESET = "2026-11-01T08:00:00.000Z";
+const RETRY = "2026-11-01T08:00:15.000Z";
+const PROMPT = "Draft the release notes";
+const RESUME = "Continue where you left off.";
+
+it.effect("a one-time run stopped by a usage limit runs again after the reset", () =>
+  withLimitedOnce({ resetAt: RESET }, ({ sweep, taskWhen, prompts }) =>
+    Effect.gen(function* () {
+      const failed = yield* taskWhen((task) => task.nextRunAt === RETRY);
+      assert.equal(failed.lastRunError, "You've hit your 5-hour limit");
+      yield* TestClock.setTime(Date.parse("2026-11-01T08:01:00.000Z"));
+      yield* sweep("scheduled-tasks");
+      assert.isNull((yield* taskWhen((task) => task.runCount === 2)).nextRunAt);
+      assert.deepEqual(yield* prompts, [PROMPT, PROMPT]);
+    }),
+  ),
+);
+
+it.effect.each([
+  { first: "scheduled-tasks", newThread: false },
+  { first: "usage-limit-recovery", newThread: false },
+  { first: "scheduled-tasks", newThread: true },
+] as const)(
+  "a limited one-time run only resumes when both came due while the server slept ($first first, new thread: $newThread)",
+  ({ first, newThread }) =>
+    withLimitedOnce(
+      { resetAt: RESET, autoResume: true, newThread },
+      ({ sweep, taskWhen, prompts }) =>
+        Effect.gen(function* () {
+          yield* taskWhen((task) => task.nextRunAt === RETRY);
+          yield* TestClock.setTime(Date.parse("2026-11-01T14:00:00.000Z"));
+          if (first === "scheduled-tasks") {
+            yield* sweep("scheduled-tasks");
+            yield* taskWhen((task) => task.nextRunAt === "2026-11-01T14:00:15.000Z");
+          }
+          yield* sweep("usage-limit-recovery");
+          yield* taskWhen((task) => task.nextRunAt === null);
+          yield* sweep("usage-limit-recovery");
+          yield* taskWhen((task) => task.lastRunStatus === "succeeded");
+          yield* TestClock.adjust("1 minute");
+          yield* sweep("scheduled-tasks");
+          assert.deepEqual(yield* prompts, [PROMPT, RESUME]);
+        }),
+    ),
+);
+
+it.effect("a snoozed thread keeps its limited one-time run until it wakes", () =>
+  withLimitedOnce(
+    { resetAt: RESET, autoResume: true, newThread: true },
+    ({ service, threads, threadId, sweep, taskWhen, prompts }) =>
+      Effect.gen(function* () {
+        yield* taskWhen((task) => task.nextRunAt === RETRY);
+        yield* sweep("usage-limit-recovery");
+        yield* taskWhen((task) => task.nextRunAt === null);
+        yield* threads.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("command:snooze-limited"),
+          threadId,
+          snoozedUntil: "2026-11-01T09:00:00.000Z",
+        });
+        yield* TestClock.setTime(Date.parse("2026-11-01T08:30:00.000Z"));
+        yield* sweep("scheduled-tasks");
+        yield* sweep("usage-limit-recovery");
+        assert.deepEqual(yield* prompts, [PROMPT]);
+        assert.isNull((yield* service.list()).tasks[0]!.nextRunAt);
+
+        yield* TestClock.setTime(Date.parse("2026-11-01T09:01:00.000Z"));
+        yield* sweep("usage-limit-recovery");
+        yield* taskWhen((task) => task.lastRunStatus === "succeeded");
+        assert.deepEqual(yield* prompts, [PROMPT, RESUME]);
+      }),
+  ),
+);
+
+it.effect("a reset reported after the failure still retries a one-time run", () =>
+  withLimitedOnce({}, ({ write, threadId, run, sweep, taskWhen, reportReset, prompts }) =>
+    Effect.gen(function* () {
+      assert.isNull((yield* taskWhen((task) => task.lastRunStatus === "failed")).nextRunAt);
+      yield* reportReset(RESET);
+      yield* taskWhen((task) => task.nextRunAt === RETRY);
+      // A later message on the limited thread takes over its recovery, not this prompt.
+      const now = yield* DateTime.now;
+      yield* write({
+        events: [
+          {
+            id: EventId.make("seed:hits-limit:later"),
+            type: "run.created",
+            threadId,
+            occurredAt: now,
+            payload: makeRun(threadId, RunId.make("run:later"), now, {
+              ordinal: run.ordinal + 1,
+              status: "failed",
+              completedAt: now,
+            }),
+          },
+        ],
+      });
+      yield* taskWhen((task) => task.lastRunInProgress !== true);
+      yield* TestClock.setTime(Date.parse("2026-11-01T08:01:00.000Z"));
+      yield* sweep("scheduled-tasks");
+      yield* taskWhen((task) => task.runCount === 2);
+      assert.deepEqual(yield* prompts, [PROMPT, PROMPT]);
+    }),
+  ),
 );
 
 it.effect("a one-time task is removed once its turn completes", () =>
