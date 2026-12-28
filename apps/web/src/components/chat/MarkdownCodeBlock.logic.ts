@@ -78,9 +78,11 @@ function decodeFenceText(raw: string, keepBackslashes: boolean): string {
 // file extension or the next attribute; a lone escape such as `a\_b.ts` and a doubled `C:\\a` stay decoded.
 function restoreWindowsPaths(meta: string, info: string): string {
   const raw = FENCE_OPENING_META_REGEX.exec(info)?.[1]?.trim();
-  if (!raw || decodeFenceText(raw, false) !== meta) return meta;
+  if (!raw) return meta;
   let inPath = false;
-  return raw.replace(/\S+/g, (word) => {
+  let restored = "";
+  let end = 0;
+  for (const [word] of raw.matchAll(/\S+/g)) {
     const text = decodeHTMLStrict(word);
     const prefix = FENCE_WORD_PREFIX_REGEX.exec(text)?.[0] ?? "";
     if (prefix.includes("=")) inPath = false;
@@ -91,8 +93,14 @@ function restoreWindowsPaths(meta: string, info: string): string {
     const keep = single && (inPath || rooted || survives);
     inPath ||= rooted || (survives && WINDOWS_PATH_START_REGEX.test(value));
     if (FILE_EXTENSION_END_REGEX.test(value)) inPath = false;
-    return decodeFenceText(word, keep);
-  });
+    if (!keep) continue;
+    const parsed = decodeFenceText(word, false);
+    const start = meta.indexOf(parsed, end);
+    if (start === -1) continue;
+    restored += meta.slice(end, start) + decodeFenceText(word, true);
+    end = start + parsed.length;
+  }
+  return restored + meta.slice(end);
 }
 
 export function extractPreCodeMeta(node: unknown, text: string): string | undefined {
