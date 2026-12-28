@@ -43,28 +43,21 @@ import {
   type SpeechRecommendationRole,
 } from "@t3tools/shared/speech";
 import {
-  AudioLinesIcon,
-  CheckIcon,
   DownloadIcon,
-  LanguagesIcon,
   KeyRoundIcon,
   LaptopIcon,
   MonitorIcon,
   MicOffIcon,
   MicIcon,
   RefreshCwIcon,
-  StarIcon,
-  Trash2Icon,
-  UnplugIcon,
   XIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var, type Msg } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { supportsAppleSpeechLocale, useAppleSpeechLocales } from "../../speech/appleSpeech";
-import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import {
   listAudioInputs,
@@ -111,7 +104,6 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
@@ -132,13 +124,23 @@ import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
 import {
-  ModelBenchmarks,
+  measureSpeechModel,
+  ModelDetails,
+  type SpeechModelMeasure,
+  useSpeechModelComparison,
   orderSpeechLanguages,
   useSpeechModelSizeFormatter,
 } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
-import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
+import {
+  ModelCancelButton,
+  AllModels,
+  ModelDownloadButton,
+  ModelRemoveButton,
+  ModelRow,
+} from "./ModelCatalog";
+import { ModelLanguageFilter } from "./ModelLanguageFilter";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingsInertControl,
@@ -194,29 +196,20 @@ const spellingsOf = (words: SpeechCustomWords) =>
 
 type ModelCardProps = {
   readonly model: EnvironmentSpeechModel;
-  readonly comparisonLanguages: readonly string[];
-  readonly recommendation: SpeechRecommendationRole | undefined;
-  readonly benchmarkTier: SpeechBenchmarkTier | undefined;
+  readonly line: string | undefined;
+  readonly role: string | undefined;
+  readonly measure: SpeechModelMeasure | null;
+  readonly tier: SpeechBenchmarkTier | undefined;
   readonly busy: boolean;
   readonly canCancel: boolean;
   readonly onDownload: () => void;
   readonly onSelect: () => void;
   readonly onCancel: () => void;
   readonly onDelete: () => void;
+  readonly id?: string;
   readonly testControls?: ReactNode;
-  /** Keeps the controls under the text, so a live test never squeezes the model's details. */
-  readonly stacked?: boolean;
   readonly children?: ReactNode;
 };
-
-function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) {
-  return (
-    <SharedTooltipTrigger render={<Badge variant="outline" />} label={props.tooltip}>
-      {props.icon}
-      {props.label}
-    </SharedTooltipTrigger>
-  );
-}
 
 function ModelDownloadProgress(props: {
   readonly name: string;
@@ -249,148 +242,68 @@ function ModelDownloadProgress(props: {
 
 function ModelCard(props: ModelCardProps) {
   const formatSize = useSpeechModelSizeFormatter();
-  const gt = useGT();
-  const locale = useLocale();
   const { model } = props;
   const downloading = model.state === "downloading" || model.state === "verifying";
-  const removeLabel = model.linkedFrom
-    ? gt`Stop using your ${{ name: model.name }} file; the file stays on disk`
-    : gt`Delete ${{ name: model.name }}`;
-  const percent = speechModelDownloadPercent(model.downloaded ?? 0, model.size);
   return (
-    <div className="@container/model py-3.5">
-      <div
-        className={cn(
-          "flex flex-col gap-2.5",
-          !props.stacked &&
-            "@min-[28rem]/model:flex-row @min-[28rem]/model:items-start @min-[28rem]/model:gap-4",
-        )}
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-sm font-medium leading-5">{model.name}</span>
-            {props.recommendation ? (
-              <ModelBadge
-                icon={<StarIcon className="mr-1 size-3" />}
-                label={
-                  props.recommendation === "recommended"
-                    ? gt`Recommended`
-                    : props.recommendation === "faster"
-                      ? gt({ context: "speech model badge, quicker than Recommended" })`Faster`
-                      : gt`More accurate`
-                }
-                tooltip={
-                  props.recommendation === "recommended"
-                    ? gt`Balanced accuracy and speed for your selected languages on Handy’s reference benchmarks.`
-                    : props.recommendation === "faster"
-                      ? gt`Quicker than Recommended on this reference tier, with useful accuracy.`
-                      : gt`Higher accuracy with a longer reference processing budget for your selected languages.`
-                }
-              />
-            ) : null}
-            {model.supportsStreaming ? (
-              <ModelBadge
-                icon={<AudioLinesIcon className="mr-1 size-3" />}
-                label={gt({ context: "speech model capability" })`Streaming`}
-                tooltip={gt`This model can transcribe speech while you record.`}
-              />
-            ) : null}
-            {model.supportsTranslation ? (
-              <ModelBadge
-                icon={<LanguagesIcon className="mr-1 size-3" />}
-                label={gt`Translate`}
-                tooltip={gt`Can write English text from speech in another language. Turn on Translate to English to use it.`}
-              />
-            ) : null}
-          </div>
-          {model.description ? (
-            <p className="mt-0.5 text-xs leading-normal text-muted-foreground">
-              {model.description}
-            </p>
-          ) : null}
-          {model.linkedFrom ? (
-            <p className="mt-0.5 break-all text-xs text-muted-foreground">
-              <T>
-                Using your file at <Var>{model.linkedFrom}</Var>
-              </T>
-            </p>
-          ) : null}
-          <ModelBenchmarks
-            model={model}
-            languages={props.comparisonLanguages}
-            tier={props.benchmarkTier}
-            facts={[
-              ...(model.languages.length > 1
-                ? [
-                    gt`${plural(
-                      { count: model.languages.length },
-                      {
-                        one: part`${{ count: model.languages.length }} language`,
-                        other: part`${{ count: model.languages.length }} languages`,
-                      },
-                    )}`,
-                  ]
-                : model.benchmark
-                  ? []
-                  : [speechLanguageLabel(model.languages[0] ?? "", locale)]),
-              formatSize(model.size),
-            ]}
-          />
-          {downloading ? (
-            <ModelDownloadProgress
+    <ModelRow
+      id={props.id}
+      name={model.name}
+      details={
+        <ModelDetails
+          description={model.description}
+          languages={model.languages}
+          linkedFrom={model.linkedFrom}
+          measure={props.measure}
+          tier={props.tier}
+          streaming={model.supportsStreaming}
+          translation={model.supportsTranslation}
+        />
+      }
+      role={props.role}
+      line={props.line}
+      selected={model.active}
+      download={
+        downloading
+          ? {
+              percent: speechModelDownloadPercent(model.downloaded ?? 0, model.size),
+              verifying: model.state === "verifying",
+            }
+          : undefined
+      }
+      actions={
+        <>
+          {model.state === "installed" ? (
+            <ModelRemoveButton
               name={model.name}
-              percent={percent}
-              verifying={model.state === "verifying"}
+              linked={model.linkedFrom !== undefined}
+              disabled={props.busy}
+              onClick={props.onDelete}
             />
           ) : null}
-        </div>
-        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
           {props.testControls}
           {downloading ? (
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label={gt`Cancel ${{ name: model.name }} download`}
+            <ModelCancelButton
+              name={model.name}
               disabled={!props.canCancel}
               onClick={props.onCancel}
-            >
-              <XIcon className="size-3.5" />
-            </Button>
+            />
           ) : model.state === "downloadable" ? (
-            <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onDownload}>
-              <DownloadIcon />
-              <T>Download</T>
-            </Button>
-          ) : model.active ? (
-            <span className="flex h-7 items-center gap-1.5 px-2 text-sm text-muted-foreground">
-              <CheckIcon aria-hidden className="size-3.5" />
-              <T>Selected</T>
-            </span>
-          ) : (
+            <ModelDownloadButton
+              name={model.name}
+              size={formatSize(model.size)}
+              disabled={props.busy}
+              onClick={props.onDownload}
+            />
+          ) : model.active ? null : (
             <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onSelect}>
               <T>Use model</T>
             </Button>
           )}
-          {model.state === "installed" ? (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  disabled={props.busy}
-                  aria-label={removeLabel}
-                  onClick={props.onDelete}
-                />
-              }
-              label={removeLabel}
-            >
-              {model.linkedFrom ? <UnplugIcon /> : <Trash2Icon />}
-            </SharedTooltipTrigger>
-          ) : null}
-        </div>
-      </div>
+        </>
+      }
+    >
       {props.children}
-    </div>
+    </ModelRow>
   );
 }
 
@@ -1175,14 +1088,19 @@ function SpeechModelSummaryRow({
   );
 }
 
-function SpeechModelBrowser(props: {
+/** The model in use, the few worth moving to and what each would change, then the whole catalog. */
+function SpeechModelsSection(props: {
   prepared: PreparedConnection;
   catalog: VoiceModels;
   testEnvironmentId: EnvironmentId;
   projectId: ProjectId | null;
   projectName: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
+  const setting = useSearchableSetting();
   const gt = useGT();
+  const compare = useSpeechModelComparison();
   const locale = useLocale();
   const {
     prepared,
@@ -1190,7 +1108,10 @@ function SpeechModelBrowser(props: {
   } = props;
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SpeechModelSort>("recommended");
-  const [downloadedOnly, setDownloadedOnly] = useState(false);
+  const [allOpen, setAllOpen] = useState(false);
+  // Rows are built on first opening, then kept, so a running model test survives a fold.
+  const [opened, setOpened] = useState(props.open);
+  if (props.open && !opened) setOpened(true);
   const [existingPath, setExistingPath] = useState("");
   const canReadFiles = useEnvironmentScope(prepared.environmentId, AuthFilesystemReadScope);
   const [selection, setSelection] = useState<string[] | null>(null);
@@ -1200,12 +1121,6 @@ function SpeechModelBrowser(props: {
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
   const languages = orderSpeechLanguages(supportedLanguages, preferred, locale);
   const accuracyLanguage = selectedLanguages[0] ?? "en";
-  const sortLabels: Record<SpeechModelSort, string> = {
-    recommended: gt`Recommended`,
-    size: gt`Smallest`,
-    accuracy: gt`Most accurate`,
-    speed: gt`Fastest`,
-  };
   const benchmarkTier = status?.supported ? status.benchmarkTier : undefined;
   const recommendations = recommendSpeechModels(models, selectedLanguages, benchmarkTier);
   const sortedModels = filterSpeechModels(
@@ -1214,141 +1129,176 @@ function SpeechModelBrowser(props: {
       search,
       locale,
       languages: selectedLanguages,
-      downloadedOnly,
       sort,
       accuracyLanguage,
       benchmarkTier,
     },
     recommendations,
   );
-  const activeModel = models.find((model) => model.active);
-  const renderedModels =
-    activeModel && !sortedModels.includes(activeModel)
-      ? [activeModel, ...sortedModels]
-      : sortedModels;
-
   if (!status) return null;
-  if (!status.supported)
-    return (
-      <SettingsEmpty>
-        {gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
-      </SettingsEmpty>
-    );
-  return (
-    <div className="@container/voice-models">
-      <p className="max-w-2xl text-xs text-muted-foreground">
-        {gt`Grades and speed were measured on a reference ${{ tier: status.benchmarkTier === "cpu" ? "CPU" : "GPU" }}, not on yours. Speed is the time to transcribe 30 seconds.`}
-      </p>
-      <ModelCatalogToolbar
-        searchLabel={gt`Search transcription models`}
-        search={search}
-        onSearch={setSearch}
-        languages={languages}
-        selectedLanguages={selectedLanguages}
-        onSelectLanguages={setSelection}
-        sort={sort}
-        sortLabels={sortLabels}
-        sortMenuLabel={(value) =>
-          value === "accuracy"
-            ? gt`Most accurate in ${{ language: speechLanguageLabel(accuracyLanguage, locale) }}`
-            : sortLabels[value]
-        }
-        onSort={setSort}
-        downloadedOnly={downloadedOnly}
-        onDownloadedOnly={setDownloadedOnly}
-      />
-      <div
-        className="mt-1 divide-y divide-border/60"
-        role="region"
-        aria-label={gt`Transcription models`}
+  const tier = benchmarkTier;
+  const measures = new Map(
+    models.map((model) => [model.id, measureSpeechModel(model, selectedLanguages, tier)]),
+  );
+  const active = models.find((model) => model.active);
+  const current = active ? measures.get(active.id) : undefined;
+  const matching = models.filter((model) =>
+    selectedLanguages.every((language) => model.languages.includes(language)),
+  );
+  const pending = (model: EnvironmentSpeechModel) =>
+    model.id === requestedDownload && model.state === "downloadable";
+  // Downloads first, then the picks. The one in use leads, whatever languages are chosen.
+  const choices = filterSpeechModels(
+    models,
+    { search: "", locale, languages: [], sort: "recommended", accuracyLanguage, benchmarkTier },
+    recommendations,
+  ).filter(
+    (model) => model.state !== "downloadable" || pending(model) || recommendations.has(model.id),
+  );
+  const roles: Record<SpeechRecommendationRole, string> = {
+    recommended: gt`Recommended`,
+    faster: gt({ context: "speech model badge, quicker than Recommended" })`Faster`,
+    accurate: gt`More accurate`,
+  };
+  const cardFor = (model: EnvironmentSpeechModel): ModelCardProps => {
+    const measure = measures.get(model.id) ?? null;
+    const compared = !model.active && measure && current ? compare(measure, current) : undefined;
+    const role = recommendations.get(model.id);
+    return {
+      model: pending(model) ? { ...model, state: "downloading" } : model,
+      line: model.active ? undefined : (compared ?? (model.description || undefined)),
+      // The comparison already says faster or more accurate.
+      role: role && (role === "recommended" || !compared) ? roles[role] : undefined,
+      measure,
+      tier,
+      busy: controlsDisabled,
+      canCancel,
+      onDownload: () =>
+        void run(
+          gt`Could not download the model`,
+          () => runEnvironmentSpeech(downloadEnvironmentSpeechModel(prepared, model.id)),
+          model.id,
+        ),
+      onSelect: () =>
+        void run(gt`Could not select the model`, () =>
+          runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, model.id)),
+        ),
+      onCancel: () =>
+        void run(gt`Could not cancel the download`, () =>
+          runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, model.id)),
+        ),
+      onDelete: () =>
+        void run(gt`Could not delete the model`, () =>
+          runEnvironmentSpeech(removeEnvironmentSpeechModel(prepared, model.id)),
+        ),
+    };
+  };
+  const remaining = matching.filter((model) => !choices.includes(model)).length;
+  // Search and sorting rank the whole catalog. Until then the list only goes on from the choices.
+  const listed =
+    search.trim() || sort !== "recommended"
+      ? sortedModels
+      : sortedModels.filter((model) => !choices.includes(model));
+  const linkForm =
+    status.supported && status.supportsModelLinking && canReadFiles ? (
+      <form
+        className="flex flex-col items-start gap-2 pt-3 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-center"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(gt`Could not use a model from that path`, async () => {
+            await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, existingPath));
+            setExistingPath("");
+          });
+        }}
       >
-        {sortedModels.length === 0 && (
-          <p className="py-3.5 text-sm text-muted-foreground">
-            <T>No models match.</T>
-          </p>
-        )}
-        {renderedModels.map((model) => {
-          const card: ModelCardProps = {
-            model:
-              model.id === requestedDownload && model.state === "downloadable"
-                ? { ...model, state: "downloading" }
-                : model,
-            busy: controlsDisabled,
-            canCancel,
-            comparisonLanguages: selectedLanguages,
-            recommendation: recommendations.get(model.id),
-            benchmarkTier: status.benchmarkTier,
-            onDownload: () =>
-              void run(
-                gt`Could not download the model`,
-                () => runEnvironmentSpeech(downloadEnvironmentSpeechModel(prepared, model.id)),
-                model.id,
-              ),
-            onSelect: () =>
-              void run(gt`Could not select the model`, () =>
-                runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, model.id)),
-              ),
-            onCancel: () =>
-              void run(gt`Could not cancel the download`, () =>
-                runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, model.id)),
-              ),
-            onDelete: () =>
-              void run(gt`Could not delete the model`, () =>
-                runEnvironmentSpeech(removeEnvironmentSpeechModel(prepared, model.id)),
-              ),
-          };
-          return model.active ? (
-            <TranscriptionTest
-              key={model.id}
-              card={card}
-              hidden={!sortedModels.includes(model)}
-              environmentId={props.testEnvironmentId}
-              projectId={props.projectId}
-              projectName={props.projectName}
-            />
-          ) : (
-            <ModelCard key={model.id} {...card} />
-          );
-        })}
-      </div>
-      {status.supportsModelLinking && canReadFiles ? (
-        <form
-          className="flex flex-col items-start gap-2 border-t border-border/60 pt-3.5 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-center"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run(gt`Could not use a model from that path`, async () => {
-              await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, existingPath));
-              setExistingPath("");
-            });
-          }}
-        >
-          <div className="w-full min-w-0 flex-1">
-            <Input
-              size="sm"
-              aria-label={gt`Path to a model file or folder already on this environment`}
-              placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
-              dir="ltr"
-              value={existingPath}
-              onChange={(e) => setExistingPath(e.target.value)}
-            />
-          </div>
-          <Button
-            type="submit"
+        <div className="w-full min-w-0 flex-1">
+          <Input
             size="sm"
-            variant="outline"
-            disabled={controlsDisabled || !existingPath.trim()}
-          >
-            <T>Use existing</T>
-          </Button>
-        </form>
-      ) : null}
-    </div>
+            aria-label={gt`Path to a model file or folder already on this environment`}
+            placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
+            dir="ltr"
+            value={existingPath}
+            onChange={(e) => setExistingPath(e.target.value)}
+          />
+        </div>
+        <Button
+          type="submit"
+          size="sm"
+          variant="outline"
+          disabled={controlsDisabled || !existingPath.trim()}
+        >
+          <T>Use existing</T>
+        </Button>
+      </form>
+    ) : null;
+  return (
+    <SettingsSection
+      {...setting("speech-models")}
+      collapsible
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      headerAction={
+        props.open && status.supported ? (
+          <ModelLanguageFilter
+            languages={languages}
+            selected={selectedLanguages}
+            onSelect={setSelection}
+          />
+        ) : undefined
+      }
+    >
+      {!opened ? null : !status.supported ? (
+        <SettingsEmpty>
+          {gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
+        </SettingsEmpty>
+      ) : (
+        <>
+          {choices.map((model) =>
+            model.active ? (
+              <TranscriptionTest
+                key={model.id}
+                card={cardFor(model)}
+                environmentId={props.testEnvironmentId}
+                projectId={props.projectId}
+                projectName={props.projectName}
+              />
+            ) : (
+              <ModelCard key={model.id} {...cardFor(model)} />
+            ),
+          )}
+          {remaining > 0 ? (
+            <AllModels
+              count={remaining}
+              open={allOpen}
+              onOpenChange={setAllOpen}
+              searchLabel={gt`Search transcription models`}
+              search={search}
+              onSearch={setSearch}
+              sort={sort}
+              sortLabels={{
+                recommended: gt`Recommended`,
+                accuracy: gt`Most accurate`,
+                speed: gt`Fastest`,
+                size: gt`Smallest`,
+              }}
+              onSort={setSort}
+              footer={linkForm}
+            >
+              {listed.map((model) => (
+                <ModelCard key={model.id} {...cardFor(model)} />
+              ))}
+            </AllModels>
+          ) : (
+            linkForm
+          )}
+        </>
+      )}
+    </SettingsSection>
   );
 }
 
 function TranscriptionTest(props: {
   readonly card: ModelCardProps;
-  readonly hidden: boolean;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly projectName: string | null;
@@ -1375,58 +1325,40 @@ function TranscriptionTest(props: {
     }),
     commitDraft: (text) => setTranscript(text),
   });
+  const idle = speech.state.phase === "idle";
   return (
-    <SettingsSearchTarget {...setting("transcription-test")} hidden={props.hidden}>
+    <>
       <ModelCard
         {...props.card}
-        stacked={showTranscript}
+        id={setting("transcription-test").id}
         testControls={
-          <div className="order-last flex min-w-0 max-w-full basis-full items-center gap-1 @min-[28rem]/model:order-none @min-[28rem]/model:basis-auto">
-            {speech.state.phase === "idle" ? null : (
-              <ComposerSpeechControls
-                state={speech.state}
-                onStart={() => void speech.start()}
-                onStop={() => void speech.stop()}
-                onCancel={() => speech.cancel()}
-                onSkipPostProcessing={() => speech.skipPostProcessing()}
-              />
-            )}
-            {speech.available ? (
-              speech.state.phase === "idle" ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onPointerEnter={speech.prewarm}
-                  onFocus={speech.prewarm}
-                  onClick={() => {
-                    setShowTranscript(true);
-                    void speech.start();
-                  }}
-                >
-                  <MicIcon />
-                  <T>Test model</T>
-                </Button>
-              ) : null
-            ) : (
-              <span className="text-xs text-muted-foreground">
-                {speech.status?.supported === false
-                  ? speech.status.reason
-                  : gt`Waiting for the environment to connect`}
-              </span>
-            )}
-          </div>
+          speech.available ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!idle}
+              onPointerEnter={speech.prewarm}
+              onFocus={speech.prewarm}
+              onClick={() => {
+                setShowTranscript(true);
+                void speech.start();
+              }}
+            >
+              <MicIcon />
+              <T>Test model</T>
+            </Button>
+          ) : (
+            <span className="text-xs">
+              {speech.status?.supported === false
+                ? speech.status.reason
+                : gt`Waiting for the environment to connect`}
+            </span>
+          )
         }
       >
-        {showTranscript ? (
-          <div className="mt-3 flex items-start gap-3 rounded-lg border border-border/60 bg-muted/30 py-1 ps-3 pe-1">
-            <div className="min-w-0 flex-1 py-1.5">
-              {speech.preview || transcript !== null ? null : (
-                <p className="text-xs text-muted-foreground">
-                  <T>
-                    Say a sentence. Cleanup is skipped, so you see exactly what the model heard.
-                  </T>
-                </p>
-              )}
+        {showTranscript || !idle ? (
+          <div className="mt-3 flex min-h-11 flex-wrap items-center justify-end gap-x-3 gap-y-1 rounded-lg border border-border/60 bg-muted/30 py-1 ps-3 pe-1">
+            <div className="min-w-48 flex-1 py-1.5">
               {speech.preview || transcript !== null ? (
                 <p
                   role="status"
@@ -1442,19 +1374,36 @@ function TranscriptionTest(props: {
                     transcript || gt`No speech recognized. Try again.`
                   )}
                 </p>
-              ) : null}
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    Say a sentence. Cleanup is skipped, so you see exactly what the model heard.
+                  </T>
+                </p>
+              )}
             </div>
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              aria-label={gt`Close model test`}
-              onClick={() => {
-                speech.cancel();
-                setShowTranscript(false);
-              }}
-            >
-              <XIcon />
-            </Button>
+            <div className="flex max-w-full items-center gap-1">
+              {idle ? null : (
+                <ComposerSpeechControls
+                  state={speech.state}
+                  onStart={() => void speech.start()}
+                  onStop={() => void speech.stop()}
+                  onCancel={() => speech.cancel()}
+                  onSkipPostProcessing={() => speech.skipPostProcessing()}
+                />
+              )}
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={gt`Close model test`}
+                onClick={() => {
+                  speech.cancel();
+                  setShowTranscript(false);
+                }}
+              >
+                <XIcon />
+              </Button>
+            </div>
           </div>
         ) : null}
       </ModelCard>
@@ -1473,7 +1422,7 @@ function TranscriptionTest(props: {
         onCancelDownload={() => void speech.setup.cancelDownload()}
         onStartRecording={() => void speech.setup.startRecording()}
       />
-    </SettingsSearchTarget>
+    </>
   );
 }
 
@@ -1526,8 +1475,6 @@ export function VoiceSettingsPanel() {
   const [hardwareOpen, setHardwareOpen] = useState(false);
   // Kept here, since switching destination takes the section away until its models load.
   const [modelsOpen, setModelsOpen] = useState(false);
-  const [modelsOpened, setModelsOpened] = useState(false);
-  if (modelsOpen && !modelsOpened) setModelsOpened(true);
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
   // Before the first mic press picks it, the same-machine environment is what dictation will use.
   const localDefaultPrepared = Option.getOrNull(
@@ -2168,37 +2115,18 @@ export function VoiceSettingsPanel() {
       </SettingsSection>
 
       {prepared && modelStatus ? (
-        <SettingsSection
-          {...setting("speech-models")}
-          collapsible
-          summary={
-            catalog.models.length > 0
-              ? gt`${plural(
-                  { count: catalog.models.length },
-                  {
-                    one: part`${{ count: catalog.models.length }} model`,
-                    other: part`${{ count: catalog.models.length }} models`,
-                  },
-                )}`
-              : undefined
+        <SpeechModelsSection
+          key={prepared.environmentId}
+          prepared={prepared}
+          catalog={catalog}
+          testEnvironmentId={
+            project?.environmentId ?? target?.environmentId ?? prepared.environmentId
           }
+          projectId={project?.id ?? null}
+          projectName={project?.title ?? null}
           open={modelsOpen}
           onOpenChange={setModelsOpen}
-        >
-          {/* Built on first opening, then kept, so a running model test survives a fold. */}
-          {modelsOpened ? (
-            <SpeechModelBrowser
-              key={prepared.environmentId}
-              prepared={prepared}
-              catalog={catalog}
-              testEnvironmentId={
-                project?.environmentId ?? target?.environmentId ?? prepared.environmentId
-              }
-              projectId={project?.id ?? null}
-              projectName={project?.title ?? null}
-            />
-          ) : null}
-        </SettingsSection>
+        />
       ) : null}
 
       {prepared && model ? (
