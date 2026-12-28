@@ -829,15 +829,9 @@ manager_unit_dir() {
       }
     }' 2>/dev/null || true
 }
-service_home() {
-  SHELL_UNIT_DIR="\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-  MANAGER_UNIT_DIR="$(manager_unit_dir)"
-  for UNIT_FILE in "\${MANAGER_UNIT_DIR:-$SHELL_UNIT_DIR}/t3code.service" \\
-    "$SHELL_UNIT_DIR/t3code.service" \\
-    "$HOME/.config/systemd/user/t3code.service" \\
-    "$HOME/Library/LaunchAgents/com.t3tools.t3code.service.plist"; do
-    [ -r "$UNIT_FILE" ] || continue
-    sed -n -e '/^Environment=T3CODE_HOME=/{
+read_service_home() {
+  [ -r "$1" ] || return 1
+  sed -n -e '/^Environment=T3CODE_HOME=/{
       s///
       /^".*"$/{
         s/^"\\(.*\\)"$/\\1/
@@ -852,11 +846,20 @@ service_home() {
       s/&gt;/>/g
       s/&amp;/\\&/g
       p
-    }' "$UNIT_FILE"
-    return
-  done
+    }' "$1"
 }
-CUSTOM_HOME="$(printf '%s\\n' "\${T3CODE_HOME:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+service_home() {
+  for UNIT_FILE in "\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/t3code.service" \\
+    "$HOME/.config/systemd/user/t3code.service" \\
+    "$HOME/Library/LaunchAgents/com.t3tools.t3code.service.plist"; do
+    if read_service_home "$UNIT_FILE"; then return; fi
+  done
+  # Asking the manager can take seconds, so a host that already has data in ~/.t3 skips it.
+  [ -d "$HOME/.t3/userdata" ] || read_service_home "$(manager_unit_dir)/t3code.service" || true
+}
+CUSTOM_HOME="\${T3CODE_HOME:-}"
+CUSTOM_HOME="\${CUSTOM_HOME#"\${CUSTOM_HOME%%[![:space:]]*}"}"
+CUSTOM_HOME="\${CUSTOM_HOME%"\${CUSTOM_HOME##*[![:space:]]}"}"
 [ -n "$CUSTOM_HOME" ] || CUSTOM_HOME="$(service_home)"
 case "$CUSTOM_HOME" in
   "") CUSTOM_HOME="$HOME/.t3" ;;
