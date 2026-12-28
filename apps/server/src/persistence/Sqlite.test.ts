@@ -292,6 +292,22 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       yield* finishEarlierRewrite(dbPath);
       assert.isFalse(yield* fs.exists(copyPath));
 
+      // Stopped after the fill, and later inside a checkpoint that was growing the file.
+      yield* fs.copyFile(dbPath, copyPath);
+      const { size } = yield* fs.stat(dbPath);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const database = yield* open;
+          database.exec("INSERT INTO kept VALUES ('later')");
+          database.exec("CREATE TABLE growth AS SELECT randomblob(500000)");
+          yield* fs.copyFile(`${dbPath}-wal`, `${dbPath}-saved`);
+        }),
+      );
+      yield* fs.truncate(dbPath, Number(size));
+      yield* fs.rename(`${dbPath}-saved`, `${dbPath}-wal`);
+      yield* finishEarlierRewrite(dbPath);
+      assert.deepEqual(yield* rows, ["kept", "server", "earlier", "later"]);
+
       // An older version started a new database in the emptied file. The copy has the user's data,
       // also once the new database is the larger one and after another start.
       yield* fs.rename(dbPath, copyPath);
@@ -309,6 +325,6 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         name.includes(".before-rewrite-"),
       );
       yield* fs.copyFile(path.join(directory, kept!), dbPath);
-      assert.deepEqual(yield* rows, ["kept", "server", "earlier"]);
+      assert.deepEqual(yield* rows, ["kept", "server", "earlier", "later"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

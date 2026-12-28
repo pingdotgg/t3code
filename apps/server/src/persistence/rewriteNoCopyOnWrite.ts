@@ -190,8 +190,14 @@ const readHeader = (path: string, file: NodeFSP.FileHandle) =>
     const pageSize = header.readUInt16BE(16);
     const bytes = header.readUInt32BE(28) * (pageSize === 1 ? 65_536 : pageSize);
     const { size } = await file.stat();
-    // An interrupted fill leaves the file empty or shorter than its header says.
-    return { header, size, whole: bytes > 0 && bytes <= size };
+    // An interrupted fill leaves the file empty or shorter than its header says. So does a crash while
+    // SQLite writes, but only that leaves a journal, which SQLite needs to recover the commits.
+    const journals = await Promise.all(
+      ["-wal", "-journal"].map((suffix) => NodeFSP.stat(path + suffix).catch(() => null)),
+    );
+    const interruptedWrite = journals.some((journal) => (journal?.size ?? 0) > 0);
+    const whole = size > 0 && (interruptedWrite || (bytes > 0 && bytes <= size));
+    return { header, size, whole };
   });
 
 /** For a process that cannot finish the rewrite: opening an emptied database would start a new one. */
