@@ -54,6 +54,7 @@ export const matchesImageSignature = (mimeType: string, header: Uint8Array) =>
 
 const IMAGE_TYPE_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
   ["png", "image/png"],
+  ["jpe", "image/jpeg"],
   ["jpg", "image/jpeg"],
   ["jpeg", "image/jpeg"],
   ["gif", "image/gif"],

@@ -268,6 +268,7 @@ export class HtmlRender extends Context.Service<
 
 const IMAGE_MIME_TYPES: Record<string, string> = {
   png: "image/png",
+  jpe: "image/jpeg",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   gif: "image/gif",

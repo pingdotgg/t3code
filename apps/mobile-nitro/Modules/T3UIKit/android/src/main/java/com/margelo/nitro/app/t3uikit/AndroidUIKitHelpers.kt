@@ -501,7 +501,7 @@ internal object CacheFilePreviewer {
     val initialFile = files[currentIndex]
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)
     val playable = setOf("mp4", "mov", "webm", "mkv", "wav", "wave")
-    val isMedia = initialExt in playable || initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+    val isMedia = initialExt in playable || initialExt in setOf("jpe", "jpg", "jpeg", "png", "webp", "gif", "bmp")
 
     if (!isMedia) {
       openExternally(activity, initialFile)

@@ -703,6 +703,7 @@ function mimeTypeFromUri(uri: string): string {
   switch (ext) {
     case "png":
       return "image/png";
+    case "jpe":
     case "jpg":
     case "jpeg":
       return "image/jpeg";

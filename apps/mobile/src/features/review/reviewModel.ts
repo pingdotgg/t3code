@@ -240,6 +240,7 @@ const LARGE_DIFF_LINE_THRESHOLD = 400;
 const LARGE_DIFF_CHARACTER_THRESHOLD = 24_000;
 const NON_TEXT_FILE_EXTENSIONS = new Set([
   "png",
+  "jpe",
   "jpg",
   "jpeg",
   "gif",
