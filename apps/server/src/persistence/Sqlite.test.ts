@@ -17,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
-import { replaceDatabaseFile } from "./rewriteNoCopyOnWrite.ts";
+import { finishEarlierRewrite, replaceDatabaseFile } from "./rewriteNoCopyOnWrite.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const makeRecordingSqliteClientLayer = () => {
@@ -265,5 +265,54 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         assert.throws(() => idle.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get(), /malformed/);
         assert.deepEqual(yield* sql`SELECT body FROM kept`, [{ body: "kept" }, { body: "new" }]);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "a start after an interrupted replacement goes on only with the old file locked",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-restart-" });
+      const dbPath = path.join(directory, "statev2.sqlite");
+      const oldPath = `${dbPath}.no-cow-old`;
+      const open = () => new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 });
+      const seed = open();
+      seed.exec("CREATE TABLE kept (body TEXT); INSERT INTO kept VALUES ('kept')");
+      seed.exec("CREATE TABLE filler AS SELECT randomblob(500000)");
+      seed.close();
+
+      // The state between the rename and the cut, with a reader from before the rename.
+      const stale = open();
+      yield* fs.copyFile(dbPath, `${dbPath}.no-cow`);
+      yield* fs.link(dbPath, oldPath);
+      yield* fs.rename(`${dbPath}.no-cow`, dbPath);
+      stale.exec("BEGIN");
+      stale.prepare("SELECT body FROM kept").all();
+
+      const refused = yield* Effect.flip(Effect.scoped(finishEarlierRewrite(dbPath)));
+      assert.equal(refused._tag, "UnfinishedRewriteError");
+      assert.isTrue(yield* fs.exists(oldPath));
+
+      stale.exec("COMMIT");
+      const serverScope = yield* Scope.make();
+      yield* finishEarlierRewrite(dbPath).pipe(Scope.provide(serverScope));
+      const live = open();
+      live.exec("PRAGMA journal_mode = WAL; INSERT INTO kept VALUES ('new')");
+      assert.throws(() => stale.prepare("SELECT body FROM kept").all(), /locked/);
+      yield* Scope.close(serverScope, Exit.void);
+      // A read makes it open the new file's WAL, which it could then move into the old file.
+      stale.prepare("SELECT body FROM kept").all();
+      assert.throws(() => stale.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get(), /malformed/);
+      stale.close();
+      live.close();
+      const reopened = open();
+      const rows = reopened.prepare("SELECT body FROM kept").all();
+      reopened.close();
+      assert.deepEqual(
+        rows.map((row) => row.body),
+        ["kept", "new"],
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

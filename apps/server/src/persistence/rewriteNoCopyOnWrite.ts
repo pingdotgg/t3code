@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no free-space query, and the lock must be a native SQLite handle.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 
@@ -39,7 +40,20 @@ class DatabaseRewriteError extends Schema.TaggedError<DatabaseRewriteError>()(
   }
 }
 
+class UnfinishedRewriteError extends Schema.TaggedError<UnfinishedRewriteError>()(
+  "UnfinishedRewriteError",
+  { path: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `An earlier start replaced the T3 Code database, but could not lock the old file at ${this.path}. Another program that still has it open could overwrite new data, so T3 Code cannot start. Quit every other program that uses the database, then start T3 Code again.`;
+  }
+}
+
 const FREE_SPACE_MARGIN_BYTES = 1024 ** 3;
+const CUT_BYTES = 4096;
+// SQLite refuses to checkpoint into a cut file only when the database is larger than its WAL.
+// Fragmentation hardly matters below this size.
+const MIN_DATABASE_BYTES = 64 * 1024 ** 2;
 const STEP = { current: 1, total: 1, long: true };
 
 /** Refuses while another connection is in use. A database outside WAL stays locked until closed. */
@@ -47,6 +61,8 @@ const openDatabase = (dbPath: string, journalMode: "delete" | "wal") =>
   Effect.acquireRelease(
     Effect.try({
       try: () => {
+        // SQLite opens a file it cannot write as read-only, and then "locks" it without a lock.
+        NodeFS.accessSync(dbPath, NodeFS.constants.W_OK);
         const database = new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 });
         const expectMode = (pragma: string) => {
           const mode = database.prepare(pragma).get()?.journal_mode;
@@ -146,7 +162,7 @@ const cutOldFile = Effect.fnUntraced(function* (dbPath: string) {
   // A power loss must not bring back the old file under the database's name once it is cut.
   yield* syncPath(directory);
   const cut = yield* Effect.promise((signal) =>
-    run("truncate", ["--no-create", "-s", "4096", oldPath], signal),
+    run("truncate", ["--no-create", "-s", String(CUT_BYTES), oldPath], signal),
   );
   if (cut === undefined) return yield* new DatabaseRewriteError({ step: "cut", path: oldPath });
   yield* removeLeftovers(dbPath);
@@ -167,24 +183,26 @@ const reportProgress = Effect.fnUntraced(function* <A, E, R>(copy: Effect.Effect
 });
 
 /**
- * Cuts an old file that is still usable because an earlier start stopped after the rename. The lock
- * ended with that start, so when the cut fails this one takes it again.
+ * Locks and cuts an old file that is still usable because an earlier start stopped after the rename.
+ * Fails without the lock: a process that still uses the old file could then move the new file's WAL
+ * into it.
  */
-const finishEarlierRewrite = Effect.fnUntraced(function* (dbPath: string) {
+export const finishEarlierRewrite = Effect.fn("finishEarlierRewrite")(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const oldPath = oldPathOf(dbPath);
-  if (!(yield* fs.exists(oldPath))) return;
-  const inode = (file: string) =>
-    Effect.map(
-      inspect(file, (target) => NodeFSP.stat(target, { bigint: true })),
-      (info) => info.ino,
+  const stat = (file: string) => inspect(file, (target) => NodeFSP.stat(target, { bigint: true }));
+  yield* Effect.gen(function* () {
+    if (!(yield* fs.exists(oldPath))) return;
+    const old = yield* stat(oldPath);
+    // Before the rename, both names are links to the one database, which must not be cut.
+    if (old.ino === (yield* stat(dbPath)).ino) return;
+    // Already cut, but not removed.
+    if (old.size <= CUT_BYTES) return yield* Effect.ignore(removeLeftovers(dbPath));
+    yield* openDatabase(oldPath, "delete").pipe(
+      Effect.andThen(Effect.ignore(cutOldFile(dbPath), { log: true })),
+      reportProgress,
     );
-  // Before the rename, both names are links to the one database, which must not be cut.
-  if ((yield* inode(oldPath)) === (yield* inode(dbPath))) return;
-  yield* cutOldFile(dbPath).pipe(
-    Effect.tapError(() => openDatabase(oldPath, "delete")),
-    reportProgress,
-  );
+  }).pipe(Effect.mapError((cause) => new UnfinishedRewriteError({ path: oldPath, cause })));
 });
 
 /**
@@ -213,23 +231,14 @@ export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (d
   );
 });
 
-/**
- * Btrfs sets No_COW only on empty files, so a database from before its folder was marked keeps
- * fragmenting until it is rewritten. Run while owning the T3 home, before anything opens it, in a
- * scope that closes after the server's own connections.
- */
-export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(
+const convert = Effect.fnUntraced(
   function* (dbPath: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directory = path.dirname(dbPath);
-    if (!(yield* Effect.promise(() => onBtrfs(directory))) || !(yield* fs.exists(dbPath))) return;
-    yield* finishEarlierRewrite(dbPath);
     // The trial's backup keeps the old blocks in use, and a rollback could not clone it back.
     if (yield* isUpdateTrial()) return;
-    if (yield* Effect.promise(() => isNoCopyOnWrite(dbPath))) return;
     // Renaming over a symlink would replace the link.
-    if (!(yield* inspect(dbPath, (target) => NodeFSP.lstat(target))).isFile()) return;
+    const info = yield* inspect(dbPath, (target) => NodeFSP.lstat(target));
+    if (!info.isFile() || info.size < MIN_DATABASE_BYTES) return;
+    if (yield* Effect.promise(() => isNoCopyOnWrite(dbPath))) return;
     // A server older than the database refuses to start; it must not copy it first.
     yield* checkDatabaseFile(dbPath);
     yield* replaceDatabaseFile(dbPath);
@@ -241,3 +250,18 @@ export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(
     ),
   ),
 );
+
+/**
+ * Btrfs sets No_COW only on empty files, so a database from before its folder was marked keeps
+ * fragmenting until it is rewritten. Run while owning the T3 home, before anything opens it, in a
+ * scope that closes after the server's own connections. Fails only when the database is not safe to
+ * open; a conversion that does not work leaves the original in use.
+ */
+export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (!(yield* Effect.promise(() => onBtrfs(path.dirname(dbPath))))) return;
+  if (!(yield* fs.exists(dbPath))) return;
+  yield* finishEarlierRewrite(dbPath);
+  yield* convert(dbPath);
+});
