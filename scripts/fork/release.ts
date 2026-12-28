@@ -214,8 +214,12 @@ export const release = Effect.fn("release.personal")(function* (config: {
   yield* Console.log(`Logs: ${logs}\nStaging: ${staging}`);
   const needsShared = selected.some((t) => t !== "android" && t !== "nitro-android");
   const progress = createBuildProgressReporter({
-    id: `akcode-release:${version}`,
-    label: `AK Code ${version}`,
+    // Separate attempts can build different targets of the same version concurrently.
+    id: `akcode-release:${version}:${path.basename(staging).slice(-6)}`,
+    label:
+      selected.length === targets.length
+        ? `AK Code ${version}`
+        : `AK Code ${version} · ${selected.length} target${selected.length === 1 ? "" : "s"}`,
     groupId: "akcode-release",
     env,
   });
