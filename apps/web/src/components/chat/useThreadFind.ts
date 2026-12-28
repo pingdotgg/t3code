@@ -111,7 +111,7 @@ export function useThreadFind({
     remote.data && navigationId === state.navigationId ? state.openedEntryId : null;
   const target = threadFindTarget(selectedMatch, openedEntryId);
   const showsOpenedEntry = target?.occurrence === null;
-  const findQuery = isOpen && (remote.data?.match || showsOpenedEntry) ? state.query : "";
+  const findQuery = isOpen && remote.data?.match ? state.query : "";
   const nextTimeline: TimelineFields = {
     findOpen: isOpen,
     findExpanded,
