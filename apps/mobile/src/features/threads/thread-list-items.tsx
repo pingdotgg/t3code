@@ -956,7 +956,12 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         !sidebarPane && THREAD_LIST_GROUP_INSETS.headingClassName,
       )}
       style={{
-        marginLeft: THREAD_LIST_GROUP_INSETS.marginLeft,
+        marginLeft:
+          heading.folderKey === undefined
+            ? THREAD_LIST_GROUP_INSETS.marginLeft
+            : sidebarPane
+              ? 26
+              : 25,
         ...(sidebarPane ? { paddingLeft: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
       }}
     >
@@ -1624,8 +1629,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
 
   const swipeContainerStyle =
-    grouped && rowAppearance.swipeContainerStyle
-      ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
+    grouped && (inFolder || rowAppearance.swipeContainerStyle)
+      ? {
+          ...rowAppearance.swipeContainerStyle,
+          marginVertical: 0,
+          ...(inFolder ? { marginLeft: sidebarPane ? 26 : 25 } : {}),
+        }
       : rowAppearance.swipeContainerStyle;
 
   const rawStatus = resolveThreadListStatus(thread);

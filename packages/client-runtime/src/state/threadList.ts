@@ -289,7 +289,7 @@ export function partitionThreadList<T extends PartitionableThread>(
   const pinnedThreads = adjacentGroupMembers(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
   );
-  // Project folders show flat rows, so hidden groups must not change send order.
+  // Folder mode groups members after sorting so each group keeps its newest member’s position.
   const activeThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : adjacentGroupMembers(

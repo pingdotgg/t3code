@@ -344,6 +344,8 @@ export function ThreadGroupHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         marginTop: 4,
+        marginLeft:
+          heading.folderKey === undefined ? 0 : sidebarPane ? SIDEBAR_EDGE_INSET + 28 - 20 : 28,
         paddingLeft: 20,
         paddingRight: sidebarPane ? 12 : 4,
       }}

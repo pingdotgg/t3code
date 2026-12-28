@@ -34,6 +34,39 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   return groups;
 }
 
+/** A group belongs to a folder only when all its visible members share that folder. */
+export function splitProjectFolderThreads<
+  T extends Grouped & Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
+>(
+  folders: readonly { readonly memberProjectRefs: readonly ScopedProjectRef[] }[],
+  threads: readonly T[],
+) {
+  const folderByProject = new Map<string, number>();
+  folders.forEach((folder, index) => {
+    for (const ref of folder.memberProjectRefs)
+      folderByProject.set(`${ref.environmentId}:${ref.projectId}`, index);
+  });
+  const visible = threads.filter((thread) =>
+    folderByProject.has(`${thread.environmentId}:${thread.projectId}`),
+  );
+  const crossProject: T[] = [];
+  const shared = new Set<string>();
+  for (const [id, members] of threadGroups(visible)) {
+    const first = members[0]!;
+    const folder = folderByProject.get(`${first.environmentId}:${first.projectId}`);
+    if (
+      members.some(
+        (member) => folderByProject.get(`${member.environmentId}:${member.projectId}`) !== folder,
+      )
+    ) {
+      shared.add(id);
+      crossProject.push(...members);
+    }
+  }
+  const inFolders = visible.filter((thread) => !thread.group || !shared.has(thread.group.id));
+  return { crossProject, inFolders };
+}
+
 // Each block takes its highest member's position in the shelf order. With `groupsFirst`, the
 // blocks keep that order but list before every ungrouped thread. Pinned keeps the order of its
 // pins, and Settled the order it pages in, so neither asks for it.

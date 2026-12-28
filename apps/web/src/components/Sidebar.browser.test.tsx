@@ -1639,6 +1639,8 @@ describe("sidebar thread group collapse", () => {
     document.head.append(style);
     stack.defer(() => style.remove());
     const proj = project("Atlas");
+    const other = project("Beacon");
+    const shared = { id: "cross-group", name: "Launch plan" };
     const group = { id: "shared-group", name: "Release checks" };
     const thread = (id: string) =>
       makeThreadFixture({
@@ -1649,8 +1651,10 @@ describe("sidebar thread group collapse", () => {
         group,
       });
 
-    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useProjects).mockReturnValue([proj, other]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...thread("Prepare launch"), group: shared },
+      { ...thread("Publish release"), projectId: other.id, group: shared },
       thread("Check release notes"),
       thread("Verify packages"),
       { ...thread("Review backlog"), group: null },
@@ -1678,6 +1682,16 @@ describe("sidebar thread group collapse", () => {
     const folder = screen.container.querySelector<HTMLButtonElement>(
       "button[data-project-folder]",
     )!;
+    const cross = screen.container.querySelectorAll<HTMLButtonElement>(
+      'button[data-sidebar-row="group:active:cross-group"]',
+    );
+    expect(cross).toHaveLength(1);
+    expect(
+      cross[0]!.compareDocumentPosition(folder) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.container.querySelectorAll('[data-sidebar-parent="group:active:cross-group"]'),
+    ).toHaveLength(2);
     const heading = () =>
       Array.from(
         screen.container.querySelectorAll<HTMLButtonElement>("button[data-sidebar-parent]"),
@@ -1690,6 +1704,8 @@ describe("sidebar thread group collapse", () => {
     expect(screen.container.textContent).toContain("Verify packages");
     await userEvent.click(folder);
     await expect.poll(() => heading()).toBeUndefined();
+    expect(screen.container.textContent).toContain("Publish release");
+    expect(screen.container.textContent).toContain("Prepare launch");
     await userEvent.click(folder);
     expect(heading()?.dataset.sidebarParent).toBe(folder.dataset.sidebarRow);
   });

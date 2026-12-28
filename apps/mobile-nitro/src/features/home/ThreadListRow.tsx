@@ -1897,9 +1897,23 @@ function ThreadListRowView(props: ThreadRowData) {
       {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </>
   );
+  const rowLayout =
+    grouped && inFolder
+      ? sidebarPane
+        ? {
+            ...SIDEBAR_ROW_LAYOUT,
+            marginLeft:
+              SIDEBAR_ROW_LAYOUT.marginLeft +
+              SIDEBAR_FOLDER_ROW_LAYOUT.paddingLeft -
+              SIDEBAR_CARD_CONTAINER_LAYOUT.paddingLeft,
+          }
+        : { marginLeft: FOLDER_ROW_LAYOUT.paddingLeft - CARD_CONTAINER_LAYOUT.paddingLeft }
+      : sidebarPane
+        ? SIDEBAR_ROW_LAYOUT
+        : undefined;
   if (selectionMode) {
     return (
-      <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
+      <View style={background} {...(rowLayout ? { layout: rowLayout } : {})}>
         <View isUserInteractionEnabled={false}>{rowContent}</View>
         <MenuOverlay
           items={[]}
@@ -1931,7 +1945,8 @@ function ThreadListRowView(props: ThreadRowData) {
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }
-      {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
+      {...(rowLayout ? { layout: rowLayout } : {})}
+      {...(sidebarPane ? { style: rowStyles.sidebarSwipe } : {})}
       onAction={(id) => {
         // A full swipe slides the row offscreen. Only the triage actions remove it.
         return handleAction(id, shownPresets("swipe")) ?? Promise.resolve(false);

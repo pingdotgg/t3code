@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -15,6 +15,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   getThreadListOrderedSection,
   partitionThreadList,
+  projectFolderPreview,
   resolveThreadGroupHeadingAction,
   resolveThreadSwipeButtons,
   threadGroupHeadingsEqual,
@@ -38,7 +39,7 @@ it("offers the matching pin action in the title menu only for eligible threads",
   expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
 });
 
-it("keeps flat project-folder rows in send order when threads share a hidden group", () => {
+it("sorts by send time before placing groups in project folders", () => {
   const group = { id: "group-a", name: "Alpha" };
   const at = (minute: number) => `2026-06-01T00:0${minute}:00.000Z`;
   const thread = (id: string, sentAt: string, inGroup: boolean) => ({
@@ -59,6 +60,93 @@ it("keeps flat project-folder rows in send order when threads share a hidden gro
     isWorking: () => false,
   });
   expect(activeThreads.map((row) => row.id)).toEqual(["latest", "middle-grouped", "older-grouped"]);
+});
+
+it("lists a cross-project group above folders and keeps preview groups intact", () => {
+  const local = { id: "local", name: "Local" };
+  const shared = { id: "shared", name: "Shared" };
+  const environmentId = active!.environmentId;
+  const at = (minute: number) => `2026-06-01T00:${String(minute).padStart(2, "0")}:00.000Z`;
+  const thread = (
+    id: string,
+    minute: number,
+    project: string,
+    group: { id: string; name: string } | null,
+    pinnedAt: string | null = null,
+  ) => ({
+    ...active!,
+    id: ThreadId.make(id),
+    projectId: ProjectId.make(project),
+    createdAt: at(0),
+    latestUserAuthoredMessageAt: at(minute),
+    group,
+    pinnedAt,
+  });
+  const folders = {
+    groups: ["a", "b"].map((key) => ({
+      key,
+      memberProjectRefs: [{ environmentId, projectId: ProjectId.make(key) }],
+    })),
+    collapsedKeys: new Set<string>(),
+    showAllKeys: new Set<string>(),
+  };
+  const folderThreads = Array.from({ length: 8 }, (_, i) =>
+    thread(`a${i}`, 20 - i, "a", i === 5 || i === 7 ? local : null),
+  );
+  const selectedLocal = `${environmentId}:a7`;
+  expect(projectFolderPreview(folderThreads, true, false, selectedLocal)).toEqual({
+    threads: [folderThreads[7]],
+    hiddenThreads: folderThreads.filter((row) => row.id !== "a7"),
+    canShowLess: false,
+  });
+
+  const threads = [
+    thread("pin", 30, "a", null, at(30)),
+    thread("shared-a", 29, "a", shared),
+    thread("shared-b", 28, "b", shared),
+    ...folderThreads,
+    thread("b0", 12, "b", null),
+  ];
+  const rows = (collapsedKeys: string[], toggled: string[], selectedThreadKey: string | null) => {
+    const layout = buildThreadListItems({
+      threads,
+      environmentId,
+      searchQuery: "",
+      now: NOW,
+      selectedThreadKey,
+      toggledGroupKeys: new Set(toggled),
+      projectFolders: { ...folders, collapsedKeys: new Set(collapsedKeys) },
+    });
+    const items = buildThreadListRowItems({ ...layout, pendingTasks: [] });
+    expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
+    return items.map((row) => {
+      switch (row.type) {
+        case "list-group":
+          return row.heading.group.name;
+        case "list-thread":
+          return row.item.thread.id;
+        case "list-project-folder":
+          return row.folderKey;
+        case "list-project-folder-more":
+          return `+${row.hiddenCount}`;
+        default:
+          return row.type;
+      }
+    });
+  };
+  const top = ["pin", "Shared", "shared-a", "shared-b"];
+  const preview = ["a", "a0", "a1", "a2", "a3", "a4", "Local"];
+  expect(rows([], [], null)).toEqual([...top, ...preview, "a5", "a7", "+1", "b", "b0"]);
+  expect(rows([], [shared.id, local.id], `${environmentId}:shared-a`)).toEqual([
+    "pin",
+    "Shared",
+    "shared-a",
+    ...preview,
+    "+1",
+    "b",
+    "b0",
+  ]);
+  expect(rows(["a"], [], selectedLocal)).toEqual([...top, "a", "a7", "b", "b0"]);
 });
 
 it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {
