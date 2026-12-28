@@ -181,22 +181,27 @@ it.effect(
       yield* launches.finish(foreground, true, { ...current, model: "another" });
       yield* launches.finish(foreground, true, { ...current, isUsageLoginCurrent: () => false });
       assert.deepInclude(yield* Effect.flip(acquire("stale-session")), { resetAt });
-      yield* TestClock.adjust(1);
-      // Quota reports can round a weekly reset differently. Even a shorter
-      // reset is evidence that the older foreground request cannot invalidate.
+      // The older foreground request cannot disprove a newer refusal, even one
+      // with a rounded-down or missing reset.
       const rounded = DateTime.formatIso(DateTime.add(updatedAt, { days: 7, seconds: -2 }));
-      yield* launches.observe(
-        instanceId,
-        {
-          ...failed,
-          updatedAt: yield* DateTime.now,
-          failure: { ...failed.failure, resetAt: rounded },
-        },
-        { model, timedRetries: new Map() },
-      );
-      yield* launches.finish(foreground, true, current);
-      assert.deepInclude(yield* Effect.flip(acquire("still-limited")), { resetAt });
-      yield* TestClock.adjust(1);
+      for (const reported of [rounded, null]) {
+        yield* TestClock.adjust(1);
+        const startedAt = yield* DateTime.now;
+        yield* TestClock.adjust(1);
+        yield* launches.observe(
+          instanceId,
+          {
+            ...failed,
+            updatedAt: yield* DateTime.now,
+            failure: { ...failed.failure, resetAt: reported },
+          },
+          { model, timedRetries: new Map() },
+        );
+        yield* launches.finish(foreground, true, { ...current, startedAt });
+        assert.deepInclude(yield* Effect.flip(acquire("still-limited")), { resetAt });
+      }
+      // An undated refusal also starts the brief retry backoff.
+      yield* TestClock.adjust("2 seconds");
       yield* launches.finish(foreground, true, { ...current, startedAt: yield* DateTime.now });
       const resumed = yield* acquire("resumed");
       assert.isTrue(yield* resumed.valid);
