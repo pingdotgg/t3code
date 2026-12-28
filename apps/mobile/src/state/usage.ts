@@ -7,25 +7,36 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import { isExpectedOffline } from "@t3tools/client-runtime/state/presentation";
 import {
   refreshUsage,
   usageSummaryInput,
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
 import {
+  hasPendingUsageAccessPrompt,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
+  type UsageAccessPromptCheckInput,
 } from "@t3tools/client-runtime/state/usage-access";
+import {
+  selectNextRetainedUsage,
+  type RetainedUsageSnapshot,
+  type UsageDisplaySnapshot,
+} from "@t3tools/client-runtime/state/usage-selection";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useMessages } from "gt-react-native";
-import { use, useCallback, useMemo } from "react";
+import { use, useCallback, useMemo, useState } from "react";
 
 import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
 import { appAtomRegistry } from "./atom-registry";
-import { environmentPresentations } from "./presentation";
+import {
+  environmentPresentations,
+  presentationsWithProvidersIgnoringCheckedAtAtom,
+} from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
 
@@ -54,6 +65,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           connectionPhase: presentation.connection.phase,
           session: AsyncResult.getOrElse(sessionResult, () => null),
           hasSessionError: sessionResult._tag === "Failure",
+          isExpectedOffline: isExpectedOffline(presentation),
         },
         // English: the screen resolves it, and this atom outlives a language switch.
         mSource,
@@ -106,7 +118,7 @@ const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[]
   [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) => ({
     environmentId,
     label: presentation.entry.target.label,
-    isPending: true,
+    isPending: false,
     isConnected: presentation.connection.phase === "connected",
     canReadDiagnostics: false,
     accessRequests: [],
@@ -115,13 +127,30 @@ const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[]
   })),
 ).pipe(Atom.withLabel("mobile-usage:environments"));
 
+export const usageAccessPendingAtom = Atom.make((get): boolean => {
+  const presentations = get(presentationsWithProvidersIgnoringCheckedAtAtom);
+  const environments: UsageAccessPromptCheckInput[] = [];
+  for (const [environmentId, presentation] of presentations) {
+    if (presentation.connection.phase !== "connected") continue;
+    const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+    environments.push({
+      connectionPhase: presentation.connection.phase,
+      session:
+        sessionResult._tag === "Failure" ? null : AsyncResult.getOrElse(sessionResult, () => null),
+      config: presentation.serverConfig,
+    });
+  }
+  return hasPendingUsageAccessPrompt(environments);
+}).pipe(Atom.withLabel("mobile-usage:access-pending"));
+
+const EMPTY_MERGED_USAGE = mergeUsage([], USAGE_CONTRACT_VERSION);
+
 export interface UsageView {
   readonly merged: MergedUsage;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
-
+  readonly shown: UsageDisplaySnapshot<EnvironmentUsageStatus> | null;
   readonly isPending: boolean;
-
   readonly isPartial: boolean;
   readonly refresh: (input?: UsageSummaryInput) => Promise<void>;
 }
@@ -131,7 +160,7 @@ export function useUsage(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
   /** Off, it lists the environments without loading their usage. */
-  load = true,
+  enabled = true,
 ): UsageView {
   const windowKey = useMemo(
     () =>
@@ -156,7 +185,7 @@ export function useUsage(
   // Reads each environment's config, which every provider check rewrites; a retained, hidden
   // Usage tab holds its last value until shown.
   const markedEnvironments = useAtomValueWhileVisible(
-    load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
+    enabled ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
   const environments = useMemo(
@@ -185,7 +214,6 @@ export function useUsage(
         registry: appAtomRegistry,
         server: serverEnvironment,
         presentations: environmentPresentations,
-
         environmentIds: selectedEnvironments
           .filter(
             (environment) =>
@@ -199,6 +227,7 @@ export function useUsage(
   );
 
   const merged = useMemo(() => {
+    if (!enabled) return EMPTY_MERGED_USAGE;
     const answered: EnvironmentUsage[] = selectedEnvironments.flatMap((environment) =>
       environment.summary === null
         ? []
@@ -211,21 +240,32 @@ export function useUsage(
           ],
     );
     return mergeUsage(answered, USAGE_CONTRACT_VERSION);
-  }, [selectedEnvironments]);
+  }, [enabled, selectedEnvironments]);
 
-  const answeredCount = selectedEnvironments.filter(
-    (environment) => environment.summary !== null,
-  ).length;
-  const stillReporting = selectedEnvironments.filter(
-    (environment) => environment.summary === null && environment.error === null,
-  ).length;
+  const [retained, setRetained] = useState<RetainedUsageSnapshot<EnvironmentUsageStatus> | null>(
+    null,
+  );
+  const retention = enabled
+    ? selectNextRetainedUsage({
+        previous: retained,
+        window: input,
+        merged,
+        selectedEnvironments,
+        selectedEnvironmentIds,
+        hiddenProviders,
+      })
+    : null;
+  if (retention !== null && retention.nextRetained !== retained) {
+    setRetained(retention.nextRetained);
+  }
 
   return {
     merged,
     environments,
     selectedEnvironments,
-    isPending: answeredCount === 0 && stillReporting > 0,
-    isPartial: answeredCount > 0 && stillReporting > 0,
+    shown: retention?.shown ?? null,
+    isPending: retention?.isPending ?? false,
+    isPartial: retention?.isPartial ?? false,
     refresh,
   };
 }

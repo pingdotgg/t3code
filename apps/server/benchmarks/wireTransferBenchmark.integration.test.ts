@@ -216,6 +216,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   modelCapabilityProfiles: true,
   discoveryDeltas: true,
   checkStampDeltas: true,
+  usageLimitDeltas: true,
 } satisfies Required<
   Omit<typeof WsSubscribeServerConfigRpc.payloadSchema.Type, "knownConfigDigest">
 >;

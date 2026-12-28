@@ -13,10 +13,6 @@ import {
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -42,13 +38,16 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  primaryServerKeybindingsAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+} from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
-import { useUsage } from "../../state/usage";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { usageAccessPendingAtom, usageLimitsRefresh, useUsage } from "../../state/usage";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -214,8 +213,8 @@ export function UsagePage() {
   }));
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
+  const accessPending = useAtomValue(usageAccessPendingAtom);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
@@ -231,19 +230,13 @@ export function UsagePage() {
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  } = useUsage(window, selectedEnvironmentIds, hiddenProviders, !showingLimits || accessPending);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const presentationsWithProviders = useAtomValue(
-    environmentPresentations.presentationsWithProvidersAtom,
-  );
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    reportFailure: false,
-  });
 
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
     environment.accessRequests.map((request) => ({
@@ -272,32 +265,8 @@ export function UsagePage() {
     });
   };
   const selectMetric = (nextMetric: UsageMetric) => {
-    if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
-  const refreshLimits = (automatic = false) =>
-    // Settled so the timestamp still advances when a refresh throws.
-    settlePromise(() =>
-      Promise.all(
-        Array.from(presentations, ([environmentId, presentation]) => {
-          if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
-          if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
-            return refreshUsageLimits(
-              environmentId,
-              () =>
-                refreshProviders({
-                  environmentId,
-                  input: { limitsOnly: true, fresh: !automatic },
-                }),
-              automatic,
-            );
-          }
-        }),
-      ),
-    ).then((result) => {
-      setLimitsNow(Date.now());
-      if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
-    });
   const onUsageKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (
       event.defaultPrevented ||
@@ -335,12 +304,21 @@ export function UsagePage() {
     if (refreshingRef.current) return;
 
     if (showingLimits) {
+      const connectedLimitsIds = [...presentations]
+        .filter(
+          ([environmentId, presentation]) =>
+            presentation.connection.phase === "connected" &&
+            (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
+        )
+        .map(([environmentId]) => environmentId);
       refreshingRef.current = true;
       setIsRefreshing(true);
-      void refreshLimits().finally(() => {
-        refreshingRef.current = false;
-        setIsRefreshing(false);
-      });
+      void usageLimitsRefresh
+        .refreshEnvironmentsLimits(appAtomRegistry, connectedLimitsIds)
+        .finally(() => {
+          refreshingRef.current = false;
+          setIsRefreshing(false);
+        });
       return;
     }
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
@@ -359,36 +337,12 @@ export function UsagePage() {
       setIsRefreshing(false);
     });
   };
-  const connectedLimitsEnvironments = environmentIdsKey(
-    [...presentations]
-      .filter(
-        ([environmentId, presentation]) =>
-          presentation.connection.phase === "connected" &&
-          presentation.serverConfig !== null &&
-          (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
-      )
-      .map(([environmentId]) => environmentId),
-  );
-  const autoRefreshLimits = useEffectEvent(() => {
-    void refreshLimits(true);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
-  useEffect(() => {
-    if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
-  }, [showingLimits, connectedLimitsEnvironments]);
 
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
   const hours =
     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
       ? []
       : enumerateHourStarts(shownWindow.sinceTime, shownWindow.untilTime);
-  const showChatGptSharing =
-    !hiddenProviders.has("codex") &&
-    [...presentationsWithProviders].some(
-      ([id, presentation]) =>
-        (selectedEnvironmentIds === null || selectedEnvironmentIds.has(id)) &&
-        (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
-    );
 
   const windowLabel =
     shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
@@ -564,7 +518,6 @@ export function UsagePage() {
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
-                now={limitsNow}
               />
             ) : shown === null ? (
               <UsageSkeleton />
@@ -588,9 +541,9 @@ export function UsagePage() {
                 showingKept={showingKept}
                 metric={metric === "tokens" ? "tokens" : "cost"}
                 selectedEnvironments={selectedEnvironments}
+                selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
                 refreshingUsage={refreshingUsage}
-                showChatGptSharing={showChatGptSharing}
                 onSelectModel={selectUsageModel}
               />
             )}
@@ -627,6 +580,31 @@ export function UsagePage() {
   );
 }
 
+function ChatGptSharingRow({
+  selectedEnvironmentIds,
+}: {
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+}) {
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const providersByEnvironment = useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
+  const showChatGptSharing = [...presentations].some(
+    ([id, presentation]) =>
+      presentation.entry.enabled &&
+      presentation.entry.unsupportedReason === undefined &&
+      (selectedEnvironmentIds === null || selectedEnvironmentIds.has(id)) &&
+      (providersByEnvironment.get(id) ?? EMPTY_SERVER_PROVIDERS).some(usesChatGptSharing),
+  );
+  if (!showChatGptSharing) return null;
+  return (
+    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      <span>
+        <T>ChatGPT shared usage</T>
+      </span>
+      <ChatGptUsageButton size="xs" />
+    </div>
+  );
+}
+
 function UsageOverview({
   merged,
   shownWindow,
@@ -636,9 +614,9 @@ function UsageOverview({
   showingKept,
   metric,
   selectedEnvironments,
+  selectedEnvironmentIds,
   hiddenProviders,
   refreshingUsage,
-  showChatGptSharing,
   onSelectModel,
 }: {
   readonly merged: MergedUsage;
@@ -649,9 +627,9 @@ function UsageOverview({
   readonly showingKept: boolean;
   readonly metric: "tokens" | "cost";
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly refreshingUsage: boolean;
-  readonly showChatGptSharing: boolean;
   readonly onSelectModel: (key: string) => void;
 }) {
   const gt = useGT();
@@ -750,14 +728,9 @@ function UsageOverview({
             </p>
           </div>
 
-          {showChatGptSharing ? (
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
-                <T>ChatGPT shared usage</T>
-              </span>
-              <ChatGptUsageButton size="xs" />
-            </div>
-          ) : null}
+          {hiddenProviders.has("codex") ? null : (
+            <ChatGptSharingRow selectedEnvironmentIds={selectedEnvironmentIds} />
+          )}
 
           {rankedProviders.map((provider) => {
             const totals = merged.providers.find((entry) => entry.provider === provider);

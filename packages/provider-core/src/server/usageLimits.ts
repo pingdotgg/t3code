@@ -4,7 +4,7 @@ import type {
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { planUsageWindows } from "@t3tools/shared/usageLimits";
+import { planUsageWindows, sortUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -32,8 +32,13 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
+  readonly driver?: ServerProvider["driver"];
 }): ServerProviderUsageLimits {
-  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
+  const canonical = sortWindows(input.windows);
+  return {
+    checkedAt: input.checkedAt,
+    windows: input.driver !== undefined ? sortUsageWindows(input.driver, canonical) : canonical,
+  };
 }
 
 export function makeUnavailableUsageLimits(input: {
@@ -181,7 +186,23 @@ export function resolveUsageLimitsAfterProbe(input: {
     (published.unavailable.reason !== "probeFailed" || previous === undefined)
   )
     return probed;
-  if (probed?.unavailable?.reason === "probeFailed") return published;
+  if (probed?.unavailable?.reason === "probeFailed") {
+    if (published.windows.length > 0 && !published.unavailable) {
+      if (published.lastRefreshFailedAt !== undefined) {
+        return published;
+      }
+      const stamped: ServerProviderUsageLimits = {
+        ...published,
+        lastRefreshFailedAt: probed.checkedAt,
+      };
+      const retainedWorkspaceUsage = workspaceUsage.get(published);
+      if (retainedWorkspaceUsage !== undefined) {
+        workspaceUsage.set(stamped, retainedWorkspaceUsage);
+      }
+      return stamped;
+    }
+    return published;
+  }
   if (
     probed &&
     !probed.unavailable &&

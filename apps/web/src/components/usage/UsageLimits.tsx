@@ -8,9 +8,9 @@ import {
 } from "@t3tools/contracts/providerUsageLimits";
 import { ServerProvider } from "@t3tools/contracts/server";
 import { UsageProviderKind } from "@t3tools/contracts/usage";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
   type LimitPace,
   paceOf,
@@ -19,15 +19,18 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
+import * as Atom from "effect/reactivity/Atom";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { Fragment, useLayoutEffect, useState } from "react";
+import { type CSSProperties, Fragment, useState } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
-import { observeResize } from "../../lib/observeResize";
+import { cn } from "../../lib/utils";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
+import { usageLimitsRefresh } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import {
@@ -86,39 +89,18 @@ export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
 // The tick sits in a transparent gap cut from the bar, clamped so it stays inside at 0% and 100%.
 // The gap is a clip-path slot rather than a mask: a mask composites its layer and re-antialiases
 // the bar's rounded ends, and the polygon reaches 1px past the box so only the slot edges clip.
-function paceMarkStyles(timeLeft: number | null) {
+// Bars use `@container/pace-bar` and reveal the tick and gap only at `@min-[6px]/pace-bar`.
+export function paceMarkStyles(timeLeft: number | null) {
   if (timeLeft === null) return null;
   const at = `clamp(3px, ${timeLeft}%, calc(100% - 3px))`;
   const [left, right] = [`calc(${at} - 3px)`, `calc(${at} + 3px)`];
   const [near, far] = ["-1px", "calc(100% + 1px)"];
   return {
-    tick: { left: at },
+    tick: { left: at } satisfies CSSProperties,
     gap: {
-      clipPath: `polygon(${near} ${near}, ${left} ${near}, ${left} ${far}, ${right} ${far}, ${right} ${near}, ${far} ${near}, ${far} ${far}, ${near} ${far})`,
-    },
-    // For a track painted on an element that also draws focus rings, which a clip would cut.
-    gappedTrack: {
-      backgroundColor: "transparent",
-      backgroundImage: `linear-gradient(to right, var(--color-muted) ${left}, transparent ${left}, transparent ${right}, var(--color-muted) ${right})`,
-    },
+      "--pace-gap": `polygon(${near} ${near}, ${left} ${near}, ${left} ${far}, ${right} ${far}, ${right} ${near}, ${far} ${near}, ${far} ${far}, ${near} ${far})`,
+    } as CSSProperties,
   };
-}
-
-/**
- * Pace mark styles for the bar given the returned ref. Below 6px there is no room for the gap
- * and tick, so the bar draws neither, as the mobile bars do.
- */
-export function usePaceMark(timeLeft: number | null) {
-  const [bar, setBar] = useState<HTMLElement | null>(null);
-  const [roomy, setRoomy] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the bar DOM width before paint and remeasures through a ResizeObserver
-  useLayoutEffect(() => {
-    if (!bar) return;
-    const measure = () => setRoomy(bar.getBoundingClientRect().width >= 6);
-    measure();
-    return observeResize(bar, measure);
-  }, [bar]);
-  return [setBar, roomy ? paceMarkStyles(timeLeft) : null] as const;
 }
 
 function WindowBar({
@@ -137,7 +119,7 @@ function WindowBar({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [barRef, paceMark] = usePaceMark(
+  const paceMark = paceMarkStyles(
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
   const resetsIn = formatResetsIn(window, now, m);
@@ -165,11 +147,10 @@ function WindowBar({
     <SharedTooltipTrigger
       render={
         <div
-          ref={barRef}
           role="img"
           aria-label={summary}
           tabIndex={0}
-          className="relative h-6 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="@container/pace-bar relative h-6 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         />
       }
       label={
@@ -201,7 +182,13 @@ function WindowBar({
       }
     >
       {/* Clip both layers so the gap exposes even a translucent composer surface. */}
-      <div className="absolute inset-0" style={paceMark?.gap}>
+      <div
+        className={cn(
+          "absolute inset-0",
+          paceMark && "@min-[6px]/pace-bar:[clip-path:var(--pace-gap)]",
+        )}
+        style={paceMark?.gap}
+      >
         <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
         {displayed > 0 ? (
           <div
@@ -213,7 +200,7 @@ function WindowBar({
       {paceMark ? (
         <span
           aria-hidden
-          className="absolute inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+          className="absolute inset-y-1 hidden w-0.5 -translate-x-1/2 rounded-full bg-foreground @min-[6px]/pace-bar:block"
           style={paceMark.tick}
         />
       ) : null}
@@ -410,45 +397,71 @@ export function ResetCredits({
   );
 }
 
-/** Advance now only on explicit refresh to avoid page repaints from ticking. */
+const IDLE_ATOM = Atom.make(undefined);
+
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
-  now,
+  now: nowOverride,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly now: number;
+  readonly now?: number;
 }) {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const nowMinute = useNowMinute();
+  const now = nowOverride ?? Date.parse(`${nowMinute}:00Z`);
+  const presentations = useAtomValue(
+    environmentPresentations.presentationsWithProvidersIgnoringCheckedAtAtom,
+  );
+  const selectedEntries = [...presentations].filter(
+    ([id]) => selectedEnvironmentIds === null || selectedEnvironmentIds.has(id),
+  );
+  const connectedLimitsKey = environmentIdsKey(
+    selectedEntries
+      .filter(
+        ([, presentation]) =>
+          presentation.connection.phase === "connected" && presentation.serverConfig !== null,
+      )
+      .map(([id]) => id),
+  );
+  useAtomMount(
+    connectedLimitsKey !== ""
+      ? usageLimitsRefresh.limitsAutoRefreshSetAtom(connectedLimitsKey)
+      : IDLE_ATOM,
+  );
+  const selectedIdsKey = environmentIdsKey(selectedEntries.map(([id]) => id));
+  const failedIds = new Set(
+    useAtomValue(usageLimitsRefresh.limitsRefreshFailuresAtom(selectedIdsKey)),
+  );
+  const failedLabels = selectedEntries
+    .filter(([id]) => failedIds.has(id))
+    .map(([, presentation]) => presentation.entry.target.label);
+
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
   const selected = new Map(
-    [...presentations].flatMap(([id, presentation]) => {
-      if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
+    selectedEntries.map(([id, presentation]) => {
       const config = presentation.serverConfig;
-      if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
+      if (hiddenDrivers.size === 0 || config === null) return [id, presentation] as const;
       return [
-        [
-          id,
-          {
-            ...presentation,
-            serverConfig: {
-              ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
-              usageLimitSources: config.usageLimitSources?.flatMap((source) => {
-                const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
-                  ? []
-                  : [{ ...source, accounts }];
-              }),
-            },
+        id,
+        {
+          ...presentation,
+          serverConfig: {
+            ...config,
+            providers: config.providers.filter((provider) => isVisible(provider.driver)),
+            usageLimitSources: config.usageLimitSources?.flatMap((source) => {
+              const accounts = source.accounts.filter((account) => isVisible(account.driver));
+              return accounts.length === 0 && source.accounts.length > 0
+                ? []
+                : [{ ...source, accounts }];
+            }),
           },
-        ] as const,
-      ];
+        },
+      ] as const;
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return <UsageLimitsPooled presentations={selected} now={now} failedLabels={failedLabels} />;
 }

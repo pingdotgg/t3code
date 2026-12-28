@@ -1,6 +1,12 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
+import {
+  applyUsageLimitsUpdate,
+  makeUsageLimits,
+  resolveUsageLimitsAfterProbe,
+  workspaceUsage,
+} from "./usageLimits.ts";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
 const session = {
@@ -111,11 +117,75 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
   });
 
-  it("keeps the last good windows through a failed probe but not an unsupported one", () => {
-    const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
+  it("keeps the last good windows through a failed probe, stamps lastRefreshFailedAt, and clears it on recovery", () => {
+    const failedAt = "2026-09-03T12:05:00.000Z";
+    const failed = {
+      checkedAt: failedAt,
+      windows: [],
+      unavailable: { reason: "probeFailed" as const },
+    };
     const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
-    expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
+    const fallbackWorkspace = { checkedAt, windows: [weekly] };
+    workspaceUsage.set(published, fallbackWorkspace);
+
+    const stamped = resolveUsageLimitsAfterProbe({ published, probed: failed });
+    expect(stamped).toEqual({ ...published, lastRefreshFailedAt: failedAt });
+    expect(stamped?.windows).toBe(published.windows);
+    expect(stamped?.checkedAt).toBe(published.checkedAt);
+    expect(stamped ? workspaceUsage.get(stamped) : undefined).toBe(fallbackWorkspace);
+
+    // A later successful probe replaces the stamped limits and clears lastRefreshFailedAt.
+    const recovered = {
+      checkedAt: "2026-09-03T12:06:00.000Z",
+      windows: [{ ...session, usedPercent: 0 }, weekly],
+    };
+    const afterRecovery = resolveUsageLimitsAfterProbe({ published: stamped, probed: recovered });
+    expect(afterRecovery).toBe(recovered);
+    expect(afterRecovery?.lastRefreshFailedAt).toBeUndefined();
+
+    // Empty-window published limits keep the published reference without stamping failure metadata.
+    const emptyPublished = { checkedAt, windows: [] };
+    expect(resolveUsageLimitsAfterProbe({ published: emptyPublished, probed: failed })).toBe(
+      emptyPublished,
+    );
+
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
+  });
+});
+
+describe("makeUsageLimits", () => {
+  it("keeps canonical kind/id sorting for non-Antigravity drivers and groups Antigravity pools", () => {
+    const generic = makeUsageLimits({
+      checkedAt,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      windows: [
+        { id: "z-weekly", kind: "weekly", label: "Weekly Z", usedPercent: 20 },
+        { id: "a-weekly", kind: "weekly", label: "Weekly A", usedPercent: 10 },
+        { id: "five_hour", kind: "session", label: "Session", usedPercent: 40 },
+      ],
+    });
+    expect(generic.windows.map((window) => window.id)).toEqual([
+      "five_hour",
+      "a-weekly",
+      "z-weekly",
+    ]);
+
+    const antigravity = makeUsageLimits({
+      checkedAt,
+      driver: ProviderDriverKind.make("antigravity"),
+      windows: [
+        { id: "3p-weekly", kind: "weekly", label: "3P Weekly", usedPercent: 50 },
+        { id: "gemini-weekly", kind: "weekly", label: "Gemini Weekly", usedPercent: 25 },
+        { id: "3p-5h", kind: "session", label: "3P Session", usedPercent: 40 },
+        { id: "gemini-5h", kind: "session", label: "Gemini Session", usedPercent: 10 },
+      ],
+    });
+    expect(antigravity.windows.map((window) => window.id)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+      "3p-5h",
+      "3p-weekly",
+    ]);
   });
 });

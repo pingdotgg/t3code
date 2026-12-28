@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { AuthSessionId, EnvironmentId, RpcClientId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -20,14 +21,17 @@ import {
 } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import { collectLimitAccounts, deterministicUsageResetJitterMs } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -36,6 +40,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -326,7 +331,7 @@ it.effect("reads a management key from its secret provider", () => {
   return Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
     const snapshots = yield* sources.streamChanges.pipe(
-      Stream.filter((next) => next.length > 0),
+      Stream.filter((next) => next.length === 2),
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
     );
@@ -881,4 +886,972 @@ it.effect(
       );
     });
   },
+);
+
+it.effect(
+  "publishes fast sources progressively without waiting for slow sources and never resurrects a disabled source",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const slowStarted = yield* Deferred.make<void>();
+      const releaseSlow = yield* Deferred.make<void>();
+      const fastHubId = UsageLimitSourceId.make("fast-hub");
+      const slowHubId = UsageLimitSourceId.make("slow-hub");
+      const client = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          const url = new URL(request.url);
+          if (url.hostname === "slow.test") {
+            yield* Deferred.succeed(slowStarted, undefined);
+            yield* Deferred.await(releaseSlow);
+          }
+          return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const sources = yield* UsageLimitSources.make;
+        const emissions = yield* Queue.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+        yield* sources.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.length > 0),
+          Stream.runForEach((snapshot) => Queue.offer(emissions, snapshot)),
+          Effect.forkScoped,
+        );
+
+        // Fast source publishes while slow source is still in flight.
+        yield* Deferred.await(slowStarted);
+        const first = yield* Queue.take(emissions);
+        expect(first.map((source) => source.id)).toEqual([fastHubId]);
+
+        // Disable slow-hub while its read is still blocked, then release the slow read.
+        yield* settings.updateSettings({
+          usageLimitSources: {
+            [fastHubId]: {
+              kind: "cliproxy",
+              url: "http://fast.test:8317",
+              managementKey: "secret",
+              enabled: true,
+            },
+            [slowHubId]: {
+              kind: "cliproxy",
+              url: "http://slow.test:8317",
+              managementKey: "secret",
+              enabled: false,
+            },
+          },
+        });
+        yield* sources.refresh;
+        yield* Deferred.succeed(releaseSlow, undefined);
+        yield* Effect.yieldNow;
+        expect((yield* sources.current).map((source) => source.id)).toEqual([fastHubId]);
+      }).pipe(
+        Effect.provide(
+          layerUsageTestEnv(
+            {
+              usageLimitSources: {
+                [fastHubId]: {
+                  kind: "cliproxy",
+                  url: "http://fast.test:8317",
+                  managementKey: "secret",
+                  enabled: true,
+                },
+                [slowHubId]: {
+                  kind: "cliproxy",
+                  url: "http://slow.test:8317",
+                  managementKey: "secret",
+                  enabled: true,
+                },
+              },
+            },
+            client,
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect("automaticRefresh respects hub interval while refresh bypasses it", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    let authFileReads = 0;
+    const hubId = UsageLimitSourceId.make("hub");
+    const client = HttpClient.make((request) =>
+      Effect.sync(() => {
+        if (new URL(request.url).pathname.endsWith("/auth-files")) {
+          authFileReads += 1;
+        }
+        return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      yield* sources.streamChanges.pipe(
+        Stream.filter((rows) => rows.length > 0),
+        Stream.runHead,
+      );
+      expect(authFileReads).toBe(1);
+
+      yield* TestClock.adjust("2 minutes");
+      yield* sources.automaticRefresh;
+      expect(authFileReads).toBe(1);
+
+      yield* sources.refresh;
+      expect(authFileReads).toBe(2);
+
+      yield* TestClock.adjust("6 minutes");
+      yield* sources.automaticRefresh;
+      expect(authFileReads).toBe(3);
+    }).pipe(
+      Effect.provide(
+        layerUsageTestEnv(
+          {
+            usageLimitSources: {
+              [hubId]: {
+                kind: "cliproxy",
+                url: "http://hub.test:8317",
+                managementKey: "secret",
+                enabled: true,
+              },
+            },
+          },
+          client,
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "uses If-None-Match / 304 Not Modified for HTTP quota sources and clears ETag on URL or token change",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const quotaId = UsageLimitSourceId.make("quota");
+      const ifNoneMatchHeaders: Array<string | undefined> = [];
+      const accountsV1 = [
+        {
+          id: "account",
+          label: "Plan V1",
+          windows: [{ id: "monthly", kind: "monthly" as const, label: "Monthly", usedPercent: 25 }],
+        },
+      ];
+      const accountsV2 = [
+        {
+          id: "account",
+          label: "Plan V2",
+          windows: [{ id: "monthly", kind: "monthly" as const, label: "Monthly", usedPercent: 60 }],
+        },
+      ];
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const sentEtag = request.headers["if-none-match"];
+          ifNoneMatchHeaders.push(sentEtag);
+          if (sentEtag === '"v1-etag"') {
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(null, { status: 304, headers: { ETag: '"v1-etag"' } }),
+            );
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              JSON.stringify({
+                version: 1,
+                accounts:
+                  request.headers.authorization === "Bearer token-2" ? accountsV2 : accountsV1,
+              }),
+              {
+                status: 200,
+                headers: {
+                  "Content-Type": "application/json",
+                  ETag:
+                    request.headers.authorization === "Bearer token-2" ? '"v2-etag"' : '"v1-etag"',
+                },
+              },
+            ),
+          );
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const sources = yield* UsageLimitSources.make;
+        yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+        );
+        const first = (yield* sources.current)[0]!;
+        expect(first.quotaAccounts).toEqual(accountsV1);
+        expect(ifNoneMatchHeaders).toEqual([undefined]);
+
+        // Second read sends If-None-Match and receives 304, keeping cached quotaAccounts with fresh checkedAt.
+        yield* TestClock.adjust("2 minutes");
+        yield* sources.refresh;
+        const second = (yield* sources.current)[0]!;
+        expect(second.quotaAccounts).toEqual(accountsV1);
+        expect(second.checkedAt > first.checkedAt).toBe(true);
+        expect(ifNoneMatchHeaders).toEqual([undefined, '"v1-etag"']);
+
+        // Token change clears cached ETag so the settings-triggered refresh omits If-None-Match,
+        // and the follow-up refresh sends the new v2 ETag.
+        yield* settings.updateSettings({
+          usageLimitSources: {
+            [quotaId]: {
+              kind: "http",
+              url: "https://quota.test/v1",
+              managementKey: "token-2",
+              enabled: true,
+            },
+          },
+        });
+        yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows[0]?.quotaAccounts?.[0]?.label === "Plan V2"),
+          Stream.runHead,
+        );
+        yield* sources.refresh;
+        const third = (yield* sources.current)[0]!;
+        expect(third.quotaAccounts).toEqual(accountsV2);
+        expect(ifNoneMatchHeaders).toEqual([undefined, '"v1-etag"', undefined, '"v2-etag"']);
+      }).pipe(
+        Effect.provide(
+          layerUsageTestEnv(
+            {
+              usageLimitSources: {
+                [quotaId]: {
+                  kind: "http",
+                  url: "https://quota.test/v1",
+                  managementKey: "token-1",
+                  enabled: true,
+                },
+              },
+            },
+            client,
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "persists redacted usage limit snapshots to disk and hydrates enabled matching sources on restart",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const hubId = UsageLimitSourceId.make("hub");
+      const httpId = UsageLimitSourceId.make("http-quota");
+      const disabledId = UsageLimitSourceId.make("disabled-hub");
+      const secretToken = "super-secret-management-key";
+      const secretQuery = "token=secret-query-param";
+      const initialSources = {
+        [hubId]: {
+          kind: "cliproxy" as const,
+          url: "https://hub.test:8317/team",
+          managementKey: secretToken,
+          enabled: true,
+        },
+        [httpId]: {
+          kind: "http" as const,
+          url: `https://quota.test/v1?${secretQuery}`,
+          managementKey: secretToken,
+          enabled: true,
+        },
+        [disabledId]: {
+          kind: "cliproxy" as const,
+          url: "https://old.test:8317",
+          managementKey: secretToken,
+          enabled: true,
+        },
+      };
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const url = new URL(request.url);
+          if (url.hostname === "quota.test") {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                version: 1,
+                accounts: [
+                  {
+                    id: "ext-1",
+                    label: "External",
+                    windows: [
+                      { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 40 },
+                    ],
+                  },
+                ],
+              }),
+            );
+          }
+          if (url.pathname.endsWith("/auth-files")) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                files: [
+                  {
+                    id: "acc-1.json",
+                    auth_index: "a",
+                    provider: "codex",
+                    email: "a@example.com",
+                  },
+                ],
+              }),
+            );
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              status_code: 200,
+              body: JSON.stringify({
+                plan_type: "pro",
+                rate_limit: {
+                  secondary_window: {
+                    used_percent: 55,
+                    reset_at: 4070908800,
+                    limit_window_seconds: 604800,
+                  },
+                },
+              }),
+            }),
+          );
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cachePath = path.join(config.providerStatusCacheDir, "usage-limit-sources.json");
+
+        // First server run populates and flushes the redacted cache on scope shutdown.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sources = yield* UsageLimitSources.make;
+            yield* sources.streamChanges.pipe(
+              Stream.filter((rows) => rows.length === 3),
+              Stream.runHead,
+            );
+          }).pipe(Effect.provide(layerUsageTestEnv({ usageLimitSources: initialSources }, client))),
+        );
+
+        const rawCache = yield* fs.readFileString(cachePath);
+        expect(rawCache).not.toContain(secretToken);
+        expect(rawCache).not.toContain(secretQuery);
+
+        // Restart with a blocked HTTP client, disabled third source, and changed endpoint on none:
+        // hydrated snapshots are immediately available with original checkedAt before network returns.
+        yield* TestClock.adjust("5 minutes");
+        const blockNetwork = yield* Deferred.make<void>();
+        const blockedClient = HttpClient.make(() =>
+          Deferred.await(blockNetwork).pipe(Effect.andThen(Effect.die("unreachable"))),
+        );
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const restarted = yield* UsageLimitSources.make;
+            const hydrated = yield* restarted.current;
+            expect(hydrated.map((source) => source.id)).toEqual([hubId, httpId]);
+            expect(hydrated[0]?.checkedAt).toBe(DateTime.formatIso(DateTime.makeUnsafe(NOW)));
+            expect(hydrated[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(55);
+            expect(hydrated[1]?.quotaAccounts?.[0]?.windows[0]?.usedPercent).toBe(40);
+          }).pipe(
+            Effect.provide(
+              layerUsageTestEnv(
+                {
+                  usageLimitSources: {
+                    [hubId]: initialSources[hubId],
+                    [httpId]: initialSources[httpId],
+                    [disabledId]: { ...initialSources[disabledId], enabled: false },
+                  },
+                },
+                blockedClient,
+              ),
+            ),
+          ),
+        );
+
+        // Editing query string or bearer token changes configFingerprint, so old HTTP quota is NOT hydrated.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const restartedQueryEdit = yield* UsageLimitSources.make;
+            expect((yield* restartedQueryEdit.current).map((source) => source.id)).toEqual([hubId]);
+          }).pipe(
+            Effect.provide(
+              layerUsageTestEnv(
+                {
+                  usageLimitSources: {
+                    [hubId]: initialSources[hubId],
+                    [httpId]: {
+                      ...initialSources[httpId],
+                      url: "https://quota.test/v1?token=different-query-param",
+                    },
+                  },
+                },
+                blockedClient,
+              ),
+            ),
+          ),
+        );
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const restartedTokenEdit = yield* UsageLimitSources.make;
+            expect((yield* restartedTokenEdit.current).map((source) => source.id)).toEqual([hubId]);
+          }).pipe(
+            Effect.provide(
+              layerUsageTestEnv(
+                {
+                  usageLimitSources: {
+                    [hubId]: initialSources[hubId],
+                    [httpId]: {
+                      ...initialSources[httpId],
+                      managementKey: "different-bearer-token",
+                    },
+                  },
+                },
+                blockedClient,
+              ),
+            ),
+          ),
+        );
+
+        // Legacy unversioned array disk cache is ignored gracefully.
+        yield* fs.writeFileString(cachePath, JSON.stringify([]));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const legacy = yield* UsageLimitSources.make;
+            expect(yield* legacy.current).toEqual([]);
+          }).pipe(
+            Effect.provide(layerUsageTestEnv({ usageLimitSources: initialSources }, blockedClient)),
+          ),
+        );
+      }).pipe(
+        Effect.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "usage-limit-sources-cache-" }).pipe(
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect("recovers cleanly when disk cache persistence throws a defect", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const httpId = UsageLimitSourceId.make("http-defect");
+    const shouldDie = yield* Ref.make(true);
+    const client = HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            version: 1,
+            accounts: [
+              {
+                id: "ext-1",
+                label: "External",
+                windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 12 }],
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+    const baseLayer = ServerConfig.layerTest(process.cwd(), {
+      prefix: "usage-limit-sources-defect-",
+    }).pipe(Layer.provideMerge(NodeServices.layer));
+    const defectFsLayer = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) => ({
+        ...fs,
+        makeTempDirectory: (...args: Parameters<FileSystem.FileSystem["makeTempDirectory"]>) =>
+          Effect.gen(function* () {
+            if (yield* Ref.get(shouldDie)) {
+              return yield* Effect.die("simulated disk write defect");
+            }
+            return yield* fs.makeTempDirectory(...args);
+          }),
+      })),
+    ).pipe(Layer.provide(NodeServices.layer));
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.make;
+        yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length === 1),
+          Stream.runHead,
+        );
+        // Must settle without wedging despite the persist defect.
+        yield* sources.awaitPersisted ?? Effect.void;
+
+        // Subsequent persist succeeds after the transient defect clears.
+        yield* Ref.set(shouldDie, false);
+        yield* TestClock.adjust("1 minute");
+        yield* sources.refresh;
+        yield* sources.awaitPersisted ?? Effect.void;
+
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const raw = yield* fs.readFileString(
+          path.join(config.providerStatusCacheDir, "usage-limit-sources.json"),
+        );
+        const parsed = JSON.parse(raw) as { version: number; entries: ReadonlyArray<unknown> };
+        expect(parsed.version).toBe(1);
+        expect(parsed.entries.length).toBe(1);
+      }).pipe(
+        Effect.provide(
+          layerUsageTestEnv(
+            {
+              usageLimitSources: {
+                [httpId]: {
+                  kind: "http",
+                  url: "https://quota.test/v1",
+                  managementKey: "secret",
+                  enabled: true,
+                },
+              },
+            },
+            client,
+          ).pipe(Layer.provideMerge(baseLayer), Layer.provideMerge(defectFsLayer)),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "does not commit an old hub snapshot from consumeResetCredit after config changes mid-flight",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const hubId = UsageLimitSourceId.make("hub");
+      const consumeEntered = yield* Deferred.make<void>();
+      const releaseConsume = yield* Deferred.make<void>();
+      const newHubSeen = yield* Deferred.make<void>();
+
+      const client = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          const url = new URL(request.url);
+          if (url.hostname === "new-hub.test") {
+            if (url.pathname.endsWith("/auth-files")) {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  files: [
+                    {
+                      id: "new.json",
+                      auth_index: "new",
+                      provider: "codex",
+                      email: "new@example.com",
+                      id_token: { chatgpt_account_id: "new-acc" },
+                    },
+                  ],
+                }),
+              );
+            }
+            yield* Deferred.succeed(newHubSeen, undefined);
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                status_code: 200,
+                body: JSON.stringify({
+                  plan_type: "pro",
+                  rate_limit: {
+                    secondary_window: {
+                      used_percent: 10,
+                      reset_at: Math.floor((NOW + 3_600_000) / 1000),
+                      limit_window_seconds: 604800,
+                    },
+                  },
+                }),
+              }),
+            );
+          }
+          if (url.pathname.endsWith("/auth-files")) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                files: [
+                  {
+                    id: "old.json",
+                    auth_index: "old",
+                    provider: "codex",
+                    email: "old@example.com",
+                    id_token: { chatgpt_account_id: "old-acc" },
+                  },
+                ],
+              }),
+            );
+          }
+          if (url.pathname.endsWith("/api-call")) {
+            const payload =
+              request.body._tag === "Uint8Array"
+                ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { url?: string })
+                : undefined;
+            if (payload?.url?.includes("/consume")) {
+              yield* Deferred.succeed(consumeEntered, undefined);
+              yield* Deferred.await(releaseConsume);
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({ status_code: 200, body: JSON.stringify({ code: "reset" }) }),
+              );
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                status_code: 200,
+                body: JSON.stringify({
+                  plan_type: "pro",
+                  rate_limit: {
+                    secondary_window: {
+                      used_percent: 95,
+                      reset_at: Math.floor((NOW + 3_600_000) / 1000),
+                      limit_window_seconds: 604800,
+                    },
+                  },
+                }),
+              }),
+            );
+          }
+          return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const sources = yield* UsageLimitSources.make;
+        const emissions = yield* Queue.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+        yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runForEach((rows) => Queue.offer(emissions, rows)),
+          Effect.forkScoped,
+        );
+
+        const initial = yield* Queue.take(emissions);
+        expect(initial[0]?.origin).toBe("http://old-hub.test:8317");
+
+        const consumeFiber = yield* sources
+          .consumeResetCredit({
+            sourceId: hubId,
+            accountId: "old.json",
+            creditId: "credit-1",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(consumeEntered);
+
+        // Update hub URL while consumeResetCredit is in flight; refresh reconciles enabledConfigs
+        // before waiting on lockForSource(hubId).
+        yield* settings.updateSettings({
+          usageLimitSources: {
+            [hubId]: {
+              kind: "cliproxy",
+              url: "http://new-hub.test:8317",
+              managementKey: "secret",
+              enabled: true,
+            },
+          },
+        });
+        const refreshFiber = yield* sources.refresh.pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+
+        // Release consumeResetCredit; its post-consume read against old-hub must NOT be published.
+        yield* Deferred.succeed(releaseConsume, undefined);
+        const consumeResult = yield* Fiber.join(consumeFiber);
+        expect(consumeResult.outcome).toBe("reset");
+        yield* Deferred.await(newHubSeen);
+        yield* Fiber.join(refreshFiber);
+
+        const publishedAfter = yield* Queue.takeAll(emissions);
+        expect(publishedAfter.length).toBeGreaterThan(0);
+        for (const batch of publishedAfter) {
+          expect(batch[0]?.origin).toBe("http://new-hub.test:8317");
+        }
+        expect((yield* sources.current)[0]?.origin).toBe("http://new-hub.test:8317");
+      }).pipe(
+        Effect.provide(
+          layerUsageTestEnv(
+            {
+              usageLimitSources: {
+                [hubId]: {
+                  kind: "cliproxy",
+                  url: "http://old-hub.test:8317",
+                  managementKey: "secret",
+                  enabled: true,
+                },
+              },
+            },
+            client,
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "stamps lastRefreshFailedAt when keeping last good hub account reading and clears it on recovery",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const hubId = UsageLimitSourceId.make("hub");
+      let failAccountProbe = false;
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const url = new URL(request.url);
+          if (url.pathname.endsWith("/auth-files")) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                files: [
+                  {
+                    id: "acc.json",
+                    auth_index: "a",
+                    provider: "codex",
+                    email: "user@example.com",
+                    id_token: { chatgpt_account_id: "acc-1" },
+                  },
+                ],
+              }),
+            );
+          }
+          if (failAccountProbe) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ status_code: 500, body: "upstream error" }),
+            );
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              status_code: 200,
+              body: JSON.stringify({
+                plan_type: "pro",
+                rate_limit: {
+                  secondary_window: {
+                    used_percent: 45,
+                    reset_at: Math.floor((NOW + 7_200_000) / 1000),
+                    limit_window_seconds: 604800,
+                  },
+                },
+              }),
+            }),
+          );
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.make;
+        yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+        );
+        const initialAccount = (yield* sources.current)[0]!.accounts[0]!;
+        expect(initialAccount.usageLimits.windows[0]?.usedPercent).toBe(45);
+        expect(initialAccount.usageLimits.lastRefreshFailedAt).toBeUndefined();
+
+        // Failed re-read keeps previous windows + checkedAt and stamps lastRefreshFailedAt.
+        failAccountProbe = true;
+        yield* TestClock.adjust("2 minutes");
+        yield* sources.refresh;
+        const failedAt = DateTime.formatIso(DateTime.makeUnsafe(NOW + 120_000));
+        const keptAccount = (yield* sources.current)[0]!.accounts[0]!;
+        expect(keptAccount.usageLimits.windows[0]?.usedPercent).toBe(45);
+        expect(keptAccount.usageLimits.checkedAt).toBe(initialAccount.usageLimits.checkedAt);
+        expect(keptAccount.usageLimits.lastRefreshFailedAt).toBe(failedAt);
+
+        // Recovery clears lastRefreshFailedAt and advances checkedAt.
+        failAccountProbe = false;
+        yield* TestClock.adjust("2 minutes");
+        yield* sources.refresh;
+        const recoveredAccount = (yield* sources.current)[0]!.accounts[0]!;
+        expect(recoveredAccount.usageLimits.checkedAt).toBe(
+          DateTime.formatIso(DateTime.makeUnsafe(NOW + 240_000)),
+        );
+        expect(recoveredAccount.usageLimits.lastRefreshFailedAt).toBeUndefined();
+      }).pipe(
+        Effect.provide(
+          layerUsageTestEnv(
+            {
+              usageLimitSources: {
+                [hubId]: {
+                  kind: "cliproxy",
+                  url: "http://hub.test:8317",
+                  managementKey: "secret",
+                  enabled: true,
+                },
+              },
+            },
+            client,
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "refreshes only expired sources after resetsAt + jitter, backs off on failures, defers when inactive, and keeps the 5m automaticRefresh throttle intact",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const expiredHubId = UsageLimitSourceId.make("expired-hub");
+      const freshHubId = UsageLimitSourceId.make("fresh-hub");
+      const firstResetMs = NOW + 60_000;
+      const farResetMs = NOW + 3_600_000;
+      const jitterMs = deterministicUsageResetJitterMs(expiredHubId);
+
+      let activePolicy = false;
+      let failExpiredAccount = true;
+      let expiredResetAtMs = firstResetMs;
+      let expiredPolls = 0;
+      let freshPolls = 0;
+      const expiredPollQueue = yield* Queue.unbounded<number>();
+
+      const client = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          const url = new URL(request.url);
+          const isExpiredHub = url.hostname === "expired.test";
+          if (url.pathname.endsWith("/auth-files")) {
+            if (isExpiredHub) {
+              expiredPolls += 1;
+              yield* Queue.offer(expiredPollQueue, expiredPolls);
+            } else {
+              freshPolls += 1;
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                files: [
+                  {
+                    id: "acc.json",
+                    auth_index: "a",
+                    provider: "codex",
+                    email: isExpiredHub ? "expired@example.com" : "fresh@example.com",
+                    id_token: { chatgpt_account_id: isExpiredHub ? "acc-exp" : "acc-fresh" },
+                  },
+                ],
+              }),
+            );
+          }
+          if (isExpiredHub && failExpiredAccount && expiredPolls > 1) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ status_code: 500, body: "upstream error" }),
+            );
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              status_code: 200,
+              body: JSON.stringify({
+                plan_type: "pro",
+                rate_limit: {
+                  secondary_window: {
+                    used_percent: isExpiredHub && expiredPolls > 1 ? 0 : 80,
+                    reset_at: Math.floor((isExpiredHub ? expiredResetAtMs : farResetMs) / 1000),
+                    limit_window_seconds: 604800,
+                  },
+                },
+              }),
+            }),
+          );
+        }),
+      );
+
+      const customBackgroundPolicy = Layer.succeed(
+        BackgroundPolicy.BackgroundPolicy,
+        BackgroundPolicy.BackgroundPolicy.of({
+          reportClientActivity: () => Effect.void,
+          removeRpcClient: () => Effect.void,
+          snapshot: Effect.die("unused"),
+          shouldRunScopeWork: () => Effect.sync(() => activePolicy),
+          shouldRunOpportunisticWork: Effect.succeed(false),
+          shouldRunHostWork: Effect.succeed(false),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.make;
+        yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length === 2),
+          Stream.runHead,
+        );
+        expect(yield* Queue.take(expiredPollQueue)).toBe(1);
+        expect(freshPolls).toBe(1);
+
+        // Advance past resetsAt + jitter while backgroundPolicy is inactive: defers 60s without polling.
+        yield* TestClock.adjust(60_000 + jitterMs);
+        expect(expiredPolls).toBe(1);
+        expect(freshPolls).toBe(1);
+
+        // Activate policy and advance 60s defer: watcher polls ONLY expired-hub (fails -> backoff 30s).
+        activePolicy = true;
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* Queue.take(expiredPollQueue)).toBe(2);
+        expect(freshPolls).toBe(1);
+        const afterFirstFailure = (yield* sources.current).find((s) => s.id === expiredHubId)!;
+        const firstFailedAt = afterFirstFailure.accounts[0]?.usageLimits.lastRefreshFailedAt;
+        expect(firstFailedAt).toBeDefined();
+
+        // automaticRefresh within the 5-minute hub interval stays throttled even while an account
+        // keeps a failing lent reading past resetsAt (retries stay governed by watcher backoff).
+        yield* sources.automaticRefresh;
+        expect(expiredPolls).toBe(2);
+        expect(freshPolls).toBe(1);
+
+        // 29s later: still in 30s backoff, no poll yet.
+        yield* TestClock.adjust("29 seconds");
+        expect(expiredPolls).toBe(2);
+
+        // 1s later (30s total): second retry fires (fails -> backoff doubles to 60s, stamp stays pinned).
+        yield* TestClock.adjust("1 second");
+        expect(yield* Queue.take(expiredPollQueue)).toBe(3);
+        expect(freshPolls).toBe(1);
+        const afterSecondFailure = (yield* sources.current).find((s) => s.id === expiredHubId)!;
+        expect(afterSecondFailure.accounts[0]?.usageLimits.lastRefreshFailedAt).toBe(firstFailedAt);
+
+        // 59s later: still in 60s backoff, no poll yet.
+        yield* TestClock.adjust("59 seconds");
+        expect(expiredPolls).toBe(3);
+
+        // 1s later (60s total): third retry succeeds and clears lastRefreshFailedAt.
+        failExpiredAccount = false;
+        expiredResetAtMs = NOW + 7_200_000;
+        yield* TestClock.adjust("1 second");
+        expect(yield* Queue.take(expiredPollQueue)).toBe(4);
+        expect(freshPolls).toBe(1);
+
+        const recovered = (yield* sources.current).find((s) => s.id === expiredHubId)!;
+        expect(recovered.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(0);
+        expect(recovered.accounts[0]?.usageLimits.lastRefreshFailedAt).toBeUndefined();
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            customBackgroundPolicy,
+            layerEmptySecretResolver,
+            Layer.succeed(HttpClient.HttpClient, client),
+            NodeCrypto.layer,
+          ).pipe(
+            Layer.provideMerge(
+              ServerSettings.layerTest({
+                backgroundActivity: {
+                  profile: "battery-saver",
+                  schemaVersion: 1,
+                  overrides: {},
+                },
+                usageLimitSources: {
+                  [expiredHubId]: {
+                    kind: "cliproxy",
+                    url: "http://expired.test:8317",
+                    managementKey: "secret",
+                    enabled: true,
+                  },
+                  [freshHubId]: {
+                    kind: "cliproxy",
+                    url: "http://fresh.test:8317",
+                    managementKey: "secret",
+                    enabled: true,
+                  },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
 );

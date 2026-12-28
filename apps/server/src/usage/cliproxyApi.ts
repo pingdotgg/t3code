@@ -352,6 +352,19 @@ const CODEX_HUB: HubProvider = {
 };
 
 const GROK_CLI_VERSION = "1.0.77";
+const ROUTED_MODELS_CACHE_TTL_MS = 15 * 60_000;
+const ROUTED_MODELS_CACHE_MAX_ENTRIES = 512;
+const ROUTED_MODELS_CONCURRENCY = 8;
+
+const routedModelsEndpointKey = (hubUrl: string): string => {
+  try {
+    const base = new URL(hubUrl);
+    base.pathname = base.pathname.replace(/(\/management\.html)?\/?$/i, "/");
+    return `${base.origin}${base.pathname}`;
+  } catch {
+    return hubUrl;
+  }
+};
 
 // Keyed by the auth-files `provider`; accounts of any other provider are skipped.
 const HUB_PROVIDERS = new Map<string, HubProvider>([
@@ -424,6 +437,42 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
 export const makeCliproxyApi = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
+  const routedModelsCache = new Map<
+    string,
+    { readonly models: ReadonlyArray<string>; readonly expiresAtMs: number }
+  >();
+
+  const getCachedRoutedModels = (
+    cacheKey: string,
+    nowMs: number,
+  ): ReadonlyArray<string> | undefined => {
+    const entry = routedModelsCache.get(cacheKey);
+    if (entry === undefined) return undefined;
+    if (nowMs >= entry.expiresAtMs) {
+      routedModelsCache.delete(cacheKey);
+      return undefined;
+    }
+    routedModelsCache.delete(cacheKey);
+    routedModelsCache.set(cacheKey, entry);
+    return entry.models;
+  };
+
+  const setCachedRoutedModels = (
+    cacheKey: string,
+    models: ReadonlyArray<string>,
+    nowMs: number,
+  ) => {
+    if (routedModelsCache.has(cacheKey)) {
+      routedModelsCache.delete(cacheKey);
+    } else if (routedModelsCache.size >= ROUTED_MODELS_CACHE_MAX_ENTRIES) {
+      const oldestKey = routedModelsCache.keys().next().value;
+      if (oldestKey !== undefined) routedModelsCache.delete(oldestKey);
+    }
+    routedModelsCache.set(cacheKey, {
+      models,
+      expiresAtMs: nowMs + ROUTED_MODELS_CACHE_TTL_MS,
+    });
+  };
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
@@ -537,6 +586,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
 
   const readAccounts = Effect.fn("CliproxyApi.readAccounts")(function* (
     hub: CliproxyHub,
+    options?: { readonly fresh?: boolean },
   ): Effect.fn.Return<
     {
       readonly accounts: ReadonlyArray<UsageLimitSourceAccount>;
@@ -565,7 +615,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
     ].toSorted();
     // Model lists are optional, so their lookups run apart from the quota reads and stop at one
-    // short deadline; a slow lookup must not push a refresh past its budget.
+    // short shared deadline; a slow lookup must not push a refresh past its budget.
+    const endpointKey = routedModelsEndpointKey(hub.url);
+    const fresh = options?.fresh === true;
+    const modelsDeadlineMs = (yield* Clock.currentTimeMillis) + 2_000;
     const [readings, models] = yield* Effect.all(
       [
         Effect.forEach(readable, ({ account, provider }) => readAccount(hub, account, provider), {
@@ -574,11 +627,30 @@ export const makeCliproxyApi = Effect.gen(function* () {
         Effect.forEach(
           readable,
           ({ account }) =>
-            routedModels(hub, account).pipe(
-              Effect.timeoutOption("2 seconds"),
-              Effect.orElseSucceed(() => Option.none()),
-            ),
-          { concurrency: "unbounded" },
+            Effect.gen(function* () {
+              // Auth file names can be reused across logins, so bind the cache entry to the
+              // account's auth_index and identity fields as well.
+              const cacheKey = `${endpointKey}\0${account.id}\0${account.auth_index}\0${account.email ?? ""}\0${account.id_token?.chatgpt_account_id ?? ""}`;
+              const nowMs = yield* Clock.currentTimeMillis;
+              const cached = getCachedRoutedModels(cacheKey, nowMs);
+              if (!fresh && cached !== undefined) {
+                return Option.some(cached);
+              }
+              const remainingMs = modelsDeadlineMs - nowMs;
+              if (remainingMs <= 0) {
+                return cached !== undefined ? Option.some(cached) : Option.none();
+              }
+              const fetched = yield* routedModels(hub, account).pipe(
+                Effect.timeoutOption(remainingMs),
+                Effect.orElseSucceed(() => Option.none()),
+              );
+              if (Option.isSome(fetched)) {
+                setCachedRoutedModels(cacheKey, fetched.value, yield* Clock.currentTimeMillis);
+                return fetched;
+              }
+              return cached !== undefined ? Option.some(cached) : Option.none();
+            }),
+          { concurrency: ROUTED_MODELS_CONCURRENCY },
         ),
       ],
       { concurrency: 2 },

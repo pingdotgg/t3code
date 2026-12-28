@@ -7,7 +7,7 @@ import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { environmentPresentations } from "../../state/presentation";
+import { presentationsWithProvidersIgnoringCheckedAtAtom } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 
@@ -17,7 +17,7 @@ export function ChatGptUsageSummary({
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
 }) {
   const presentations = useAtomValueWhileVisible(
-    environmentPresentations.presentationsWithProvidersAtom,
+    presentationsWithProvidersIgnoringCheckedAtAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
   const m = useMessages();

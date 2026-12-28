@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -11,24 +11,33 @@ import {
   type LimitPace,
   type LimitPoolMember,
   type LimitPoolWindow,
+  instanceHubs,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  formatStaleLimitsNotice,
+  limitsNotice,
+} from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { use, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { environmentPresentations } from "../../state/presentation";
+import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { providerInstanceLimitsAutoRefreshAtom, usageLimitsRefresh } from "../../state/usage";
+import { HiddenThreadContext } from "./backgroundThread";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -86,6 +95,8 @@ function openUsageLimits() {
   saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
 }
 
+const IDLE_ATOM = Atom.make(undefined);
+
 export function ThreadDetailsUsage({
   environmentId,
   providerInstanceId,
@@ -98,8 +109,10 @@ export function ThreadDetailsUsage({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const hidden = use(HiddenThreadContext);
+  const connectionPhase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
   const providers = resolveProvidersForCwd(
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    useAtomValue(providersIgnoringCheckedAtAtom(environmentId)),
     cwd,
   );
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -110,10 +123,32 @@ export function ThreadDetailsUsage({
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
-  const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
-  const notice = limits && limitsNotice(limits, m);
+  const instanceLimits = resolved?.kind === "instance" ? resolved.limits : undefined;
+  const canRefreshLimits =
+    !hidden &&
+    connectionPhase === "connected" &&
+    providerInstanceId != null &&
+    (resolved?.kind === "pool" ||
+      quotas.length > 0 ||
+      (instanceLimits !== undefined &&
+        !instanceLimits.needsUsageAccess &&
+        instanceLimits.unavailable?.reason !== "unsupported"));
+  const needsFullLimitsRefresh =
+    resolved?.kind === "pool" ||
+    quotas.length > 0 ||
+    (provider !== undefined && instanceHubs(provider, sources).length > 0);
+  useAtomMount(
+    !canRefreshLimits
+      ? IDLE_ATOM
+      : needsFullLimitsRefresh
+        ? usageLimitsRefresh.limitsAutoRefreshAtom(environmentId)
+        : providerInstanceLimitsAutoRefreshAtom(
+            JSON.stringify([environmentId, providerInstanceId]),
+          ),
+  );
+  const notice = instanceLimits && limitsNotice(instanceLimits, m);
   const windows =
-    resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
+    resolved?.kind === "pool" ? resolved.windows : notice ? [] : (instanceLimits?.windows ?? []);
   const rows = [
     ...windows.map((window) => ({
       key: `${window.kind}:${window.id}`,
@@ -163,14 +198,14 @@ export function ThreadDetailsUsage({
       title={gt`Usage limits`}
       showHeading={false}
       data-thread-details-compact-rows={
-        limits?.needsUsageAccess || rows.length === 0 ? true : undefined
+        instanceLimits?.needsUsageAccess || rows.length === 0 ? true : undefined
       }
     >
       <div
         ref={limitsRef}
         className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 gap-y-1 text-xs"
       >
-        {limits?.needsUsageAccess && providerInstanceId !== null ? (
+        {instanceLimits?.needsUsageAccess && providerInstanceId !== null ? (
           <UsageAccessRow
             environmentId={environmentId}
             instanceId={providerInstanceId}
@@ -287,6 +322,37 @@ export function ThreadDetailsUsage({
                       />
                     ));
                   })}
+                  {(() => {
+                    const groupStale = new Map<string, boolean>();
+                    if (pool) {
+                      for (const column of pool.columns) {
+                        const text = formatStaleLimitsNotice(column.account.limits, now, m);
+                        if (text) {
+                          groupStale.set(
+                            text,
+                            (groupStale.get(text) ?? false) ||
+                              column.account.limits.lastRefreshFailedAt !== undefined,
+                          );
+                        }
+                      }
+                    } else if (instanceLimits) {
+                      const text = formatStaleLimitsNotice(instanceLimits, now, m);
+                      if (text) {
+                        groupStale.set(text, instanceLimits.lastRefreshFailedAt !== undefined);
+                      }
+                    }
+                    return [...groupStale].map(([text, failed]) => (
+                      <p
+                        key={text}
+                        className={cn(
+                          "w-full text-2xs",
+                          failed ? "text-warning-foreground" : "text-muted-foreground",
+                        )}
+                      >
+                        {text}
+                      </p>
+                    ));
+                  })()}
                 </div>
               </CollapsiblePanel>
             </Collapsible>

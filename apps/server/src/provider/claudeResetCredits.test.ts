@@ -2,15 +2,18 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ClaudeResetCredits from "./claudeResetCredits.ts";
+import { claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
 
 const NOW = Date.parse("2026-09-22T12:00:00.000Z");
 const grant = (overrides: Record<string, unknown>) => ({
@@ -99,6 +102,145 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
         Effect.provideService(HttpClient.HttpClient, client),
       );
       expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
+    }),
+  );
+
+  it.effect("times out reset credits after 5 seconds", () =>
+    Effect.gen(function* () {
+      const { configDir } = yield* writeLogin;
+      const client = HttpClient.make(() => Effect.never);
+      const fiber = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HttpClient.HttpClient, client),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("4 seconds");
+      expect(fiber.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(fiber)).toBeUndefined();
+    }),
+  );
+});
+
+effectIt.layer(NodeServices.layer)("readClaudeDirectUsage", (it) => {
+  it.effect("decodes rate-limit windows and cedar_ember reset credits in a single request", () =>
+    Effect.gen(function* () {
+      const { configDir } = yield* writeLogin;
+      let calls = 0;
+      const client = HttpClient.make((request) => {
+        calls += 1;
+        expect(request.method).toBe("GET");
+        expect(request.url).toBe("https://api.anthropic.com/api/oauth/usage");
+        expect(UrlParams.toString(request.urlParams)).toBe("cedar_ember=1");
+        expect(request.headers.authorization).toBe("Bearer oauth-token");
+        expect(request.headers["anthropic-beta"]).toBe("oauth-2025-04-20");
+        expect(request.headers["user-agent"]).toBe("claude-cli/2.1.80 (external, cli)");
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              five_hour: { utilization: 42, resets_at: "2026-12-01T15:00:00Z" },
+              seven_day: { utilization: 18, resets_at: "2026-12-07T00:00:00Z" },
+              limits: [
+                {
+                  kind: "weekly_scoped",
+                  percent: 65,
+                  resets_at: "2026-12-07T00:00:00Z",
+                  scope: { model: { display_name: "Sonnet" } },
+                },
+              ],
+              cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] },
+            }),
+          ),
+        );
+      });
+      const result = yield* ClaudeResetCredits.readClaudeDirectUsage(configDir, "2.1.80").pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+      expect(calls).toBe(1);
+      expect(result).toBeDefined();
+      expect(result?.resetCredits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
+      const { limits } = claudeUsageResponseToLimits({
+        response: result!.response,
+        checkedAt: result!.checkedAt,
+      });
+      expect(limits.windows).toEqual([
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          windowDurationMins: 300,
+          usedPercent: 42,
+          resetsAt: "2026-12-01T15:00:00.000Z",
+        },
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          windowDurationMins: 10080,
+          usedPercent: 18,
+          resetsAt: "2026-12-07T00:00:00.000Z",
+        },
+        {
+          id: "seven_day_sonnet",
+          kind: "weekly",
+          label: "Sonnet",
+          windowDurationMins: 10080,
+          usedPercent: 65,
+          resetsAt: "2026-12-07T00:00:00.000Z",
+        },
+      ]);
+    }),
+  );
+
+  it.effect("falls back when token is expired, on darwin, or on HTTP error / invalid payload", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const credsPath = path.join(dir, ".credentials.json");
+
+      // Expired token must not even make an HTTP request.
+      yield* TestClock.setTime(10_000);
+      yield* fs.writeFileString(
+        credsPath,
+        JSON.stringify({ claudeAiOauth: { accessToken: "oauth-token", expiresAt: 10_000 } }),
+      );
+      const neverCalled = HttpClient.make(() => Effect.die("should not call HTTP"));
+      expect(
+        yield* ClaudeResetCredits.readClaudeDirectUsage(dir, "2.1.80").pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HttpClient.HttpClient, neverCalled),
+        ),
+      ).toBeUndefined();
+
+      // Valid future token on darwin must not read .credentials.json or make an HTTP request.
+      yield* fs.writeFileString(
+        credsPath,
+        JSON.stringify({ claudeAiOauth: { accessToken: "oauth-token", expiresAt: 60_000 } }),
+      );
+      expect(
+        yield* ClaudeResetCredits.readClaudeDirectUsage(dir, "2.1.80").pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(HttpClient.HttpClient, neverCalled),
+        ),
+      ).toBeUndefined();
+
+      // HTTP 401/403/429 and rate-limit-less payloads cleanly return undefined.
+      for (const client of [
+        respond(401, {}),
+        respond(403, {}),
+        respond(429, {}),
+        respond(200, { cedar_ember: { eligible: false } }),
+      ]) {
+        expect(
+          yield* ClaudeResetCredits.readClaudeDirectUsage(dir, "2.1.80").pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HttpClient.HttpClient, client),
+          ),
+        ).toBeUndefined();
+      }
     }),
   );
 });

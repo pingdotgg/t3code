@@ -18,7 +18,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
+  filterEnabledUsageLimitSources,
   reuseUnchanged,
+  withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
 
 describe("reuseUnchanged", () => {
@@ -564,5 +566,143 @@ describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
     // A reconnect snapshot must reuse the cleared config, which an `undefined` key would defeat.
     const resnapped = applyServerConfigProjection(cleared, snap);
     expect(Option.getOrThrow(resnapped).config).toBe(clearedConfig);
+  });
+
+  it("keeps enabled usageLimitSources with original checkedAt on cache sanitization and drops disabled or removed ones", () => {
+    const enabledSource = {
+      ...source(20),
+      id: "hub-enabled",
+      checkedAt: "2026-10-25T00:00:00.000Z",
+    } as unknown as Source;
+    const disabledSource = {
+      ...source(40),
+      id: "hub-disabled",
+      checkedAt: "2026-10-25T00:01:00.000Z",
+    } as unknown as Source;
+    const removedSource = {
+      ...source(60),
+      id: "hub-removed",
+      checkedAt: "2026-10-25T00:02:00.000Z",
+    } as unknown as Source;
+    const cached = {
+      environment: { capabilities: {} },
+      providers: [],
+      environmentThemes: [{ id: "t1", name: "T1", appearance: "dark" }],
+      hostPressure: { cpu: "warn" },
+      usageLimitSources: [enabledSource, disabledSource, removedSource],
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        usageLimitSources: {
+          "hub-enabled": {
+            kind: "cliproxy",
+            url: "https://enabled.example.test",
+            managementKey: "",
+            enabled: true,
+          },
+          "hub-disabled": {
+            kind: "cliproxy",
+            url: "https://disabled.example.test",
+            managementKey: "",
+            enabled: false,
+          },
+        },
+      },
+    } as unknown as ServerConfig;
+
+    const sanitized = withoutEnvironmentThemes(cached);
+    expect(sanitized.environmentThemes).toBeUndefined();
+    expect(sanitized.hostPressure).toBeUndefined();
+    expect(sanitized.usageLimitSources).toEqual([enabledSource]);
+    expect(sanitized.usageLimitSources?.[0]?.checkedAt).toBe("2026-10-25T00:00:00.000Z");
+
+    const noneEnabled = withoutEnvironmentThemes({
+      ...cached,
+      usageLimitSources: [disabledSource, removedSource],
+    });
+    expect(Object.hasOwn(noneEnabled, "usageLimitSources")).toBe(false);
+    expect(filterEnabledUsageLimitSources(sanitized)).toBe(sanitized.usageLimitSources);
+  });
+
+  it("applies usageLimitsUpdated deltas in place while preserving unchanged references", () => {
+    const models = [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }];
+    const codex = {
+      instanceId: "codex",
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-10-25T00:00:00.000Z",
+      models,
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 10 }],
+      },
+    } as unknown as ServerConfig["providers"][number];
+    const hubAccountModels = ["gpt-5"];
+    const initial = Option.some({
+      config: {
+        providers: [codex],
+        usageLimitSources: [
+          {
+            ...source(20),
+            accounts: [
+              {
+                ...source(20).accounts[0]!,
+                models: hubAccountModels,
+              },
+            ],
+          },
+        ],
+        settings: DEFAULT_SERVER_SETTINGS,
+      } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+
+    const updated = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "usageLimitsUpdated",
+      payload: {
+        providers: [
+          {
+            instanceId: codex.instanceId,
+            checkedAt: "2026-10-25T00:05:00.000Z",
+            usageLimits: {
+              checkedAt: "2026-10-25T00:05:00.000Z",
+              windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 42 }],
+            },
+          },
+        ],
+        usageLimitSources: [
+          {
+            id: "hub" as NonNullable<ServerConfig["usageLimitSources"]>[number]["id"],
+            kind: "cliproxy",
+            label: "Hub",
+            checkedAt: "2026-10-25T00:05:00.000Z",
+            accounts: [
+              {
+                id: "acc-1",
+                driver: "codex" as ServerConfig["providers"][number]["driver"],
+                usageLimits: {
+                  checkedAt: "2026-10-25T00:05:00.000Z",
+                  windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 55 }],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const nextConfig = Option.getOrThrow(updated).config;
+    expect(nextConfig.providers[0]?.usageLimits?.windows[0]?.usedPercent).toBe(42);
+    expect(nextConfig.providers[0]?.models).toBe(models);
+    expect(
+      nextConfig.usageLimitSources?.[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent,
+    ).toBe(55);
+    expect(nextConfig.usageLimitSources?.[0]?.accounts[0]?.models).toBe(hubAccountModels);
   });
 });

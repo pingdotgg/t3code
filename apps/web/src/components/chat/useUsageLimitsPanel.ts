@@ -6,11 +6,16 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import {
+  collectProviderUsageLimits,
+  hasProviderUsageLimits,
+  instanceHubs,
+} from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
+import { usageLimitsRefresh } from "../../state/usage";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
 
@@ -43,7 +48,7 @@ export function useUsageLimitsPanel(input: {
   const [panel, setPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
-    readonly now: number;
+    readonly openedAt: number;
   } | null>(null);
   if (panel !== null && panelKey !== null && panel.key !== panelKey) {
     setPanel(null);
@@ -67,7 +72,7 @@ export function useUsageLimitsPanel(input: {
           providerInstanceId,
           liveProviders,
           sources,
-          activePanel.now,
+          activePanel.openedAt,
           model,
         )
       : null;
@@ -75,7 +80,7 @@ export function useUsageLimitsPanel(input: {
     report !== null && activePanel !== null
       ? // A fresh id per opening: the stack keeps the last dismissed id as "exiting".
         usageLimitsBannerItem(
-          `usage-limits:${activePanel.key}:${activePanel.now}`,
+          `usage-limits:${activePanel.key}:${activePanel.openedAt}`,
           report,
           environmentId,
           () => setPanel(null),
@@ -87,15 +92,31 @@ export function useUsageLimitsPanel(input: {
     providerDriver !== null && hasProviderUsageLimits(providerDriver, providers, sources);
 
   const open = useStableCallback(() => {
-    const now = Date.now();
+    const openedAt = Date.now();
     const live =
       (liveProvidersAtom === null ? null : appAtomRegistry.get(liveProvidersAtom)) ?? providers;
     const nextReport =
       providerInstanceId !== null && panelKey !== null
-        ? collectProviderUsageLimits(providerInstanceId, live, sources, now, model)
+        ? collectProviderUsageLimits(providerInstanceId, live, sources, openedAt, model)
         : null;
     if (nextReport && panelKey !== null) {
-      setPanel({ key: panelKey, threadKey, now });
+      setPanel({ key: panelKey, threadKey, openedAt });
+      if (providerEnvironmentId !== undefined && providerInstanceId !== null) {
+        const selectedProvider = live.find(
+          (provider) => provider.instanceId === providerInstanceId,
+        );
+        const needsFullLimitsRefresh =
+          (selectedProvider !== undefined && instanceHubs(selectedProvider, sources).length > 0) ||
+          nextReport.accounts.some(
+            (account) =>
+              account.sourceLabel !== undefined || account.instanceId !== providerInstanceId,
+          ) ||
+          nextReport.notices.length > 0;
+        void usageLimitsRefresh.refreshEnvironmentLimits(appAtomRegistry, providerEnvironmentId, {
+          automatic: true,
+          ...(needsFullLimitsRefresh ? {} : { instanceId: providerInstanceId }),
+        });
+      }
       return true;
     }
     setPanel(null);

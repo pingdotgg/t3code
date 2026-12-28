@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -407,6 +408,227 @@ describe("CLIProxyAPI built-in management API", () => {
         unreadProviders: ["antigravity", "kimi-ai"],
       });
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "caches routedModels per (endpoint, account) for 15 minutes and skips caching 404s",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1788710400000);
+        let firstModels = ["gpt-5.6-sol"];
+        let secondAvailable = false;
+        const test = fixture({
+          models: (name) =>
+            name === "first.json"
+              ? Response.json({ models: firstModels.map((id) => ({ id })) })
+              : secondAvailable
+                ? Response.json({ models: [{ id: "gpt-5.6-luna" }] })
+                : Response.json({}, { status: 404 }),
+        });
+        const api = yield* test.api;
+
+        const countModelCalls = () =>
+          test.requests.filter((request) => request.path.endsWith("/auth-files/models")).length;
+
+        const firstRead = yield* api.readAccounts(config);
+        expect(firstRead.accounts.map((account) => account.models)).toEqual([
+          ["gpt-5.6-sol"],
+          undefined,
+        ]);
+        expect(countModelCalls()).toBe(2);
+
+        // Within 15 minutes, cached first.json skips /auth-files/models while previously-404 second.json retries.
+        firstModels = ["gpt-5.7-updated"];
+        secondAvailable = true;
+        yield* TestClock.adjust("10 minutes");
+        const cachedRead = yield* api.readAccounts(config);
+        expect(cachedRead.accounts.map((account) => account.models)).toEqual([
+          ["gpt-5.6-sol"],
+          ["gpt-5.6-luna"],
+        ]);
+        expect(countModelCalls()).toBe(3);
+
+        // Explicit fresh: true bypasses the 15-minute routedModels cache.
+        const freshRead = yield* api.readAccounts(config, { fresh: true });
+        expect(freshRead.accounts.map((account) => account.models)).toEqual([
+          ["gpt-5.7-updated"],
+          ["gpt-5.6-luna"],
+        ]);
+        expect(countModelCalls()).toBe(5);
+
+        // After 15 minutes, first.json expires and refreshes automatically too.
+        firstModels = ["gpt-5.8-expired"];
+        yield* TestClock.adjust("16 minutes");
+        const expiredRead = yield* api.readAccounts(config);
+        expect(expiredRead.accounts.map((account) => account.models)).toEqual([
+          ["gpt-5.8-expired"],
+          ["gpt-5.6-luna"],
+        ]);
+        expect(countModelCalls()).toBe(7);
+      }),
+  );
+
+  it.effect(
+    "does not reuse cached routedModels when an auth file name is reused by another account",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1788710400000);
+        let activeEmail = "old@example.com";
+        let activeModels = ["gpt-old"];
+        const http = HttpClient.make((request) => {
+          const path = new URL(request.url).pathname;
+          if (path.endsWith("/auth-files")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  files: [
+                    {
+                      id: "reused.json",
+                      auth_index: "a",
+                      provider: "codex",
+                      email: activeEmail,
+                    },
+                  ],
+                }),
+              ),
+            );
+          }
+          if (path.endsWith("/auth-files/models")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ models: activeModels.map((id) => ({ id })) }),
+              ),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                status_code: 200,
+                body: JSON.stringify({
+                  plan_type: "pro",
+                  rate_limit: { primary_window: { used_percent: 10 } },
+                }),
+              }),
+            ),
+          );
+        });
+        const api = yield* makeCliproxyApi.pipe(
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.provide(NodeCrypto.layer),
+        );
+        const first = yield* api.readAccounts(config);
+        expect(first.accounts[0]?.models).toEqual(["gpt-old"]);
+
+        activeEmail = "new@example.com";
+        activeModels = ["gpt-new"];
+        const second = yield* api.readAccounts(config);
+        expect(second.accounts[0]?.models).toEqual(["gpt-new"]);
+      }),
+  );
+
+  it.effect("caps routedModels lookup concurrency to 8", () =>
+    Effect.gen(function* () {
+      const manyAccounts = Array.from({ length: 12 }, (_, index) => ({
+        id: `acc-${index}.json`,
+        auth_index: `idx-${index}`,
+        provider: "codex",
+        email: `user-${index}@example.com`,
+      }));
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const reachedCap = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const http = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          const path = new URL(request.url).pathname;
+          if (path.endsWith("/auth-files/models")) {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            if (inFlight === 8) {
+              yield* Deferred.succeed(reachedCap, undefined);
+            }
+            yield* Deferred.await(release);
+            inFlight -= 1;
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ models: [{ id: "gpt-5.6-sol" }] }),
+            );
+          }
+          if (path.endsWith("/auth-files")) {
+            return HttpClientResponse.fromWeb(request, Response.json({ files: manyAccounts }));
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              status_code: 200,
+              body: encodeJson({ rate_limit: null }),
+            }),
+          );
+        }),
+      );
+      const api = yield* makeCliproxyApi.pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.provide(NodeCrypto.layer),
+      );
+      const readFiber = yield* Effect.forkChild(api.readAccounts(config));
+      yield* Deferred.await(reachedCap);
+      yield* Effect.yieldNow;
+      expect(maxInFlight).toBe(8);
+      yield* Deferred.succeed(release, undefined);
+      const result = yield* Fiber.join(readFiber);
+      expect(result.accounts).toHaveLength(12);
+      expect(result.accounts.every((account) => account.models?.[0] === "gpt-5.6-sol")).toBe(true);
+    }),
+  );
+
+  it.effect("evicts oldest routedModels cache entries beyond 512 entries", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1788710400000);
+      const batch = (start: number, count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          id: `acc-${start + index}.json`,
+          auth_index: `idx-${start + index}`,
+          provider: "codex",
+          email: `u${start + index}@example.com`,
+        }));
+      let currentAccounts = batch(0, 513);
+      const modelCalls: string[] = [];
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const url = new URL(request.url);
+          if (url.pathname.endsWith("/auth-files/models")) {
+            const name = url.searchParams.get("name")!;
+            modelCalls.push(name);
+            return HttpClientResponse.fromWeb(request, Response.json({ models: [{ id: name }] }));
+          }
+          if (url.pathname.endsWith("/auth-files")) {
+            return HttpClientResponse.fromWeb(request, Response.json({ files: currentAccounts }));
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ status_code: 200, body: encodeJson({ rate_limit: null }) }),
+          );
+        }),
+      );
+      const api = yield* makeCliproxyApi.pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.provide(NodeCrypto.layer),
+      );
+      yield* api.readAccounts(config);
+      expect(modelCalls).toHaveLength(513);
+      const evictedName = modelCalls[0]!;
+      const retainedName = modelCalls[modelCalls.length - 1]!;
+      const evictedAccount = currentAccounts.find((account) => account.id === evictedName)!;
+      const retainedAccount = currentAccounts.find((account) => account.id === retainedName)!;
+      modelCalls.length = 0;
+
+      currentAccounts = [evictedAccount, retainedAccount];
+      yield* api.readAccounts(config);
+      expect(modelCalls).toEqual([evictedName]);
     }),
   );
 });

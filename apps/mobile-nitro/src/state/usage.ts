@@ -1,14 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isExpectedOffline } from "@t3tools/client-runtime/state/presentation";
 import {
   refreshUsage,
   usageSummaryInput,
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
 import {
-  mayAskForUsageAccess,
+  hasPendingUsageAccessPrompt,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
+  type UsageAccessPromptCheckInput,
 } from "@t3tools/client-runtime/state/usage-access";
+import {
+  selectNextRetainedUsage,
+  type RetainedUsageSnapshot,
+  type UsageDisplaySnapshot,
+} from "@t3tools/client-runtime/state/usage-selection";
 import { AuthDiagnosticsReadScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -22,10 +29,13 @@ import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/sh
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { useMessages } from "../i18n/messages.ts";
-import { environmentPresentations } from "./environments.ts";
+import {
+  environmentPresentations,
+  presentationsWithProvidersIgnoringCheckedAtAtom,
+} from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   environmentSession,
@@ -59,6 +69,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           connectionPhase: presentation.connection.phase,
           session: AsyncResult.getOrElse(sessionResult, () => null),
           hasSessionError: sessionResult._tag === "Failure",
+          isExpectedOffline: isExpectedOffline(presentation),
         },
         // English: useUsage resolves it, and this atom outlives a language switch.
         mSource,
@@ -110,7 +121,9 @@ export interface UsageView {
   readonly merged: MergedUsage;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
+  readonly shown: UsageDisplaySnapshot<EnvironmentUsageStatus> | null;
   readonly isPending: boolean;
+  readonly isPartial: boolean;
   readonly refresh: (input?: UsageSummaryInput) => Promise<void>;
 }
 
@@ -135,17 +148,21 @@ const usageEnvironmentsOnlyAtom = Atom.make((get): readonly EnvironmentUsageStat
  * Whether a connected environment may still have agents to ask about. Limits doesn't load usage, so
  * it does only then, to ask first.
  */
-export const usageAccessPendingAtom = Atom.make((get): boolean =>
-  [...get(environmentPresentations.presentationsAtom)].some(([environmentId, { connection }]) => {
-    if (connection.phase !== "connected") return false;
-    const session = get(environmentSession.sessionStateAtom(environmentId));
-    return (
-      sessionHasScope(session, AuthDiagnosticsReadScope) &&
-      sessionHasScope(session, AuthProvidersManageScope) &&
-      mayAskForUsageAccess(get(serverEnvironment.configValueAtom(environmentId)))
-    );
-  }),
-).pipe(Atom.withLabel("nitro:usage:access-pending"));
+export const usageAccessPendingAtom = Atom.make((get): boolean => {
+  const presentations = get(presentationsWithProvidersIgnoringCheckedAtAtom);
+  const environments: UsageAccessPromptCheckInput[] = [];
+  for (const [environmentId, presentation] of presentations) {
+    if (presentation.connection.phase !== "connected") continue;
+    const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+    environments.push({
+      connectionPhase: presentation.connection.phase,
+      session:
+        sessionResult._tag === "Failure" ? null : AsyncResult.getOrElse(sessionResult, () => null),
+      config: presentation.serverConfig,
+    });
+  }
+  return hasPendingUsageAccessPrompt(environments);
+}).pipe(Atom.withLabel("nitro:usage:access-pending"));
 
 const EMPTY_MERGED_USAGE = mergeUsage([], USAGE_CONTRACT_VERSION);
 
@@ -224,15 +241,30 @@ export function useUsage(
     });
   };
 
-  const answered = selectedEnvironments.some((environment) => environment.summary !== null);
-  const stillReporting = selectedEnvironments.some(
-    (environment) => environment.summary === null && environment.error === null,
+  const [retained, setRetained] = useState<RetainedUsageSnapshot<EnvironmentUsageStatus> | null>(
+    null,
   );
+  const retention = active
+    ? selectNextRetainedUsage({
+        previous: retained,
+        window: input,
+        merged,
+        selectedEnvironments,
+        selectedEnvironmentIds,
+        hiddenProviders,
+      })
+    : null;
+  if (retention !== null && retention.nextRetained !== retained) {
+    setRetained(retention.nextRetained);
+  }
+
   return {
     merged,
     environments,
     selectedEnvironments,
-    isPending: !answered && stillReporting,
+    shown: retention?.shown ?? null,
+    isPending: retention?.isPending ?? false,
+    isPartial: retention?.isPartial ?? false,
     refresh,
   };
 }

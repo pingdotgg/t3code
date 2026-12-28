@@ -101,7 +101,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
@@ -2942,6 +2944,514 @@ it.effect(
       assert.equal(realSourceUpdate.type, "usageLimitSourcesUpdated");
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "subscribeServerConfig emits leading-edge provider updates immediately, coalesces bursts over 40ms, and emits compact usageLimitsUpdated deltas",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const hubId = UsageLimitSourceId.make("hub");
+      const secondHubId = UsageLimitSourceId.make("hub-2");
+      const initialProvider = makeTestServerProvider({
+        instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        models: Array.from({ length: 10 }, (_, index) => ({
+          slug: `model-${index}`,
+          name: `Model ${index}`,
+          isCustom: false,
+          capabilities: null,
+        })),
+        usageLimits: {
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 10 }],
+        },
+      });
+      const initialHubA: UsageLimitSourceSnapshot = {
+        id: hubId,
+        kind: "cliproxy",
+        label: "Hub A",
+        origin: "http://hub-a.test:8317",
+        endpoint: "http://hub-a.test:8317",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        accounts: [
+          {
+            id: "acc-1",
+            driver: ProviderDriverKind.make("codex"),
+            email: "first@example.com",
+            plan: "Pro",
+            models: Array.from({ length: 30 }, (_, index) => `gpt-model-${index}`),
+            usageLimits: {
+              checkedAt: "2026-10-25T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
+            },
+          },
+        ],
+      };
+      const initialHubB: UsageLimitSourceSnapshot = {
+        id: secondHubId,
+        kind: "cliproxy",
+        label: "Hub B",
+        origin: "http://hub-b.test:8317",
+        endpoint: "http://hub-b.test:8317",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        accounts: [],
+      };
+
+      const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const providerPulled = yield* Queue.unbounded<void>();
+      const sourceChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const configRpcServices = Layer.mergeAll(
+        layerServerConfigRpcServices("usage-limit-delta-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([initialProvider]),
+          streamChanges: Stream.fromQueue(providerChanges).pipe(
+            Stream.tap(() => Queue.offer(providerPulled, undefined)),
+          ),
+        }),
+        overrideService(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+          listInstances: Effect.succeed([
+            makeTestProviderInstance({
+              instanceId,
+              driverKind: ProviderDriverKind.make("claudeAgent"),
+              snapshotForCwd: () => Effect.die("unused"),
+            }),
+          ]),
+        }),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([initialHubA, initialHubB]),
+            streamChanges: Stream.unwrap(
+              Effect.map(PubSub.subscribe(sourceChanges), (subscription) =>
+                Stream.concat(
+                  Stream.make([initialHubA, initialHubB]),
+                  Stream.fromSubscription(subscription),
+                ),
+              ),
+            ),
+            refresh: Effect.void,
+            automaticRefresh: Effect.void,
+            consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
+          }),
+        ),
+      );
+
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("usage-limit-delta-test").pipe(Layer.provide(configRpcServices)),
+        ),
+      );
+
+      const requestId = RpcMessage.RequestId("usage-limit-deltas");
+      const ack = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          workspaceSnapshotsOnDemand: true,
+          providerStatusDeltas: true,
+          usageLimitSources: true,
+          checkStampDeltas: true,
+          usageLimitDeltas: true,
+        },
+        headers: Headers.empty,
+      });
+
+      assert.equal((yield* Queue.take(responses)).type, "snapshot");
+      yield* ack;
+      assert.equal((yield* Queue.take(responses)).type, "usageLimitSourcesUpdated");
+      yield* ack;
+
+      // 1. First usage-limit update arrives on the leading edge at 0 ms (no TestClock.adjust) as usageLimitsUpdated.
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          checkedAt: "2026-10-25T00:01:00.000Z",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:01:00.000Z",
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+          },
+        },
+      ]);
+      yield* Queue.take(providerPulled);
+      const leadingEvent = yield* Queue.take(responses);
+      assert.deepEqual(leadingEvent, {
+        version: 1,
+        type: "usageLimitsUpdated",
+        payload: {
+          providers: [
+            {
+              instanceId,
+              checkedAt: "2026-10-25T00:01:00.000Z",
+              usageLimits: {
+                checkedAt: "2026-10-25T00:01:00.000Z",
+                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+              },
+            },
+          ],
+        },
+      });
+      yield* ack;
+
+      // 2. Rapid follow-up updates within 40 ms coalesce and emit the latest once 40 ms elapses (no cascading reset).
+      yield* TestClock.adjust("15 millis");
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          checkedAt: "2026-10-25T00:02:00.000Z",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:02:00.000Z",
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 40 }],
+          },
+        },
+      ]);
+      yield* Queue.take(providerPulled);
+      yield* TestClock.adjust("15 millis");
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          checkedAt: "2026-10-25T00:03:00.000Z",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:03:00.000Z",
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 55 }],
+          },
+        },
+      ]);
+      yield* Queue.take(providerPulled);
+      assert.equal(yield* Queue.size(responses), 0);
+      yield* TestClock.adjust("10 millis");
+      const coalescedEvent = yield* Queue.take(responses);
+      assert.equal(coalescedEvent.type, "usageLimitsUpdated");
+      if (coalescedEvent.type === "usageLimitsUpdated") {
+        assert.equal(
+          coalescedEvent.payload.providers?.[0]?.usageLimits?.windows[0]?.usedPercent,
+          55,
+        );
+      }
+      yield* ack;
+
+      // 3. Non-usage-limit change falls back to providerStatusDeltas.
+      yield* TestClock.adjust("50 millis");
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          status: "warning",
+          checkedAt: "2026-10-25T00:04:00.000Z",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:03:00.000Z",
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 55 }],
+          },
+        },
+      ]);
+      yield* Queue.take(providerPulled);
+      const statusFallback = yield* Queue.take(responses);
+      assert.equal(statusFallback.type, "providerStatusDeltas");
+      yield* ack;
+
+      // 4. Hub balance update emits compact usageLimitsUpdated omitting unchanged hub and unchanged models[].
+      yield* PubSub.publish(sourceChanges, [
+        {
+          ...initialHubA,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          accounts: [
+            {
+              ...initialHubA.accounts[0]!,
+              usageLimits: {
+                checkedAt: "2026-10-25T00:05:00.000Z",
+                windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 62 }],
+              },
+            },
+          ],
+        },
+        initialHubB,
+      ]);
+      const sourceDeltaEvent = yield* Queue.take(responses);
+      assert.equal(sourceDeltaEvent.type, "usageLimitsUpdated");
+      if (sourceDeltaEvent.type === "usageLimitsUpdated") {
+        assert.lengthOf(sourceDeltaEvent.payload.usageLimitSources ?? [], 1);
+        const deltaHub = sourceDeltaEvent.payload.usageLimitSources?.[0];
+        assert.equal(deltaHub?.id, hubId);
+        assert.isUndefined(deltaHub?.accounts?.[0]?.models);
+        assert.equal(deltaHub?.accounts?.[0]?.usageLimits.windows[0]?.usedPercent, 62);
+      }
+
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "serverRefreshProviders respects fresh/automaticRefresh, supports nonBlocking limitsOnly, and runs full hub+provider refreshes concurrently",
+  () =>
+    Effect.gen(function* () {
+      const automaticCalls = yield* Ref.make(0);
+      const freshCalls = yield* Ref.make(0);
+      const providerUsageCalls = yield* Ref.make<Array<boolean>>([]);
+      const blockSources = yield* Ref.make<Deferred.Deferred<void> | undefined>(undefined);
+      const blockProviders = yield* Ref.make<Deferred.Deferred<void> | undefined>(undefined);
+      const sourcesStarted = yield* Queue.unbounded<string>();
+      const providersStarted = yield* Queue.unbounded<string>();
+      const responses = yield* Queue.unbounded<unknown>();
+
+      const configRpcServices = Layer.mergeAll(
+        layerServerConfigRpcServices("refresh-providers-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([]),
+          refresh: () =>
+            Effect.gen(function* () {
+              yield* Queue.offer(providersStarted, "full");
+              const gate = yield* Ref.get(blockProviders);
+              if (gate !== undefined) yield* Deferred.await(gate);
+              return [];
+            }),
+          refreshUsageLimits: (_instanceId, options) =>
+            Effect.gen(function* () {
+              yield* Ref.update(providerUsageCalls, (calls) => [...calls, options?.fresh === true]);
+              yield* Queue.offer(providersStarted, "limits");
+              const gate = yield* Ref.get(blockProviders);
+              if (gate !== undefined) yield* Deferred.await(gate);
+            }),
+        }),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([]),
+            streamChanges: Stream.make([]),
+            refresh: Effect.gen(function* () {
+              yield* Ref.update(freshCalls, (n) => n + 1);
+              yield* Queue.offer(sourcesStarted, "fresh");
+              const gate = yield* Ref.get(blockSources);
+              if (gate !== undefined) yield* Deferred.await(gate);
+            }),
+            automaticRefresh: Effect.gen(function* () {
+              yield* Ref.update(automaticCalls, (n) => n + 1);
+              yield* Queue.offer(sourcesStarted, "automatic");
+              const gate = yield* Ref.get(blockSources);
+              if (gate !== undefined) yield* Deferred.await(gate);
+            }),
+            consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
+          }),
+        ),
+      );
+
+      const rpcContext = yield* Layer.build(
+        makeServerConfigRpcLayer("refresh-providers-test").pipe(Layer.provide(configRpcServices)),
+      );
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsServerRefreshProvidersRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" && response.exit._tag === "Success"
+              ? Queue.offer(responses, response.exit.value)
+              : Effect.void,
+        },
+      ).pipe(Effect.provide(rpcContext));
+
+      // 1. limitsOnly + fresh=false uses automaticRefresh; fresh=true uses refresh.
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("auto-blocking"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { limitsOnly: true, fresh: false },
+        headers: Headers.empty,
+      });
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+      assert.equal(yield* Ref.get(automaticCalls), 1);
+      assert.equal(yield* Ref.get(freshCalls), 0);
+      assert.deepEqual(yield* Ref.get(providerUsageCalls), [false]);
+      yield* Queue.takeAll(sourcesStarted);
+      yield* Queue.takeAll(providersStarted);
+
+      // 2. limitsOnly + nonBlocking=true + fresh=true returns immediately while work is still blocked.
+      const gateSources = yield* Deferred.make<void>();
+      const gateProviders = yield* Deferred.make<void>();
+      yield* Ref.set(blockSources, gateSources);
+      yield* Ref.set(blockProviders, gateProviders);
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("non-blocking"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { limitsOnly: true, fresh: true, nonBlocking: true },
+        headers: Headers.empty,
+      });
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+      assert.equal(yield* Queue.take(sourcesStarted), "fresh");
+      assert.equal(yield* Queue.take(providersStarted), "limits");
+      assert.equal(yield* Ref.get(freshCalls), 1);
+      assert.deepEqual(yield* Ref.get(providerUsageCalls), [false, true]);
+      yield* Deferred.succeed(gateSources, undefined);
+      yield* Deferred.succeed(gateProviders, undefined);
+
+      // 3. Full non-limitsOnly refresh runs usageLimitSources.refresh and providerRegistry.refresh concurrently.
+      const concurrentSourcesGate = yield* Deferred.make<void>();
+      const concurrentProvidersGate = yield* Deferred.make<void>();
+      yield* Ref.set(blockSources, concurrentSourcesGate);
+      yield* Ref.set(blockProviders, concurrentProvidersGate);
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("full-concurrent"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: {},
+        headers: Headers.empty,
+      });
+      // Both must start while BOTH gates are still held (proving concurrent execution, not serial).
+      assert.equal(yield* Queue.take(sourcesStarted), "fresh");
+      assert.equal(yield* Queue.take(providersStarted), "full");
+      yield* Deferred.succeed(concurrentSourcesGate, undefined);
+      yield* Deferred.succeed(concurrentProvidersGate, undefined);
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "serverRefreshProviders deduplicates concurrent nonBlocking limitsOnly refreshes and interrupts them when scope closes",
+  () =>
+    Effect.gen(function* () {
+      const freshCalls = yield* Ref.make(0);
+      const autoCalls = yield* Ref.make(0);
+      const providerCalls = yield* Ref.make(0);
+      const sourcesStarted = yield* Queue.unbounded<string>();
+      const providersStarted = yield* Queue.unbounded<string>();
+      const providerCompleted = yield* Queue.unbounded<number>();
+      const blockGate = yield* Ref.make<Deferred.Deferred<void> | undefined>(undefined);
+      const interrupted = yield* Deferred.make<void>();
+      const responses = yield* Queue.unbounded<unknown>();
+
+      const configRpcServices = Layer.mergeAll(
+        layerServerConfigRpcServices("refresh-dedupe-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([]),
+          refreshUsageLimits: (_instanceId, options) =>
+            Effect.gen(function* () {
+              const count = yield* Ref.updateAndGet(providerCalls, (n) => n + 1);
+              yield* Queue.offer(providersStarted, options?.fresh === true ? "fresh" : "auto");
+              const gate = yield* Ref.get(blockGate);
+              if (gate !== undefined) yield* Deferred.await(gate);
+              yield* Queue.offer(providerCompleted, count);
+            }).pipe(Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined))),
+        }),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([]),
+            streamChanges: Stream.make([]),
+            refresh: Effect.gen(function* () {
+              yield* Ref.update(freshCalls, (n) => n + 1);
+              yield* Queue.offer(sourcesStarted, "fresh");
+              const gate = yield* Ref.get(blockGate);
+              if (gate !== undefined) yield* Deferred.await(gate);
+            }),
+            automaticRefresh: Effect.gen(function* () {
+              yield* Ref.update(autoCalls, (n) => n + 1);
+              yield* Queue.offer(sourcesStarted, "auto");
+              const gate = yield* Ref.get(blockGate);
+              if (gate !== undefined) yield* Deferred.await(gate);
+            }),
+            consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
+          }),
+        ),
+      );
+
+      const sharedScope = yield* Scope.make();
+      const inFlight = new Set<string>();
+      const rpcLayer = Ws.layerServerConfigWsRpc({
+        currentSession: {
+          sessionId: AuthSessionId.make("refresh-dedupe-test"),
+          subject: "refresh-dedupe-test",
+          method: "browser-session-cookie",
+          scopes: [],
+        },
+        settingsClient: { secretReferences: true },
+        limitsRefreshOptions: { scope: sharedScope, inFlight },
+      }).pipe(Layer.provide(configRpcServices));
+
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsServerRefreshProvidersRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" && response.exit._tag === "Success"
+              ? Queue.offer(responses, response.exit.value)
+              : Effect.void,
+        },
+      ).pipe(Effect.provide(rpcLayer));
+
+      // 1. Concurrent nonBlocking calls with the same key deduplicate into 1 execution.
+      const firstGate = yield* Deferred.make<void>();
+      yield* Ref.set(blockGate, firstGate);
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("nb-1"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { limitsOnly: true, fresh: true, nonBlocking: true },
+        headers: Headers.empty,
+      });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("nb-2"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { limitsOnly: true, fresh: true, nonBlocking: true },
+        headers: Headers.empty,
+      });
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+      assert.equal(yield* Queue.take(sourcesStarted), "fresh");
+      assert.equal(yield* Queue.take(providersStarted), "fresh");
+      assert.equal(yield* Ref.get(freshCalls), 1);
+      assert.equal(yield* Ref.get(providerCalls), 1);
+
+      // Release first run and wait for it to finish; a subsequent call with the same key runs again.
+      yield* Deferred.succeed(firstGate, undefined);
+      assert.equal(yield* Queue.take(providerCompleted), 1);
+      yield* Ref.set(blockGate, undefined);
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("nb-3"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { limitsOnly: true, fresh: true, nonBlocking: true },
+        headers: Headers.empty,
+      });
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+      assert.equal(yield* Queue.take(sourcesStarted), "fresh");
+      assert.equal(yield* Queue.take(providersStarted), "fresh");
+      assert.equal(yield* Queue.take(providerCompleted), 2);
+      assert.equal(yield* Ref.get(freshCalls), 2);
+      assert.equal(yield* Ref.get(providerCalls), 2);
+
+      // 2. Closing the server/limitsRefresh scope interrupts an in-flight nonBlocking refresh cleanly.
+      const interruptGate = yield* Deferred.make<void>();
+      yield* Ref.set(blockGate, interruptGate);
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("nb-interrupt"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { limitsOnly: true, fresh: false, nonBlocking: true },
+        headers: Headers.empty,
+      });
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+      assert.equal(yield* Queue.take(sourcesStarted), "auto");
+      assert.equal(yield* Queue.take(providersStarted), "auto");
+      assert.equal(inFlight.has("*:auto"), true);
+
+      yield* Scope.close(sharedScope, Exit.void);
+      yield* Deferred.await(interrupted);
+      assert.equal(inFlight.size, 0);
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 

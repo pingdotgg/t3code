@@ -116,7 +116,9 @@ import {
   serverConfigSnapshotUnchangedEvent,
   serverProviderCheckStamps,
   serverProviderDeltas,
+  serverProviderUsageLimitsDeltas,
   usageLimitSourceCheckStamps,
+  usageLimitSourceDeltas,
 } from "@t3tools/contracts/server";
 import {
   CLIENT_LABS_SETTING_KEYS,
@@ -150,11 +152,13 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -164,6 +168,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
@@ -749,6 +754,7 @@ const withConfigDeltas = (
   options: {
     readonly providerStatusDeltas: boolean;
     readonly checkStampDeltas: boolean;
+    readonly usageLimitDeltas: boolean;
   },
 ) =>
   Stream.mapAccum(
@@ -782,6 +788,17 @@ const withConfigDeltas = (
                 ? []
                 : [{ version: 1, type: "checkStampsUpdated", payload: { providers: stamps } }],
             ];
+          }
+          if (options.usageLimitDeltas) {
+            const deltas = serverProviderUsageLimitsDeltas(state.providers, providers);
+            if (deltas !== null) {
+              return [
+                { ...state, providers },
+                deltas.length === 0
+                  ? []
+                  : [{ version: 1, type: "usageLimitsUpdated", payload: { providers: deltas } }],
+              ];
+            }
           }
           if (options.providerStatusDeltas) {
             if (!options.checkStampDeltas && onlyCheckedAtChanged(state.providers, providers)) {
@@ -820,6 +837,23 @@ const withConfigDeltas = (
                     },
                   ],
             ];
+          }
+          if (options.usageLimitDeltas && state.usageLimitSources !== undefined) {
+            const deltas = usageLimitSourceDeltas(state.usageLimitSources, sources);
+            if (deltas !== null) {
+              return [
+                { ...state, usageLimitSources: sources },
+                deltas.length === 0
+                  ? []
+                  : [
+                      {
+                        version: 1,
+                        type: "usageLimitsUpdated",
+                        payload: { usageLimitSources: deltas },
+                      },
+                    ],
+              ];
+            }
           }
           return [{ ...state, usageLimitSources: sources }, [event]];
         }
@@ -1269,7 +1303,126 @@ function projectFileFailureContext(
   }
 }
 
-const PROVIDER_STATUS_DEBOUNCE_MS = 200;
+const PROVIDER_STATUS_COALESCE_WINDOW_MS = 40;
+
+const coalesceLeadingTrailing =
+  (window: Duration.Input) =>
+  <A, E, R>(source: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const streamScope = yield* Effect.scope;
+        // Latest-wins bounded queue so slow links never accumulate stale full snapshots.
+        const output = yield* Queue.sliding<A, E | Cause.Done>(1);
+        const mutex = yield* Semaphore.make(1);
+        let windowOpen = false;
+        let hasPending = false;
+        let pendingValue: A | undefined;
+        let windowGeneration = 0;
+        let windowFiber: Fiber.Fiber<void, never> | null = null;
+        let closed = false;
+
+        const detachWindow = (): Fiber.Fiber<void, never> | null => {
+          const fiber = windowFiber;
+          windowFiber = null;
+          windowGeneration += 1;
+          return fiber;
+        };
+
+        const scheduleWindow = (generation: number): Effect.Effect<Fiber.Fiber<void, never>> =>
+          Effect.forkIn(
+            Effect.sleep(window).pipe(
+              Effect.andThen(
+                mutex.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (closed || generation !== windowGeneration) return;
+                    windowFiber = null;
+                    if (hasPending) {
+                      const next = pendingValue as A;
+                      hasPending = false;
+                      pendingValue = undefined;
+                      yield* Queue.offer(output, next);
+                      const nextGeneration = ++windowGeneration;
+                      windowFiber = yield* scheduleWindow(nextGeneration);
+                    } else {
+                      windowOpen = false;
+                    }
+                  }),
+                ),
+              ),
+            ),
+            streamScope,
+          );
+
+        yield* Effect.addFinalizer(() =>
+          mutex
+            .withPermits(1)(
+              Effect.gen(function* () {
+                if (closed) return null;
+                closed = true;
+                hasPending = false;
+                pendingValue = undefined;
+                windowOpen = false;
+                const fiber = detachWindow();
+                yield* Queue.shutdown(output);
+                return fiber;
+              }),
+            )
+            .pipe(
+              Effect.flatMap((fiber) => (fiber !== null ? Fiber.interrupt(fiber) : Effect.void)),
+            ),
+        );
+
+        yield* source.pipe(
+          Stream.runForEach((value) =>
+            mutex.withPermits(1)(
+              Effect.gen(function* () {
+                if (closed) return;
+                if (!windowOpen) {
+                  windowOpen = true;
+                  yield* Queue.offer(output, value);
+                  const generation = ++windowGeneration;
+                  windowFiber = yield* scheduleWindow(generation);
+                  return;
+                }
+                hasPending = true;
+                pendingValue = value;
+              }),
+            ),
+          ),
+          Effect.onExit((exit) =>
+            mutex
+              .withPermits(1)(
+                Effect.gen(function* () {
+                  if (closed) return null;
+                  const fiber = detachWindow();
+                  if (Exit.isSuccess(exit)) {
+                    if (hasPending) {
+                      const next = pendingValue as A;
+                      hasPending = false;
+                      pendingValue = undefined;
+                      yield* Queue.offer(output, next);
+                    }
+                    windowOpen = false;
+                    yield* Queue.end(output);
+                  } else {
+                    hasPending = false;
+                    pendingValue = undefined;
+                    windowOpen = false;
+                    yield* Queue.failCause(output, exit.cause);
+                  }
+                  return fiber;
+                }),
+              )
+              .pipe(
+                Effect.flatMap((fiber) => (fiber !== null ? Fiber.interrupt(fiber) : Effect.void)),
+              ),
+          ),
+          Effect.forkScoped,
+        );
+
+        return Stream.fromQueue(output);
+      }),
+    );
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
@@ -2301,12 +2454,19 @@ export const layerServerConfigWsRpc = (options: {
   readonly settingsClient: ServerSettings.SettingsClient;
   /** A direct connection can upload files above the usual limit. */
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly limitsRefreshOptions?:
+    | { readonly scope: Scope.Scope; readonly inFlight: Set<string> }
+    | undefined;
 }) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, settingsClient, directFileAttachments } = options;
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
+      const limitsRefresh = options.limitsRefreshOptions ?? {
+        scope: connectionScope,
+        inFlight: new Set<string>(),
+      };
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
@@ -2563,15 +2723,43 @@ export const layerServerConfigWsRpc = (options: {
               return { providers: [] };
             }
             if (input.limitsOnly === true) {
-              yield* Effect.all(
+              const refreshSources =
+                input.instanceId === undefined
+                  ? input.fresh === true
+                    ? usageLimitSources.refresh
+                    : (usageLimitSources.automaticRefresh ?? usageLimitSources.refresh)
+                  : Effect.void;
+              const refreshWork = Effect.all(
                 [
-                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
+                  refreshSources,
                   providerRegistry.refreshUsageLimits(input.instanceId, {
                     fresh: input.fresh === true,
                   }),
                 ],
                 { concurrency: "unbounded", discard: true },
               );
+              if (input.nonBlocking === true) {
+                const key = `${input.instanceId ?? "*"}:${input.fresh === true ? "fresh" : "auto"}`;
+                yield* Effect.uninterruptibleMask((restore) =>
+                  Effect.gen(function* () {
+                    if (limitsRefresh.inFlight.has(key)) return;
+                    limitsRefresh.inFlight.add(key);
+                    let cleared = false;
+                    const clear = () => {
+                      if (cleared) return;
+                      cleared = true;
+                      limitsRefresh.inFlight.delete(key);
+                    };
+                    yield* restore(refreshWork).pipe(
+                      Effect.ignoreCause({ log: true }),
+                      Effect.ensuring(Effect.sync(clear)),
+                      Effect.forkIn(limitsRefresh.scope, { startImmediately: true }),
+                    );
+                  }),
+                );
+              } else {
+                yield* refreshWork;
+              }
               return { providers: [] };
             }
             if (input.refreshModels) {
@@ -2598,22 +2786,30 @@ export const layerServerConfigWsRpc = (options: {
                 connectionScope,
               );
             }
-            // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
-            if (input.instanceId === undefined) {
-              yield* usageLimitSources.refresh;
-            }
-            let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
-              ? providerRegistry.refreshWorkspaceSnapshot({
-                  instanceId: input.instanceId,
-                  cwd: input.cwd,
-                  scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
-                  fresh: input.fresh === true,
-                })
-              : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
-                : input.instanceId !== undefined
-                  ? providerRegistry.refreshInstance(input.instanceId)
-                  : providerRegistry.refresh();
+            const refreshProviders =
+              input.cwd !== undefined && input.instanceId !== undefined
+                ? projectService.workspaceScanDirectory(input.cwd).pipe(
+                    Effect.flatMap((scanCwd) =>
+                      providerRegistry.refreshWorkspaceSnapshot({
+                        instanceId: input.instanceId!,
+                        cwd: input.cwd!,
+                        scanCwd,
+                        fresh: input.fresh === true,
+                      }),
+                    ),
+                  )
+                : input.reloadSecrets === true
+                  ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                  : input.instanceId !== undefined
+                    ? providerRegistry.refreshInstance(input.instanceId)
+                    : providerRegistry.refresh();
+            // Await hub refresh alongside provider refresh; RPC scope closure would interrupt a fork.
+            let providers =
+              input.instanceId === undefined
+                ? (yield* Effect.all([refreshProviders, usageLimitSources.refresh], {
+                    concurrency: "unbounded",
+                  }))[0]
+                : yield* refreshProviders;
             if (input.refreshModels) {
               const instances = yield* providerInstances.listInstances;
               for (const instance of instances) {
@@ -2787,7 +2983,7 @@ export const layerServerConfigWsRpc = (options: {
                   type: "providerStatuses" as const,
                   payload: { providers },
                 })),
-                Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
+                coalesceLeadingTrailing(Duration.millis(PROVIDER_STATUS_COALESCE_WINDOW_MS)),
               );
               // Gate capability-specific events; older clients reject them and lose their config subscription.
               const environmentThemeUpdates =
@@ -2911,11 +3107,14 @@ export const layerServerConfigWsRpc = (options: {
                 : { version: 1 as const, type: "snapshot" as const, config: initialConfig };
               const events = Stream.concat(
                 rpcInitialItems([initialEvent]),
-                input.providerStatusDeltas === true || input.checkStampDeltas === true
+                input.providerStatusDeltas === true ||
+                  input.checkStampDeltas === true ||
+                  input.usageLimitDeltas === true
                   ? updates.pipe(
                       withConfigDeltas(initialConfig.providers, {
                         providerStatusDeltas: input.providerStatusDeltas === true,
                         checkStampDeltas: input.checkStampDeltas === true,
+                        usageLimitDeltas: input.usageLimitDeltas === true,
                       }),
                     )
                   : updates,
@@ -3443,12 +3642,14 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
+  limitsRefreshOptions?: { readonly scope: Scope.Scope; readonly inFlight: Set<string> },
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
       directFileAttachments,
+      limitsRefreshOptions,
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
     layerAuthAccessWsRpc(currentSession.sessionId),
@@ -5313,6 +5514,11 @@ export const makeWsRoute = <E, R>(
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const serverScope = yield* Effect.scope;
+    const limitsRefreshOptions = {
+      scope: serverScope,
+      inFlight: new Set<string>(),
+    };
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const refusedUpdates = yield* ServerSelfUpdate.RefusedUpdates;
@@ -5343,6 +5549,7 @@ export const layer = Layer.unwrap(
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,
+                  limitsRefreshOptions,
                 ),
               ),
             ).pipe(

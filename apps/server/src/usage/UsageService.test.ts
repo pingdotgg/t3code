@@ -3558,6 +3558,8 @@ describe("UsageService", () => {
         summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
       const refresh = Effect.gen(function* () {
         yield* TestClock.adjust("61 seconds");
+        yield* service.refreshRates;
+        yield* service.awaitRatesRefresh;
         return yield* service.refreshRates;
       });
       const readSavedRates = Effect.promise(async () =>
@@ -3649,8 +3651,13 @@ describe("UsageService", () => {
         assert.strictEqual(concurrent.pricing.status, "cached");
         assert.closeTo(concurrent.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
 
+        // Manual refreshRates returns cached pricing immediately while a slow fetch is in flight.
+        const manualWhileInFlight = yield* first.refreshRates;
+        assert.strictEqual(manualWhileInFlight.status, "cached");
+        assert.strictEqual(fetchCount, 2);
+
         yield* Deferred.succeed(releaseFetch, undefined);
-        // Waiting on refreshRates synchronizes on ratesLock without triggering a third HTTP fetch.
+        yield* first.awaitRatesRefresh;
         const refreshedPricing = yield* first.refreshRates;
         assert.strictEqual(refreshedPricing.status, "fresh");
         assert.strictEqual(fetchCount, 2);
@@ -4328,5 +4335,303 @@ describe("UsageService", () => {
         ),
       );
     }),
+  );
+
+  it.effect(
+    "sends If-None-Match on LiteLLM rates refresh, handles 304 Not Modified without rebuilding rollups, and keeps manual refreshRates non-blocking when cached",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const ratesDoc = {
+          "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+        };
+        const ifNoneMatchSeen: Array<string | undefined> = [];
+        const fetchGate = yield* Deferred.make<void>();
+        const fetchStarted = yield* Deferred.make<void>();
+        let gateSecond = true;
+        const scans: Tracer.NativeSpan[] = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "UsageService.scanSummary") scans.push(span);
+            return span;
+          },
+        });
+        const prefix = "usage-service-etag-rates";
+        const serviceLayer = layerService({
+          prefix,
+          home,
+          settings,
+          ratesResponse: (request) =>
+            Effect.gen(function* () {
+              const etagHeader = request.headers["if-none-match"];
+              ifNoneMatchSeen.push(etagHeader);
+              if (ifNoneMatchSeen.length === 2 && gateSecond) {
+                gateSecond = false;
+                yield* Deferred.succeed(fetchStarted, undefined);
+                yield* Deferred.await(fetchGate);
+              }
+              if (etagHeader === '"litellm-v1"') {
+                return new Response(null, { status: 304, headers: { ETag: '"litellm-v1"' } });
+              }
+              return new Response(JSON.stringify(ratesDoc), {
+                status: 200,
+                headers: { "Content-Type": "application/json", ETag: '"litellm-v1"' },
+              });
+            }),
+        });
+
+        const { service, stateDir } = yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const service = yield* UsageService.make;
+          return { service, stateDir: config.stateDir };
+        }).pipe(Effect.provide(serviceLayer));
+
+        const initial = yield* service.readSummary(WINDOW).pipe(Effect.withTracer(tracer));
+        assert.strictEqual(initial.pricing.status, "fresh");
+        assert.strictEqual(scans.at(-1)?.attributes.get("usage.rollups_built"), 1);
+
+        // Manual refresh after floor returns immediately while conditional fetch is still blocked.
+        yield* TestClock.adjust("61 seconds");
+        const immediate = yield* service.refreshRates;
+        assert.strictEqual(immediate.fetchedAt, initial.pricing.fetchedAt);
+        yield* Deferred.await(fetchStarted);
+        yield* Deferred.succeed(fetchGate, undefined);
+        yield* service.awaitRatesRefresh;
+
+        assert.deepStrictEqual(ifNoneMatchSeen, [undefined, '"litellm-v1"']);
+        const after304 = yield* service.readSummary(WINDOW).pipe(Effect.withTracer(tracer));
+        assert.strictEqual(after304.pricing.status, "fresh");
+        assert.strictEqual(after304.pricing.fetchedAt, initial.pricing.fetchedAt);
+        assert.strictEqual(scans.at(-1)?.attributes.get("usage.rollups_built"), 0);
+
+        const saved = yield* Effect.promise(async () =>
+          JSON.parse(
+            await NodeFSP.readFile(NodePath.join(stateDir, "usage-model-rates.json"), "utf8"),
+          ),
+        );
+        assert.strictEqual(saved.etag, '"litellm-v1"');
+        assert.strictEqual(saved.fetchedAtMs, Date.parse(initial.pricing.fetchedAt!));
+        assert.isAbove(saved.verifiedAtMs, saved.fetchedAtMs);
+
+        // Restart reloads the persisted ETag and sends If-None-Match on refresh.
+        yield* TestClock.adjust("61 seconds");
+        const restarted = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        yield* restarted.refreshRates;
+        yield* restarted.awaitRatesRefresh;
+        assert.deepStrictEqual(ifNoneMatchSeen, [undefined, '"litellm-v1"', '"litellm-v1"']);
+      }),
+  );
+
+  it.effect(
+    "keeps pricing.fetchedAt and summaryCache hot on 304 Not Modified while suppressing re-fetches for 24h",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const ratesDoc = {
+          "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+        };
+        let fetchCount = 0;
+        const serviceLayer = layerService({
+          prefix: "usage-service-304-cache-hot",
+          home,
+          settings,
+          ratesResponse: (request) =>
+            Effect.sync(() => {
+              fetchCount += 1;
+              if (request.headers["if-none-match"] === '"litellm-v1"') {
+                return new Response(null, { status: 304, headers: { ETag: '"litellm-v1"' } });
+              }
+              return new Response(JSON.stringify(ratesDoc), {
+                status: 200,
+                headers: { "Content-Type": "application/json", ETag: '"litellm-v1"' },
+              });
+            }),
+        });
+
+        const service = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const initial = yield* service.readSummary(WINDOW);
+        assert.strictEqual(fetchCount, 1);
+        assert.strictEqual(initial.pricing.status, "fresh");
+
+        // Manual refresh after 61s gets 304: fetchedAt stays unchanged AND summaryCache remains warm.
+        yield* TestClock.adjust("61 seconds");
+        yield* service.refreshRates;
+        yield* service.awaitRatesRefresh;
+        assert.strictEqual(fetchCount, 2);
+
+        const afterManual304 = yield* service.readSummary({ ...WINDOW, maxStaleMs: 120_000 });
+        assert.strictEqual(afterManual304.scanDurationMs, 0);
+        assert.strictEqual(afterManual304.pricing.fetchedAt, initial.pricing.fetchedAt);
+
+        // Advance past 24h from initial fetch -> 304 advances verifiedAtMs without bumping fetchedAt.
+        yield* TestClock.adjust(Duration.hours(25));
+        yield* service.readRates;
+        yield* service.awaitRatesRefresh;
+        assert.strictEqual(fetchCount, 3);
+
+        // 20h after the 304 (45h+ after initial fetchedAt): still within 24h verification TTL, no fetch!
+        yield* TestClock.adjust(Duration.hours(20));
+        yield* service.readRates;
+        yield* service.awaitRatesRefresh;
+        assert.strictEqual(fetchCount, 3);
+
+        // Restart also respects persisted verifiedAtMs while keeping pricing.fetchedAt unchanged.
+        const restarted = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const afterRestart = yield* restarted.readSummary(WINDOW);
+        yield* restarted.awaitRatesRefresh;
+        assert.strictEqual(fetchCount, 3);
+        assert.strictEqual(afterRestart.pricing.fetchedAt, initial.pricing.fetchedAt);
+      }),
+  );
+
+  it.effect(
+    "returns a warm settled summaryCache hit directly on provisional reads with maxStaleMs and honors ifRevision",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const settled = yield* service.readSummary(WINDOW);
+          assert.isString(settled.revision);
+          assert.isUndefined(settled.sources.find((source) => source.refreshing === true));
+
+          // Append on disk and advance 10s: provisional + maxStaleMs hits warm summaryCache in 1 RTT.
+          yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 15)));
+          yield* TestClock.adjust("10 seconds");
+          const warmHit = yield* service.readSummary({
+            ...WINDOW,
+            provisional: true,
+            maxStaleMs: 60_000,
+          });
+          assert.strictEqual(warmHit.scanDurationMs, 0);
+          assert.strictEqual(warmHit.revision, settled.revision);
+          assert.isUndefined(warmHit.sources.find((source) => source.refreshing === true));
+          assert.strictEqual(totalOutputTokens(warmHit), 5);
+
+          // Conditional provisional + maxStaleMs returns notModified: true with empty buckets.
+          const notModified = yield* service.readSummary({
+            ...WINDOW,
+            provisional: true,
+            maxStaleMs: 60_000,
+            ifRevision: settled.revision,
+          });
+          assert.strictEqual(notModified.notModified, true);
+          assert.deepStrictEqual(notModified.buckets, []);
+          assert.strictEqual(notModified.revision, settled.revision);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({ prefix: "usage-service-provisional-warm-hit", home, settings }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "caches readT3Sessions incrementally via rowid watermarks and invalidates cleanly on deletes",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        const dir = NodePath.dirname(transcript);
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(
+            NodePath.join(dir, "sess-a.jsonl"),
+            claudeLine(1, 10, "claude-fable-5", "sess-a"),
+          );
+          await NodeFSP.writeFile(
+            NodePath.join(dir, "sess-b.jsonl"),
+            claudeLine(2, 20, "claude-fable-5", "sess-b"),
+          );
+          await NodeFSP.writeFile(
+            NodePath.join(dir, "sess-c.jsonl"),
+            claudeLine(3, 30, "claude-fable-5", "sess-c"),
+          );
+        });
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const service = yield* UsageService.make;
+
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_provider_threads
+              (provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json)
+            VALUES
+              ('pt-a', 't-a', 'claudeAgent', 'claudeAgent', 'idle', '2026-08-01T10:00:00Z',
+               ${encodeUnknownJsonString({ nativeThreadRef: { nativeId: "sess-a" } })})
+          `;
+          const first = yield* service.readSummary(WINDOW);
+          assert.strictEqual(first.buckets[0]?.t3CostUsd, 10);
+
+          // Insert a new provider thread (advances provider_threads rowid) and a new run attempt.
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_provider_threads
+              (provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json)
+            VALUES
+              ('pt-b', 't-b', 'claudeAgent', 'claudeAgent', 'idle', '2026-08-01T11:00:00Z',
+               ${encodeUnknownJsonString({ nativeThreadRef: { nativeId: "sess-b" } })})
+          `;
+          yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+            attempt_id: "att-c",
+            thread_id: "t-b",
+            run_id: "run-c",
+            attempt_ordinal: 1,
+            root_node_id: "node-c",
+            provider: "claudeAgent",
+            provider_thread_id: "pt-b",
+            status: "completed",
+            payload_json: encodeUnknownJsonString({ nativeThreadId: "sess-c" }),
+          })}`;
+          const afterInsert = yield* service.readSummary(WINDOW);
+          assert.strictEqual(afterInsert.buckets[0]?.t3CostUsd, 60);
+
+          // Deleting rows shrinks counts/rowids and triggers a clean full re-read.
+          yield* sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE attempt_id = 'att-c'`;
+          yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = 'pt-b'`;
+          const afterDelete = yield* service.readSummary(WINDOW);
+          assert.strictEqual(afterDelete.buckets[0]?.t3CostUsd, 10);
+
+          // In-place UPDATE adding nativeThreadId without changing rowid or COUNT(*) invalidates cache.
+          yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+            attempt_id: "att-inplace",
+            thread_id: "t-a",
+            run_id: "run-inplace",
+            attempt_ordinal: 1,
+            root_node_id: "node-inplace",
+            provider: "claudeAgent",
+            provider_thread_id: "pt-a",
+            status: "running",
+            payload_json: encodeUnknownJsonString({}),
+          })}`;
+          const beforeInPlaceUpdate = yield* service.readSummary(WINDOW);
+          assert.strictEqual(beforeInPlaceUpdate.buckets[0]?.t3CostUsd, 10);
+
+          yield* sql`
+            UPDATE orchestration_v2_projection_run_attempts
+            SET payload_json = ${encodeUnknownJsonString({ nativeThreadId: "sess-c" })}
+            WHERE attempt_id = 'att-inplace'
+          `;
+          const afterInPlaceUpdate = yield* service.readSummary(WINDOW);
+          assert.strictEqual(afterInPlaceUpdate.buckets[0]?.t3CostUsd, 40);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-t3-watermark-test",
+              home,
+              settings,
+              ratesDocument: {
+                "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
+              },
+            }),
+          ),
+        );
+      }),
   );
 });

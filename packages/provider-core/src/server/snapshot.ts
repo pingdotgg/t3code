@@ -13,6 +13,8 @@ export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
   readonly complete?: boolean;
   /** The user withdrew usage access: drop every window and ask for access again. */
   readonly needsUsageAccess?: true;
+  /** Set when the most recent refresh attempt failed while keeping the last good bars. */
+  readonly lastRefreshFailedAt?: string | undefined;
 };
 
 export interface ManagedServerProvider {

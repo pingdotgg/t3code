@@ -13,6 +13,13 @@ const FRESH_PRICING: UsagePricing = {
   knownModels: 1,
 };
 
+const TEST_PRICING: UsagePricing = {
+  status: "unavailable",
+  source: "test",
+  fetchedAt: null,
+  knownModels: 0,
+};
+
 describe("Spec: Server Usage Summary", () => {
   it.effect(
     "deduplicates usage summary reads with ifRevision across provisional, warm, and forced refreshes",
@@ -82,7 +89,7 @@ describe("Spec: Server Usage Summary", () => {
           "hydrates provisional -> notModified -> awaitRefresh cleanly",
           (settled, { requests }) => {
             expect(requests).toEqual([
-              { ...revInput, provisional: true },
+              { ...revInput, provisional: true, maxStaleMs: 60_000 },
               { ...revInput, maxStaleMs: 60_000, ifRevision: "rev-1" },
               { ...revInput, awaitRefresh: true, maxStaleMs: 60_000, ifRevision: "rev-1" },
             ]);
@@ -126,7 +133,39 @@ describe("Spec: Server Usage Summary", () => {
   );
 
   it.effect(
-    "a rolled-over window mounted during a manual refresh reads once, after new rates, without touching other windows",
+    "settles in 1 RTT when a provisional request with maxStaleMs hits a warm settled cache",
+    () => {
+      const host = Server.host("env-usage-warm-provisional", {
+        label: "Usage Warm Provisional Host",
+        httpBaseUrl: "https://usage-warm.example.test",
+      });
+      const warmInput = Server.usageInput({ untilDay: UsageDay.make("2026-08-02") });
+      const warmSummary = Server.usageSummary(warmInput, 0.05, {
+        sources: [Server.cursorSource(false)],
+        pricing: FRESH_PRICING,
+        revision: "warm-rev-1",
+      });
+
+      return Story.make({ name: "usage-warm-provisional-single-rtt", hosts: [host] })(
+        Server.connect(host),
+        Server.mountUsageSummary(host, warmInput, {
+          respond: () => warmSummary,
+        }),
+        Server.expectUsageSummary(
+          host,
+          "returns warm settled provisional summary without a follow-up request",
+          (settled, { requests }) => {
+            expect(requests).toEqual([{ ...warmInput, provisional: true, maxStaleMs: 60_000 }]);
+            expect(settled.revision).toBe("warm-rev-1");
+            expect(settled.buckets[0]?.costUsd).toBe(0.05);
+          },
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "a rolled-over window mounted during a manual refresh reads immediately without waiting on rates and re-prices quietly if rates change",
     () => {
       const host = Server.host("env-usage-rollover", {
         label: "Usage Rollover Host",
@@ -150,10 +189,67 @@ describe("Spec: Server Usage Summary", () => {
         }),
         Server.expectUsageSummary(
           host,
-          "other window stays automatic while rolled-over window makes one forced read",
+          "forced read runs immediately, other window stays automatic, and changed rates trigger one quiet re-price",
           (_summary, { newRequests }) => {
-            expect(newRequests).toEqual([{ ...other, provisional: true }, next]);
+            expect(newRequests).toEqual([
+              next,
+              { ...other, provisional: true, maxStaleMs: 60_000 },
+              { ...next, maxStaleMs: 60_000 },
+            ]);
           },
+          { awaitAdditionalRequests: 3 },
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "does not interrupt the initial usage summary RPC when settings load from null, while post-load edits still refresh",
+    () => {
+      const host = Server.host("env-usage-null-to-loaded", {
+        label: "Usage Initial Settings Host",
+        httpBaseUrl: "https://usage-initial-settings.example.test",
+        serverConfig: {
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            usagePriceOverrides: {
+              "custom-model": { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
+            },
+          },
+        },
+      });
+      const windowInput = Server.usageInput({ untilDay: UsageDay.make("2026-09-06") });
+
+      return Story.make({ name: "usage-null-to-loaded-no-double-fetch", hosts: [host] })(
+        Server.connect(host, { holdConfig: true }),
+        Server.mountUsageSummary(host, windowInput),
+        Server.releaseConfig(host),
+        Server.expectConfig(host, "initial settings loaded", () => {}, {
+          awaitPredicate: (cfg) =>
+            cfg.settings.usagePriceOverrides["custom-model"]?.inputCostPerMillionTokens === 5,
+        }),
+        Server.expectUsageSummary(
+          host,
+          "initial null -> loaded settings transition sends only one request",
+          (summary, { requests }) => {
+            expect(summary.buckets[0]?.costUsd).toBe(5);
+            expect(requests).toEqual([{ ...windowInput, provisional: true, maxStaleMs: 60_000 }]);
+          },
+        ),
+        Server.pushSettings(host, {
+          ...DEFAULT_SERVER_SETTINGS,
+          usagePriceOverrides: {
+            "custom-model": { inputCostPerMillionTokens: 9, outputCostPerMillionTokens: 18 },
+          },
+        }),
+        Server.expectUsageSummary(
+          host,
+          "genuine post-load price change still triggers a refresh",
+          (summary, { requests }) => {
+            expect(summary.buckets[0]?.costUsd).toBe(9);
+            expect(requests).toHaveLength(2);
+          },
+          { awaitPredicate: (v) => v.buckets[0]?.costUsd === 9 },
         ),
       );
     },
@@ -321,7 +417,7 @@ describe("Spec: Server Usage Summary", () => {
           refreshingSource: true,
         }),
         Server.expectUsageSummary(host, "initial refreshing summary settles", () => {}),
-        Server.refreshUsageSummary(host, { refreshRates: FRESH_PRICING }),
+        Server.refreshUsageSummary(host, { refreshRates: TEST_PRICING }),
         Server.expectUsageSummary(
           host,
           "forced refresh clears maxStaleMs on both read and awaitRefresh",

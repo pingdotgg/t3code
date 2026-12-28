@@ -1277,12 +1277,27 @@ export function createServerEnvironmentAtoms<R, E>(
       );
     }).pipe(Atom.withLabel(`environment-data:server:usage-prices:${environmentId}`)),
   );
+  // Tracks the last loaded scan-settings signature per registry so `null -> loaded` establishes a
+  // baseline without restarting the initial usageSummary RPC, while unmounted changes still fire on remount.
+  const usageScanSettingsBaselines = new WeakMap<
+    AtomRegistry.AtomRegistry,
+    Map<EnvironmentId, { signature: string; revision: number }>
+  >();
   const usageScanSettingsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
+      let baselines = usageScanSettingsBaselines.get(get.registry);
+      if (baselines === undefined) {
+        baselines = new Map();
+        usageScanSettingsBaselines.set(get.registry, baselines);
+      }
+      const previous = baselines.get(environmentId);
       const settings = get(settingsValueAtom(environmentId));
-      const aliases = settings?.usageModelAliases ?? {};
-      const instances = settings?.providerInstances ?? {};
-      return JSON.stringify([
+      if (settings === null) {
+        return previous?.revision ?? 0;
+      }
+      const aliases = settings.usageModelAliases;
+      const instances = settings.providerInstances;
+      const signature = JSON.stringify([
         get(usagePricesAtom(environmentId)),
         Object.keys(aliases)
           .sort()
@@ -1296,6 +1311,16 @@ export function createServerEnvironmentAtoms<R, E>(
           ])
           .sort(([a], [b]) => String(a).localeCompare(String(b))),
       ]);
+      if (previous === undefined) {
+        baselines.set(environmentId, { signature, revision: 0 });
+        return 0;
+      }
+      if (previous.signature === signature) {
+        return previous.revision;
+      }
+      const revision = previous.revision + 1;
+      baselines.set(environmentId, { signature, revision });
+      return revision;
     }).pipe(Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`)),
   );
   // Settings snapshots rebuild the filter object; only a changed filter should touch the Usage tab.
@@ -1842,7 +1867,7 @@ export function createServerEnvironmentAtoms<R, E>(
         let base: UsageSummary | null = Option.getOrNull(previous);
         if (base === null && !forced) {
           const provisional = yield* request(WS_METHODS.serverGetUsageSummary, {
-            ...input,
+            ...readBaseInput,
             provisional: true,
           }).pipe(Effect.option);
           if (Option.isSome(provisional)) {
@@ -2029,6 +2054,7 @@ export function createServerEnvironmentAtoms<R, E>(
             input.refreshModels ?? false,
             input.modelCatalogOnly ?? false,
             input.limitsOnly ?? false,
+            input.nonBlocking ?? false,
             input.omitProviders ?? options.omitRefreshedProviders === true,
           ]),
       },

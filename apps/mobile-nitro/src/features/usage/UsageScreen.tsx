@@ -40,7 +40,7 @@ import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-r
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { presentationsWithProvidersIgnoringCheckedAtAtom } from "../../state/environments.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { useWrappedUnopened } from "../../state/wrappedNotice.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
@@ -82,8 +82,10 @@ const WINDOW_OPTIONS = [
 const CHART_HEIGHT = 156;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
+type BlockEntry = { readonly key: string; readonly node: ReactNode; readonly signature?: string };
 type BlockItem = { readonly node: ReactNode; readonly signature?: string };
 type Blocks = { block: BlockItem };
+const EMPTY_BLOCKS: readonly BlockEntry[] = [];
 const renderers: ListRenderers<Blocks> = { block: ({ item }) => item.data.node };
 const sameBlock = (left: BlockItem, right: BlockItem) =>
   left.signature !== undefined && right.signature !== undefined
@@ -110,7 +112,6 @@ export function UsageScreen() {
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
   const isWrappedUnopened = useWrappedUnopened();
   const m = useMessages();
-  const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(18);
   const [view, setView] = useState<UsageView>("limits");
@@ -121,38 +122,47 @@ export function UsageScreen() {
   const showingLimits = view === "limits";
   const accessPending = useAtomValue(usageAccessPendingAtom);
   const loadsUsage = !showingLimits || accessPending;
-  const resolvedWindowSelection =
-    loadsUsage && windowSelection === null ? { days: 30, window: makeWindow(30) } : windowSelection;
-  const windowDays = resolvedWindowSelection?.days ?? 30;
-  const window = resolvedWindowSelection?.window ?? null;
+  if (loadsUsage && windowSelection === null) {
+    setWindowSelection({ days: 30, window: makeWindow(30) });
+  }
+  const windowDays = windowSelection?.days ?? 30;
+  const window = windowSelection?.window ?? null;
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
-  const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
-    window,
-    selectedEnvironmentIds,
-    hiddenProviders,
-    loadsUsage,
-  );
-  const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
-    environment.accessRequests.map(({ instanceId, driver }) => ({
-      environmentId: environment.environmentId,
-      environmentLabel: environment.label,
-      instanceId,
-      driver,
-    })),
-  );
+  const {
+    merged: answeredUsage,
+    environments,
+    selectedEnvironments,
+    shown,
+    refresh,
+  } = useUsage(window, selectedEnvironmentIds, hiddenProviders, loadsUsage);
+  const merged = shown?.merged ?? answeredUsage;
+  const shownWindow = shown?.window ?? window;
+  const shownEnvironments = shown?.environments ?? selectedEnvironments;
+  const shownHourly = shownWindow?.resolution === "hour";
+  const showingKept = shown !== null && shown.window !== window;
+  const accessBlock = useMemo<BlockEntry | null>(() => {
+    const prompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
+      environment.accessRequests.map(({ instanceId, driver }) => ({
+        environmentId: environment.environmentId,
+        environmentLabel: environment.label,
+        instanceId,
+        driver,
+      })),
+    );
+    if (prompts.length === 0) return null;
+    return {
+      key: "access",
+      node: <UsageAccessCard prompts={prompts} />,
+      signature: JSON.stringify(prompts),
+    };
+  }, [selectedEnvironments]);
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
-  const sourceMessages = showingLimits
-    ? []
-    : usageSourceMessages(
-        selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-        m,
-      );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -160,16 +170,6 @@ export function UsageScreen() {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const progress = showingLimits
-    ? { label: null, dimmed: false }
-    : usageProgress(
-        selectedEnvironments,
-        {
-          refreshing: refreshingUsage,
-          providerLabel,
-        },
-        m,
-      );
 
   const selectView = useCallback((next: UsageView) => {
     if (next !== "limits") {
@@ -177,8 +177,14 @@ export function UsageScreen() {
     }
     setView(next);
   }, []);
-  const selectWindow = (days: number) =>
-    setWindowSelection({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
+  const selectWindow = useCallback(
+    (days: number) =>
+      setWindowSelection({
+        days,
+        window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
+      }),
+    [],
+  );
   const refreshWindow = () => {
     if (refreshingRef.current) return;
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
@@ -198,21 +204,6 @@ export function UsageScreen() {
       setRefreshingUsage(false);
     });
   };
-
-  const chartDays =
-    window === null
-      ? []
-      : isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
-        ? enumerateHourStarts(window.sinceTime, window.untilTime)
-        : enumerateDays(window.sinceDay, window.untilDay);
-  const chartTotals: readonly DailyTotals[] = isPast24Hours
-    ? merged.hourly.map((hour) => ({
-        day: hour.hourStart,
-        costUsd: hour.costUsd,
-        totalTokens: hour.totalTokens,
-        byProvider: hour.byProvider,
-      }))
-    : merged.daily;
 
   const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
   const selectEnvironment = (id: EnvironmentId | null) =>
@@ -264,65 +255,59 @@ export function UsageScreen() {
     ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
   ];
 
-  const blocks: { key: string; node: ReactNode; signature?: string }[] = [];
-  const add = (key: string, node: ReactNode, signature?: string) =>
-    blocks.push(signature === undefined ? { key, node } : { key, node, signature });
-  const muted = (key: string, text: string) =>
-    add(
-      key,
-      <Text
-        fontSize={16}
-        color={theme.secondary}
-        textAlign="center"
-        numberOfLines={0}
-        layout={{ paddingTop: 64, paddingBottom: 64 }}
-      >
-        {text}
-      </Text>,
-    );
-
-  add(
-    "wrapped",
-    <View layout={{ paddingBottom: 12 }}>
-      <Pressable
-        onPress={() => navigation.navigate("Wrapped")}
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingLeft: 16,
-          paddingRight: 16,
-          paddingTop: 14,
-          paddingBottom: 14,
-          gap: 12,
-        }}
-        style={{
-          background: theme.groupedCard,
-          cornerRadius: 24,
-          cornerCurve: "continuous",
-        }}
-      >
-        <View layout={{ flex: 1, gap: 2 }}>
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Text fontSize={12} fontWeight="semibold" color={theme.primaryText}>
-              {m(msg("Wrapped 2026"))}
+  const wrappedBlock = useMemo(
+    () => (
+      <View layout={{ paddingBottom: 12 }}>
+        <Pressable
+          onPress={() => navigation.navigate("Wrapped")}
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingLeft: 16,
+            paddingRight: 16,
+            paddingTop: 14,
+            paddingBottom: 14,
+            gap: 12,
+          }}
+          style={{
+            background: theme.groupedCard,
+            cornerRadius: 24,
+            cornerCurve: "continuous",
+          }}
+        >
+          <View layout={{ flex: 1, gap: 2 }}>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text fontSize={12} fontWeight="semibold" color={theme.primaryText}>
+                {m(msg("Wrapped 2026"))}
+              </Text>
+              {isWrappedUnopened ? (
+                <View
+                  layout={{ width: 8, height: 8 }}
+                  style={{ background: theme.primary, cornerRadius: 4 }}
+                />
+              ) : null}
+            </View>
+            <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
+              {m(msg("See your year across connected machines"))}
             </Text>
-            {isWrappedUnopened ? (
-              <View
-                layout={{ width: 8, height: 8 }}
-                style={{ background: theme.primary, cornerRadius: 4 }}
-              />
-            ) : null}
           </View>
-          <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
-            {m(msg("See your year across connected machines"))}
+          <Text fontSize={14} fontWeight="medium" color={theme.tertiary}>
+            ›
           </Text>
-        </View>
-        <Text fontSize={14} fontWeight="medium" color={theme.tertiary}>
-          ›
-        </Text>
-      </Pressable>
-    </View>,
+        </Pressable>
+      </View>
+    ),
+    [
+      isWrappedUnopened,
+      m,
+      navigation,
+      theme.foreground,
+      theme.groupedCard,
+      theme.primary,
+      theme.primaryText,
+      theme.tertiary,
+    ],
   );
 
   const viewBlock = useMemo(
@@ -347,13 +332,51 @@ export function UsageScreen() {
     selectedEnvironmentIds,
   });
 
-  add("view", viewBlock);
+  const usageBlocks = useMemo<readonly BlockEntry[]>(() => {
+    if (showingLimits || accessBlock !== null || shownWindow === null) return EMPTY_BLOCKS;
+    const list: BlockEntry[] = [];
+    const add = (key: string, node: ReactNode, signature?: string) =>
+      list.push(signature === undefined ? { key, node } : { key, node, signature });
+    const muted = (key: string, text: string) =>
+      add(
+        key,
+        <Text
+          fontSize={16}
+          color={theme.secondary}
+          textAlign="center"
+          numberOfLines={0}
+          layout={{ paddingTop: 64, paddingBottom: 64 }}
+        >
+          {text}
+        </Text>,
+      );
 
-  if (accessPrompts.length > 0) {
-    add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
-  } else if (showingLimits) {
-    for (const block of limitBlocks) blocks.push(block);
-  } else if (window !== null) {
+    const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
+    const sourceMessages = usageSourceMessages(
+      shownEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
+      m,
+    );
+    const progress = usageProgress(
+      showingKept ? shownEnvironments : selectedEnvironments,
+      {
+        refreshing: refreshingUsage || showingKept,
+        providerLabel,
+      },
+      m,
+    );
+    const chartDays =
+      shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
+        ? enumerateHourStarts(shownWindow.sinceTime, shownWindow.untilTime)
+        : enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
+    const chartTotals: readonly DailyTotals[] = shownHourly
+      ? merged.hourly.map((hour) => ({
+          day: hour.hourStart,
+          costUsd: hour.costUsd,
+          totalTokens: hour.totalTokens,
+          byProvider: hour.byProvider,
+        }))
+      : merged.daily;
+
     add(
       "window",
       <View layout={{ paddingTop: 10, paddingBottom: 12 }}>
@@ -378,7 +401,7 @@ export function UsageScreen() {
         </Text>,
       );
     }
-    if (isPending) {
+    if (shown === null) {
       muted("pending", m(msg("Scanning provider transcripts…")));
     } else if (selectedEnvironments.length === 0) {
       muted(
@@ -431,15 +454,15 @@ export function UsageScreen() {
             days={chartDays}
             daily={chartTotals}
             metric={metric}
-            isPast24Hours={isPast24Hours}
-            sinceDay={window.sinceDay}
-            untilDay={window.untilDay}
-            timeZone={window.timeZone}
+            isPast24Hours={shownHourly}
+            sinceDay={shownWindow.sinceDay}
+            untilDay={shownWindow.untilDay}
+            timeZone={shownWindow.timeZone}
             progressLabel={progress.label}
           />,
         ),
       );
-      add("totals", dim(<TotalsSection merged={merged} isPast24Hours={isPast24Hours} />));
+      add("totals", dim(<TotalsSection merged={merged} isPast24Hours={shownHourly} />));
       if (metric === "cost" ? merged.costUsd > 0 : merged.totalTokens > 0) {
         add("breakdown", dim(<BreakdownSection merged={merged} metric={metric} />));
       }
@@ -456,7 +479,43 @@ export function UsageScreen() {
         );
       }
     }
-  }
+    return list;
+  }, [
+    accessBlock,
+    canReadDiagnostics,
+    environments.length,
+    hiddenProviders,
+    m,
+    merged,
+    metric,
+    refreshingUsage,
+    selectWindow,
+    selectedEnvironmentIds,
+    selectedEnvironments,
+    showingKept,
+    showingLimits,
+    shown,
+    shownEnvironments,
+    shownHourly,
+    shownWindow,
+    theme.secondary,
+    windowDays,
+  ]);
+
+  const blocks = useMemo<readonly BlockEntry[]>(() => {
+    const list: BlockEntry[] = [
+      { key: "wrapped", node: wrappedBlock },
+      { key: "view", node: viewBlock },
+    ];
+    if (accessBlock !== null) {
+      list.push(accessBlock);
+    } else if (showingLimits) {
+      for (const block of limitBlocks) list.push(block);
+    } else {
+      for (const block of usageBlocks) list.push(block);
+    }
+    return list;
+  }, [accessBlock, limitBlocks, showingLimits, usageBlocks, viewBlock, wrappedBlock]);
 
   const [rows] = useState(
     () =>
@@ -483,7 +542,7 @@ export function UsageScreen() {
             : { node: block.node, signature: block.signature },
       })),
     );
-  });
+  }, [blocks, rows]);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -552,7 +611,7 @@ function ChatGptUsageSummary(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const presentations = useAtomValue(presentationsWithProvidersIgnoringCheckedAtAtom);
   const usage = collectExternalUsageLinks(
     selectPresentations(presentations, props.selectedEnvironmentIds),
     m,

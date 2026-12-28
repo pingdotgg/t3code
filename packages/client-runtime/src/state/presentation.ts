@@ -1,11 +1,18 @@
 import type { MarkedText } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type {
+  ServerProviderUsageLimits,
+  UsageLimitSourceAccount,
+  UsageLimitSourceSnapshot,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
 import {
   resolveEnvironmentMachineKind,
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts/server";
+import { nextPendingWindowResetMs } from "@t3tools/shared/usageLimits";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -88,6 +95,182 @@ function sameConnection(
 
 function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
   return left.length === right.length && left.every((routeId, index) => right[index] === routeId);
+}
+
+export type PresentationServerConfig = Omit<ServerConfig, "hostPressure">;
+
+function sameShallowObject(
+  previous: Record<string, unknown>,
+  next: Record<string, unknown>,
+): boolean {
+  const nextKeys = Object.keys(next);
+  if (nextKeys.length !== Object.keys(previous).length) return false;
+  return nextKeys.every(
+    (key) => Object.hasOwn(previous, key) && Object.is(previous[key], next[key]),
+  );
+}
+
+/** Strips live-only `hostPressure` while keeping the prior reference when nothing else changed. */
+export function stripPresentationHostPressure(
+  config: ServerConfig | null,
+  previous: PresentationServerConfig | null = null,
+): PresentationServerConfig | null {
+  if (config === null) return null;
+  let next: PresentationServerConfig;
+  if (Object.hasOwn(config, "hostPressure")) {
+    const { hostPressure: _hostPressure, ...rest } = config;
+    next = rest;
+  } else {
+    next = config;
+  }
+  return previous !== null && sameShallowObject(previous, next) ? previous : next;
+}
+
+function sameObjectIgnoringCheckedAt(previous: object, next: object): boolean {
+  const before = previous as Record<string, unknown>;
+  const after = next as Record<string, unknown>;
+  const keys = Object.keys(after);
+  if (keys.length !== Object.keys(before).length) return false;
+  return keys.every((key) =>
+    key === "checkedAt"
+      ? Object.hasOwn(before, key)
+      : Object.hasOwn(before, key) && Object.is(before[key], after[key]),
+  );
+}
+
+// Cap how far held `checkedAt` can lag behind server verifications so an idle account that
+// later goes offline past `resetsAt` never overstates its stale-age notice by hours.
+const MAX_IGNORED_CHECKED_AT_DRIFT_MS = 15 * 60_000;
+
+function sameUsageLimitsIgnoringCheckedAt(
+  previous: ServerProviderUsageLimits,
+  next: ServerProviderUsageLimits,
+): boolean {
+  if (previous === next) return true;
+  if (!sameObjectIgnoringCheckedAt(previous, next)) return false;
+  if (nextPendingWindowResetMs(previous) !== nextPendingWindowResetMs(next)) return false;
+  const previousCheckedAtMs = Date.parse(previous.checkedAt);
+  const nextCheckedAtMs = Date.parse(next.checkedAt);
+  if (
+    Number.isFinite(previousCheckedAtMs) &&
+    Number.isFinite(nextCheckedAtMs) &&
+    nextCheckedAtMs - previousCheckedAtMs >= MAX_IGNORED_CHECKED_AT_DRIFT_MS
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function sameProviderIgnoringCheckedAt(previous: ServerProvider, next: ServerProvider): boolean {
+  if (previous === next) return true;
+  const before = previous as Record<string, unknown>;
+  const after = next as Record<string, unknown>;
+  const keys = Object.keys(after);
+  if (keys.length !== Object.keys(before).length) return false;
+  return keys.every((key) => {
+    if (key === "checkedAt") return Object.hasOwn(before, key);
+    if (!Object.hasOwn(before, key)) return false;
+    const left = before[key];
+    const right = after[key];
+    if (Object.is(left, right)) return true;
+    if (
+      key === "usageLimits" &&
+      previous.usageLimits !== undefined &&
+      next.usageLimits !== undefined
+    ) {
+      return sameUsageLimitsIgnoringCheckedAt(previous.usageLimits, next.usageLimits);
+    }
+    if (
+      key === "versionAdvisory" &&
+      typeof left === "object" &&
+      typeof right === "object" &&
+      left !== null &&
+      right !== null
+    ) {
+      return sameObjectIgnoringCheckedAt(left, right);
+    }
+    return false;
+  });
+}
+
+function sameUsageLimitSourceAccountIgnoringCheckedAt(
+  previous: UsageLimitSourceAccount,
+  next: UsageLimitSourceAccount,
+): boolean {
+  if (previous === next) return true;
+  const before = previous as Record<string, unknown>;
+  const after = next as Record<string, unknown>;
+  const keys = Object.keys(after);
+  if (keys.length !== Object.keys(before).length) return false;
+  return keys.every((key) => {
+    if (!Object.hasOwn(before, key)) return false;
+    if (key === "usageLimits") {
+      return sameUsageLimitsIgnoringCheckedAt(previous.usageLimits, next.usageLimits);
+    }
+    return Object.is(before[key], after[key]);
+  });
+}
+
+function sameUsageLimitSourceIgnoringCheckedAt(
+  previous: UsageLimitSourceSnapshot,
+  next: UsageLimitSourceSnapshot,
+): boolean {
+  if (previous === next) return true;
+  const before = previous as Record<string, unknown>;
+  const after = next as Record<string, unknown>;
+  const keys = Object.keys(after);
+  if (keys.length !== Object.keys(before).length) return false;
+  return keys.every((key) => {
+    if (key === "checkedAt") return Object.hasOwn(before, key);
+    if (!Object.hasOwn(before, key)) return false;
+    if (key === "accounts") {
+      return (
+        previous.accounts.length === next.accounts.length &&
+        next.accounts.every((account, index) =>
+          sameUsageLimitSourceAccountIgnoringCheckedAt(previous.accounts[index]!, account),
+        )
+      );
+    }
+    return Object.is(before[key], after[key]);
+  });
+}
+
+/** Ignores checkedAt; requires config projection to preserve unchanged nested references. */
+export function reuseProvidersIgnoringCheckedAt<T extends ServerProvider>(
+  previous: ReadonlyArray<T> | null,
+  next: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  if (previous === null) return next;
+  const previousById = new Map(previous.map((provider) => [provider.instanceId, provider]));
+  let same = previous.length === next.length;
+  const merged = next.map((provider, index) => {
+    const before = previousById.get(provider.instanceId);
+    const kept =
+      before !== undefined && sameProviderIgnoringCheckedAt(before, provider) ? before : provider;
+    if (kept !== previous[index]) same = false;
+    return kept;
+  });
+  return same ? previous : merged;
+}
+
+/** Ignores checkedAt; requires config projection to preserve unchanged nested references. */
+export function reuseUsageLimitSourcesIgnoringCheckedAt(
+  previous: UsageLimitSourceSnapshots | undefined,
+  next: UsageLimitSourceSnapshots | undefined,
+): UsageLimitSourceSnapshots | undefined {
+  if (previous === next || previous === undefined || next === undefined) return next;
+  if (previous.length !== next.length) return next;
+  let same = true;
+  const merged = next.map((source, index) => {
+    const prior = previous[index]!;
+    const kept =
+      prior.id === source.id && sameUsageLimitSourceIgnoringCheckedAt(prior, source)
+        ? prior
+        : source;
+    if (kept !== prior) same = false;
+    return kept;
+  });
+  return same ? previous : merged;
 }
 
 function withoutProviders(
@@ -246,6 +429,62 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     return previous !== null && mapsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("environment-presentations-with-providers"));
 
+  const presentationsWithProvidersIgnoringCheckedAtAtom = Atom.make((get) => {
+    const previous = Option.getOrNull(
+      get.self<ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>>(),
+    );
+    const next = new Map<EnvironmentId, EnvironmentPresentationWithProviders>();
+    for (const [environmentId, presentation] of get(presentationsWithProvidersAtom)) {
+      const prior = previous?.get(environmentId);
+      const serverConfig = presentation.serverConfig;
+      const priorConfig = prior?.serverConfig ?? null;
+      if (serverConfig === null) {
+        next.set(
+          environmentId,
+          prior !== undefined &&
+            prior.entry === presentation.entry &&
+            prior.connection === presentation.connection &&
+            prior.refusedRouteIds === presentation.refusedRouteIds &&
+            priorConfig === null
+            ? prior
+            : presentation,
+        );
+        continue;
+      }
+      const providers = reuseProvidersIgnoringCheckedAt(
+        priorConfig?.providers ?? null,
+        serverConfig.providers,
+      );
+      const usageLimitSources = reuseUsageLimitSourcesIgnoringCheckedAt(
+        priorConfig?.usageLimitSources,
+        serverConfig.usageLimitSources,
+      );
+      const mergedConfig =
+        providers === serverConfig.providers && usageLimitSources === serverConfig.usageLimitSources
+          ? serverConfig
+          : {
+              ...serverConfig,
+              providers,
+              ...(usageLimitSources === undefined ? {} : { usageLimitSources }),
+            };
+      const stabilizedConfig =
+        priorConfig !== null && sameShallowObject(priorConfig, mergedConfig)
+          ? priorConfig
+          : mergedConfig;
+      next.set(
+        environmentId,
+        prior !== undefined &&
+          prior.entry === presentation.entry &&
+          prior.connection === presentation.connection &&
+          prior.refusedRouteIds === presentation.refusedRouteIds &&
+          priorConfig === stabilizedConfig
+          ? prior
+          : { ...presentation, serverConfig: stabilizedConfig },
+      );
+    }
+    return previous !== null && mapsEqual(previous, next) ? previous : next;
+  }).pipe(Atom.withLabel("environment-presentations-with-providers-ignoring-checked-at"));
+
   return {
     presentationAtom,
     connectionAtom,
@@ -254,6 +493,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     serverConfigsAtom,
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,
+    presentationsWithProvidersIgnoringCheckedAtAtom,
   };
 }
 
@@ -299,7 +539,9 @@ export function projectEnvironmentConnectionSummary(
   };
 }
 
-function isExpectedOffline(environment: EnvironmentPresentation): boolean {
+export function isExpectedOffline(
+  environment: Pick<EnvironmentPresentation, "connection" | "serverConfig">,
+): boolean {
   return (
     environment.serverConfig?.environment.alwaysOn === false &&
     (environment.connection.phase === "connecting" ||

@@ -67,6 +67,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
       message: Schema.optional(TrimmedNonEmptyString),
     }),
   ),
+  /** Set when the most recent refresh attempt failed while keeping the last good bars. */
+  lastRefreshFailedAt: Schema.optional(IsoDateTime),
 });
 export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 

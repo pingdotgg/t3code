@@ -7,8 +7,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { deterministicUsageResetJitterMs } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -34,9 +39,11 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelManifest from "../ModelManifest.ts";
+import { shouldRefreshCodexProviderOnInterval } from "../CodexProvider.ts";
 import {
   createProviderVersionAdvisory,
   resolveLatestProviderVersion,
@@ -1074,5 +1081,240 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(skillHelpers.map((helper) => helper.closed)).toEqual([true, true]);
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     }),
+  );
+
+  it.effect(
+    "refreshes a ready Codex provider once via checkUsageLimits when weekly resetsAt elapses",
+    () =>
+      Effect.gen(function* () {
+        const t0 = yield* Clock.currentTimeMillis;
+        const resetsAt1Sec = Math.ceil((t0 + 60 * 60_000) / 1000);
+        const resetsAt1Ms = resetsAt1Sec * 1000;
+        const resetsAt2Sec = Math.ceil((t0 + 7 * 24 * 60 * 60_000) / 1000);
+        const instanceId = ProviderInstanceId.make("codex-expired-reset");
+        const jitterMs = deterministicUsageResetJitterMs(instanceId);
+
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-expired-reset-" });
+        yield* fs.writeFileString(
+          path.join(codexHome, "models_cache.json"),
+          JSON.stringify({ fetched_at: DateTime.formatIso(DateTime.makeUnsafe(t0)) }),
+        );
+        const host = yield* ProviderHost.ProviderHost;
+        const activeHost = ProviderHost.ProviderHost.of({
+          ...host,
+          shouldRunBackgroundWork: () => Effect.succeed(true),
+        });
+        const releaseInitialProbe = yield* Deferred.make<void>();
+
+        let modelListCalls = 0;
+        let rateLimitCalls = 0;
+        let nextPid = 910_000;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (ChildProcess.isStandardCommand(command) && command.command === "pgrep") {
+              const code = ChildProcessSpawner.ExitCode(1);
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Effect.succeed(code),
+                exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+            }
+            if (ChildProcess.isStandardCommand(command) && command.args.includes("--version")) {
+              const code = ChildProcessSpawner.ExitCode(0);
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(2),
+                exitCode: Effect.succeed(code),
+                exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+            }
+            const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+            const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+            const close = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+              Effect.andThen(Queue.end(output)),
+              Effect.asVoid,
+            );
+            yield* Effect.addFinalizer(() => close);
+            const respond = (id: unknown, result: unknown) =>
+              Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
+            nextPid += 1;
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(nextPid),
+              exitCode: Deferred.await(exited),
+              exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
+              isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
+              kill: () => close,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.forEach((chunk: string | Uint8Array) =>
+                Effect.forEach(
+                  (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                    .split("\n")
+                    .filter(Boolean),
+                  (line) => {
+                    const frame = JSON.parse(line) as {
+                      readonly id?: number;
+                      readonly method: string;
+                    };
+                    if (frame.id === undefined) return Effect.void;
+                    if (frame.method === "initialize") {
+                      return Deferred.await(releaseInitialProbe).pipe(
+                        Effect.andThen(
+                          respond(frame.id, {
+                            codexHome,
+                            platformFamily: "unix",
+                            platformOs: "linux",
+                            userAgent: "codex/0.156.1",
+                          }),
+                        ),
+                      );
+                    }
+                    if (frame.method === "plugin/installed") {
+                      return respond(frame.id, { marketplaces: [], marketplaceLoadErrors: [] });
+                    }
+                    if (frame.method === "account/read") {
+                      return respond(frame.id, {
+                        account: {
+                          type: "chatgpt",
+                          email: "codex@example.com",
+                          planType: "pro",
+                        },
+                        requiresOpenaiAuth: true,
+                      });
+                    }
+                    if (frame.method === "model/list") {
+                      modelListCalls += 1;
+                      return respond(frame.id, { data: [] });
+                    }
+                    if (frame.method === "skills/list") {
+                      return respond(frame.id, { data: [] });
+                    }
+                    if (frame.method === "config/read") {
+                      return respond(frame.id, { config: {}, origins: {} });
+                    }
+                    if (frame.method === "configRequirements/read") {
+                      return respond(frame.id, { requirements: null });
+                    }
+                    if (frame.method === "account/rateLimits/read") {
+                      rateLimitCalls += 1;
+                      const isInitial = rateLimitCalls === 1;
+                      return respond(frame.id, {
+                        accountId: "acct_1",
+                        rateLimits: {
+                          planType: "pro",
+                          primary: null,
+                          secondary: {
+                            usedPercent: isInitial ? 100 : 0,
+                            windowDurationMins: 7 * 24 * 60,
+                            resetsAt: isInitial ? resetsAt1Sec : resetsAt2Sec,
+                          },
+                        },
+                      });
+                    }
+                    return respond(frame.id, {});
+                  },
+                  { discard: true },
+                ),
+              ),
+              stdout: Stream.fromQueue(output),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+
+        const instance = yield* CodexDriver.create({
+          instanceId,
+          displayName: "Codex expired reset",
+          enabled: true,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+        }).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, activeHost),
+          Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: () => Stream.never,
+          }),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({}))),
+            ),
+          ),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const published = yield* Queue.unbounded<ServerProvider>();
+        yield* Effect.forkChild(
+          instance.snapshot.streamChanges.pipe(
+            Stream.runForEach((snapshot) => Queue.offer(published, snapshot)),
+          ),
+          { startImmediately: true },
+        );
+        const takeMatching = (predicate: (snapshot: ServerProvider) => boolean) =>
+          Effect.gen(function* () {
+            while (true) {
+              const snapshot = yield* Queue.take(published);
+              if (predicate(snapshot)) return snapshot;
+            }
+          });
+
+        yield* Deferred.succeed(releaseInitialProbe, undefined);
+        const initial = yield* takeMatching(
+          (snapshot) => snapshot.status === "ready" && snapshot.usageLimits?.windows.length === 1,
+        );
+        expect(initial.status).toBe("ready");
+        expect(initial.auth.status).toBe("authenticated");
+        expect(shouldRefreshCodexProviderOnInterval(initial)).toBe(false);
+        expect(initial.usageLimits?.windows[0]?.usedPercent).toBe(100);
+        const initialModelListCalls = modelListCalls;
+        expect(initialModelListCalls).toBeGreaterThan(0);
+        expect(rateLimitCalls).toBe(1);
+
+        // Ready Codex skips interval refreshes; nothing fires until resetsAt + jitter elapses.
+        yield* TestClock.adjust(Duration.millis(resetsAt1Ms - t0));
+        expect(rateLimitCalls).toBe(1);
+        expect(modelListCalls).toBe(initialModelListCalls);
+        yield* TestClock.adjust(Duration.millis(jitterMs - 1));
+        expect(rateLimitCalls).toBe(1);
+
+        // Crossing resetsAt + jitter fires a single lightweight checkUsageLimits refresh.
+        yield* TestClock.adjust(Duration.millis(1));
+        const refreshed = yield* takeMatching(
+          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 0,
+        );
+        expect(rateLimitCalls).toBe(2);
+        expect(modelListCalls).toBe(initialModelListCalls);
+        expect(refreshed.usageLimits?.windows[0]?.usedPercent).toBe(0);
+        expect(refreshed.usageLimits?.windows[0]?.resetsAt).toBe(
+          DateTime.formatIso(DateTime.makeUnsafe(resetsAt2Sec * 1000)),
+        );
+
+        // No further refreshes fire afterward.
+        yield* TestClock.adjust("2 hours");
+        expect(rateLimitCalls).toBe(2);
+        expect(modelListCalls).toBe(initialModelListCalls);
+      }).pipe(Effect.scoped),
   );
 });

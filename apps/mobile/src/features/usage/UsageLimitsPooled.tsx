@@ -13,12 +13,14 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
+  type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatStaleLimitsNotice,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
@@ -34,7 +36,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
-import { environmentPresentations } from "../../state/presentation";
+import { presentationsWithProvidersIgnoringCheckedAtAtom } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
@@ -145,18 +147,21 @@ function PaceGap({
   );
 }
 
-function AccountSegment({
+function HatchedAccountSegment({
   remaining,
+  displayed,
   color,
-  refillPercent,
-  solid = false,
+  effectiveRefill,
+  opacity,
+  showUsed,
 }: {
   readonly remaining: number;
+  readonly displayed: number;
   readonly color: string;
-  readonly refillPercent: number;
-  readonly solid?: boolean;
+  readonly effectiveRefill: number;
+  readonly opacity: number;
+  readonly showUsed: boolean;
 }) {
-  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const patternId = useId().replace(/:/g, "");
   const [size, setSize] = useState({ width: 0, height: 0 });
   return (
@@ -180,28 +185,63 @@ function AccountSegment({
             </Pattern>
           </Defs>
           <Rect
-            width={(size.width * usageLimitDisplayPercent(remaining, showUsed)) / 100}
+            width={(size.width * displayed) / 100}
             height={size.height}
             fill={color}
-            opacity={solid ? 0.85 : 0.35}
+            opacity={opacity}
           />
-          {refillPercent > 0 ? (
-            <Rect
-              x={
-                (size.width *
-                  (showUsed
-                    ? Math.max(0, 100 - remaining - refillPercent)
-                    : 100 - Math.min(100 - remaining, refillPercent))) /
-                100
-              }
-              width={(size.width * Math.min(100 - remaining, refillPercent)) / 100}
-              height={size.height}
-              fill={`url(#${patternId})`}
-            />
-          ) : null}
+          <Rect
+            x={
+              (size.width *
+                (showUsed
+                  ? Math.max(0, 100 - remaining - effectiveRefill)
+                  : 100 - effectiveRefill)) /
+              100
+            }
+            width={(size.width * effectiveRefill) / 100}
+            height={size.height}
+            fill={`url(#${patternId})`}
+          />
         </Svg>
       ) : null}
     </View>
+  );
+}
+
+function AccountSegment({
+  remaining,
+  color,
+  refillPercent,
+  solid = false,
+}: {
+  readonly remaining: number;
+  readonly color: string;
+  readonly refillPercent: number;
+  readonly solid?: boolean;
+}) {
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
+  const effectiveRefill = refillPercent > 0 ? Math.min(100 - remaining, refillPercent) : 0;
+  const opacity = solid ? 0.85 : 0.35;
+  if (effectiveRefill <= 0) {
+    return (
+      <View pointerEvents="none" className="absolute inset-0 flex-row">
+        {displayed > 0 ? (
+          <View className="h-full" style={{ flex: displayed, backgroundColor: color, opacity }} />
+        ) : null}
+        {displayed < 100 ? <View style={{ flex: 100 - displayed }} /> : null}
+      </View>
+    );
+  }
+  return (
+    <HatchedAccountSegment
+      remaining={remaining}
+      displayed={displayed}
+      color={color}
+      effectiveRefill={effectiveRefill}
+      opacity={opacity}
+      showUsed={showUsed}
+    />
   );
 }
 
@@ -560,6 +600,38 @@ function PoolWindowRow({
   );
 }
 
+function poolStaleNotices(
+  pool: LimitPool,
+  now: number,
+  resolve: MessageResolver,
+): ReadonlyArray<{ readonly key: string; readonly text: string; readonly failed: boolean }> {
+  const entries = pool.accounts.flatMap((account) => {
+    const text = formatStaleLimitsNotice(account.limits, now, resolve);
+    return text === null
+      ? []
+      : [{ account, text, failed: account.limits.lastRefreshFailedAt !== undefined }];
+  });
+  if (entries.length === 0) return [];
+  const uniqueTexts = new Set(entries.map((entry) => entry.text));
+  if (
+    uniqueTexts.size === 1 &&
+    (pool.accounts.length === 1 || entries.length === pool.accounts.length)
+  ) {
+    const first = entries[0]!;
+    return [{ key: first.text, text: first.text, failed: entries.some((entry) => entry.failed) }];
+  }
+  const seen = new Set<string>();
+  const notices: Array<{ readonly key: string; readonly text: string; readonly failed: boolean }> =
+    [];
+  for (const entry of entries) {
+    const text = `${accountName(entry.account, resolve)}: ${entry.text}`;
+    if (seen.has(text)) continue;
+    seen.add(text);
+    notices.push({ key: entry.account.key, text, failed: entry.failed });
+  }
+  return notices;
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -573,7 +645,7 @@ export function UsageLimitsSection({
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const presentations = useAtomValueWhileVisible(
-    environmentPresentations.presentationsWithProvidersAtom,
+    presentationsWithProvidersIgnoringCheckedAtAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
   const selected =
@@ -663,6 +735,7 @@ export function UsageLimitsSection({
             pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
         }));
         const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
+        const staleNotices = poolStaleNotices(pool, now, m);
         return (
           <View
             key={pool.driver}
@@ -685,6 +758,22 @@ export function UsageLimitsSection({
                 wide={wide}
               />
             ))}
+            {staleNotices.length > 0 ? (
+              <View className="gap-1">
+                {staleNotices.map((notice) => (
+                  <Text
+                    key={notice.key}
+                    className={
+                      notice.failed
+                        ? "text-xs text-warning-foreground"
+                        : "text-xs text-foreground-muted"
+                    }
+                  >
+                    {notice.text}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
           </View>
         );
       })}
@@ -752,7 +841,7 @@ type AccountScreenProps = StaticScreenProps<{
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const insets = useSafeAreaInsets();
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const presentations = useAtomValue(presentationsWithProvidersIgnoringCheckedAtAtom);
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
   const now = useNowMinuteMs();
   const selectedIds =
@@ -771,6 +860,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
+  const staleNotice = account ? formatStaleLimitsNotice(account.limits, now, m) : null;
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -855,6 +946,17 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <T>
                     Restores <Var>{reset.restoresPercent}</Var>% of the pool
                   </T>
+                </Text>
+              ) : null}
+              {staleNotice ? (
+                <Text
+                  className={
+                    account.limits.lastRefreshFailedAt !== undefined
+                      ? "text-sm text-warning-foreground"
+                      : "text-sm text-foreground-muted"
+                  }
+                >
+                  {staleNotice}
                 </Text>
               ) : null}
             </View>

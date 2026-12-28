@@ -1,9 +1,17 @@
-import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  AuthDiagnosticsReadScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+} from "@t3tools/contracts/auth";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
+import {
+  hasPendingUsageAccessPrompt,
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+} from "./usageAccess.ts";
 
 describe("resolveUsageAccess", () => {
   it.each(["offline"] as const)(
@@ -21,6 +29,39 @@ describe("resolveUsageAccess", () => {
 
   it.each(["connected"] as const)("waits for a session check while %s", (connectionPhase) => {
     expect(resolveUsageAccess({ connectionPhase, session: null, hasSessionError: false })).toEqual({
+      canReadDiagnostics: false,
+      isPending: true,
+      error: null,
+    });
+  });
+
+  it.each(["connecting", "reconnecting"] as const)(
+    "marks expected-offline %s machines non-pending immediately",
+    (connectionPhase) => {
+      expect(
+        resolveUsageAccess({
+          connectionPhase,
+          session: null,
+          hasSessionError: false,
+          isExpectedOffline: true,
+        }),
+      ).toEqual({
+        canReadDiagnostics: false,
+        isPending: false,
+        error: "This environment is not connected.",
+      });
+    },
+  );
+
+  it("still waits for a session check once an expected-offline machine is connected", () => {
+    expect(
+      resolveUsageAccess({
+        connectionPhase: "connected",
+        session: null,
+        hasSessionError: false,
+        isExpectedOffline: true,
+      }),
+    ).toEqual({
       canReadDiagnostics: false,
       isPending: true,
       error: null,
@@ -90,5 +131,43 @@ describe("unansweredUsageAccessRequests", () => {
         (entry) => entry.instanceId,
       ),
     ).toEqual([custom]);
+  });
+});
+
+describe("hasPendingUsageAccessPrompt", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const fullSession = {
+    authenticated: true,
+    scopes: [AuthDiagnosticsReadScope, AuthProvidersManageScope],
+    auth: { serverUpdateScope: "environment:maintain" },
+  };
+  const readOnlySession = {
+    authenticated: true,
+    scopes: [AuthDiagnosticsReadScope],
+    auth: { serverUpdateScope: "environment:maintain" },
+  };
+  const makeConfig = (usageAccess?: "allowed" | "denied") =>
+    ({
+      settings: {
+        providerInstances:
+          usageAccess === undefined ? {} : { [codex]: { driver: "codex", usageAccess } },
+      },
+      providers: [{ instanceId: codex, driver: ProviderDriverKind.make("codex"), enabled: true }],
+    }) as unknown as ServerConfig;
+
+  it("returns true only for a connected environment with read + manage scopes and an unanswered provider", () => {
+    expect(
+      hasPendingUsageAccessPrompt([
+        { connectionPhase: "offline", session: fullSession, config: makeConfig() },
+        { connectionPhase: "connected", session: readOnlySession, config: makeConfig() },
+        { connectionPhase: "connected", session: fullSession, config: makeConfig("allowed") },
+      ]),
+    ).toBe(false);
+
+    expect(
+      hasPendingUsageAccessPrompt([
+        { connectionPhase: "connected", session: fullSession, config: makeConfig() },
+      ]),
+    ).toBe(true);
   });
 });

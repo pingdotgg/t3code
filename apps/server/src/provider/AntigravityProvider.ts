@@ -12,12 +12,14 @@ import type {
 } from "@t3tools/contracts/server";
 import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { hasExpiredUsageWindow, nextPendingWindowResetMs } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -372,8 +374,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
-  const usageRead = yield* FiberHandle.make();
+  const usageRead = yield* FiberHandle.make<void, never>();
+  let activeUsagePublish: Fiber.Fiber<void, never> | undefined;
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
+  const getPublished = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
   // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
@@ -407,35 +411,101 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
         Effect.flatMap((result: AntigravityUsageResult) =>
-          SubscriptionRef.update(metadata, (state) => {
+          SubscriptionRef.modify(metadata, (state) => {
             const { cliEmail, ...probed } = result;
             const { draft } = state;
             const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
-            return {
-              ...state,
-              // An older health check or session must not relabel these windows.
-              authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
-              draft: {
-                ...draft,
-                auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
-                usageLimits: cliRead
-                  ? probed
-                  : resolveUsageLimitsAfterProbe({
-                      published: draft.usageLimits,
-                      probed,
-                    }),
+            const nextUsageLimits = cliRead
+              ? probed
+              : resolveUsageLimitsAfterProbe({
+                  published: draft.usageLimits,
+                  probed,
+                });
+            const nextEmail = cliRead ? cliEmail : draft.auth.email;
+            const authRevision = cliRead ? state.authRevision + 1 : state.authRevision;
+            return [
+              {
+                previousUsageLimits: draft.usageLimits,
+                nextUsageLimits,
+                nextEmail,
+                authRevision,
               },
-            };
+              {
+                ...state,
+                // An older health check or session must not relabel these windows.
+                authRevision,
+                draft: {
+                  ...draft,
+                  auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
+                  usageLimits: nextUsageLimits,
+                },
+              },
+            ] as const;
           }),
         ),
-        // Enrichment cannot change published limits; a health check publishes them.
-        Effect.andThen(
-          Deferred.await(republish).pipe(
-            Effect.flatten,
-            Effect.provideService(PublishingUsage, true),
-            Effect.ignoreCause({ log: true }),
-            Effect.forkIn(scope),
-          ),
+        Effect.flatMap(({ previousUsageLimits, nextUsageLimits, nextEmail, authRevision }) =>
+          Effect.gen(function* () {
+            const publishFiber = yield* Effect.gen(function* () {
+              const current = yield* SubscriptionRef.get(metadata);
+              if (
+                current.authRevision !== authRevision ||
+                (!nextUsageLimits?.needsUsageAccess && current.draft.usageLimits?.needsUsageAccess)
+              ) {
+                return;
+              }
+              const published = yield* yield* Deferred.await(getPublished);
+              const sameEmail = published.auth.email?.toLowerCase() === nextEmail?.toLowerCase();
+              if (sameEmail) {
+                if (
+                  previousUsageLimits === nextUsageLimits &&
+                  published.usageLimits !== undefined
+                ) {
+                  return;
+                }
+                if (nextUsageLimits?.needsUsageAccess) {
+                  yield* (yield* Deferred.await(applyUsageLimits))({
+                    checkedAt: nextUsageLimits.checkedAt,
+                    windows: [],
+                    needsUsageAccess: true,
+                  });
+                  return;
+                }
+                if (
+                  current.draft.auth.status !== "unauthenticated" &&
+                  nextUsageLimits &&
+                  nextUsageLimits.windows.length > 0 &&
+                  !nextUsageLimits.unavailable &&
+                  !nextUsageLimits.externalUsage
+                ) {
+                  yield* (yield* Deferred.await(applyUsageLimits))({
+                    checkedAt: nextUsageLimits.checkedAt,
+                    windows: nextUsageLimits.windows,
+                    complete: true,
+                    ...(nextUsageLimits.lastRefreshFailedAt
+                      ? { lastRefreshFailedAt: nextUsageLimits.lastRefreshFailedAt }
+                      : {}),
+                  });
+                  return;
+                }
+              }
+              // Account switches and unavailable/external states require a health check to republish.
+              yield* Deferred.await(republish).pipe(
+                Effect.flatten,
+                Effect.provideService(PublishingUsage, true),
+              );
+            }).pipe(
+              Effect.ignoreCause({ log: true }),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (activeUsagePublish === publishFiber) {
+                    activeUsagePublish = undefined;
+                  }
+                }),
+              ),
+              Effect.forkIn(scope),
+            );
+            activeUsagePublish = publishFiber;
+          }),
         ),
       ),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
@@ -583,6 +653,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    refreshExpiredUsageLimits: refreshUsage().pipe(
+      Effect.andThen(FiberHandle.awaitEmpty(usageRead)),
+      Effect.andThen(
+        Effect.suspend(() => (activeUsagePublish ? Fiber.await(activeUsagePublish) : Effect.void)),
+      ),
+      Effect.asVoid,
+    ),
     enrichSnapshot: ({ getSnapshot: getPublished, publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),
@@ -603,6 +680,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
   });
   yield* Deferred.succeed(republish, managed.refresh);
+  yield* Deferred.succeed(getPublished, managed.getSnapshot);
   yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
 
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
@@ -858,10 +936,38 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       }: { readonly fresh?: boolean } = {}) {
         if (!settings.enabled || !options.probeUsage || usesCredentials) return;
         if (!(yield* usageAccess)) return yield* denyUsage;
-        if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
-        // The managed refresh skips unsupported or missing limits, including after CLI logout.
         const { draft } = yield* SubscriptionRef.get(metadata);
-        if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
+        if (!draft.installed || draft.auth.status === "unauthenticated") return;
+        if (!fresh) {
+          const limits = draft.usageLimits;
+          if (limits?.unavailable?.reason === "unsupported") return;
+          if (limits && !limits.needsUsageAccess && !limits.unavailable) {
+            const now = yield* Clock.currentTimeMillis;
+            const expired = hasExpiredUsageWindow(limits, now);
+            const ageMs = now - Date.parse(limits.checkedAt);
+            if (
+              !expired &&
+              Number.isFinite(ageMs) &&
+              ageMs >= 0 &&
+              ageMs < USAGE_REFRESH_INTERVAL_MS
+            ) {
+              return;
+            }
+            if (expired) {
+              const nextResetMs = nextPendingWindowResetMs(limits);
+              if (
+                lastUsageReadAt === undefined ||
+                (nextResetMs !== null && lastUsageReadAt < nextResetMs)
+              ) {
+                yield* refreshUsage();
+                return;
+              }
+            }
+          }
+          yield* refreshUsage(true);
+          return;
+        }
+        yield* refreshUsage();
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,

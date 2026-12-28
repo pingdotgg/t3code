@@ -14,6 +14,7 @@ import {
   type LimitPool,
   type LimitPresentations,
   limitsNotice as limitsNoticeWith,
+  nextPendingWindowResetMs,
   type ResetCreditChoice,
   resetCountdown,
 } from "./usageLimits.ts";
@@ -189,4 +190,35 @@ export function formatResetsIn(
   }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+/** @public */
+export function formatStaleLimitsNotice(
+  limits: ServerProviderUsageLimits,
+  now: number,
+  resolve: M = mSource,
+): string | null {
+  if (limits.unavailable || limits.needsUsageAccess || limits.windows.length === 0) {
+    return null;
+  }
+  const failed = limits.lastRefreshFailedAt !== undefined;
+  const nextResetMs = nextPendingWindowResetMs(limits);
+  const expiredPastGrace = nextResetMs !== null && now - nextResetMs >= MINUTE;
+  if (!failed && !expiredPastGrace) {
+    return null;
+  }
+  const checkedAtMs = Date.parse(limits.checkedAt);
+  const ageMs = Number.isFinite(checkedAtMs) ? Math.max(0, now - checkedAtMs) : null;
+  const age =
+    ageMs === null
+      ? null
+      : ageMs < MINUTE
+        ? resolve(msg("less than 1m ago"))
+        : resolve(msg`${{ age: formatDuration(ageMs, resolve) }} ago`);
+  if (failed) {
+    return age
+      ? resolve(msg`Could not refresh limits · last updated ${{ age }}`)
+      : resolve(msg("Could not refresh limits."));
+  }
+  return age ? resolve(msg`Last updated ${{ age }}`) : null;
 }

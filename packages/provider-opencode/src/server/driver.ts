@@ -61,6 +61,7 @@ import {
   type OpenCode2Model,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import {
   makeOpenCodeRuntimeProbe,
@@ -788,8 +789,20 @@ export const OpenCodeDriver: ProviderDriver<
           )
         : Effect.void;
 
+    const shouldSkipColdOpenCode2UsageRefresh = Effect.gen(function* () {
+      const runtime = yield* runtimeProbe.lastSuccess;
+      const server =
+        Option.isSome(runtime) &&
+        runtime.value.generation === "v2" &&
+        runtime.value.version !== unsupportedUsageVersion;
+      return server && !(yield* openCode2Server.isRunning);
+    });
+
+    const refreshExpiredUsageLimitsRef = yield* Deferred.make<Effect.Effect<void>>();
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<OpenCodeSettings>>({
+    const managedSnapshot = yield* makeManagedServerProvider<
+      ProviderSnapshotSettings<OpenCodeSettings>
+    >({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
@@ -807,17 +820,16 @@ export const OpenCodeDriver: ProviderDriver<
       checkProvider,
       checkUsageLimits,
       recoverUsageOnInterval: true,
-      // Starts no OpenCode 2 server only to reread limits: they refresh while a session keeps
-      // one up, and whenever the Usage page asks.
-      refreshUsageOnInterval: Effect.gen(function* () {
-        const runtime = yield* runtimeProbe.lastSuccess;
-        const server =
-          Option.isSome(runtime) &&
-          runtime.value.generation === "v2" &&
-          runtime.value.version !== unsupportedUsageVersion;
-        if (server && !(yield* openCode2Server.isRunning)) return undefined;
-        return yield* checkUsageLimits;
-      }),
+      // Starts no OpenCode 2 server for background or automatic (`fresh: false`) usage refreshes:
+      // limits refresh while a session keeps a server running, and on explicit (`fresh: true`) clicks.
+      refreshUsageOnInterval: shouldSkipColdOpenCode2UsageRefresh.pipe(
+        Effect.flatMap((skip) => (skip ? Effect.undefined : checkUsageLimits)),
+      ),
+      refreshExpiredUsageLimits: shouldSkipColdOpenCode2UsageRefresh.pipe(
+        Effect.flatMap((skip) =>
+          skip ? Effect.void : Deferred.await(refreshExpiredUsageLimitsRef).pipe(Effect.flatten),
+        ),
+      ),
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: Effect.fn("enrichSnapshot")(function ({
         settings,
@@ -885,6 +897,23 @@ export const OpenCodeDriver: ProviderDriver<
           }),
       ),
     );
+
+    yield* Deferred.succeed(
+      refreshExpiredUsageLimitsRef,
+      (managedSnapshot.refreshUsage?.() ?? Effect.void).pipe(Effect.ignoreCause({ log: true })),
+    );
+
+    const snapshot: ManagedServerProvider = {
+      ...managedSnapshot,
+      refreshUsage: Effect.fn("OpenCodeDriver.refreshUsage")(function* ({
+        fresh = false,
+      }: { readonly fresh?: boolean } = {}) {
+        if (!fresh && (yield* shouldSkipColdOpenCode2UsageRefresh)) {
+          return;
+        }
+        yield* managedSnapshot.refreshUsage?.({ fresh }) ?? Effect.void;
+      }),
+    };
 
     return {
       instanceId,

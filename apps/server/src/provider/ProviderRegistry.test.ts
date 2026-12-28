@@ -1807,6 +1807,7 @@ it.layer(
               }
 
               yield* registry.refreshInstance(instance.instanceId);
+              yield* registry.awaitPersisted ?? Effect.void;
               assert.deepStrictEqual(
                 (yield* readProviderStatusCache(filePath))?.models,
                 restarted ? retainedModels : refreshedProvider.models,
@@ -1814,6 +1815,7 @@ it.layer(
 
               yield* Ref.set(nextProvider, failedProvider);
               const afterFailure = yield* registry.refreshInstance(instance.instanceId);
+              yield* registry.awaitPersisted ?? Effect.void;
               assert.deepStrictEqual(afterFailure[0]?.models, retainedModels);
               assert.deepStrictEqual(
                 (yield* readProviderStatusCache(filePath))?.models,
@@ -1893,6 +1895,7 @@ it.layer(
             yield* Effect.gen(function* () {
               const registry = yield* ProviderRegistry.ProviderRegistry;
               assert.strictEqual((yield* registry.getProviders)[0]?.status, failedProvider.status);
+              yield* registry.awaitPersisted ?? Effect.void;
               assert.strictEqual(
                 (yield* readProviderStatusCache(filePath))?.status,
                 failedProvider.status,
@@ -2942,14 +2945,34 @@ it.layer(
             })),
           ).pipe(Layer.provide(NodeServices.layer));
 
+          const holdFirstStreamLookup = yield* Ref.make(false);
+          const firstStreamEntered = yield* Deferred.make<void>();
+          const releaseFirstStream = yield* Deferred.make<void>();
           const lookupsUntilHold = yield* Ref.make(Infinity);
           const staleDrained = yield* Deferred.make<void>();
           yield* Effect.gen(function* () {
             const registry = yield* ProviderRegistry.ProviderRegistry;
+            yield* registry.awaitPersisted ?? Effect.void;
             assert.strictEqual((yield* registry.getProviders)[0]?.version, "1.6.2");
+
+            // Gate both the background disk persist and the stream consumer so a newer publish
+            // overtakes a slow cache write AND a queued older stream snapshot.
+            const liveUpdates = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+            yield* registry.streamChanges.pipe(
+              Stream.runForEach((providers) => Queue.offer(liveUpdates, providers)),
+              Effect.forkScoped,
+            );
+            yield* Effect.yieldNow;
+
             yield* Ref.set(gated, true);
             yield* publish(make("1.6.2", 1));
             const streamWrite = yield* Queue.take(writes);
+            assert.strictEqual(
+              (yield* Queue.take(liveUpdates))[0]?.checkedAt,
+              make("1.6.2", 1).checkedAt,
+            );
+
+            yield* Ref.set(holdFirstStreamLookup, true);
             yield* publish({
               ...make("1.6.2", 2),
               versionAdvisory: {
@@ -2962,12 +2985,12 @@ it.layer(
                 message: null,
               },
             });
+            yield* Deferred.await(firstStreamEntered);
 
-            const update = yield* registry
-              .refreshAfterUpdate(driver, instanceId)
-              .pipe(Effect.forkChild);
-            const probeWrite = yield* Queue.take(writes);
-            assert.strictEqual((yield* registry.getProviders)[0]?.version, "1.6.3");
+            // refreshAfterUpdate commits and publishes 1.6.3 immediately even while streamWrite is blocked on disk.
+            const updated = yield* registry.refreshAfterUpdate(driver, instanceId);
+            assert.strictEqual(updated[0]?.version, "1.6.3");
+            assert.strictEqual((yield* Queue.take(liveUpdates))[0]?.version, "1.6.3");
             const failedUpdate = {
               status: "failed",
               startedAt: "2026-06-10T00:00:03.000Z",
@@ -2981,18 +3004,20 @@ it.layer(
               state: failedUpdate,
             });
 
-            // The older cache write finishes last, then the queued stale snapshot is handled.
-            yield* Ref.set(gated, false);
-            yield* Deferred.succeed(probeWrite, undefined);
-            assert.strictEqual((yield* Fiber.join(update))[0]?.version, "1.6.3");
-            // Only the stream looks the instance up from here: the stale entry, then the probe's.
-            yield* Ref.set(lookupsUntilHold, 2);
-            yield* Deferred.succeed(streamWrite, undefined);
+            // Now let the queued stale snapshot drain; committedSnapshotSeqs drops it and keeps failedUpdate.
+            yield* Ref.set(holdFirstStreamLookup, false);
+            yield* Ref.set(lookupsUntilHold, 1);
+            yield* Deferred.succeed(releaseFirstStream, undefined);
             yield* Deferred.await(staleDrained);
             const finalProvider = (yield* registry.getProviders)[0];
             assert.strictEqual(finalProvider?.version, "1.6.3");
             // The dropped snapshot says "current", which would otherwise clear the failure.
             assert.deepStrictEqual(finalProvider?.updateState, failedUpdate);
+
+            // Releasing the earlier disk write lets the single-flight persist loop drain latestToPersist (1.6.3).
+            yield* Ref.set(gated, false);
+            yield* Deferred.succeed(streamWrite, undefined);
+            yield* registry.awaitPersisted ?? Effect.void;
             const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
             const cached = yield* readProviderStatusCache(
               yield* resolveProviderStatusCachePath({
@@ -3010,6 +3035,12 @@ it.layer(
                     getInstance: (id) =>
                       Effect.gen(function* () {
                         if (id !== instanceId) return undefined;
+                        if (yield* Ref.get(holdFirstStreamLookup)) {
+                          yield* Ref.set(holdFirstStreamLookup, false);
+                          yield* Deferred.succeed(firstStreamEntered, undefined);
+                          yield* Deferred.await(releaseFirstStream);
+                          return instance;
+                        }
                         // Hold the streamed probe, or it would repair an overwritten version.
                         if ((yield* Ref.updateAndGet(lookupsUntilHold, (n) => n - 1)) === 0) {
                           yield* Deferred.succeed(staleDrained, undefined);
@@ -3154,6 +3185,7 @@ it.layer(
             "getProviders should hold the enriched snapshot, not the stale pending one refresh returned",
           ).toEqual([expect.objectContaining(enriched)]);
           expect(returned).toEqual([expect.objectContaining(enriched)]);
+          yield* registry.awaitPersisted ?? Effect.void;
           expect(yield* readProviderStatusCache(filePath)).toEqual(
             expect.objectContaining(enriched),
           );
@@ -3276,6 +3308,7 @@ it.layer(
             );
             yield* PubSub.publish(changes, authoritativeProvider);
             yield* Fiber.join(authoritativePersisted);
+            yield* registry.awaitPersisted ?? Effect.void;
             let cachedProvider = yield* readProviderStatusCache(filePath);
 
             assert.deepStrictEqual(cachedProvider?.models, [authoritativeProvider.models[0]!]);
@@ -3286,6 +3319,7 @@ it.layer(
             );
             yield* PubSub.publish(changes, failedProvider);
             yield* Fiber.join(failedPersisted);
+            yield* registry.awaitPersisted ?? Effect.void;
             cachedProvider = yield* readProviderStatusCache(filePath);
 
             assert.deepStrictEqual(cachedProvider?.models, [authoritativeProvider.models[0]!]);
@@ -4034,6 +4068,286 @@ it.layer(
           }),
         ),
       ),
+    );
+  });
+
+  describe("boot cache hydration consent & defect-safe persistence", () => {
+    it.effect(
+      "passes ServerSettings usageAccess into boot cache hydration for antigravity and claudeAgent",
+      () =>
+        Effect.gen(function* () {
+          const antigravityId = ProviderInstanceId.make("antigravity");
+          const antigravityDriver = ProviderDriverKind.make("antigravity");
+          const claudeId = ProviderInstanceId.make("claudeAgent");
+          const claudeDriver = ProviderDriverKind.make("claudeAgent");
+
+          const cachedAntigravity: ServerProvider = {
+            instanceId: antigravityId,
+            driver: antigravityDriver,
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated", email: "user@example.com" },
+            checkedAt: "2026-04-10T12:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+            usageLimits: {
+              checkedAt: "2026-04-10T11:55:00.000Z",
+              windows: [
+                { id: "gemini-session", kind: "session", label: "Session", usedPercent: 30 },
+              ],
+            },
+          };
+          const cachedClaude: ServerProvider = {
+            instanceId: claudeId,
+            driver: claudeDriver,
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated", email: "claude@example.com", workspaceId: "org-1" },
+            checkedAt: "2026-04-10T12:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+            usageLimits: {
+              checkedAt: "2026-04-10T11:55:00.000Z",
+              windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 20 }],
+              resetCredits: { availableCount: 1 },
+            },
+          };
+          const pendingFor = (cached: ServerProvider): ServerProvider => ({
+            ...cached,
+            auth: { status: "unknown" },
+            usageLimits: undefined,
+            checkedAt: "2026-04-11T00:00:00.000Z",
+          });
+          const makeAwaitingInstance = (fallback: ServerProvider): ProviderInstance => ({
+            instanceId: fallback.instanceId,
+            driverKind: fallback.driver,
+            continuationIdentity: {
+              driverKind: fallback.driver,
+              continuationKey: `${fallback.driver}:test`,
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: fallback.driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Effect.succeed(fallback),
+              isAwaitingFirstCheck: Effect.succeed(true),
+              refresh: Effect.succeed(fallback),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          });
+
+          const instances = [
+            makeAwaitingInstance(pendingFor(cachedAntigravity)),
+            makeAwaitingInstance(pendingFor(cachedClaude)),
+          ];
+          const changes = yield* PubSub.unbounded<void>();
+          const configLayer = ServerConfig.layerTest(process.cwd(), {
+            prefix: "t3-registry-usage-access-hydrate-",
+          }).pipe(Layer.provideMerge(NodeServices.layer));
+
+          yield* Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            for (const cached of [cachedAntigravity, cachedClaude]) {
+              const filePath = yield* resolveProviderStatusCachePath({
+                cacheDir: config.providerStatusCacheDir,
+                instanceId: cached.instanceId,
+              });
+              yield* writeProviderStatusCache({ filePath, provider: cached });
+            }
+
+            const bootWithAccess = (usageAccess: "denied" | "allowed") =>
+              Effect.scoped(
+                Effect.gen(function* () {
+                  const registry = yield* ProviderRegistry.ProviderRegistry;
+                  return yield* registry.getProviders;
+                }).pipe(
+                  Effect.provide(
+                    ProviderRegistry.layer.pipe(
+                      Layer.provide(layerUnusedMutator),
+                      Layer.provide(
+                        Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                          getInstance: (id) =>
+                            Effect.succeed(instances.find((i) => i.instanceId === id)),
+                          listInstances: Effect.succeed(instances),
+                          listUnavailable: Effect.succeed([]),
+                          streamChanges: Stream.fromPubSub(changes),
+                          subscribeChanges: PubSub.subscribe(changes),
+                        }),
+                      ),
+                      Layer.provide(
+                        ServerSettingsModule.layerTest({
+                          providerInstances: {
+                            [antigravityId]: {
+                              driver: antigravityDriver,
+                              enabled: true,
+                              usageAccess,
+                            },
+                            [claudeId]: {
+                              driver: claudeDriver,
+                              enabled: true,
+                              usageAccess,
+                            },
+                          },
+                        }),
+                      ),
+                      Layer.provide(ProviderLatestVersions.layer),
+                      Layer.provide(ModelManifest.layerTest),
+                    ),
+                  ),
+                ),
+              );
+
+            const deniedProviders = yield* bootWithAccess("denied");
+            const deniedAntigravity = deniedProviders.find((p) => p.instanceId === antigravityId)!;
+            const deniedClaude = deniedProviders.find((p) => p.instanceId === claudeId)!;
+            assert.isUndefined(deniedAntigravity.usageLimits);
+            assert.isUndefined(deniedAntigravity.auth.email);
+            assert.isUndefined(deniedClaude.auth.workspaceId);
+            assert.isUndefined(deniedClaude.usageLimits?.resetCredits);
+            assert.deepStrictEqual(
+              deniedClaude.usageLimits?.windows,
+              cachedClaude.usageLimits?.windows,
+            );
+
+            const allowedProviders = yield* bootWithAccess("allowed");
+            const allowedAntigravity = allowedProviders.find(
+              (p) => p.instanceId === antigravityId,
+            )!;
+            const allowedClaude = allowedProviders.find((p) => p.instanceId === claudeId)!;
+            assert.deepStrictEqual(allowedAntigravity.usageLimits, cachedAntigravity.usageLimits);
+            assert.strictEqual(allowedAntigravity.auth.email, "user@example.com");
+            assert.strictEqual(allowedClaude.auth.workspaceId, "org-1");
+            assert.deepStrictEqual(allowedClaude.usageLimits?.resetCredits, { availableCount: 1 });
+          }).pipe(Effect.provide(configLayer));
+        }),
+    );
+
+    it.effect(
+      "recovers from a defect during status cache persistence without wedging awaitPersisted",
+      () =>
+        Effect.gen(function* () {
+          const instanceId = ProviderInstanceId.make("codex");
+          const driver = ProviderDriverKind.make("codex");
+          const updates = yield* PubSub.unbounded<ServerProvider>();
+          const makeSnap = (version: string, second: number): ServerProvider => ({
+            instanceId,
+            driver,
+            enabled: true,
+            installed: true,
+            version,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: `2026-06-10T00:00:0${second}.000Z`,
+            models: [],
+            slashCommands: [],
+            skills: [],
+          });
+          const initialSnap = makeSnap("1.0.0", 0);
+          const currentRef = yield* Ref.make(initialSnap);
+          const shouldDie = yield* Ref.make(true);
+          const instance: ProviderInstance = {
+            instanceId,
+            driverKind: driver,
+            continuationIdentity: { driverKind: driver, continuationKey: "codex:defect" },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Ref.get(currentRef),
+              refresh: Ref.get(currentRef),
+              streamChanges: Stream.fromPubSub(updates),
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          };
+          const changes = yield* PubSub.unbounded<void>();
+          const defectFsLayer = Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, (fs) => ({
+              ...fs,
+              makeTempDirectory: (
+                ...args: Parameters<FileSystem.FileSystem["makeTempDirectory"]>
+              ) =>
+                Effect.gen(function* () {
+                  if (yield* Ref.get(shouldDie)) {
+                    return yield* Effect.die("simulated provider cache defect");
+                  }
+                  return yield* fs.makeTempDirectory(...args);
+                }),
+            })),
+          ).pipe(Layer.provide(NodeServices.layer));
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const registry = yield* ProviderRegistry.ProviderRegistry;
+              // Boot persist encountered a defect; awaitPersisted must not wedge.
+              yield* registry.awaitPersisted ?? Effect.void;
+
+              // Once defect clears, a subsequent update persists normally.
+              yield* Ref.set(shouldDie, false);
+              const nextSnap = makeSnap("1.0.1", 1);
+              yield* Ref.set(currentRef, nextSnap);
+              yield* registry.refreshInstance(instanceId);
+              yield* registry.awaitPersisted ?? Effect.void;
+
+              const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
+              const cached = yield* readProviderStatusCache(
+                yield* resolveProviderStatusCachePath({
+                  cacheDir: providerStatusCacheDir,
+                  instanceId,
+                }),
+              );
+              assert.strictEqual(cached?.version, "1.0.1");
+            }).pipe(
+              Effect.provide(
+                ProviderRegistry.layer.pipe(
+                  Layer.provide(layerUnusedMutator),
+                  Layer.provideMerge(
+                    Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                      getInstance: (id) => Effect.succeed(id === instanceId ? instance : undefined),
+                      listInstances: Effect.succeed([instance]),
+                      listUnavailable: Effect.succeed([]),
+                      streamChanges: Stream.fromPubSub(changes),
+                      subscribeChanges: PubSub.subscribe(changes),
+                    }),
+                  ),
+                  Layer.provideMerge(
+                    ServerConfig.layerTest(process.cwd(), {
+                      prefix: "t3-registry-persist-defect-",
+                    }),
+                  ),
+                  Layer.provideMerge(defectFsLayer),
+                  Layer.provideMerge(NodeServices.layer),
+                  Layer.provide(ServerSettingsModule.layerTest({})),
+                  Layer.provide(ProviderLatestVersions.layer),
+                  Layer.provide(ModelManifest.layerTest),
+                ),
+              ),
+            ),
+          );
+        }),
     );
   });
 });

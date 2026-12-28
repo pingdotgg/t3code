@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceId, ProviderUsageAccess } from "@t3tools/contracts/providerInstance";
 import {
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
@@ -64,6 +64,7 @@ export const isCachedProviderCorrelated = (input: {
 export const hydrateCachedProvider = (input: {
   readonly cachedProvider: ServerProvider;
   readonly fallbackProvider: ServerProvider;
+  readonly usageAccess?: ProviderUsageAccess | undefined;
 }): ServerProvider => {
   if (!isCachedProviderCorrelated(input)) {
     return input.fallbackProvider;
@@ -73,9 +74,44 @@ export const hydrateCachedProvider = (input: {
     !input.fallbackProvider.enabled ||
     input.cachedProvider.enabled !== input.fallbackProvider.enabled ||
     input.cachedProvider.auth.subscriptionSharing !==
-      input.fallbackProvider.auth.subscriptionSharing
+      input.fallbackProvider.auth.subscriptionSharing ||
+    (input.fallbackProvider.continuation?.groupKey !== undefined &&
+      input.cachedProvider.continuation?.groupKey !==
+        input.fallbackProvider.continuation.groupKey) ||
+    (input.fallbackProvider.auth.type !== undefined &&
+      input.cachedProvider.auth.type !== input.fallbackProvider.auth.type)
   ) {
     return input.fallbackProvider;
+  }
+
+  const usageAccessAllowed = input.usageAccess === "allowed";
+  const driver = String(input.cachedProvider.driver);
+
+  let auth = input.cachedProvider.auth;
+  if (!usageAccessAllowed) {
+    if (driver === "antigravity" && auth.email !== undefined) {
+      const { email: _email, ...restAuth } = auth;
+      auth = restAuth;
+    } else if (driver === "claudeAgent" && auth.workspaceId !== undefined) {
+      const { workspaceId: _workspaceId, ...restAuth } = auth;
+      auth = restAuth;
+    }
+  }
+
+  let usageLimits = input.cachedProvider.usageLimits;
+  if (usageLimits !== undefined) {
+    const isConsentOrExternalMarker =
+      usageLimits.needsUsageAccess === true || usageLimits.externalUsage !== undefined;
+    if (input.cachedProvider.auth.status !== "authenticated" && !isConsentOrExternalMarker) {
+      usageLimits = undefined;
+    } else if (!usageAccessAllowed) {
+      if ((driver === "antigravity" || driver === "opencode") && !isConsentOrExternalMarker) {
+        usageLimits = undefined;
+      } else if (driver === "claudeAgent" && usageLimits.resetCredits !== undefined) {
+        const { resetCredits: _resetCredits, ...restLimits } = usageLimits;
+        usageLimits = restLimits;
+      }
+    }
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
@@ -90,10 +126,11 @@ export const hydrateCachedProvider = (input: {
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,
-    auth: input.cachedProvider.auth,
+    auth,
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
+    ...(usageLimits !== undefined ? { usageLimits } : {}),
     // Not from a probe of this run. An older build can have saved it without an endpoint marker,
     // so analytics does not trust its model names. The first probe replaces it.
     modelsIncomplete: true,
@@ -149,6 +186,6 @@ export const writeProviderStatusCache = (input: {
   const { updateState: _updateState, ...cacheableProvider } = input.provider;
   return writeFileStringAtomically({
     filePath: input.filePath,
-    contents: `${JSON.stringify(cacheableProvider, null, 2)}\n`,
+    contents: JSON.stringify(cacheableProvider),
   });
 };

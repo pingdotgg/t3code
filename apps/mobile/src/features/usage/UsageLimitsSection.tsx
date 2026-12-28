@@ -20,7 +20,12 @@ import {
   usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  formatStaleLimitsNotice,
+  limitsNotice,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import * as Atom from "effect/reactivity/Atom";
@@ -40,7 +45,7 @@ import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
   limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
-  refreshEnvironmentLimits,
+  refreshEnvironmentsLimits,
 } from "./usageLimitsRefresh";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
@@ -201,6 +206,7 @@ export function AccountLimits(props: {
   const m = useMessages();
   if (!limits) return null;
   const notice = limitsNotice(limits, m);
+  const staleNotice = notice === null ? formatStaleLimitsNotice(limits, now, m) : null;
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
@@ -231,6 +237,17 @@ export function AccountLimits(props: {
           {limits.windows.map((window) => (
             <WindowRow key={window.id} window={window} color={color} now={now} />
           ))}
+          {staleNotice ? (
+            <Text
+              className={
+                limits.lastRefreshFailedAt !== undefined
+                  ? "text-xs text-warning-foreground"
+                  : "text-xs text-foreground-muted"
+              }
+            >
+              {staleNotice}
+            </Text>
+          ) : null}
         </View>
       )}
       {externalUsage ? (
@@ -371,10 +388,7 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
-  const refresh = () =>
-    Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(registry, environmentId)),
-    );
+  const refresh = () => refreshEnvironmentsLimits(registry, connectedIds);
   // Android RefreshControl needs a true-to-false cycle to stop, even with nothing to probe.
   const refreshManually = async () => {
     if (refreshingRef.current) return;

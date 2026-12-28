@@ -2,7 +2,9 @@ import { worstHostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
+  applyServerProviderUsageLimitsDeltas,
   applyUsageLimitSourceCheckStamps,
+  applyUsageLimitSourceDeltas,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
   type ServerConfig,
@@ -20,14 +22,36 @@ export interface ServerConfigProjection {
 }
 
 /**
- * Published themes, usage-limit sources and host pressure are current machine
- * state, so a cache could restore a set the machine no longer reports.
+ * Keeps cached usage-limit snapshots only for sources currently enabled in settings,
+ * preserving each snapshot's original `checkedAt`.
+ */
+export function filterEnabledUsageLimitSources(
+  config: ServerConfig,
+): ServerConfig["usageLimitSources"] {
+  const sources = config.usageLimitSources;
+  if (sources === undefined || sources.length === 0) return undefined;
+  const configured = config.settings?.usageLimitSources;
+  if (configured === undefined) return undefined;
+  const enabled = sources.filter(
+    (source) =>
+      Object.hasOwn(configured, source.id) &&
+      configured[source.id] !== undefined &&
+      configured[source.id]!.enabled !== false,
+  );
+  if (enabled.length === 0) return undefined;
+  return enabled.length === sources.length ? sources : enabled;
+}
+
+/**
+ * Published themes and host pressure are current machine state, so a cache could restore a set
+ * the machine no longer reports. Enabled usage-limit sources stay until live updates replace them.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
+  const usageLimitSources = filterEnabledUsageLimitSources(config);
   if (
     config.environmentThemes === undefined &&
-    config.usageLimitSources === undefined &&
-    config.hostPressure === undefined
+    config.hostPressure === undefined &&
+    usageLimitSources === config.usageLimitSources
   ) {
     return config;
   }
@@ -37,7 +61,7 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
     hostPressure: _pressure,
     ...rest
   } = config;
-  return rest;
+  return usageLimitSources === undefined ? rest : { ...rest, usageLimitSources };
 }
 
 /**
@@ -425,6 +449,36 @@ export function applyServerConfigProjection(
           latestEvent: event,
           source: "live",
         };
+      });
+    case "usageLimitsUpdated":
+      return Option.flatMap(current, (projection) => {
+        const { payload } = event;
+        let next = projection.config;
+        if (payload.providers !== undefined && payload.providers.length > 0) {
+          const providers = applyServerProviderUsageLimitsDeltas(next.providers, payload.providers);
+          if (providers !== null && providers !== next.providers) {
+            next = { ...next, providers };
+          }
+        }
+        if (
+          payload.usageLimitSources !== undefined &&
+          payload.usageLimitSources.length > 0 &&
+          next.usageLimitSources !== undefined
+        ) {
+          const usageLimitSources = applyUsageLimitSourceDeltas(
+            next.usageLimitSources,
+            payload.usageLimitSources,
+          );
+          if (usageLimitSources !== null && usageLimitSources !== next.usageLimitSources) {
+            next = { ...next, usageLimitSources };
+          }
+        }
+        if (next === projection.config) return current;
+        return Option.some({
+          config: next,
+          latestEvent: event,
+          source: "live",
+        });
       });
   }
 }

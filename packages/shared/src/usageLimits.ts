@@ -1027,6 +1027,51 @@ function resetMillis(window: ServerProviderUsageWindow): number | null {
   return Number.isFinite(at) ? at : null;
 }
 
+const FNV1A_OFFSET_BASIS = 0x811c9dc5;
+const FNV1A_PRIME = 0x01000193;
+
+/**
+ * Earliest finite window `resetsAt` strictly after `limits.checkedAt`.
+ * Requiring `resetsAt > checkedAt` prevents repeated refreshes once a post-reset check completes,
+ * even if a provider lags updating or omits a new `resetsAt`.
+ */
+export function nextPendingWindowResetMs(
+  limits: ServerProviderUsageLimits | undefined,
+): number | null {
+  if (!limits || limits.unavailable || limits.needsUsageAccess || limits.windows.length === 0) {
+    return null;
+  }
+  const checkedAtMs = Date.parse(limits.checkedAt);
+  if (!Number.isFinite(checkedAtMs)) return null;
+  let earliest: number | null = null;
+  for (const window of limits.windows) {
+    const resetsAtMs = resetMillis(window);
+    if (resetsAtMs === null || resetsAtMs <= checkedAtMs) continue;
+    if (earliest === null || resetsAtMs < earliest) {
+      earliest = resetsAtMs;
+    }
+  }
+  return earliest;
+}
+
+export function hasExpiredUsageWindow(
+  limits: ServerProviderUsageLimits | undefined,
+  now: number,
+): boolean {
+  const nextResetMs = nextPendingWindowResetMs(limits);
+  return nextResetMs !== null && nextResetMs <= now;
+}
+
+/** Deterministic post-reset jitter in 2_000..14_999 ms (FNV-1a 32-bit). */
+export function deterministicUsageResetJitterMs(key: string): number {
+  let hash = FNV1A_OFFSET_BASIS;
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= key.charCodeAt(index);
+    hash = Math.imul(hash, FNV1A_PRIME);
+  }
+  return 2_000 + ((hash >>> 0) % 13_000);
+}
+
 export function elapsedShare(window: ServerProviderUsageWindow, now: number): number | null {
   const resetsAt = resetMillis(window);
   if (resetsAt === null || window.windowDurationMins === undefined) return null;

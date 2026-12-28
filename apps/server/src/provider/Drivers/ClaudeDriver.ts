@@ -72,13 +72,64 @@ import {
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
+import {
+  claudeManagedSettingsPaths,
+  customClaudeApiEndpointHost,
+  readClaudeLaunchArgSettings,
+} from "./ClaudeSkills.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
+const decodeClaudeSettingsObject = Schema.decodeUnknownEffect(
+  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const CAPABILITIES_PROBE_TTL = Duration.minutes(5);
+const DIRECT_OAUTH_DISABLING_AUTH_TYPES = new Set([
+  "apiKey",
+  "customEndpoint",
+  "bedrock",
+  "cloudProvider",
+]);
+
+const isTruthyEnvFlag = (value: unknown): boolean => {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+  if (typeof value !== "string") return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized.length > 0 && normalized !== "0" && normalized !== "false";
+};
+
+const envOverridesDirectOAuth = (env: Readonly<Record<string, unknown>> | undefined): boolean => {
+  if (!env) return false;
+  const nonEmpty = (key: string) => typeof env[key] === "string" && env[key].trim().length > 0;
+  return (
+    nonEmpty("CLAUDE_CODE_OAUTH_TOKEN") ||
+    nonEmpty("ANTHROPIC_API_KEY") ||
+    nonEmpty("ANTHROPIC_AUTH_TOKEN") ||
+    isTruthyEnvFlag(env.CLAUDE_CODE_USE_BEDROCK) ||
+    isTruthyEnvFlag(env.CLAUDE_CODE_USE_VERTEX) ||
+    isTruthyEnvFlag(env.CLAUDE_CODE_USE_FOUNDRY) ||
+    (typeof env.ANTHROPIC_BASE_URL === "string" &&
+      customClaudeApiEndpointHost(env.ANTHROPIC_BASE_URL) !== undefined)
+  );
+};
+
+const settingsObjectOverridesDirectOAuth = (
+  settings: Readonly<Record<string, unknown>> | undefined,
+): boolean => {
+  if (!settings) return false;
+  if (typeof settings.apiKeyHelper === "string" && settings.apiKeyHelper.trim().length > 0) {
+    return true;
+  }
+  const env = settings.env;
+  return typeof env === "object" && env !== null && !Array.isArray(env)
+    ? envOverridesDirectOAuth(env as Readonly<Record<string, unknown>>)
+    : false;
+};
 
 const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilitiesProbe => {
   const result = { ...capabilities };
@@ -344,18 +395,127 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(Path.Path, path),
     );
 
+    const hasDirectOAuthOverride = Effect.gen(function* () {
+      if (envOverridesDirectOAuth(processEnv)) return true;
+      const platform = yield* HostProcess.Platform;
+      const envConfigDir =
+        effectiveConfig.homePath.trim().length === 0
+          ? (processEnv.CLAUDE_CONFIG_DIR?.trim() ?? "")
+          : "";
+      const settingsPaths = new Set([
+        path.join(configDir, "settings.json"),
+        ...(envConfigDir ? [path.join(path.resolve(stateDir, envConfigDir), "settings.json")] : []),
+        ...claudeManagedSettingsPaths(path, platform, processEnv),
+      ]);
+      for (const settingsPath of settingsPaths) {
+        const readResult = yield* fileSystem.readFileString(settingsPath).pipe(Effect.result);
+        if (readResult._tag === "Failure") {
+          if (readResult.failure.reason._tag === "NotFound") {
+            continue;
+          }
+          return true;
+        }
+        const parsed = yield* decodeClaudeSettingsObject(readResult.success).pipe(Effect.result);
+        if (
+          parsed._tag === "Failure" ||
+          Array.isArray(parsed.success) ||
+          settingsObjectOverridesDirectOAuth(parsed.success)
+        ) {
+          return true;
+        }
+      }
+      if (effectiveConfig.launchArgs.trim().length > 0) {
+        const launchSettings = yield* readClaudeLaunchArgSettings({
+          settings: effectiveConfig,
+          cwd: stateDir,
+          fileSystem,
+          path,
+        }).pipe(Effect.result);
+        if (
+          launchSettings._tag === "Failure" ||
+          settingsObjectOverridesDirectOAuth(
+            launchSettings.success as Readonly<Record<string, unknown>> | undefined,
+          )
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
+      const accessAllowed = yield* usageAccess;
+      const knownNonOAuth =
+        current?.auth.type !== undefined &&
+        DIRECT_OAUTH_DISABLING_AUTH_TYPES.has(current.auth.type);
+      const hasOverride = accessAllowed ? yield* hasDirectOAuthOverride : false;
+      const eligibleForDirectOAuth =
+        accessAllowed &&
+        !hasOverride &&
+        !knownNonOAuth &&
+        current?.auth.status === "authenticated" &&
+        current.auth.type !== undefined &&
+        version !== undefined;
+
+      const oauthAccount = eligibleForDirectOAuth
+        ? yield* ClaudeResetCredits.readClaudeOauthAccount(accountConfigPath)
+        : undefined;
+      const fastWorkspaceId = oauthAccount?.organizationUuid?.trim() || undefined;
+      const fastEmail = oauthAccount?.emailAddress?.trim() || undefined;
+      const accountSwitched =
+        eligibleForDirectOAuth &&
+        current !== undefined &&
+        ((current.auth.workspaceId !== undefined && fastWorkspaceId !== current.auth.workspaceId) ||
+          (current.auth.email !== undefined &&
+            fastEmail?.toLowerCase() !== current.auth.email.toLowerCase()));
+
+      if (eligibleForDirectOAuth && !accountSwitched) {
+        const direct = yield* ClaudeResetCredits.readClaudeDirectUsage(configDir, version);
+        if (direct !== undefined) {
+          const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
+            response: direct.response,
+            checkedAt: direct.checkedAt,
+          });
+          const fastAuth =
+            fastEmail || fastWorkspaceId
+              ? {
+                  ...(fastEmail ? { email: fastEmail } : {}),
+                  ...(fastWorkspaceId ? { workspaceId: fastWorkspaceId } : {}),
+                }
+              : undefined;
+          return {
+            usageLimits:
+              direct.resetCredits && !usageLimits.unavailable
+                ? { ...usageLimits, resetCredits: direct.resetCredits }
+                : usageLimits,
+            ...(fastAuth ? { auth: fastAuth } : {}),
+          };
+        }
+      }
+
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      const probed = yield* probeClaudeCapabilities(
-        effectiveConfig,
-        processEnv,
-        stateDir,
-        "usageOnly",
-      ).pipe(Effect.result);
+      // Only prefetch reset credits when .credentials.json holds a non-expired token; an expired
+      // token would fire a doomed 401 in parallel and miss the token refreshed by the CLI probe.
+      const tokenBeforePrefetch =
+        eligibleForDirectOAuth && !accountSwitched && version !== undefined
+          ? yield* ClaudeResetCredits.readClaudeAccessToken(configDir, { checkExpiry: true })
+          : undefined;
+      const canPrefetchResetCredits = tokenBeforePrefetch !== undefined && version !== undefined;
+      const [probed, prefetchedResetCredits] = yield* Effect.all(
+        [
+          probeClaudeCapabilities(effectiveConfig, processEnv, stateDir, "usageOnly").pipe(
+            Effect.result,
+          ),
+          canPrefetchResetCredits
+            ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+            : Effect.undefined,
+        ],
+        { concurrency: 2 },
+      );
       if (probed._tag === "Failure") {
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
@@ -394,9 +554,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         checkedAt: capabilities.usageCheckedAt ?? checkedAt,
       });
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
+      const shouldReusePrefetchedResetCredits =
+        !switchedAccount &&
+        canPrefetchResetCredits &&
+        (prefetchedResetCredits !== undefined ||
+          (yield* ClaudeResetCredits.readClaudeAccessToken(configDir)) === tokenBeforePrefetch);
       const resetCredits =
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+          ? shouldReusePrefetchedResetCredits
+            ? prefetchedResetCredits
+            : yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
           : undefined;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,

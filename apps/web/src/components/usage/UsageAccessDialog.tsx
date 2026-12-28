@@ -77,7 +77,9 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
 type UsageAccessChoices = ReturnType<typeof useUsageAccessChoices>;
 
 function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const presentations = useAtomValue(
+    environmentPresentations.presentationsWithProvidersIgnoringCheckedAtAtom,
+  );
   return prompts.map((prompt) => {
     const snapshot = presentations
       .get(prompt.environmentId)

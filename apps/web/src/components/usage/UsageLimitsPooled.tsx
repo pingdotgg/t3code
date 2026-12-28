@@ -13,7 +13,7 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
@@ -44,13 +44,20 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import {
+  PaceIcon,
+  ResetCreditDialog,
+  barColor,
+  paceMarkStyles,
+  useResetCredit,
+} from "./UsageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
   formatDuration,
   formatResetsIn,
+  formatStaleLimitsNotice,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
 
@@ -181,6 +188,7 @@ function SegmentPopover({
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m, "in");
+  const staleNotice = formatStaleLimitsNotice(account.limits, now, m);
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -253,6 +261,18 @@ function SegmentPopover({
           </Row>
         ) : null}
       </dl>
+      {staleNotice ? (
+        <p
+          className={cn(
+            "border-t border-border/60 pt-2.5",
+            account.limits.lastRefreshFailedAt !== undefined
+              ? "text-warning-foreground"
+              : "text-muted-foreground",
+          )}
+        >
+          {staleNotice}
+        </p>
+      ) : null}
       {choices.length > 0 && redeem ? (
         <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5 text-muted-foreground">
           {choices.map((choice) => (
@@ -414,7 +434,7 @@ function SegmentTriggers({
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
   const pacePercent = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
-  const [segmentRef, paceMark] = usePaceMark(pacePercent);
+  const paceMark = paceMarkStyles(pacePercent);
   const fullHeightMarker = !showAccountName && pacePercent !== null;
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
@@ -456,11 +476,10 @@ function SegmentTriggers({
         openOnHover
         render={
           <button
-            ref={segmentRef}
             type="button"
             style={{ gridColumn: index, gridRow: 1 }}
             aria-label={segmentLabel}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
+            className="@container/pace-bar relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
       >
@@ -494,7 +513,7 @@ function SegmentTriggers({
           ) : null}
           {paceMark ? (
             <span
-              className="absolute inset-y-0 flex w-1.5 -translate-x-1/2 flex-col justify-between"
+              className="absolute inset-y-0 hidden w-1.5 -translate-x-1/2 flex-col justify-between @min-[6px]/pace-bar:flex"
               style={paceMark.tick}
             >
               {/* Keep the middle clear when the bar carries an account name or a segment number. */}
@@ -800,6 +819,43 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
+function poolStaleNotices(
+  pool: LimitPool,
+  now: number,
+  m: ReturnType<typeof useMessages>,
+): ReadonlyArray<{ readonly key: string; readonly text: string; readonly failed: boolean }> {
+  const entries = pool.accounts.flatMap((account) => {
+    const text = formatStaleLimitsNotice(account.limits, now, m);
+    return text === null
+      ? []
+      : [{ account, text, failed: account.limits.lastRefreshFailedAt !== undefined }];
+  });
+  if (entries.length === 0) return [];
+  const uniqueTexts = new Set(entries.map((entry) => entry.text));
+  if (
+    uniqueTexts.size === 1 &&
+    (pool.accounts.length === 1 || entries.length === pool.accounts.length)
+  ) {
+    const first = entries[0]!;
+    return [{ key: first.text, text: first.text, failed: entries.some((entry) => entry.failed) }];
+  }
+  const seen = new Set<string>();
+  const notices: Array<{ readonly key: string; readonly text: string; readonly failed: boolean }> =
+    [];
+  for (const entry of entries) {
+    const name =
+      entry.account.displayName ??
+      (entry.account.email
+        ? accountInitials(entry.account.email)
+        : (providerClients.get(entry.account.driver)?.label ?? String(entry.account.driver)));
+    const text = `${name}: ${entry.text}`;
+    if (seen.has(text)) continue;
+    seen.add(text);
+    notices.push({ key: entry.account.key, text, failed: entry.failed });
+  }
+  return notices;
+}
+
 function PoolSection({
   pool,
   now,
@@ -813,21 +869,35 @@ function PoolSection({
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
+  const staleNotices = poolStaleNotices(pool, now, m);
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex items-center gap-1">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <ProviderInstanceIcon
-            driverKind={pool.driver}
-            displayName={label}
-            indicatorBackground="var(--background)"
-            className="size-5"
-            iconClassName="size-4 text-foreground/80"
-          />
-          {label}
-        </h2>
-        {links.map((link) => (
-          <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-1">
+          <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+            <ProviderInstanceIcon
+              driverKind={pool.driver}
+              displayName={label}
+              indicatorBackground="var(--background)"
+              className="size-5"
+              iconClassName="size-4 text-foreground/80"
+            />
+            {label}
+          </h2>
+          {links.map((link) => (
+            <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
+          ))}
+        </div>
+        {staleNotices.map((notice) => (
+          <p
+            key={notice.key}
+            className={cn(
+              "text-xs",
+              notice.failed ? "text-warning-foreground" : "text-muted-foreground",
+            )}
+          >
+            {notice.text}
+          </p>
         ))}
       </div>
       {windows.map((window) => {
@@ -848,12 +918,16 @@ function PoolSection({
   );
 }
 
+const EMPTY_FAILED_LABELS: readonly string[] = [];
+
 export function UsageLimitsPooled({
   presentations,
   now,
+  failedLabels = EMPTY_FAILED_LABELS,
 }: {
   readonly presentations: LimitPresentations;
   readonly now: number;
+  readonly failedLabels?: readonly string[];
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
@@ -863,6 +937,12 @@ export function UsageLimitsPooled({
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
+  const refreshFailedMessage = m(msg("Could not read limits."));
+  const failedNotices = failedLabels.map(
+    (environment) => gt`${{ environment }}: ${{ error: refreshFailedMessage }}`,
+  );
+  const allNotices =
+    failedNotices.length === 0 ? notices : [...new Set([...notices, ...failedNotices])];
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const unplacedLinks = externalLinks.filter(
     (link) => !pools.some((pool) => pool.driver === link.driver),
@@ -870,7 +950,7 @@ export function UsageLimitsPooled({
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
-      notices.length === 0 &&
+      allNotices.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -952,7 +1032,7 @@ export function UsageLimitsPooled({
           <ManageUsageButton link={link} />
         </section>
       ))}
-      <LimitNotices notices={notices} />
+      <LimitNotices notices={allNotices} />
     </div>
   );
 }

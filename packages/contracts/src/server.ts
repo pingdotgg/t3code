@@ -32,7 +32,8 @@ import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   ServerProviderUsageLimits,
-  type UsageLimitSourceSnapshot,
+  UsageLimitSourceAccount,
+  UsageLimitSourceSnapshot,
   UsageLimitSourceSnapshots,
 } from "./providerUsageLimits.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
@@ -386,8 +387,36 @@ export const ServerProviderDelta = ServerProvider.mapFields((fields) => ({
 }));
 export type ServerProviderDelta = typeof ServerProviderDelta.Type;
 
-const sameJson = (left: unknown, right: unknown) =>
-  left === right || JSON.stringify(left) === JSON.stringify(right);
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (left === right || Object.is(left, right)) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameJsonValue(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  const before = left as Record<string, unknown>;
+  const after = right as Record<string, unknown>;
+  for (const key of Object.keys(before)) {
+    if (!sameJsonValue(before[key], Object.hasOwn(after, key) ? after[key] : undefined)) {
+      return false;
+    }
+  }
+  for (const key of Object.keys(after)) {
+    if (!Object.hasOwn(before, key) && after[key] !== undefined) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const sameJson = sameJsonValue;
 
 /** Leaves each provider's models, slash commands, and skills out when `previous` has the same. */
 export function serverProviderDeltas(
@@ -748,6 +777,273 @@ export function applyUsageLimitSourceCheckStamps(
     changed = true;
     return { ...source, checkedAt, accounts };
   });
+  return changed ? next : previous;
+}
+
+export const ServerProviderUsageLimitsDelta = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  checkedAt: IsoDateTime,
+  /** `null` clears `usageLimits`; an object replaces it. */
+  usageLimits: Schema.NullOr(ServerProviderUsageLimits),
+});
+export type ServerProviderUsageLimitsDelta = typeof ServerProviderUsageLimitsDelta.Type;
+
+export const UsageLimitSourceAccountDelta = UsageLimitSourceAccount.mapFields((fields) => ({
+  ...fields,
+  /** Omitted when unchanged from the held account; `null` clears or marks no routed models. */
+  models: Schema.optionalKey(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
+}));
+export type UsageLimitSourceAccountDelta = typeof UsageLimitSourceAccountDelta.Type;
+
+export const UsageLimitSourceDelta = UsageLimitSourceSnapshot.mapFields((fields) => ({
+  ...fields,
+  /** Omitted when the source's accounts are unchanged from the held snapshot. */
+  accounts: Schema.optionalKey(ForwardCompatibleArray(UsageLimitSourceAccountDelta)),
+}));
+export type UsageLimitSourceDelta = typeof UsageLimitSourceDelta.Type;
+
+function sameProviderExceptUsageLimits(before: ServerProvider, after: ServerProvider): boolean {
+  if (Object.is(before, after)) return true;
+  const left = before as Record<string, unknown>;
+  const right = after as Record<string, unknown>;
+  for (const key of Object.keys(left)) {
+    if (key === "checkedAt" || key === "usageLimits") continue;
+    if (!sameJsonValue(left[key], Object.hasOwn(right, key) ? right[key] : undefined)) {
+      return false;
+    }
+  }
+  for (const key of Object.keys(right)) {
+    if (key === "checkedAt" || key === "usageLimits") continue;
+    if (!Object.hasOwn(left, key) && right[key] !== undefined) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Extracts compact usage-limit deltas when only `checkedAt` or `usageLimits` changed on existing
+ * providers in order; returns `null` if list membership or any other field changed.
+ */
+export function serverProviderUsageLimitsDeltas(
+  previous: ReadonlyArray<ServerProvider>,
+  next: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ServerProviderUsageLimitsDelta> | null {
+  if (previous.length !== next.length) return null;
+  const deltas: ServerProviderUsageLimitsDelta[] = [];
+  for (let index = 0; index < next.length; index += 1) {
+    const before = previous[index]!;
+    const after = next[index]!;
+    if (before.instanceId !== after.instanceId) return null;
+    if (before === after) continue;
+    if (!sameProviderExceptUsageLimits(before, after)) return null;
+    if (
+      before.checkedAt === after.checkedAt &&
+      sameJsonValue(before.usageLimits, after.usageLimits)
+    ) {
+      continue;
+    }
+    deltas.push({
+      instanceId: after.instanceId,
+      checkedAt: after.checkedAt,
+      usageLimits: after.usageLimits ?? null,
+    });
+  }
+  return deltas;
+}
+
+/**
+ * Applies `serverProviderUsageLimitsDeltas`, preserving reference equality for unchanged providers.
+ * Returns `null` when any delta targets an `instanceId` missing from `previous`.
+ */
+export function applyServerProviderUsageLimitsDeltas(
+  previous: ReadonlyArray<ServerProvider>,
+  deltas: ReadonlyArray<ServerProviderUsageLimitsDelta>,
+): ReadonlyArray<ServerProvider> | null {
+  if (deltas.length === 0) return previous;
+  const knownInstanceIds = new Set(previous.map((provider) => provider.instanceId));
+  for (const delta of deltas) {
+    if (!knownInstanceIds.has(delta.instanceId)) return null;
+  }
+  const byInstanceId = new Map(deltas.map((delta) => [delta.instanceId, delta]));
+  let changed = false;
+  const next = previous.map((provider) => {
+    const delta = byInstanceId.get(provider.instanceId);
+    if (delta === undefined) return provider;
+    if (delta.usageLimits === null) {
+      if (provider.usageLimits === undefined && provider.checkedAt === delta.checkedAt) {
+        return provider;
+      }
+      changed = true;
+      const { usageLimits: _cleared, ...rest } = provider;
+      return { ...rest, checkedAt: delta.checkedAt };
+    }
+    const usageLimits =
+      provider.usageLimits !== undefined && sameJsonValue(provider.usageLimits, delta.usageLimits)
+        ? provider.usageLimits
+        : delta.usageLimits;
+    if (provider.checkedAt === delta.checkedAt && usageLimits === provider.usageLimits) {
+      return provider;
+    }
+    changed = true;
+    return {
+      ...provider,
+      checkedAt: delta.checkedAt,
+      usageLimits,
+    };
+  });
+  return changed ? next : previous;
+}
+
+function indexSourceAccounts(
+  accounts: ReadonlyArray<UsageLimitSourceAccount>,
+): Map<string, Map<string, UsageLimitSourceAccount | null>> {
+  const byId = new Map<string, Map<string, UsageLimitSourceAccount | null>>();
+  for (const account of accounts) {
+    let byDriver = byId.get(account.id);
+    if (byDriver === undefined) {
+      byDriver = new Map();
+      byId.set(account.id, byDriver);
+    }
+    // `null` marks duplicate `(id, driver)` entries so model-list omission stays unambiguous.
+    byDriver.set(account.driver, byDriver.has(account.driver) ? null : account);
+  }
+  return byId;
+}
+
+function lookupUniqueSourceAccount(
+  index: ReadonlyMap<string, ReadonlyMap<string, UsageLimitSourceAccount | null>>,
+  id: string,
+  driver: string,
+): UsageLimitSourceAccount | undefined {
+  const match = index.get(id)?.get(driver);
+  return match === null ? undefined : match;
+}
+
+/**
+ * Extracts sparse deltas for changed usage-limit sources, omitting unchanged `accounts` arrays and
+ * unchanged per-account `models` lists. Returns `null` if source membership or order changed.
+ */
+export function usageLimitSourceDeltas(
+  previous: ReadonlyArray<UsageLimitSourceSnapshot>,
+  next: ReadonlyArray<UsageLimitSourceSnapshot>,
+): ReadonlyArray<UsageLimitSourceDelta> | null {
+  if (previous.length !== next.length) return null;
+  const deltas: UsageLimitSourceDelta[] = [];
+  for (let index = 0; index < next.length; index += 1) {
+    const before = previous[index]!;
+    const after = next[index]!;
+    if (before.id !== after.id) return null;
+    if (sameJsonValue(before, after)) continue;
+    const { accounts, ...rest } = after;
+    if (sameJsonValue(before.accounts, accounts)) {
+      deltas.push(rest);
+      continue;
+    }
+    const previousAccounts = indexSourceAccounts(before.accounts);
+    const accountDeltas: UsageLimitSourceAccountDelta[] = accounts.map((account) => {
+      const prevAccount = lookupUniqueSourceAccount(previousAccounts, account.id, account.driver);
+      const { models, ...accountRest } = account;
+      if (prevAccount !== undefined && sameJsonValue(prevAccount.models, models)) {
+        return accountRest;
+      }
+      return { ...accountRest, models: models ?? null };
+    });
+    deltas.push({ ...rest, accounts: accountDeltas });
+  }
+  return deltas;
+}
+
+/**
+ * Applies `usageLimitSourceDeltas`, preserving reference equality for unchanged sources and
+ * accounts. Returns `null` when a source baseline or an omitted account `models` baseline is missing.
+ */
+export function applyUsageLimitSourceDeltas(
+  previous: ReadonlyArray<UsageLimitSourceSnapshot>,
+  deltas: ReadonlyArray<UsageLimitSourceDelta>,
+): ReadonlyArray<UsageLimitSourceSnapshot> | null {
+  if (deltas.length === 0) return previous;
+  const knownSourceIds = new Set(previous.map((source) => source.id));
+  for (const delta of deltas) {
+    if (!knownSourceIds.has(delta.id)) return null;
+  }
+  const bySourceId = new Map(deltas.map((delta) => [delta.id, delta]));
+  let changed = false;
+  const next: UsageLimitSourceSnapshot[] = [];
+  for (const base of previous) {
+    const delta = bySourceId.get(base.id);
+    if (delta === undefined) {
+      next.push(base);
+      continue;
+    }
+    const {
+      accounts: deltaAccounts,
+      quotaAccounts: deltaQuotaAccounts,
+      unreadProviders: deltaUnreadProviders,
+      ...deltaRest
+    } = delta;
+    let accounts: ReadonlyArray<UsageLimitSourceAccount>;
+    if (deltaAccounts === undefined) {
+      accounts = base.accounts;
+    } else {
+      const previousAccounts = indexSourceAccounts(base.accounts);
+      const rebuiltAccounts: UsageLimitSourceAccount[] = [];
+      let accountsChanged = deltaAccounts.length !== base.accounts.length;
+      for (let index = 0; index < deltaAccounts.length; index += 1) {
+        const deltaAccount = deltaAccounts[index]!;
+        const prevAccount = lookupUniqueSourceAccount(
+          previousAccounts,
+          deltaAccount.id,
+          deltaAccount.driver,
+        );
+        const { models: deltaModels, ...accountRest } = deltaAccount;
+        let resolvedModels: ReadonlyArray<string> | undefined;
+        if (deltaModels === undefined) {
+          if (prevAccount === undefined) return null;
+          resolvedModels = prevAccount.models;
+        } else if (deltaModels === null) {
+          resolvedModels = undefined;
+        } else {
+          resolvedModels =
+            prevAccount !== undefined && sameJsonValue(prevAccount.models, deltaModels)
+              ? prevAccount.models
+              : deltaModels;
+        }
+        const candidate: UsageLimitSourceAccount =
+          resolvedModels === undefined ? accountRest : { ...accountRest, models: resolvedModels };
+        const rebuiltAccount =
+          prevAccount !== undefined && sameJsonValue(prevAccount, candidate)
+            ? prevAccount
+            : candidate;
+        if (rebuiltAccount !== base.accounts[index]) {
+          accountsChanged = true;
+        }
+        rebuiltAccounts.push(rebuiltAccount);
+      }
+      accounts = accountsChanged ? rebuiltAccounts : base.accounts;
+    }
+    const quotaAccounts =
+      deltaQuotaAccounts !== undefined && sameJsonValue(base.quotaAccounts, deltaQuotaAccounts)
+        ? base.quotaAccounts
+        : deltaQuotaAccounts;
+    const unreadProviders =
+      deltaUnreadProviders !== undefined &&
+      sameJsonValue(base.unreadProviders, deltaUnreadProviders)
+        ? base.unreadProviders
+        : deltaUnreadProviders;
+    const candidateSource: UsageLimitSourceSnapshot = {
+      ...deltaRest,
+      ...(quotaAccounts === undefined ? {} : { quotaAccounts }),
+      ...(unreadProviders === undefined ? {} : { unreadProviders }),
+      accounts,
+    };
+    if (sameJsonValue(base, candidateSource)) {
+      next.push(base);
+    } else {
+      changed = true;
+      next.push(candidateSource);
+    }
+  }
   return changed ? next : previous;
 }
 
@@ -1651,6 +1947,21 @@ export const ServerConfigStreamCheckStampsUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamCheckStampsUpdatedEvent =
   typeof ServerConfigStreamCheckStampsUpdatedEvent.Type;
 
+export const ServerConfigUsageLimitsUpdatedPayload = Schema.Struct({
+  providers: Schema.optionalKey(ForwardCompatibleArray(ServerProviderUsageLimitsDelta)),
+  usageLimitSources: Schema.optionalKey(ForwardCompatibleArray(UsageLimitSourceDelta)),
+});
+export type ServerConfigUsageLimitsUpdatedPayload =
+  typeof ServerConfigUsageLimitsUpdatedPayload.Type;
+
+export const ServerConfigStreamUsageLimitsUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("usageLimitsUpdated"),
+  payload: ServerConfigUsageLimitsUpdatedPayload,
+});
+export type ServerConfigStreamUsageLimitsUpdatedEvent =
+  typeof ServerConfigStreamUsageLimitsUpdatedEvent.Type;
+
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
   ServerConfigStreamCompactSnapshotEvent,
@@ -1665,6 +1976,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamHostPressureUpdatedEvent,
   ServerConfigStreamDiscoveryUpdatedEvent,
   ServerConfigStreamCheckStampsUpdatedEvent,
+  ServerConfigStreamUsageLimitsUpdatedEvent,
 ]);
 export type ServerConfigStreamEvent = typeof ServerConfigStreamEvent.Type;
 
