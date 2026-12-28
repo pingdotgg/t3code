@@ -1186,6 +1186,49 @@ export const layer: Layer.Layer<
       const movedMergeBacks = projection.contextHandoffs.flatMap((handoff) => {
         const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
         const rewoundAt = source?.status === "rolled_back" ? source.completedAt : null;
+        const mergeTransfer =
+          handoff.transferId == null
+            ? undefined
+            : projection.contextTransfers.find(
+                (transfer) => transfer.id === handoff.transferId && transfer.type === "merge_back",
+              );
+        const forkBoundary =
+          mergeTransfer === undefined
+            ? undefined
+            : projection.runs.find((candidate) => candidate.id === mergeTransfer.basePoint?.runId)
+                ?.ordinal;
+        const mergeTargetOrdinal =
+          mergeTransfer === undefined
+            ? undefined
+            : projection.runs.find((candidate) => candidate.id === mergeTransfer.targetRunId)
+                ?.ordinal;
+        // A side chat forked before an earlier rollback inherits discarded history, even if its
+        // merge-back is requested later. A fork created after that rollback is an independent,
+        // valid source for a later edit.
+        const inheritedRollbackAt =
+          source === undefined ||
+          rewoundAt === null ||
+          forkBoundary === undefined ||
+          mergeTargetOrdinal === undefined ||
+          mergeTransfer === undefined
+            ? null
+            : projection.runs.reduce<DateTime.Utc | null>((latest, candidate) => {
+                if (
+                  candidate.ordinal < forkBoundary ||
+                  candidate.ordinal >= mergeTargetOrdinal ||
+                  candidate.status !== "rolled_back" ||
+                  candidate.completedAt === null ||
+                  candidate.completedAt.epochMilliseconds <=
+                    mergeTransfer.createdAt.epochMilliseconds ||
+                  candidate.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds
+                ) {
+                  return latest;
+                }
+                return latest === null ||
+                  candidate.completedAt.epochMilliseconds > latest.epochMilliseconds
+                  ? candidate.completedAt
+                  : latest;
+              }, null);
         return handoff.strategy === "fork_delta_summary" &&
           handoff.status === "ready" &&
           run.freshContext !== true &&
@@ -1193,6 +1236,7 @@ export const layer: Layer.Layer<
           source.status === "rolled_back" &&
           rewoundAt !== null &&
           source.ordinal >= contextBoundary &&
+          inheritedRollbackAt === null &&
           !projection.runs.some(
             (other) =>
               (other.ordinal < source.ordinal &&

@@ -544,6 +544,12 @@ describe("thread workflows", () => {
     expect(
       resolveMergeBackState(target, {
         ...attached,
+        runs: [{ ...attached.runs[0]!, contextHandoffId: null }],
+      }),
+    ).toBe("none");
+    expect(
+      resolveMergeBackState(target, {
+        ...attached,
         runs: [{ ...attached.runs[0]!, status: "rolled_back" }],
       }),
     ).toBe("none");
