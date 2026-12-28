@@ -7,6 +7,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+import { readCustomModelEntries } from "./model.ts";
 
 export type ModelListSource = {
   readonly settings: ServerSettings;
@@ -30,21 +31,29 @@ export const modelNeedsProviderUpdate = (
   provider?.updateRequiredModels?.some((model) => model.slug === slug) === true &&
   !provider.models.some((model) => model.slug === slug);
 
-/** Hidden by the user or in need of a provider update. Custom models stay visible either way. */
+/**
+ * Hidden by the user or in need of a provider update. Custom models stay visible either way.
+ * Settings reach clients before the refreshed provider list, so a model not reported yet counts as
+ * custom once it is saved as one.
+ */
 export function isModelHidden(
-  settings: Pick<ServerSettings, "providerModelPreferences">,
+  settings: Pick<ServerSettings, "providerModelPreferences" | "providerInstances">,
   provider: ServerProvider,
   model: string,
 ): boolean {
   const known = findProviderModel(provider, model);
-  return (
-    !known?.isCustom &&
-    (modelNeedsProviderUpdate(provider, model) ||
-      (settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(
-        known?.slug ?? model,
-      ) ??
-        false))
-  );
+  const slug = known?.slug ?? model;
+  const needsProviderUpdate = modelNeedsProviderUpdate(provider, model);
+  const hidden =
+    settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(slug) ?? false;
+  if (!hidden && !needsProviderUpdate) {
+    return false;
+  }
+  if (known) return !known.isCustom;
+  const config = settings.providerInstances?.[provider.instanceId]?.config as
+    | { customModels?: unknown }
+    | undefined;
+  return !readCustomModelEntries(config?.customModels).some((entry) => entry.slug === slug);
 }
 
 export function isProviderRunnable(
