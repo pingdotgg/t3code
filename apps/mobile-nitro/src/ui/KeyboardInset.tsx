@@ -9,7 +9,7 @@ declare module "nitro-ui-renderer" {
         anchorsToEnd?: boolean;
         contentRise?: number;
         contentRoomNeeded?: number;
-        onContentRoomShort?: (short: boolean) => void;
+        onContentRoomShort?: (short: boolean, editorRoom: number) => void;
       };
     };
   }

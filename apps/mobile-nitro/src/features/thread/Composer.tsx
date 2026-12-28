@@ -633,6 +633,8 @@ export const Composer = memo(function Composer(props: {
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
+  /** A lower limit on the editor's height than the usual one, where the screen has less room. */
+  readonly maxInputHeight?: number;
   readonly onFocusChange?: (focused: boolean) => void;
   /** Runs on each edit of the message. */
   readonly onEdit?: () => void;
@@ -1644,11 +1646,12 @@ export const Composer = memo(function Composer(props: {
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
-  const editorHeight = Math.min(
-    MAX_INPUT_HEIGHT,
-    Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
+  const maxInputHeight = Math.max(
+    BUTTON,
+    Math.min(MAX_INPUT_HEIGHT, props.maxInputHeight ?? MAX_INPUT_HEIGHT),
   );
-  const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
+  const editorHeight = Math.min(maxInputHeight, Math.max(BUTTON, textSize.height + 2 * TEXT_INSET));
+  const editorScrolls = textSize.height + 2 * TEXT_INSET > maxInputHeight;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {

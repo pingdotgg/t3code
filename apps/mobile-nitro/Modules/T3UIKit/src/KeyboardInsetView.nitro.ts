@@ -23,10 +23,14 @@ export declare class KeyboardInsetView extends View {
    */
   contentRise: number;
   /**
-   * The height in points the other children need above the last child and the keyboard. 0 asks
-   * for nothing.
+   * The height in points the other children need above the last child, a composer. 0 asks for
+   * nothing.
    */
   contentRoomNeeded: number;
-  /** Called when that room falls short of `contentRoomNeeded`, and again when it is back. */
-  setOnContentRoomShort(listener: ((short: boolean) => void) | undefined): void;
+  /**
+   * Called when that room falls short of `contentRoomNeeded`, and again when it is back. While it
+   * is short, `editorRoom` is how tall the composer's text input may be before the composer's top
+   * passes this view's top, and a change to it is reported too.
+   */
+  setOnContentRoomShort(listener: ((short: boolean, editorRoom: number) => void) | undefined): void;
 }

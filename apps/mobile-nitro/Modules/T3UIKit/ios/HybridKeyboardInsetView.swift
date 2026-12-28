@@ -22,7 +22,7 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
     didSet { view.contentRoomNeeded = CGFloat(contentRoomNeeded) }
   }
 
-  func setOnContentRoomShort(listener: (any Callback<(Bool), Void>)?) throws {
+  func setOnContentRoomShort(listener: (any Callback<(Bool, Double), Void>)?) throws {
     view.onContentRoomShort = listener
   }
 }
@@ -66,15 +66,18 @@ final class KeyboardInsetHostView: UIView {
     didSet { if contentRoomNeeded != oldValue { setNeedsLayout() } }
   }
 
-  var onContentRoomShort: (any Callback<(Bool), Void>)? {
+  var onContentRoomShort: (any Callback<(Bool, Double), Void>)? {
     didSet {
       // A new listener has heard nothing yet.
       contentRoomShort = false
+      reportedEditorRoom = 0
       setNeedsLayout()
     }
   }
 
   private var contentRoomShort = false
+  private var reportedEditorRoom: CGFloat = 0
+  private weak var composerEditor: UITextView?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -176,18 +179,42 @@ final class KeyboardInsetHostView: UIView {
     } else {
       totalInset = overlap
     }
-    // Told to the listener only when the answer changes, so a moving keyboard says it once.
-    let short =
-      contentRoomNeeded > 0 && bounds.height > 0
-      && bounds.height - totalInset - safeAreaInsets.bottom < contentRoomNeeded
-    if short != contentRoomShort {
-      contentRoomShort = short
-      onContentRoomShort?.callAndForget(short)
-    }
+    reportContentRoom(composer: composer)
     // The list keeps its newest row above the composer, however tall the draft grows, while its
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
+  }
+
+  /// Goes by the composer's real top edge: the size test in `layoutSubviews` stops counting a
+  /// composer that nearly fills the view, and its answer would then turn on the composer's own
+  /// height. The editor's height is added back so that what is reported does not move when the
+  /// editor is resized to fit it. Told only when the answer changes.
+  private func reportContentRoom(composer: UIView?) {
+    var short = false
+    var editorRoom: CGFloat = 0
+    if contentRoomNeeded > 0, bounds.height > 0, let composer {
+      let top = composer.frame.minY
+      short = top < contentRoomNeeded
+      if short {
+        if composerEditor?.isDescendant(of: composer) != true {
+          composerEditor = KeyboardInsetHostView.firstTextView(in: composer)
+        }
+        editorRoom = (top + (composerEditor?.bounds.height ?? 0)).rounded(.down)
+      }
+    }
+    guard short != contentRoomShort || editorRoom != reportedEditorRoom else { return }
+    contentRoomShort = short
+    reportedEditorRoom = editorRoom
+    onContentRoomShort?.callAndForget(short, Double(editorRoom))
+  }
+
+  private static func firstTextView(in view: UIView) -> UITextView? {
+    if let textView = view as? UITextView { return textView }
+    for subview in view.subviews {
+      if let found = firstTextView(in: subview) { return found }
+    }
+    return nil
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where

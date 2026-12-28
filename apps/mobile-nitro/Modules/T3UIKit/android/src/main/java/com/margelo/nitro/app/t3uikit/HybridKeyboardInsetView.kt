@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.view.ViewCompat
@@ -47,7 +48,9 @@ private constructor(
       host.contentRoomNeeded = value.toFloat()
     }
 
-  override fun setOnContentRoomShort(listener: Callback<(short: Boolean) -> Unit>?) {
+  override fun setOnContentRoomShort(
+    listener: Callback<(short: Boolean, editorRoom: Double) -> Unit>?,
+  ) {
     host.onContentRoomShort = listener
   }
 
@@ -100,24 +103,54 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       reportContentRoom()
     }
 
-  var onContentRoomShort: Callback<(short: Boolean) -> Unit>? = null
+  var onContentRoomShort: Callback<(short: Boolean, editorRoom: Double) -> Unit>? = null
     set(value) {
       field = value
       // A new listener has heard nothing yet.
       contentRoomShort = false
+      reportedEditorRoom = 0
       reportContentRoom()
     }
 
   private var contentRoomShort = false
-  private var lastCoveredPx = 0
+  private var reportedEditorRoom = 0
+  private var insetsAnimating = false
 
-  // Compares what the last layout left; tells the listener only when the answer changes.
+  // Goes by the composer's real top edge: isRiding stops counting a composer that nearly fills the
+  // view, and its answer would then turn on the composer's own height. The editor's height is
+  // added back so that what is reported does not move when the editor is resized to fit it.
   private fun reportContentRoom() {
-    val short =
-      contentRoomNeeded > 0f && height > 0 && height - lastCoveredPx < contentRoomNeeded * density
-    if (short == contentRoomShort) return
+    // A moving keyboard is reported once, where it lands.
+    if (insetsAnimating) return
+    var short = false
+    var editorRoom = 0
+    val composer = if (contentRoomNeeded > 0f && height > 0) lastPlacedChild() else null
+    if (composer != null) {
+      val top = composer.top + composer.translationY
+      short = top < contentRoomNeeded * density
+      if (short) editorRoom = ((top + (findEditor(composer)?.height ?: 0)) / density).toInt()
+    }
+    if (short == contentRoomShort && editorRoom == reportedEditorRoom) return
     contentRoomShort = short
-    onContentRoomShort?.callAndForget(short)
+    reportedEditorRoom = editorRoom
+    onContentRoomShort?.callAndForget(short, editorRoom.toDouble())
+  }
+
+  private fun lastPlacedChild(): View? {
+    for (i in childCount - 1 downTo 0) {
+      val child = getChildAt(i)
+      if (child !== scrollToEndButton && child.tag is ViewState) return child
+    }
+    return null
+  }
+
+  private fun findEditor(root: View): EditText? {
+    if (root is EditText) return root
+    if (root !is ViewGroup) return null
+    for (i in 0 until root.childCount) {
+      findEditor(root.getChildAt(i))?.let { return it }
+    }
+    return null
   }
 
   init {
@@ -140,6 +173,15 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
         ): WindowInsetsCompat {
           updateIme(insets)
           return insets
+        }
+
+        override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+          insetsAnimating = true
+        }
+
+        override fun onEnd(animation: WindowInsetsAnimationCompat) {
+          insetsAnimating = false
+          reportContentRoom()
         }
       },
     )
@@ -278,7 +320,6 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
 
     positionScrollToEndButton(listBottom)
 
-    lastCoveredPx = coveredPx
     reportContentRoom()
   }
 

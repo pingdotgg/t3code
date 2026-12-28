@@ -14,7 +14,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -81,6 +81,7 @@ const HERO_RISE = 0.37;
 const HERO_HEIGHT = 124;
 const HERO_PADDING_TOP = 18;
 const HERO_PADDING_BOTTOM = 24;
+const COMPACT_TOP_GAP = 8;
 
 /**
  * The room above the composer at which the raised hero meets the top inset. The spacers put it a
@@ -166,12 +167,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // like apps/mobile. Anywhere else the native inset says when the keyboard and a growing draft
   // leave too little room.
   const [focused, setFocused] = useState(false);
-  const [roomShort, setRoomShort] = useState(false);
+  // How tall the draft's editor may be while the room is short; null while there is room.
+  const [shortEditorRoom, setShortEditorRoom] = useState<number | null>(null);
+  const onContentRoomShort = useCallback(
+    (short: boolean, editorRoom: number) => setShortEditorRoom(short ? editorRoom : null),
+    [],
+  );
   const screen = useScreenSize();
   const posture = useIOSChromePosture();
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
-    roomShort ||
+    shortEditorRoom !== null ||
     ((focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape"));
   const pendingScratchRef = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -559,8 +565,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   return (
     <KeyboardInset
       contentRise={HERO_RISE}
-      contentRoomNeeded={heroRoomNeeded(insets.top, screen.height)}
-      onContentRoomShort={setRoomShort}
+      // Only a draft with a composer has anything to make room for.
+      contentRoomNeeded={
+        threadRef === null || project === null ? 0 : heroRoomNeeded(insets.top, screen.height)
+      }
+      onContentRoomShort={onContentRoomShort}
       layout={{ flex: 1 }}
       style={{ background: theme.screen }}
     >
@@ -694,6 +703,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
+          // The pickers above the draft stay below the bar, with the gap the hero has to it.
+          {...(shortEditorRoom === null
+            ? {}
+            : { maxInputHeight: shortEditorRoom - insets.top - COMPACT_TOP_GAP })}
           onFocusChange={setFocused}
           onEdit={prepareWorktree}
           onSend={send}
