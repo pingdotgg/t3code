@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
-  mergeUnseenConnectDevices,
+  connectDeviceNotice,
+  markConnectDevicesSeen as advanceConnectDevicesSeen,
   unseenConnectDevices,
+  type WatchedConnectHost,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -93,31 +95,26 @@ interface NewDeviceNotice {
   readonly environmentId: EnvironmentId;
 }
 
-const announcedHosts = new Map<
-  EnvironmentId,
-  {
-    readonly label: string;
-    readonly announce: boolean;
-    readonly devices: ReadonlyArray<AuthConnectDevice>;
-  }
->();
+interface WatchedHost extends WatchedConnectHost {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
+const announcedHosts = new Map<EnvironmentId, WatchedHost>();
+
+let ownDeviceKey: Promise<string | null> | undefined;
+const loadOwnDeviceKey = () => (ownDeviceKey ??= authEnvironment.loadDeviceKey(appAtomRegistry));
 
 const readSeenThrough = () => readPreferences().connectDevicesSeenThrough;
 
 const markConnectDevicesSeen = (
   hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
 ) => {
-  const current = readPreferences().connectDevicesSeenThrough;
   return savePreferences({
-    connectDevicesSeenThrough: {
-      ...current,
-      ...Object.fromEntries(
-        hosts.map(({ environmentId, newest }) => [
-          environmentId,
-          Math.max(current[environmentId] ?? 0, newest),
-        ]),
-      ),
-    },
+    connectDevicesSeenThrough: advanceConnectDevicesSeen(
+      readPreferences().connectDevicesSeenThrough,
+      hosts,
+    ),
   }).catch(() => undefined);
 };
 
@@ -143,20 +140,13 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
   void (async () => {
     // Every host's watcher registers in the same commit; merge after all of them have.
     await Promise.resolve();
-    const seen = readSeenThrough();
-    const notice = mergeUnseenConnectDevices(
-      [...announcedHosts].flatMap(([environmentId, host]) =>
-        host.announce
-          ? [
-              {
-                environmentId,
-                label: host.label,
-                ...unseenConnectDevices(host.devices, seen[environmentId]),
-              },
-            ]
-          : [],
-      ),
+    const ownKey = await loadOwnDeviceKey();
+    const { quiet, ...notice } = connectDeviceNotice(
+      [...announcedHosts.values()],
+      readSeenThrough(),
+      ownKey,
     );
+    if (quiet.length > 0) void markConnectDevicesSeen(quiet);
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices.map(({ client: device }) => describeConnectDevice(device));
     if (!firstHost || firstDevice === undefined) return answer("done");
@@ -230,11 +220,30 @@ function NewConnectDeviceWatcher(props: {
     if (devices === undefined) return;
     const { environmentId, environmentLabel, announce } = latestRef.current;
     void (async () => {
-      announcedHosts.set(environmentId, { label: environmentLabel, announce, devices });
+      announcedHosts.set(environmentId, {
+        environmentId,
+        label: environmentLabel,
+        announce,
+        devices,
+      });
       const seenThrough = readSeenThrough()[environmentId];
       const { unseen, newest } = unseenConnectDevices(devices, seenThrough);
       if (!announce || unseen.length === 0) {
         if (seenThrough !== newest) await markConnectDevicesSeen([{ environmentId, newest }]);
+        return;
+      }
+      // Rare from here on: only a key that arrived waits for this client's own key, and only then
+      // are the other hosts read for keys already answered for elsewhere.
+      const ownKey = await loadOwnDeviceKey();
+      if (announcedHosts.get(environmentId)?.devices !== devices) return;
+      const { quiet } = connectDeviceNotice(
+        [...announcedHosts.values()],
+        readSeenThrough(),
+        ownKey,
+      );
+      const known = quiet.find((host) => host.environmentId === environmentId);
+      if (known !== undefined) {
+        await markConnectDevicesSeen([known]);
         return;
       }
       newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${newest}`, environmentId }]);

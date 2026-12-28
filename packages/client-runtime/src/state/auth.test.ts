@@ -3,14 +3,18 @@ import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Queue from "effect/Queue";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createdPairingLinkEnded } from "../environmentAccess.ts";
+import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
 import {
   applyAuthAccessStreamEvent,
+  createAuthEnvironmentAtoms,
   EMPTY_AUTH_ACCESS_SNAPSHOT,
   rereadAuthAccess,
 } from "./auth.ts";
@@ -93,4 +97,27 @@ describe("rereadAuthAccess", () => {
       expect(createdPairingLinkEnded(created, latest, 0)).toBe(true);
     }),
   );
+});
+
+describe("loadDeviceKey", () => {
+  it("waits for the signer instead of answering null while the key loads", async () => {
+    const loaded = Deferred.makeUnsafe<string>();
+    const runtime = Atom.runtime(
+      Layer.succeed(
+        ManagedRelayDpopSigner,
+        ManagedRelayDpopSigner.of({
+          thumbprint: Deferred.await(loaded),
+          createProof: () => Effect.die("unused"),
+        }),
+      ),
+    );
+    const auth = createAuthEnvironmentAtoms(runtime as never);
+    const registry = AtomRegistry.make();
+
+    const key = auth.loadDeviceKey(registry);
+    expect(registry.get(auth.deviceKeyAtom)).toBeNull();
+    Deferred.doneUnsafe(loaded, Effect.succeed("thumbprint"));
+
+    expect(await key).toBe("thumbprint");
+  });
 });

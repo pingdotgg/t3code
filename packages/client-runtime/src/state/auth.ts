@@ -15,7 +15,7 @@ import type * as HttpClient from "effect/http/HttpClient";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
@@ -106,21 +106,27 @@ export function rereadAuthAccess<E>(
 export function createAuthEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
 ) {
+  const deviceKeyResultAtom = runtime.atom(
+    Effect.serviceOption(ManagedRelayDpopSigner).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(null),
+          onSome: (signer): Effect.Effect<string | null, unknown> => signer.thumbprint,
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
   return {
     /** This client's device key, which an environment knows it by; null while unknown. */
-    deviceKeyAtom: runtime
-      .atom(
-        Effect.serviceOption(ManagedRelayDpopSigner).pipe(
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.succeed(null),
-              onSome: (signer): Effect.Effect<string | null, unknown> => signer.thumbprint,
-            }),
-          ),
-          Effect.orElseSucceed(() => null),
-        ),
-      )
-      .pipe(Atom.map((result) => AsyncResult.getOrElse(result, () => null))),
+    deviceKeyAtom: deviceKeyResultAtom.pipe(
+      Atom.map((result) => AsyncResult.getOrElse(result, () => null)),
+    ),
+    /** The same key once the signer has loaded it, for callers that must not act before then. */
+    loadDeviceKey: (registry: AtomRegistry.AtomRegistry) =>
+      Effect.runPromise(
+        AtomRegistry.getResult(registry, deviceKeyResultAtom, { suspendOnWaiting: true }),
+      ).catch(() => null),
     createPairingCredential: createEnvironmentCommand(runtime, {
       label: "environment-data:server:auth-create-pairing-credential",
       execute: (input: AuthCreatePairingCredentialInput) =>

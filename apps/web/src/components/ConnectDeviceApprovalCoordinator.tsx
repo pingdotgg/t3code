@@ -8,8 +8,8 @@ import {
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  mergeUnseenConnectDevices,
-  unseenConnectDevices,
+  connectDeviceNotice,
+  markConnectDevicesSeen,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
@@ -22,6 +22,7 @@ import { useMessages, getMessages, msg, plural, part } from "gt-react";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { authEnvironment } from "../state/auth";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { environmentPresentations } from "../state/presentation";
@@ -94,6 +95,8 @@ export function ConnectDeviceApprovalCoordinator() {
   );
 }
 
+let ownDeviceKey: Promise<string | null> | undefined;
+
 const CONNECT_DEVICES_SEEN_KEY = "t3code:connect-devices-seen-through";
 const ConnectDevicesSeenThrough = Schema.Record(Schema.String, Schema.Number);
 
@@ -108,6 +111,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     accessChangesAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
   );
   const shown = useRef<{ toastId: string; renderedKey: string } | null>(null);
+  const [ownKey, setOwnKey] = useState<string | null>();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes an imperative toastManager toast to match devices this client has not announced
   useEffect(() => {
@@ -116,30 +120,27 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       const event = AsyncResult.getOrElse(access[index]!, () => null);
       // Older servers omit the list.
       const devices = event?.type === "snapshot" ? event.payload.connectDevices : undefined;
-      return devices === undefined
-        ? []
-        : [{ ...host, ...unseenConnectDevices(devices, seen[host.environmentId]) }];
+      return devices === undefined ? [] : [{ ...host, announce: !host.approvalRequired, devices }];
     });
-    const markSeen = (targets: Readonly<typeof watched>) =>
+    const markSeen = (
+      targets: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
+    ) =>
       writeLocalStorageValue(
         CONNECT_DEVICES_SEEN_KEY,
-        (current) => ({
-          ...current,
-          ...Object.fromEntries(
-            targets.map((host) => [
-              host.environmentId,
-              Math.max(current[host.environmentId] ?? 0, host.newest),
-            ]),
-          ),
-        }),
+        (current) => markConnectDevicesSeen(current, targets),
         {},
         ConnectDevicesSeenThrough,
       );
-    const notice = mergeUnseenConnectDevices(watched.filter((host) => !host.approvalRequired));
-    const quiet = watched.filter(
-      (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
-    );
+    const { quiet, ...notice } = connectDeviceNotice(watched, seen, ownKey ?? null);
     if (quiet.length > 0) markSeen(quiet);
+    // Only a notice waits for this client's own key, which is loaded once and only then.
+    if (ownKey === undefined) {
+      if (notice.devices.length > 0) {
+        ownDeviceKey ??= authEnvironment.loadDeviceKey(appAtomRegistry);
+        void ownDeviceKey.then(setOwnKey);
+      }
+      return;
+    }
     const close = () => {
       if (shown.current) toastManager.close(shown.current.toastId);
       shown.current = null;
