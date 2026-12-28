@@ -630,9 +630,9 @@ function unsanitizedWordsHtml(
 
 // DOMPurify's own list plus `file:`, a file link drawn as a chip, `t3-thread:`, the links agents
 // write to other threads, `t3-citation:`, a quoted response, and `t3-context:`, a sent message's
-// context chip.
+// context chip, and `attachment:`, a picture saved in a notebook cell.
 const ALLOWED_URI =
-  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file|t3-thread|t3-citation|t3-context):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file|t3-thread|t3-citation|t3-context|attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
 const sanitizeOptions = {
   USE_PROFILES: { html: true, svg: true, svgFilters: true },
   ADD_ATTR: ["target", "rel", "class"],
@@ -1538,6 +1538,7 @@ const ChangeRequest = Schema.NullOr(Schema.Struct({ provider: Schema.String, url
 
 /** Environment id to its saved label, so a link to another machine's thread can name it. */
 const EnvironmentLabels = Schema.Record(Schema.String, Schema.String);
+const AttachedImages = Schema.Record(Schema.String, Schema.String);
 
 const MarkdownArgs = {
   markdown: Schema.String,
@@ -1561,6 +1562,8 @@ const MarkdownArgs = {
   homeDirectory: Schema.optional(Schema.String),
   /** Sizes the server read for the message's local images: their frames take them at once. */
   mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
+  /** Pictures saved with the Markdown, by name, which `attachment:name` images show. */
+  attachedImages: Schema.optional(AttachedImages),
   /** A sent message: see `renderWordsHtml`, and soft line breaks break. */
   userMessage: Schema.optional(Schema.Boolean),
   /** apps/web's `lineBreaks`: single newlines break, as a sent message's do. */
@@ -1593,6 +1596,7 @@ interface MarkdownInput {
   readonly windowsDrivePaths?: boolean | undefined;
   readonly homeDirectory?: string | undefined;
   readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
+  readonly attachedImages?: Readonly<Record<string, string>> | undefined;
   /** apps/web's onTaskListChange: task checkboxes stay enabled and report their marker. */
   readonly editableTasks?: boolean | undefined;
   readonly userMessage?: boolean | undefined;
@@ -2043,6 +2047,7 @@ function drawSource(
       input.locale ?? DEFAULT_LOCALE,
       handlers.openFiles,
       input.mediaSizes,
+      input.attachedImages,
     );
     node.replaceChildren(template.content);
     // apps/web's sourceControlContent: an issue's or change request's paths are its author's,
@@ -2173,6 +2178,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.windowsDrivePaths === b.windowsDrivePaths &&
   a.homeDirectory === b.homeDirectory &&
   a.mediaSizes === b.mediaSizes &&
+  a.attachedImages === b.attachedImages &&
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
   a.insights === b.insights &&
@@ -3262,6 +3268,8 @@ export const ChatMarkdown = Html.component({
     previewLookup: Schema.optional(Schema.Boolean),
     /** Sizes the server read for the message's local images. */
     mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
+    /** Pictures saved with the Markdown, by name, which `attachment:name` images show. */
+    attachedImages: Schema.optional(AttachedImages),
     /** The owner shows this thread's Diff beside it, from its folder (`cwd`), for `RequestedOpenInDiff`. */
     opensDiff: Schema.optional(Schema.Boolean),
     /** A sent message, which renders as apps/web's: see `MarkdownArgs.userMessage`. */
@@ -3660,6 +3668,7 @@ export const ChatMarkdown = Html.component({
             ...(mentions ? { mentions } : {}),
             ...(props.html === undefined ? {} : { html: props.html }),
             ...(props.mediaSizes ? { mediaSizes: props.mediaSizes } : {}),
+            ...(props.attachedImages ? { attachedImages: props.attachedImages } : {}),
             ...(props.streaming === true ? { streaming: true } : {}),
           }).pipe(
             Mount.map((event) => {

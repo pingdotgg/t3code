@@ -477,6 +477,11 @@ export const DIFF_SURFACE_CSS = `
   color: var(--code-foreground) !important;
 }
 
+/* Selected diff lines take --diff-selection when the scheme sets one; file views keep Pierre's blue. */
+[data-diff] {
+  --diffs-selection-base: var(--diff-selection, var(--diffs-modified-base));
+}
+
 /* The file header sits outside the diff, so the code starts flush below it, as apps/web's. */
 [data-diff] [data-code] {
   padding-top: 0 !important;

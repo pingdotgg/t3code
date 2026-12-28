@@ -70,6 +70,14 @@ it("the commit list and base refs load for the panel's environment while their m
   s.send(DiffPanelMessage.UpdatedRefQuery({ value: " rel " }));
   assert.deepStrictEqual(argsOf(s, "localRefs"), { ...refs, refKind: "local", query: "rel" });
   s.loaded("localRefs", []).loaded("remoteRefs", []);
+  // As the branch picker reads a search, "fix login" finds fix-login.
+  s.send(DiffPanelMessage.UpdatedRefQuery({ value: "fix login" }));
+  assert.deepStrictEqual(argsOf(s, "remoteRefs"), {
+    ...refs,
+    refKind: "remote",
+    query: "fix-login",
+  });
+  s.loaded("localRefs", []).loaded("remoteRefs", []);
 });
 
 const file = (path: string, diffStr = `@@ ${path}`): PatchFile => ({
@@ -277,6 +285,27 @@ it("another repository's Git changes read from its folder, leaving the commit be
   // apps/web's repository switch: a commit of the one being left means nothing in the next.
   assert.strictEqual(s.model.scope, "branch");
   assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: "/repos/api" });
+});
+
+it("the repository picked while shown by default stays after another one changes, as apps/web (#66875)", () => {
+  const api = { repositoryPath: "/repos/api", name: "api", cwd: "/repos/api" };
+  const web = { repositoryPath: "/repos/web", name: "web", cwd: "/repos/web" };
+  const s = start(props);
+  s.loaded("vcsStatus", status(false))
+    .loaded("context", context({ changedRepositories: [api, web] }))
+    .loaded("gitDiff", preview());
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: api.cwd });
+
+  s.send(DiffPanelMessage.PickedGitRepository({ value: api.repositoryPath }));
+  assert.strictEqual(s.model.gitRepositoryPath, api.repositoryPath);
+  assert.deepInclude(
+    s.current.pending.map(({ command }) => command.name),
+    "t3/diff/SaveDiffSelection",
+  );
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  // The repository changed last leads the list, but the pick holds.
+  s.loaded("context", context({ changedRepositories: [web, api] }));
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: api.cwd });
 });
 
 it("a plain folder holding tracked repositories shows only its turns", () => {

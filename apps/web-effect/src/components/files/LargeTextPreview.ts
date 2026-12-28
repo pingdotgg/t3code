@@ -282,6 +282,9 @@ const MountLargeTextWorker = Mount.makeStream(
             ),
             cell(cells?.[0] ?? "", "whitespace-pre px-3 text-foreground"),
           );
+          // Copying skips an empty block, so a blank line of text needs its own break.
+          if (cells !== undefined && !cells[0])
+            element.lastElementChild?.append(document.createElement("br"));
           return element;
         };
         const rowAt = (index: number) =>

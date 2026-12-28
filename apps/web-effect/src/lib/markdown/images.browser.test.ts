@@ -48,3 +48,22 @@ it("names a linked audio file by its decoded filename and plays the escaped URL,
   ]);
   expect(audio[0]?.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
 });
+
+it("shows a picture pasted into a notebook cell and only there, as apps/web (#67053)", () => {
+  const cell = document.createElement("template");
+  cell.innerHTML = renderWordsHtml(
+    "![plot](attachment:plot.png) ![gone](attachment:gone.png) ![proto](attachment:constructor)",
+  );
+  prepareImages(cell.content, undefined, false, messagesFor("en"), "en", false, undefined, {
+    "plot.png": "data:image/png;base64,iVBORw0KGgo=",
+  });
+  const shown = cell.content;
+  expect([...shown.querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual([
+    "data:image/png;base64,iVBORw0KGgo=",
+  ]);
+  expect(shown.textContent).toContain("gone");
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml("![plot](attachment:plot.png)");
+  prepareImages(template.content, undefined, false, messagesFor("en"), "en");
+  expect(template.content.querySelector("img")).toBeNull();
+});
