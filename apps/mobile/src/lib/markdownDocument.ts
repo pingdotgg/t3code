@@ -300,7 +300,19 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
 // lines stays as it is, since a line may start a block such as a fence. So does one that starts with
 // a picture, which would be drawn large as the first thing in its paragraph.
 const TITLE_LINE =
-  /^[^\S\r\n]*(?:\r?\n[^\S\r\n]*)?(?=\S)(?![[_~|]*!\[)([^*\r\n]*[^\s\\*])[^\S\r\n]*(?:\r?\n[^\S\r\n]*)?$/;
+  /^[^\S\r\n]*(?:(?:\r\n?|\n)[^\S\r\n]*)?(?=\S)(?![[_~|]*!\[)([^*\r\n]*[^\s\\*])[^\S\r\n]*(?:(?:\r\n?|\n)[^\S\r\n]*)?$/;
+
+function summaryPaddingEdits(content: string, start: number): MarkdownEdit[] {
+  if (!TITLE_LINE.test(markdownHtmlContent(content))) return [];
+  const leading = content.length - content.trimStart().length;
+  const trailing = content.length - content.trimEnd().length;
+  return [
+    ...(leading > 0 ? [{ start, end: start + leading, content: "" }] : []),
+    ...(trailing > 0
+      ? [{ start: start + content.length - trailing, end: start + content.length, content: "" }]
+      : []),
+  ];
+}
 
 /**
  * Called only for parsed HTML nodes, so Markdown code examples keep their literal tags.
@@ -425,6 +437,7 @@ export function markdownWithHtml(markdown: string): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
+  const summaryEdits: MarkdownEdit[] = [];
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
@@ -450,6 +463,8 @@ export function markdownWithHtml(markdown: string): string {
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
+    let summaryOpenEnd: number | undefined;
+    let summaryOpenChild: MarkdownNode | undefined;
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -467,6 +482,28 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
+      const tags = phrasing ? (childTags.get(child) ?? markdownHtmlTags(child.value)) : [];
+      const openingSummary = tags.find((tag) => /^<summary\b/i.test(tag[0]));
+      const closingSummary = tags.find((tag) => /^<\/summary\s*>/i.test(tag[0]));
+      if (openingSummary && closingSummary === undefined && summaryOpenEnd === undefined) {
+        summaryOpenEnd =
+          start === undefined ? undefined : start + openingSummary.index + openingSummary[0].length;
+        summaryOpenChild = child;
+      } else if (
+        closingSummary &&
+        summaryOpenEnd !== undefined &&
+        summaryOpenChild !== child &&
+        start !== undefined
+      ) {
+        summaryEdits.push(
+          ...summaryPaddingEdits(
+            source.slice(summaryOpenEnd, start + closingSummary.index),
+            summaryOpenEnd,
+          ),
+        );
+        summaryOpenEnd = undefined;
+        summaryOpenChild = undefined;
+      }
       const following = end === undefined ? undefined : { text: source, index: end };
       const content = markdownHtmlContent(child.value, {
         anchors,
@@ -483,7 +520,10 @@ export function markdownWithHtml(markdown: string): string {
     }
   };
   visit(parse(markdown), false, false);
-  return applyMarkdownEdits(markdown, edits);
+  return applyMarkdownEdits(
+    markdown,
+    [...edits, ...summaryEdits].sort((a, b) => a.start - b.start),
+  );
 }
 
 /** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */

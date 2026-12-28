@@ -4,6 +4,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
+import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
   markdownForNativeRendering,
@@ -95,6 +96,16 @@ describe("inline code that names a file", () => {
       "<details>\n<summary>Before /tmp/a.ts after</summary>\n\nText\n</details>",
       "**Before [/tmp/a.ts](</tmp/a.ts>) after**",
     ],
+    [
+      "summary file link across phrasing children",
+      "Before <summary> /tmp/a.ts </summary> after",
+      "**[/tmp/a.ts](</tmp/a.ts>)**",
+    ],
+    [
+      "summary file link with padded line endings",
+      "<details>\n<summary>\n /tmp/a.ts \n</summary>\n\nText\n</details>",
+      "**[/tmp/a.ts](</tmp/a.ts>)**",
+    ],
   ])(
     "preserves the two-pass output for every streamed prefix: %s",
     (_name, fixture, expectedLink) => {
@@ -103,14 +114,13 @@ describe("inline code that names a file", () => {
         for (let length = 0; length <= document.length; length++) {
           const prefix = document.slice(0, length);
           const expected = previousTableBreaks(
-            previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
+            markdownWithProseFileLinks(
+              previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
+            ),
           );
           const rendered = markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX);
-          if (expectedLink) {
-            if (prefix === document) expect(rendered).toContain(expectedLink);
-          } else {
-            expect(rendered, JSON.stringify(prefix)).toBe(expected);
-          }
+          expect(rendered, JSON.stringify(prefix)).toBe(expected);
+          if (expectedLink && prefix === document) expect(rendered).toContain(expectedLink);
         }
       }
     },
