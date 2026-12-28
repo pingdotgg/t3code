@@ -279,16 +279,32 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       assert.deepEqual(yield* rows, ["kept", "server", "earlier"]);
 
       yield* fs.copyFile(dbPath, copyPath);
-      for (const interruptedAt of [0, 8192]) {
+      const complete = yield* fs.readFile(dbPath);
+      for (const interruptedAt of [0, 8192, complete.length - 1]) {
         yield* fs.truncate(dbPath, interruptedAt);
         // A start that is killed while it finishes the rewrite leaves the journal of its lock.
         yield* fs.writeFile(`${dbPath}-journal`, new Uint8Array(512));
         const refused = yield* Effect.flip(refuseUnfinishedRewrite(dbPath));
         assert.equal(refused._tag, "UnfinishedRewriteError");
         yield* finishEarlierRewrite(dbPath);
+        assert.isTrue(Buffer.from(yield* fs.readFile(dbPath)).equals(complete));
         assert.deepEqual(yield* rows, ["kept", "server", "earlier"]);
         yield* fs.copyFile(dbPath, copyPath);
       }
+
+      // The emptied database was moved away. A WAL without its database can still have commits.
+      yield* fs.remove(dbPath);
+      assert.equal(
+        (yield* Effect.flip(refuseUnfinishedRewrite(dbPath)))._tag,
+        "UnfinishedRewriteError",
+      );
+      yield* fs.writeFile(`${dbPath}-wal`, new Uint8Array(32));
+      assert.equal((yield* Effect.flip(finishEarlierRewrite(dbPath)))._tag, "MigrationError");
+      assert.isFalse(yield* fs.exists(dbPath));
+      yield* fs.remove(`${dbPath}-wal`);
+      yield* finishEarlierRewrite(dbPath);
+      assert.deepEqual(yield* rows, ["kept", "server", "earlier"]);
+      yield* fs.copyFile(dbPath, copyPath);
 
       // Stopped after the fill, before the copy was removed.
       yield* finishEarlierRewrite(dbPath);

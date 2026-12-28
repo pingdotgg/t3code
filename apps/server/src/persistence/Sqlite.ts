@@ -19,7 +19,12 @@ import {
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
-import { refuseUnfinishedRewrite, rewriteNoCopyOnWrite } from "./rewriteNoCopyOnWrite.ts";
+import {
+  recoverUnfinishedRewrite,
+  refuseEmptiedDatabase,
+  refuseUnfinishedRewrite,
+  rewriteNoCopyOnWrite,
+} from "./rewriteNoCopyOnWrite.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -67,7 +72,7 @@ const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
 
 // CLI commands open the server's database from another process; migrating behind its owner changes the schema it runs on.
 const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")(function* () {
-  const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+  const { dbPath, serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   yield* ServerOwnership.holdServerOwnershipLock(serverRuntimeStatePath).pipe(
     Effect.catchTags({
       ServerAlreadyRunningError: ({ stateDir }) =>
@@ -79,7 +84,10 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
   const tables = yield* sql<{
     readonly count: number;
   }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
-  if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+  if (tables[0]?.count === 0) {
+    yield* refuseEmptiedDatabase(dbPath);
+    yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+  }
   yield* sql`PRAGMA journal_mode = WAL;`;
   yield* runMigrations();
 }, Effect.scoped);
@@ -218,8 +226,9 @@ const makeLayerConfig = <E, R>(
   Layer.unwrap(
     Effect.gen(function* () {
       const { dbPath } = yield* ServerConfig.ServerConfig;
+      yield* options?.server ? recoverUnfinishedRewrite(dbPath) : refuseUnfinishedRewrite(dbPath);
       yield* initializeV2Database(dbPath);
-      yield* options?.server ? rewriteNoCopyOnWrite(dbPath) : refuseUnfinishedRewrite(dbPath);
+      if (options?.server) yield* rewriteNoCopyOnWrite(dbPath);
       return fromPath(dbPath);
     }),
   );

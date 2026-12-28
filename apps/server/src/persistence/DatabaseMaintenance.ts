@@ -21,6 +21,7 @@ import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
+import { refuseUnfinishedRewrite, UnfinishedRewriteError } from "./rewriteNoCopyOnWrite.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -182,7 +183,7 @@ export class DatabaseMaintenance extends Context.Service<
         readonly legacyDatabaseBytes: number | null;
         readonly legacyOnlyRecords: LegacyOnlyRecords | null;
       },
-      DatabaseMissingError | DatabaseInspectError
+      DatabaseMissingError | UnfinishedRewriteError | DatabaseInspectError
     >;
     /**
      * Compacts history, then VACUUMs into incremental auto_vacuum. Refuses while a server has it open.
@@ -200,6 +201,7 @@ export class DatabaseMaintenance extends Context.Service<
         readonly deletedReceiptCount: number;
       },
       | DatabaseMissingError
+      | UnfinishedRewriteError
       | DatabaseInUseError
       | DatabaseRepairChangedError
       | DatabaseRepairExpiredError
@@ -229,6 +231,7 @@ const isDomainError = Schema.is(
     DatabaseRepairExpiredError,
     DiskSpaceCheckError,
     DatabaseInsufficientSpaceError,
+    UnfinishedRewriteError,
   ]),
 );
 
@@ -307,6 +310,10 @@ const make = Effect.gen(function* () {
     path.join(path.dirname(databasePath), "state.sqlite");
 
   const locate = Effect.fn("DatabaseMaintenance.locate")(function* (databasePath: string) {
+    // Repairing an emptied database fills it, and the server then no longer restores the copy.
+    yield* refuseUnfinishedRewrite(databasePath).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+    );
     if (!(yield* fs.exists(databasePath))) {
       return yield* new DatabaseMissingError({ path: databasePath });
     }

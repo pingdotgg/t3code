@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import { isUpdateTrial } from "../cloud/serviceLauncherClient.ts";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "../noCopyOnWrite.ts";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
+import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { checkDatabaseFile } from "./Migrations.ts";
 
 class DatabaseRewriteError extends Schema.TaggedError<DatabaseRewriteError>()(
@@ -33,7 +34,7 @@ class DatabaseRewriteError extends Schema.TaggedError<DatabaseRewriteError>()(
   }
 }
 
-class UnfinishedRewriteError extends Schema.TaggedError<UnfinishedRewriteError>()(
+export class UnfinishedRewriteError extends Schema.TaggedError<UnfinishedRewriteError>()(
   "UnfinishedRewriteError",
   { path: Schema.String, copyPath: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {
@@ -227,10 +228,20 @@ export const refuseUnfinishedRewrite = Effect.fn("refuseUnfinishedRewrite")(func
 ) {
   const fs = yield* FileSystem.FileSystem;
   if (!(yield* fs.exists(copyPathOf(dbPath)))) return;
+  if (!(yield* fs.exists(dbPath))) return yield* unfinished(dbPath)(undefined);
   const { whole } = yield* Effect.scoped(
     Effect.flatMap(openFile(dbPath, "r"), (file) => readHeader(dbPath, file)),
   );
   if (!whole) return yield* unfinished(dbPath)(undefined);
+});
+
+/**
+ * For a process that owns the T3 home and is about to create the tables. It can have waited for the
+ * lock of a server that emptied the database and was then killed, after the check above.
+ */
+export const refuseEmptiedDatabase = Effect.fn("refuseEmptiedDatabase")(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  if (yield* fs.exists(copyPathOf(dbPath))) return yield* unfinished(dbPath)(undefined);
 });
 
 /** Fills a database that an earlier start emptied. The copy stays until that has worked. */
@@ -238,6 +249,13 @@ export const finishEarlierRewrite = Effect.fn("finishEarlierRewrite")(function* 
   const fs = yield* FileSystem.FileSystem;
   const copyPath = copyPathOf(dbPath);
   if (!(yield* fs.exists(copyPath))) return;
+  if (!(yield* fs.exists(dbPath))) {
+    // Moved away, as T3 Code suggests for a damaged database. Its WAL can still have commits.
+    const error = missingDatabaseError(dbPath);
+    if (error) return yield* error;
+    const { mode } = yield* fs.stat(copyPath);
+    yield* fs.writeFile(dbPath, new Uint8Array(), { flag: "wx", mode: mode & 0o777 });
+  }
   yield* Effect.gen(function* () {
     const database = yield* openFile(dbPath, "r+");
     let live = yield* readHeader(dbPath, database);
@@ -253,7 +271,8 @@ export const finishEarlierRewrite = Effect.fn("finishEarlierRewrite")(function* 
         Effect.gen(function* () {
           yield* lockDatabase(dbPath);
           live = yield* readHeader(dbPath, database);
-          if (live.size >= SQLITE_HEADER_BYTES) return false;
+          // SQLite accepts a file that lacks only a part of its last page.
+          if (live.whole) return false;
           yield* fillDatabase(dbPath, database);
           return true;
         }),
@@ -281,6 +300,16 @@ export const finishEarlierRewrite = Effect.fn("finishEarlierRewrite")(function* 
     reportProgress,
     Effect.mapError(unfinished(dbPath)),
   );
+});
+
+/**
+ * For the server, before anything else looks at the database. A trial leaves the work to the version
+ * before the update: a rollback restores the unfinished database, which then still needs the copy.
+ */
+export const recoverUnfinishedRewrite = Effect.fn("recoverUnfinishedRewrite")(function* (
+  dbPath: string,
+) {
+  yield* (yield* isUpdateTrial()) ? refuseUnfinishedRewrite(dbPath) : finishEarlierRewrite(dbPath);
 });
 
 /**
@@ -349,9 +378,7 @@ const convert = Effect.fnUntraced(
 export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (!(yield* fs.exists(dbPath))) return;
-  // Also elsewhere, because the folder can have moved to another file system since.
-  yield* finishEarlierRewrite(dbPath);
   if (!(yield* Effect.promise(() => onBtrfs(path.dirname(dbPath))))) return;
+  if (!(yield* fs.exists(dbPath))) return;
   yield* convert(dbPath);
 });

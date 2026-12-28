@@ -380,5 +380,24 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.include(shortfall.message, yield* fs.realPath(data));
       }),
     );
+
+    it.effect("does not repair a database whose rewrite is unfinished", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-unfinished-rewrite-" });
+        const dbPath = path.join(directory, "statev2.sqlite");
+        yield* fs.writeFileString(dbPath, "");
+        const target = { file: yield* fs.stat(dbPath), autoVacuum: 0 };
+        yield* fs.writeFileString(`${dbPath}.no-cow`, "complete copy");
+
+        const inspected = yield* Effect.flip(maintenance.inspect(dbPath));
+        const compacted = yield* Effect.flip(maintenance.compact(dbPath, target));
+        assert.strictEqual(inspected._tag, "UnfinishedRewriteError");
+        assert.strictEqual(compacted._tag, "UnfinishedRewriteError");
+        assert.strictEqual(Number((yield* fs.stat(dbPath)).size), 0);
+      }),
+    );
   },
 );
