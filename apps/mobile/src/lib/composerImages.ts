@@ -194,16 +194,8 @@ export async function persistComposerAttachmentFile(
     directory,
     prefix + safeComposerAttachmentName(name).slice(-nameBudget),
   );
-  const source = new File(uri);
-  const sourceSize = source.size;
-
-  if (maxBytes !== undefined && sourceSize !== null && sourceSize > maxBytes) {
-    throw new ComposerFileValidationError({
-      message: fileAttachmentTooLargeMessage(name, maxBytes, m),
-    });
-  }
-  if (maxBytes !== undefined && !sourceSize && uri.startsWith("content:")) {
-    // Android providers may not know the size, and copy() would store the whole file to learn it.
+  if (maxBytes !== undefined && uri.startsWith("content:")) {
+    // Android providers may report no size or a wrong one, and copy() would store the whole file.
     const { requireNativeModule } = await import("expo");
     const fits = await requireNativeModule<{
       copyContentWithinLimit(uri: string, target: string, maxBytes: number): Promise<boolean>;
@@ -214,6 +206,14 @@ export async function persistComposerAttachmentFile(
       });
     }
     return destination.uri;
+  }
+  const source = new File(uri);
+  const sourceSize = source.size;
+
+  if (maxBytes !== undefined && sourceSize !== null && sourceSize > maxBytes) {
+    throw new ComposerFileValidationError({
+      message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+    });
   }
   try {
     await source.copy(destination);
@@ -378,8 +378,11 @@ export async function pickComposerFiles(input: {
   const endHandoff = beginForegroundHandoff();
   let result: DocumentPickerResult;
   try {
-    // Import a readable cache copy because FileSystem may not read provider URIs directly.
-    result = await getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+    result = await getDocumentAsync({
+      multiple: true,
+      // Android would copy a file of any size here, before the attachment limit applies.
+      copyToCacheDirectory: process.env.EXPO_OS !== "android",
+    });
   } catch (cause) {
     return {
       files: [],

@@ -105,7 +105,6 @@ import {
   convertPastedFilesToAttachments,
   isComposerImageAttachment,
   isPastedFileUri,
-  persistComposerAttachmentFile,
   pickComposerFiles,
   pickComposerImages,
   pickComposerMedia,
@@ -127,6 +126,7 @@ function sizeOtherFilesAs(bytes: number): void {
 
 describe("composer file attachments", () => {
   beforeEach(() => {
+    vi.unstubAllEnvs();
     mocks.documentUri = "file:///documents";
     mocks.cacheUri = "file:///caches";
     mocks.pickFile.mockReset();
@@ -617,6 +617,7 @@ describe("composer file attachments", () => {
       ],
     });
     mocks.size.mockReturnValue(620_992);
+    mocks.copyContentWithinLimit.mockResolvedValue(true);
 
     await expect(pickComposerFiles({ existingCount: 0 })).resolves.toEqual({
       files: [
@@ -631,10 +632,10 @@ describe("composer file attachments", () => {
       ],
       error: null,
     });
-    expect(mocks.pickFile).toHaveBeenCalledWith({ multiple: true, copyToCacheDirectory: true });
-    expect(mocks.copy).toHaveBeenCalledWith(
+    expect(mocks.copyContentWithinLimit).toHaveBeenCalledWith(
       uri,
       "file:///documents/t3-composer-attachments/attachment-id-preview-h264.mp4",
+      50 * 1024 * 1024,
     );
     expect(mocks.delete).not.toHaveBeenCalled();
   });
@@ -705,13 +706,21 @@ describe("composer file attachments", () => {
     });
   });
 
-  it("never copies an Android file of unknown size without a limit", async () => {
-    mocks.size.mockReturnValue(0);
+  it("stops at the limit when an Android pick of unknown size is too large to store", async () => {
+    vi.stubEnv("EXPO_OS", "android");
+    mocks.pickFile.mockImplementation(async (options: { copyToCacheDirectory: boolean }) => {
+      if (options.copyToCacheDirectory) throw new Error("No space left on device");
+      return {
+        canceled: false,
+        assets: [{ uri: "content://shared/archive", name: "archive.zip", size: null }],
+      };
+    });
     mocks.copyContentWithinLimit.mockResolvedValue(false);
 
-    await expect(
-      persistComposerAttachmentFile("content://shared/video", "video.mp4", 50 * 1024 * 1024),
-    ).rejects.toMatchObject({ message: "'video.mp4' exceeds the 50 MB attachment limit." });
+    await expect(pickComposerFiles({ existingCount: 0 })).resolves.toEqual({
+      files: [],
+      error: "'archive.zip' exceeds the 50 MB attachment limit.",
+    });
     expect(mocks.copy).not.toHaveBeenCalled();
   });
 
