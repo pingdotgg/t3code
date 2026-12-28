@@ -5,7 +5,6 @@ import * as Path from "effect/Path";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 
-// A repository has a gitfile, or a `.git` directory containing HEAD. Partial directories are skipped.
 const isMissingFolderError = (error: {
   readonly reason: { readonly _tag: string; readonly cause?: unknown };
 }) => {
@@ -15,6 +14,7 @@ const isMissingFolderError = (error: {
   return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOTDIR";
 };
 
+// A repository has a gitfile, or a `.git` directory containing HEAD. Partial directories are skipped.
 const findRepository = Effect.fnUntraced(function* (projectRoot: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

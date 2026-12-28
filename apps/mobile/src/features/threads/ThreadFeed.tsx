@@ -3962,10 +3962,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   ) => {
     const presentation = href === undefined ? undefined : resolveMarkdownLinkPresentation(href);
     const sourcePath = presentation?.kind === "file" ? presentation.path : undefined;
-    const path =
-      sourcePath !== undefined && isAbsolutePath(sourcePath)
-        ? target.fullPath
-        : (target.relativePath ?? target.fullPath);
     const folders = [props.detailRef, ref]
       .map(
         (folderRef) =>
@@ -3975,6 +3971,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       .filter(
         (thread): thread is NonNullable<typeof thread> => thread !== null && thread !== undefined,
       );
+    const path =
+      !folders.some((thread) => thread.worktreePath === null) &&
+      sourcePath !== undefined &&
+      isAbsolutePath(sourcePath)
+        ? target.fullPath
+        : (target.relativePath ?? target.fullPath);
     const folder =
       folders.find((thread) => thread.workingDirectory !== undefined) ??
       folders.find((thread) => thread.worktreePath !== null && thread.worktreePath !== undefined) ??

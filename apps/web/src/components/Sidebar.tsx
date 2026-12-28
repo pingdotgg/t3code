@@ -3384,7 +3384,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             source,
           ),
         );
-        if (taskFolder === null) releaseTaskFolder?.();
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {
           case "project-settings":

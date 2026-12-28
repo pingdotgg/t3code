@@ -265,7 +265,6 @@ function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
     .thread.projectId;
   return (
     appAtomRegistry.get(environmentThreadDetails.workingDirectoryAtom(threadRef)) ??
-    appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null
   );
@@ -577,13 +576,14 @@ function latestTurnChangingLinkedFile(
   threadRef: ScopedThreadRef,
   diffRef: ScopedThreadRef,
 ) {
-  const path =
-    target.kind === "file" && isAbsolutePath(target.path)
-      ? paths?.fullPath
-      : (paths?.relativePath ?? paths?.fullPath);
   const folders = [threadRef, diffRef].map(
     (ref) => appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread,
   );
+  const path = folders.some((thread) => thread?.worktreePath === null)
+    ? (paths?.relativePath ?? paths?.fullPath)
+    : target.kind === "file" && isAbsolutePath(target.path)
+      ? paths?.fullPath
+      : (paths?.relativePath ?? paths?.fullPath);
   const folder =
     folders.find((thread) => thread?.workingDirectory !== undefined) ??
     folders.find((thread) => thread?.worktreePath !== null && thread?.worktreePath !== undefined) ??
@@ -777,8 +777,7 @@ function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   );
   const workingDirectory = useAtomValue(environmentThreadDetails.workingDirectoryAtom(threadRef));
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  return workingDirectory ?? worktreePath ?? project?.workspaceRoot ?? null;
+  return workingDirectory ?? project?.workspaceRoot ?? null;
 }
 
 function openImageInPreview(

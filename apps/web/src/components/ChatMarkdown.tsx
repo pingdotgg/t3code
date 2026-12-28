@@ -1245,11 +1245,15 @@ function useChatMarkdownState(
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
     const shell = readThreadShell(threadRef);
     const folder = shell?.worktreePath === null ? { ...shell, worktreePath: cwd } : shell;
+    const writtenPath =
+      shell?.worktreePath === null
+        ? (fileLinkMeta.workspaceRelativePath ?? fileLinkMeta.filePath)
+        : isAbsolutePath(fileLinkMeta.sourcePath)
+          ? fileLinkMeta.filePath
+          : (fileLinkMeta.workspaceRelativePath ?? fileLinkMeta.filePath);
     const found = findLatestTurnChangingFile(
       readThreadCheckpointSummaries(threadRef),
-      isAbsolutePath(fileLinkMeta.sourcePath)
-        ? fileLinkMeta.filePath
-        : (fileLinkMeta.workspaceRelativePath ?? fileLinkMeta.filePath),
+      writtenPath,
       folder,
     );
     if (found === null) return null;
