@@ -96,6 +96,7 @@ const { logInfo: logStartupInfo, logError: logStartupError } =
 /** @internal Exported for tests. */
 export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
   configuredPort: Option.Option<number>,
+  rememberedPort: number | null,
 ) {
   if (Option.isSome(configuredPort)) {
     return {
@@ -118,13 +119,18 @@ export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(
     }
     return "free";
   });
-  let triedBackups = false;
+  // Paired devices and bookmarks hold the port of the last start, so it is kept while it binds.
+  if (rememberedPort !== null && (yield* probe(rememberedPort)) === "free") {
+    return { port: rememberedPort, selectedByScan: true } as const;
+  }
+  // With nothing remembered, the last start may be from a version that only counted up, and
+  // counting up again finds its port.
+  let triedBackups = rememberedPort === null;
   for (let port = DEFAULT_SERVER_PORT; port <= MAX_TCP_PORT; port += 1) {
-    const state = yield* probe(port);
+    const state = port === rememberedPort ? "occupied" : yield* probe(port);
     if (state === "free") return { port, selectedByScan: true } as const;
     // Windows reserves ports in blocks that move between restarts and refuses the bind. Counting
-    // past a block lands where no paired client looks, so the backup ports come first. A port
-    // another program holds still counts up, which keeps the port an earlier start chose.
+    // past a block lands where no paired client looks, so the backup ports come first.
     if (state === "denied" && !triedBackups) {
       triedBackups = true;
       for (const backup of BACKUP_SERVER_PORTS) {
@@ -286,8 +292,20 @@ const startLocalBackend = Effect.gen(function* () {
     return false;
   }
 
-  const backendPortSelection = yield* resolveDesktopBackendPort(environment.configuredBackendPort);
+  const backendPortSelection = yield* resolveDesktopBackendPort(
+    environment.configuredBackendPort,
+    settings.backendPort,
+  );
   const backendPort = backendPortSelection.port;
+  if (backendPortSelection.selectedByScan) {
+    yield* desktopSettings
+      .setBackendPort(backendPort)
+      .pipe(
+        Effect.catch((error) =>
+          logBootstrapWarning("could not remember the backend port", { message: error.message }),
+        ),
+      );
+  }
   yield* logBootstrapInfo(
     backendPortSelection.selectedByScan
       ? "selected backend port via sequential scan"

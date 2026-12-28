@@ -2019,10 +2019,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        // Another install on the saved port blocks with this reason while the server runs on the next.
-        const applicationActivated = yield* error.reason === "configuration" && !outcome.established
-          ? besideMovedServerSearch(waitForSignal)
-          : waitForSignal;
+        const applicationActivated = yield* waitForSignal;
         if (applicationActivated) {
           resetRetryLadder();
         }
@@ -2080,7 +2077,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         retryAt: (yield* Clock.currentTimeMillis) + delayMs,
         refusedRouteIds: NO_REFUSED_ROUTES,
       });
-      const applicationActivated = yield* outcome.established
+      // A host that answered, even with an error status, still has its port.
+      const applicationActivated = yield* outcome.established || error.httpStatus !== undefined
         ? waitForRetrySignal(delayMs)
         : besideMovedServerSearch(waitForRetrySignal(delayMs));
       if (applicationActivated) {

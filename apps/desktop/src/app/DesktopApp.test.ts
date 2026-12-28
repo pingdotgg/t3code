@@ -464,18 +464,29 @@ it.effect.each(["Turn off and open", "Quit"])(
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );
 
-it.effect.each([
-  // Another program holds the port: count up, as before, so a port an earlier start chose is kept.
-  { occupied: [3773, 3774], denied: [], expected: 3775 },
-  // Windows reserved the block around the default: go where paired clients look.
-  { occupied: [], denied: [3773, 3774, 3775], expected: 23_773 },
-  { occupied: [23_773], denied: [3773, 3774], expected: 28_773 },
-  { occupied: [23_773, 28_773], denied: [3773, 3774], expected: 3775 },
-])(
-  "picks desktop port $expected with $occupied occupied and $denied refused",
-  ({ occupied, denied, expected }) =>
+const DESKTOP_PORT_CASES: ReadonlyArray<{
+  readonly remembered: number | null;
+  readonly occupied: ReadonlyArray<number>;
+  readonly denied: ReadonlyArray<number>;
+  readonly expected: number;
+}> = [
+  // Another program holds the default port: count up.
+  { remembered: 3773, occupied: [3773, 3774], denied: [], expected: 3775 },
+  // An earlier start chose a port that still binds: keep it, whatever else became free.
+  { remembered: 3865, occupied: [], denied: [3773, 3774], expected: 3865 },
+  // Nothing remembered, so the last start may have counted past a reserved block: do the same.
+  { remembered: null, occupied: [], denied: [3773, 3774], expected: 3775 },
+  // Windows reserved the remembered port since the last start: go where paired clients look.
+  { remembered: 3773, occupied: [], denied: [3773, 3774, 3775], expected: 23_773 },
+  { remembered: 3865, occupied: [23_773], denied: [3773, 3774, 3865], expected: 28_773 },
+  { remembered: 3773, occupied: [23_773, 28_773], denied: [3773, 3774], expected: 3775 },
+];
+
+it.effect.each(DESKTOP_PORT_CASES)(
+  "picks desktop port $expected after $remembered with $occupied occupied and $denied refused",
+  ({ remembered, occupied, denied, expected }) =>
     Effect.gen(function* () {
-      const selection = yield* DesktopApp.resolveDesktopBackendPort(Option.none());
+      const selection = yield* DesktopApp.resolveDesktopBackendPort(Option.none(), remembered);
       assert.deepEqual(selection, { port: expected, selectedByScan: true });
     }).pipe(
       Effect.provide(

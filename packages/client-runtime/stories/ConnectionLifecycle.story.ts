@@ -887,11 +887,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.do("the server starts on the backup port", (state) => {
           state.host(box).endpointBehavior(moved).descriptorOverride = null;
         }),
-        Connection.stepUntil(box, {
-          step: "1 second",
-          maxSteps: 60,
-          preparedUrlIncludes: moved,
-          connected: true,
+        Story.advance("1 minute"),
+        Story.Client.awaitConnected(box),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: moved },
         }),
 
         Story.Client.restart(),
