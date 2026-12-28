@@ -18,6 +18,7 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestratio
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -67,6 +68,8 @@ interface Options {
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
   readonly rollbackCommits: Array<unknown>;
+  rollbackCommitFailuresRemaining: number;
+  rollbackThreadCalls: number;
 }
 
 const layerFor = (state: State) => {
@@ -101,10 +104,18 @@ const layerFor = (state: State) => {
       makeRollbackAdapter({
         instanceId: providerInstanceId,
         driver,
-        onCommitRollback: (input) =>
+        onRollbackThread: () =>
           Effect.sync(() => {
-            state.rollbackCommits.push(input);
+            state.rollbackThreadCalls += 1;
           }),
+        onCommitRollback: (input) =>
+          state.rollbackCommitFailuresRemaining > 0
+            ? Effect.sync(() => {
+                state.rollbackCommitFailuresRemaining -= 1;
+              }).pipe(Effect.andThen(Effect.die(new Error("task-list commit failed"))))
+            : Effect.sync(() => {
+                state.rollbackCommits.push(input);
+              }),
       }),
     ]),
     {
@@ -449,6 +460,10 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     rewind,
     recorded,
     rollbackCommits: state.rollbackCommits,
+    failNextRollbackCommit: () => {
+      state.rollbackCommitFailuresRemaining += 1;
+    },
+    rollbackThreadCalls: () => state.rollbackThreadCalls,
     records,
     apply,
   };
@@ -466,6 +481,8 @@ const withThread = <A, E>(
     thread: null,
     committed: [],
     rollbackCommits: [],
+    rollbackCommitFailuresRemaining: 0,
+    rollbackThreadCalls: 0,
   };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
@@ -521,6 +538,77 @@ it.live("rewinds the project folder and every repository a discarded turn change
         shop: [],
         api: ["a.txt"],
       });
+    }),
+  ),
+);
+
+it.live("retries a provider rollback commit after projection commit", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, rollbackCommits, failNextRollbackCommit, rollbackThreadCalls } =
+        thread;
+      const run1 = RunId.make("run:retry-provider-commit:1");
+      const node1 = NodeId.make("node:retry-provider-commit:1");
+      const run2 = RunId.make("run:retry-provider-commit:2");
+      const node2 = NodeId.make("node:retry-provider-commit:2");
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run1,
+        nodeId: node1,
+        payload: {
+          id: PlanId.make("retry-provider-commit-kept"),
+          threadId,
+          runId: run1,
+          nodeId: node1,
+          status: "active",
+          kind: "todo_list",
+          steps: [{ id: "task-1", text: "kept", status: "running" }],
+        },
+      });
+      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run1,
+        nodeId: node1,
+        payload: {
+          id: PlanId.make("retry-provider-commit-kept"),
+          threadId,
+          runId: run1,
+          nodeId: node1,
+          status: "superseded",
+          kind: "todo_list",
+          reportedByRunId: run2,
+          steps: [{ id: "task-1", text: "kept", status: "running" }],
+        },
+      });
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run2,
+        nodeId: node2,
+        payload: {
+          id: PlanId.make("retry-provider-commit-discarded"),
+          threadId,
+          runId: run2,
+          nodeId: node2,
+          status: "active",
+          kind: "todo_list",
+          steps: [{ id: "task-1", text: "discarded", status: "running" }],
+        },
+      });
+
+      failNextRollbackCommit();
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(thread.rewind(1))));
+      assert.equal(rollbackThreadCalls(), 1);
+      assert.isEmpty(rollbackCommits);
+
+      yield* thread.rewind(1);
+      assert.equal(rollbackThreadCalls(), 1);
+      assert.lengthOf(rollbackCommits, 1);
+      assert.isArray(
+        (rollbackCommits[0] as { readonly restoredTaskLists: ReadonlyArray<unknown> })
+          .restoredTaskLists,
+      );
     }),
   ),
 );

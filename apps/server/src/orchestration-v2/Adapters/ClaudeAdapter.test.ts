@@ -8717,6 +8717,265 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("replaces discarded native tasks when rollback restores a TodoWrite list", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-claude-rollback-mixed-tasks-",
+      });
+      const environment = {
+        CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", configDir),
+      };
+      const h = yield* makeClaudeHarness({ environment });
+      const todoPlans = () =>
+        h.harness
+          .eventsOf("plan.updated")
+          .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []));
+
+      yield* h.startTurn("Create the first list.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: "todo-mixed-rollback-a",
+          name: "TodoWrite",
+          input: { todos: [{ content: "List A", status: "in_progress" }] },
+        }),
+        F.toolResult({ toolUseId: "todo-mixed-rollback-a", content: "ok" }),
+      ]);
+      yield* h.finishTurn();
+      const firstPlan = todoPlans().at(-1)!;
+      const firstTurn = h.lastProviderTurn();
+
+      yield* h.startTurn("Create native task list B.");
+      yield* emitTaskCall(h, {
+        name: "TaskCreate",
+        input: { subject: "List B task", description: "Discarded." },
+        output: { task: { id: "1", subject: "List B task" } },
+      });
+      yield* h.finishTurn();
+      const secondTurn = h.lastProviderTurn();
+
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("cp-mixed-task-list-rollback"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [firstTurn, secondTurn],
+        restoredTaskLists: [firstPlan],
+      });
+      yield* h.runtime.commitRollback!({
+        providerThread: rolledBack.providerThread,
+        restoredTaskLists: [firstPlan],
+      });
+
+      const beforeNextTurn = todoPlans().length;
+      yield* h.startTurn("Create native task list C.", {
+        providerThread: rolledBack.providerThread,
+      });
+      yield* emitTaskCall(h, {
+        name: "TaskCreate",
+        input: { subject: "List C task", description: "Kept." },
+        output: { task: { id: "2", subject: "List C task" } },
+      });
+      yield* h.finishTurn();
+      assert.deepEqual(todoPlans().slice(beforeNextTurn).at(-1)?.steps, [
+        { id: "task-2", text: "List C task", status: "pending" },
+      ]);
+
+      const fresh = yield* makeClaudeHarness({ environment, threadId: h.threadId });
+      const freshPlans = () =>
+        fresh.harness
+          .eventsOf("plan.updated")
+          .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []));
+      yield* fresh.startTurn("Read the restored task store.", { nativeThreadHasTurns: true });
+      yield* emitTaskCall(fresh, {
+        name: "TaskCreate",
+        input: { subject: "List D task", description: "Kept." },
+        output: { task: { id: "3", subject: "List D task" } },
+      });
+      yield* fresh.finishTurn();
+      assert.deepEqual(freshPlans().at(-1)?.steps, [
+        { id: "task-3", text: "List D task", status: "pending" },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("restores native task fields from the rollback boundary", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-claude-rollback-task-fields-",
+      });
+      const environment = {
+        CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", configDir),
+      };
+      const h = yield* makeClaudeHarness({ environment });
+      const tasksDir = path.join(configDir, "tasks", h.threadId);
+      yield* fs.makeDirectory(tasksDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(tasksDir, "1.json"),
+        JSON.stringify({
+          id: "1",
+          subject: "Boundary task",
+          status: "pending",
+          description: "Keep this description.",
+          blocks: ["2"],
+          blockedBy: ["0"],
+          owner: "alice",
+          metadata: { keep: "yes" },
+        }),
+      );
+      const todoPlans = () =>
+        h.harness
+          .eventsOf("plan.updated")
+          .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []));
+
+      yield* h.startTurn("Capture task fields.");
+      yield* emitTaskCall(h, {
+        name: "TaskUpdate",
+        input: { taskId: "1", status: "in_progress" },
+        output: { success: true, taskId: "1", updatedFields: ["status"] },
+      });
+      yield* h.finishTurn();
+      const firstPlan = todoPlans().at(-1)!;
+      const firstTurn = h.lastProviderTurn();
+
+      yield* h.startTurn("Change task fields.");
+      yield* emitTaskCall(h, {
+        name: "TaskUpdate",
+        input: {
+          taskId: "1",
+          subject: "Discarded task",
+          description: "Discarded description.",
+          status: "completed",
+          addBlocks: ["3"],
+          addBlockedBy: ["4"],
+          owner: "bob",
+          metadata: { keep: null, discarded: true },
+        },
+        output: {
+          success: true,
+          taskId: "1",
+          updatedFields: [
+            "subject",
+            "description",
+            "status",
+            "blocks",
+            "blockedBy",
+            "owner",
+            "metadata",
+          ],
+        },
+      });
+      yield* h.finishTurn();
+      const secondTurn = h.lastProviderTurn();
+
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("cp-task-fields-rollback"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [firstTurn, secondTurn],
+        restoredTaskLists: [firstPlan],
+      });
+      yield* h.runtime.commitRollback!({
+        providerThread: rolledBack.providerThread,
+        restoredTaskLists: [firstPlan],
+      });
+
+      const restored = JSON.parse(yield* fs.readFileString(path.join(tasksDir, "1.json"))) as {
+        readonly id: string;
+        readonly subject: string;
+        readonly status: string;
+        readonly description: string;
+        readonly blocks: ReadonlyArray<string>;
+        readonly blockedBy: ReadonlyArray<string>;
+        readonly owner?: string;
+        readonly metadata?: Readonly<Record<string, unknown>>;
+      };
+      assert.deepEqual(restored, {
+        id: "1",
+        subject: "Boundary task",
+        status: "in_progress",
+        description: "Keep this description.",
+        blocks: ["2"],
+        blockedBy: ["0"],
+        owner: "alice",
+        metadata: { keep: "yes" },
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("clears native task state when rollback restores no task list", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-claude-rollback-empty-tasks-",
+      });
+      const environment = {
+        CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", configDir),
+      };
+      const h = yield* makeClaudeHarness({ environment });
+      const plans = (harness: ClaudeHarness) =>
+        harness.harness
+          .eventsOf("plan.updated")
+          .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []));
+
+      yield* h.startTurn("Create discarded task.");
+      yield* emitTaskCall(h, {
+        name: "TaskCreate",
+        input: { subject: "Discarded", description: "Discarded." },
+        output: { task: { id: "1", subject: "Discarded" } },
+      });
+      yield* h.finishTurn();
+      const firstTurn = h.lastProviderTurn();
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("cp-empty-task-list-rollback"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [firstTurn],
+        restoredTaskLists: [],
+      });
+      yield* h.runtime.commitRollback!({
+        providerThread: rolledBack.providerThread,
+        restoredTaskLists: [],
+      });
+
+      const beforeNextTurn = plans(h).length;
+      yield* h.startTurn("Create kept task.", { providerThread: rolledBack.providerThread });
+      yield* emitTaskCall(h, {
+        name: "TaskCreate",
+        input: { subject: "Kept", description: "Kept." },
+        output: { task: { id: "2", subject: "Kept" } },
+      });
+      yield* h.finishTurn();
+      assert.deepEqual(plans(h).slice(beforeNextTurn).at(-1)?.steps, [
+        { id: "task-2", text: "Kept", status: "pending" },
+      ]);
+
+      const fresh = yield* makeClaudeHarness({ environment, threadId: h.threadId });
+      yield* fresh.startTurn("Create another kept task.", { nativeThreadHasTurns: true });
+      yield* emitTaskCall(fresh, {
+        name: "TaskCreate",
+        input: { subject: "Fresh", description: "Fresh." },
+        output: { task: { id: "3", subject: "Fresh" } },
+      });
+      yield* fresh.finishTurn();
+      assert.deepEqual(plans(fresh).at(-1)?.steps, [
+        { id: "task-3", text: "Fresh", status: "pending" },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("does not activate a restored task list before rollback commit", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
