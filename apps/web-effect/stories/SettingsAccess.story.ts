@@ -296,6 +296,60 @@ it.effect(
 );
 
 it.effect(
+  "all environments open a pairing link on apps/web's page, with its scopes, and revoke it there (#64329)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Kiosk" }));
+      const page = HtmlLocator.role("dialog", { name: "Pairing link" });
+      yield* play
+        .expect(Locator.inside(page, HtmlLocator.role("button", { name: /Pairing link scopes/ })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(page, Locator.text("Expires in", { exact: false })))
+        .toExist();
+      yield* play
+        .expect(
+          Locator.inside(
+            page,
+            Locator.text("Create a new link to share from this client.", { exact: false }),
+          ),
+        )
+        .toExist();
+      yield* play.click(Locator.inside(page, HtmlLocator.role("button", { name: "Revoke Kiosk" })));
+      yield* play
+        .expect(
+          Locator.text("This pairing link has been used, revoked, or has expired.", {
+            exact: false,
+          }),
+        )
+        .toExist();
+      assert.lengthOf((yield* PlayServers).get(BUILD_BOX).access.current().pairingLinks, 0);
+    }).pipe(
+      Effect.provide(
+        layerApp([
+          {
+            environmentId: BUILD_BOX,
+            label: "Build box",
+            access: {
+              pairingLinks: [
+                {
+                  id: "link-kiosk",
+                  scopes: AuthStandardClientScopes,
+                  subject: "pairing",
+                  label: "Kiosk",
+                  createdAt: DateTime.makeUnsafe("2026-12-26T00:00:00.000Z"),
+                  expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+                },
+              ],
+            },
+          },
+        ]),
+      ),
+    ),
+);
+
+it.effect(
   "Sharing & access for an environment that is gone says so, and All environments goes back, as apps/web (#64329)",
   () =>
     Effect.gen(function* () {

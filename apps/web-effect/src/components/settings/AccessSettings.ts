@@ -27,10 +27,10 @@ import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { DesktopServerExposureStateSchema } from "@t3tools/contracts/ipc";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { msg, plural, part as gtPart } from "gt-i18n";
+import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
-import { Check, ChevronRight, Ellipsis, Pencil, Pin, PinOff, QrCode as QrCodeIcon } from "lucide";
+import { ChevronRight, Ellipsis, Pencil, Pin, PinOff } from "lucide";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -54,12 +54,7 @@ import {
   SetEnvironmentPinned,
   setEnvironmentPinned,
 } from "./connections/environmentPin.ts";
-import {
-  defaultEndpointKey,
-  isHostedAppPairingUrl,
-  pairingShare,
-  selectedShareOption,
-} from "./connections/pairingShare.ts";
+import { defaultEndpointKey, isHostedAppPairingUrl } from "./connections/pairingShare.ts";
 import * as DesktopHost from "../../services/DesktopHost.ts";
 import {
   LiveServerUpdate,
@@ -91,15 +86,15 @@ import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import type { SessionGrantsResult } from "./connections/connectionsData.ts";
 import { UseInAnotherAppDialog } from "./IntegrationsSettings.ts";
 import { READ_ONLY_SCOPES, STANDARD_SCOPES, TERMINAL_OPERATE_SCOPE } from "./AgentsScopes.ts";
-import { formatExpiresInLabel } from "../../lib/time.ts";
-import {
-  AgentsBanner,
-  formatAccessTimestamp,
-  MONO_SLOT,
-  MonoText,
-  StatusDot,
-} from "./AgentsSettingsUi.ts";
+import { AgentsBanner, MONO_SLOT, MonoText } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import {
+  copyLabel,
+  ITEM_ROW,
+  ITEM_ROW_INNER,
+  PairingLinkRow,
+  type PairingRowContext,
+} from "./PairingLinkRow.ts";
 import { T3ConnectAccessRows } from "./T3ConnectAccessRows.ts";
 import { DesktopNetworkAccessRows } from "./DesktopNetworkAccessRows.ts";
 import { DesktopWslRows } from "./DesktopWslRows.ts";
@@ -116,7 +111,6 @@ import {
   Switch,
   Textarea,
   Toast,
-  Tooltip,
 } from "../../ui/index.ts";
 import { agentsResult } from "./agentsResult.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
@@ -311,12 +305,8 @@ export const AccessSettingsEvents = UiSchema.TaggedEnum({
 });
 type H = Html.H<Msg>;
 
-// apps/web/src/components/settings/itemRows.ts.
 /** Where a device waiting for approval is approved. */
 export const CONNECT_DEVICES_SECTION_ID = "connect-devices";
-
-const ITEM_ROW = "first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4";
-const ITEM_ROW_INNER = "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between";
 
 /** apps/web's clipboard check: a secure page with the async clipboard API. */
 const canCopyToClipboard = () =>
@@ -373,43 +363,6 @@ const mcpUrlDescription = (
         : isLocalLoopbackHost(new URL(url).hostname)
           ? m(msg`Give this URL to an agent running on this machine: ${{ url }}`)
           : m(msg`Give this URL to an agent that can reach this environment: ${{ url }}`);
-};
-
-/** apps/web's AccessScopeSummary: the scope count, listing the scopes on hover. */
-const ScopeSummary = (
-  h: H,
-  key: string,
-  scopes: ReadonlyArray<string>,
-  label: string,
-  m: Messages,
-) => {
-  const count = m(
-    msg`${plural({ count: scopes.length }, { one: gtPart`${{ count: scopes.length }} scope`, other: gtPart`${{ count: scopes.length }} scopes` })}`,
-  );
-  return Tooltip.Trigger(h, {
-    key,
-    side: "top",
-    align: "start",
-    popupClass: "w-max max-w-80 whitespace-normal",
-    label: h.div.children(
-      h.p.class("mb-1 font-medium").children(m(msg("Granted scopes"))),
-      h.div
-        .class("flex flex-col gap-0.5")
-        .children(
-          scopes.map((scope) =>
-            h.code.key(scope).class("font-mono text-foreground/85").children(scope),
-          ),
-        ),
-    ),
-    render: (trigger) =>
-      trigger(h.button)
-        .attr("type", "button")
-        .attr("aria-label", m(msg`${{ label }}: show ${{ scopes: count }}`))
-        .class(
-          "cursor-help underline decoration-border underline-offset-2 focus-visible:outline-hidden hover:text-foreground focus-visible:text-foreground",
-        )
-        .children(count),
-  });
 };
 
 const networkDescription = (environment: AccessEnvironment, m: Messages) => {
@@ -740,243 +693,6 @@ const EnvironmentSection = (
       ),
     ],
   });
-};
-
-/** What a pairing link row needs besides the link, shared by every row on the page. */
-interface PairingRowContext {
-  readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
-  readonly endpointUrl: string | null;
-  readonly servedByEnvironment: boolean;
-  readonly defaultKey: string | null;
-  readonly pickedEndpoint: string | null;
-  readonly revoking: string | null;
-  readonly nowMs: number;
-  readonly canWrite: boolean;
-  readonly canCopy: boolean;
-  /** The value last copied, whose button says Copied for a moment. */
-  readonly copied: string | null;
-}
-
-/** apps/web's copy button label: a check and "Copied" for a moment after a copy. */
-const copyLabel = (h: H, copied: boolean, label: string, m: Messages) =>
-  copied ? [LucideIcon(h, Check, { size: 14 }), m(msg("Copied"))] : [label];
-
-const PairingLinkRow = (
-  h: H,
-  context: PairingRowContext,
-  link: AgentsPairingLink,
-  credential: string | null,
-  shareOpen: boolean,
-  m: Messages,
-) => {
-  const { revoking } = context;
-  const share =
-    credential === null
-      ? null
-      : pairingShare({
-          credential,
-          endpoints: context.endpoints,
-          endpointUrl: context.endpointUrl,
-          servedByEnvironment: context.servedByEnvironment,
-          defaultKey: context.defaultKey,
-          href: typeof window === "undefined" ? "http://localhost/" : window.location.href,
-          m,
-        });
-  const url = share?.url ?? null;
-  const option = share === null ? null : selectedShareOption(share.options, context.pickedEndpoint);
-  const qrUrl = option?.url ?? url;
-  const qrShareable = option?.qrShareable ?? true;
-  const name = link.label ?? m(msg("Pairing link"));
-  return h.div
-    .key(`link:${link.id}`)
-    .class(ITEM_ROW)
-    .children(
-      h.div.class(ITEM_ROW_INNER).children(
-        h.div
-          .class("min-w-0 flex-1 space-y-1")
-          .children(
-            h.div
-              .class("flex min-h-5 items-center gap-1.5")
-              .children(
-                StatusDot(
-                  h,
-                  `status:${link.id}`,
-                  "bg-warning",
-                  m(msg`Link created at ${{ time: formatAccessTimestamp(link.createdAt) }}`),
-                ),
-                h.h3
-                  .attr("data-broadcast-private", "")
-                  .class("text-sm font-medium text-foreground")
-                  .children(name),
-              ),
-            h.p
-              .class("text-xs text-muted-foreground")
-              .children(
-                h.span
-                  .attr("title", formatAccessTimestamp(link.expiresAt))
-                  .children(formatExpiresInLabel(link.expiresAt, context.nowMs, m)),
-                h.span.attr("aria-hidden", "true").children(" · "),
-                ScopeSummary(h, `scopes:${link.id}`, link.scopes, m(msg("Pairing link scopes")), m),
-              ),
-            credential === null
-              ? h.p
-                  .class("text-2xs text-muted-foreground/70")
-                  .children(m(msg("Create a new link to share from this client.")))
-              : url === null
-                ? h.p
-                    .class("text-2xs text-muted-foreground/70")
-                    .children(
-                      m(
-                        msg(
-                          "Copy the token and pair from another client using this backend's reachable host.",
-                        ),
-                      ),
-                    )
-                : null,
-          ),
-        h.div.class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end").children(
-          url !== null && context.canCopy
-            ? Button(h, {
-                size: "xs",
-                variant: "outline",
-                onPress: AccessSettingsMessage.ToggledShare({ id: link.id }),
-              })
-                .attr("aria-expanded", shareOpen ? "true" : "false")
-                .children(LucideIcon(h, QrCodeIcon, { size: 14 }), m(msg("Share")))
-            : null,
-          credential === null
-            ? null
-            : context.canCopy
-              ? url === null
-                ? Button(h, {
-                    size: "xs",
-                    variant: "outline",
-                    onPress: AccessSettingsMessage.PressedCopy({ text: credential, label: "code" }),
-                  }).children(
-                    ...copyLabel(h, context.copied === credential, m(msg("Copy code")), m),
-                  )
-                : null
-              : Button(h, {
-                  size: "xs",
-                  variant: "outline",
-                  onPress: AccessSettingsMessage.PressedReveal({ value: url ?? credential }),
-                }).children(url === null ? m(msg("Show code")) : m(msg("Show link"))),
-          Button(h, {
-            size: "xs",
-            variant: "destructive-outline",
-            disabled: revoking === link.id || !context.canWrite,
-            onPress: AccessSettingsMessage.PressedRevoke({
-              action: "revokePairingLink",
-              id: link.id,
-            }),
-          })
-            .attr("aria-label", m(msg`Revoke ${{ name }}`))
-            .children(revoking === link.id ? m(msg("Revoking…")) : m(msg("Revoke"))),
-        ),
-      ),
-      shareOpen && qrUrl !== null && credential !== null && share !== null
-        ? h.div
-            .class(
-              "mt-3 flex flex-col gap-4 border-t border-border/50 pt-3 sm:flex-row sm:items-start sm:justify-between",
-            )
-            .children(
-              h.div.class("min-w-0 flex-1 space-y-3").children(
-                share.options.length > 1
-                  ? h.div
-                      .class("space-y-1.5")
-                      .attr("role", "radiogroup")
-                      .attr("aria-label", m(msg("Endpoint the pairing QR code and URL use")))
-                      .children(
-                        h.p
-                          .class("text-2xs text-muted-foreground/70")
-                          .children(m(msg("Reach this machine via"))),
-                        share.options.map((entry) => {
-                          const selected = entry.id === option?.id;
-                          return h.button
-                            .key(entry.id)
-                            .attr("type", "button")
-                            .attr("role", "radio")
-                            .attr("aria-checked", selected ? "true" : "false")
-                            .class(
-                              "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-checked:focus-visible:outline-4 forced-colors:aria-checked:focus-visible:outline-double forced-colors:aria-checked:focus-visible:-outline-offset-4",
-                              selected
-                                ? "border-foreground/60 bg-muted/30 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-                                : "border-border/50 hover:bg-muted/20",
-                            )
-                            .on(
-                              "click",
-                              AccessSettingsMessage.PickedShareEndpoint({ endpointId: entry.id }),
-                            )
-                            .children(
-                              h.span
-                                .class(
-                                  "text-xs font-medium",
-                                  selected ? "text-foreground" : "text-muted-foreground",
-                                )
-                                .children(entry.label),
-                              h.span
-                                .class("min-w-0 truncate text-2xs text-muted-foreground/70")
-                                .children(entry.detail),
-                            );
-                        }),
-                      )
-                  : null,
-                h.div
-                  .class(
-                    "flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5",
-                  )
-                  .children(
-                    h.code
-                      .attr("data-broadcast-private", "")
-                      .attr("title", qrUrl)
-                      .class("min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground")
-                      .children(qrUrl),
-                    Button(h, {
-                      size: "xs",
-                      variant: "ghost",
-                      onPress: AccessSettingsMessage.PressedCopy({ text: qrUrl, label: "link" }),
-                    })
-                      .class("shrink-0")
-                      .children(...copyLabel(h, context.copied === qrUrl, m(msg("Copy link")), m)),
-                  ),
-                Button(h, {
-                  size: "xs",
-                  variant: "ghost",
-                  onPress: AccessSettingsMessage.PressedCopy({ text: credential, label: "code" }),
-                }).children(
-                  ...copyLabel(h, context.copied === credential, m(msg("Copy code only")), m),
-                ),
-              ),
-              qrShareable
-                ? h.div
-                    .class("w-fit shrink-0 self-center rounded-xl bg-white p-3 sm:self-start")
-                    .children(
-                      QrCode(h, {
-                        value: qrUrl,
-                        size: 168,
-                        level: "M",
-                        marginSize: 1,
-                        title: m(msg("Pairing link. Scan to open on another device")),
-                      }),
-                    )
-                : h.div
-                    .class(
-                      "flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border/50 p-4 sm:self-start",
-                    )
-                    .children(
-                      h.p
-                        .class("text-center text-2xs text-muted-foreground/70")
-                        .children(
-                          m(
-                            msg(
-                              "No QR for this endpoint. Another device scanning a loopback link would dial itself; copy the URL for use on this machine instead.",
-                            ),
-                          ),
-                        ),
-                    ),
-            )
-        : null,
-    );
 };
 
 /** apps/web's reveal dialog for when the clipboard is unavailable: the value, to copy by hand. */
@@ -1336,7 +1052,29 @@ const LinkDialog = (
                   .class(
                     "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5",
                   )
-                  .children(PairingLinkRow(h, context, link, credential, shareOpen, m)),
+                  .children(
+                    PairingLinkRow(
+                      h,
+                      context,
+                      link,
+                      credential === null
+                        ? null
+                        : {
+                            credential,
+                            open: shareOpen,
+                            toggledShare: (id) => AccessSettingsMessage.ToggledShare({ id }),
+                            pickedEndpoint: (endpointId) =>
+                              AccessSettingsMessage.PickedShareEndpoint({ endpointId }),
+                            pressedCopy: (text, label) =>
+                              AccessSettingsMessage.PressedCopy({ text, label }),
+                            pressedReveal: (value) =>
+                              AccessSettingsMessage.PressedReveal({ value }),
+                          },
+                      (id) =>
+                        AccessSettingsMessage.PressedRevoke({ action: "revokePairingLink", id }),
+                      m,
+                    ),
+                  ),
               ),
         ],
       }),
