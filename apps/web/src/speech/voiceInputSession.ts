@@ -69,7 +69,11 @@ export type VoiceRecordingContext = {
 
 export type VoiceInputTarget = {
   readonly attachRecording?:
-    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | ((
+        wav: Uint8Array<ArrayBuffer>,
+        addition: AttachmentAddition,
+        signal: AbortSignal,
+      ) => Promise<void>)
     | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
@@ -272,7 +276,7 @@ export class VoiceInputSession {
             if (target?.ownerKey !== owner || !target.attachRecording) {
               throw translatableError(msg("This draft is no longer available."));
             }
-            await target.attachRecording(encodeSpeechWav(samples), addition);
+            await target.attachRecording(encodeSpeechWav(samples), addition, options.signal);
           } finally {
             endAttachmentAddition(addition);
           }

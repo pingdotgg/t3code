@@ -8,22 +8,41 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { randomUUID } from "../../lib/utils";
-import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
+import { forgetVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { recordingFile } from "../files/voiceWaveform";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 
-/** The original editor may now be answering a question. Only touch the recording's own draft. */
-export function attachStoredVoiceRecording(input: {
+type StoredVoiceTarget = {
   readonly target: ComposerThreadTarget;
-  readonly wav: Uint8Array<ArrayBuffer>;
   readonly addition: AttachmentAddition;
   readonly readFileStagingLimit: () => number | null;
   readonly pendingImports: ReadonlyMap<string, number>;
-}) {
+};
+
+export async function attachStoredVoiceRecording(
+  input: StoredVoiceTarget & {
+    readonly wav: Uint8Array<ArrayBuffer>;
+    readonly signal: AbortSignal;
+    readonly onSaveFailed: (file: File) => void;
+  },
+) {
+  const file = recordingFile(input.wav);
+  if (!(await saveVoiceRecording(file))) {
+    if (!input.signal.aborted) input.onSaveFailed(file);
+    return false;
+  }
+  // The draft can be discarded or replaced while IndexedDB commits the bytes.
+  if (!input.signal.aborted && commitStoredVoiceRecording(input, file)) return true;
+  forgetVoiceRecording(file.name);
+  return false;
+}
+
+/** The original editor may now be answering a question. Only touch the recording's own draft. */
+export function commitStoredVoiceRecording(input: StoredVoiceTarget, file: File) {
   const live = resolveLiveComposerDraftTarget(input.target);
   if (!live) return false;
   const limit = input.readFileStagingLimit();
-  if (limit === null || input.wav.byteLength > limit) return false;
+  if (limit === null || file.size > limit) return false;
   const store = useComposerDraftStore.getState();
   const key = composerTargetKey(live);
   const draft = store.getComposerDraft(live);
@@ -34,7 +53,6 @@ export function attachStoredVoiceRecording(input: {
     (input.pendingImports.get(key) ?? 0);
   if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return false;
 
-  const file = recordingFile(input.wav);
   const recording: ComposerFileAttachment = {
     type: "file",
     id: randomUUID(),
@@ -47,7 +65,5 @@ export function attachStoredVoiceRecording(input: {
     addition: input.addition,
     appendReference: true,
   });
-  if (committedIds.length === 0) return false;
-  saveVoiceRecording(file);
-  return true;
+  return committedIds.length > 0;
 }

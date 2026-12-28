@@ -18,7 +18,8 @@ import {
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
 import { ensureInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
-import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
+import { commitStoredVoiceRecording } from "./attachStoredVoiceRecording";
+import { recordingFile } from "../files/voiceWaveform";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -76,13 +77,15 @@ describe("async attachment references", () => {
       );
       endAttachmentAddition(later);
       expect(
-        attachStoredVoiceRecording({
-          target,
-          wav,
-          addition,
-          pendingImports: new Map(),
-          readFileStagingLimit: () => 1024,
-        }),
+        commitStoredVoiceRecording(
+          {
+            target,
+            addition,
+            pendingImports: new Map(),
+            readFileStagingLimit: () => 1024,
+          },
+          recordingFile(wav),
+        ),
       ).toBe(true);
       const draft = store.getComposerDraft(target)!;
       expect(draft.files[0]?.file).toBeInstanceOf(File);
@@ -102,13 +105,15 @@ describe("async attachment references", () => {
     const pendingImports = new Map([[target, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1]]);
     let limit: number | null = wav.length;
     const attach = () =>
-      attachStoredVoiceRecording({
-        target,
-        wav,
-        addition,
-        readFileStagingLimit: () => limit,
-        pendingImports,
-      });
+      commitStoredVoiceRecording(
+        {
+          target,
+          addition,
+          readFileStagingLimit: () => limit,
+          pendingImports,
+        },
+        recordingFile(wav),
+      );
     expect(attach()).toBe(false);
     store.setPrompt(target, "Keep this");
     addPreparingComposerImages(target, [

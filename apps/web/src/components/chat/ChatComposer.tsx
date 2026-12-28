@@ -2,6 +2,7 @@ import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
+import { downloadMediaBlob } from "../media/mediaContent";
 import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
@@ -2433,7 +2434,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const file = recordingFile(wav);
       const { staged } = await stageComposerAttachments([file], { addition });
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
-      saveVoiceRecording(file);
+      void saveVoiceRecording(file);
     },
     environmentId,
     projectId: activeProjectId,
@@ -2450,27 +2451,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? questionVoicePersistentDraft
       : {
           readStoredText: () => readComposerDraftPrompt(composerDraftTarget),
-          attachStoredAudio: (wav, addition) => {
-            if (
-              !attachStoredVoiceRecording({
-                target: composerDraftTarget,
-                wav,
-                addition,
-                readFileStagingLimit: () => {
-                  // The route may change after the recording's original editor unmounts.
-                  const config = appAtomRegistry.get(
-                    serverEnvironment.configValueAtom(environmentId),
-                  );
-                  return fileAttachmentStagingLimit({
-                    attachmentUploadsCapabilityKnown: config !== null,
-                    supportsAttachmentUploads: config !== null,
-                    ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
-                  });
-                },
-                pendingImports: pendingThreadImportsRef.current,
-              })
-            )
-              throw new Error(gt`Could not finish voice recording.`);
+          attachStoredAudio: async (wav, addition, signal) => {
+            const attached = await attachStoredVoiceRecording({
+              target: composerDraftTarget,
+              wav,
+              addition,
+              signal,
+              onSaveFailed: (file) => {
+                toastManager.add({
+                  type: "error",
+                  title: gt`Could not save the recording to your draft.`,
+                  description: gt`Download the audio before closing this message or reloading.`,
+                  timeout: 0,
+                  actionProps: {
+                    children: gt`Download WAV`,
+                    onClick: () => downloadMediaBlob(file, file.name),
+                  },
+                });
+              },
+              readFileStagingLimit: () => {
+                // The route may change after the recording's original editor unmounts.
+                const config = appAtomRegistry.get(
+                  serverEnvironment.configValueAtom(environmentId),
+                );
+                return fileAttachmentStagingLimit({
+                  attachmentUploadsCapabilityKnown: config !== null,
+                  supportsAttachmentUploads: config !== null,
+                  ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
+                });
+              },
+              pendingImports: pendingThreadImportsRef.current,
+            });
+            if (!attached) throw new Error(gt`Could not finish voice recording.`);
           },
           commitStoredText: (text) => {
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);

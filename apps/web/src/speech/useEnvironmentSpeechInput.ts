@@ -106,7 +106,11 @@ export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
   readonly attachStoredAudio?:
-    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => void)
+    | ((
+        wav: Uint8Array<ArrayBuffer>,
+        addition: AttachmentAddition,
+        signal: AbortSignal,
+      ) => Promise<void>)
     | undefined;
   readonly open: () => void;
 };
@@ -434,13 +438,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return {
       ownerKey: owner,
       attachRecording: rawAudio
-        ? async (wav, addition) => {
+        ? async (wav, addition, signal) => {
             const current = latestRef.current.input;
             if (live()) {
               if (!current.disabled && current.attachAudio)
                 return current.attachAudio(wav, addition);
             } else if (persistent?.attachStoredAudio && persistent.readStoredText() !== null) {
-              return persistent.attachStoredAudio(wav, addition);
+              return persistent.attachStoredAudio(wav, addition, signal);
             }
             throw new VoiceTranscriptionError({
               code: "unavailable",
