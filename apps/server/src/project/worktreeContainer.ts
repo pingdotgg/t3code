@@ -1,7 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -141,11 +140,8 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     yield* writeFileStringAtomically({
       filePath: gitFile,
       contents: `gitdir: ${target.split(path.sep).join("/")}\n`,
-      // Keeps the link older than the index, which the next move checks.
-      beforeRename: (temporaryPath) => {
-        const stamp = DateTime.toDateUtc(DateTime.makeUnsafe(indexedAt.getTime() - 1_000));
-        return fileSystem.utimes(temporaryPath, stamp, stamp);
-      },
+      // The next move compares this time with the index again.
+      beforeRename: (temporaryPath) => fileSystem.utimes(temporaryPath, linkAt, linkAt),
     });
   });
 
@@ -155,7 +151,7 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     threads: ReadonlyArray<{ readonly worktreePath: string | null }>,
   ) {
     // While the old folder exists, the new one is a copy or another clone.
-    if (!(yield* isGone(previousRoot))) return;
+    if (!(yield* isGone(previousRoot).pipe(Effect.timeout("10 seconds")))) return;
     const args = ["-C", workspaceRoot, "rev-parse", "--git-common-dir"];
     const result = yield* processRunner.run({
       command: "git",
