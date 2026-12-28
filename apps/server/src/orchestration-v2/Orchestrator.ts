@@ -10177,11 +10177,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext)
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId);
     // On any other session the run would prompt an agent that never produced the buffered output.
+    // The active row can be an old session's, so it places the run only on the selected instance.
+    const wakeProviderThread =
+      command.wakeProviderThreadId === undefined
+        ? undefined
+        : projection.providerThreads.find(
+            (candidate) => candidate.id === command.wakeProviderThreadId,
+          );
     if (
       command.wakeProviderThreadId !== undefined &&
-      activeProviderThread !== undefined &&
-      (activeProviderThread.id !== command.wakeProviderThreadId ||
-        activeProviderThread.providerInstanceId !== modelSelection.instanceId)
+      wakeProviderThread !== undefined &&
+      (wakeProviderThread.providerInstanceId !== modelSelection.instanceId ||
+        (activeProviderThread?.providerInstanceId === modelSelection.instanceId &&
+          activeProviderThread.id !== wakeProviderThread.id))
     ) {
       return yield* new OrchestratorWakeSessionReplacedError({
         commandId: command.commandId,

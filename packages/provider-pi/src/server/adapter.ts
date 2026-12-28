@@ -434,6 +434,8 @@ const isLiveSessionOf = (state: PiThreadState, nativeId: string | null | undefin
 interface PiWake {
   readonly state: PiThreadState;
   readonly events: Array<PiRpcRecord>;
+  /** The thread left this session; the held events are dropped once the agent settles. */
+  replaced?: true;
 }
 
 export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAdapterOptions) {
@@ -2550,7 +2552,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         ) {
           pendingWake.events.push(event);
           if (event["type"] === "agent_start") yield* updateProviderSession("running", null);
-          if (event["type"] === "agent_settled") yield* updateProviderSession("ready", null);
+          if (event["type"] === "agent_settled") {
+            yield* updateProviderSession("ready", null);
+            if (pendingWake.replaced) pendingWake = null;
+          }
           return;
         }
         const state = threadState;
@@ -2592,6 +2597,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       ),
                     ),
                   clearIfCurrent: () => sessionEventPermit.withPermits(1)(stopPendingWake(wake)),
+                  // Ends nothing: other background work in this process is still running.
+                  onSessionReplaced: () =>
+                    sessionEventPermit.withPermits(1)(
+                      Effect.sync(() => {
+                        if (pendingWake !== wake) return;
+                        if (wake.events.some((held) => held["type"] === "agent_settled")) {
+                          pendingWake = null;
+                        } else wake.replaced = true;
+                      }),
+                    ),
                 })
                 .pipe(Effect.tapError(() => stopPendingWake(wake)));
               return;

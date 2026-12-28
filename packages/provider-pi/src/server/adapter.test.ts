@@ -1487,6 +1487,40 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "drops a wake of a replaced session and leaves its other background work running",
+    Effect.gen(function* () {
+      const { fake, harness, thread, offers } = yield* openPi({ withOffers: true });
+      const turn1 = yield* beginTurn(thread, fake, "first");
+      const parent = { parentToolCallId: "call_code" };
+      yield* fake.emitAll(
+        pi.toolStart("call_code", "codemode", { code: "background()" }),
+        pi.toolStart("call_code/1", "subagent", { prompt: "long job" }, parent),
+      );
+      const started = (yield* awaitToolEvents(harness, "call_code/1")).item;
+      yield* fake.emitAll(pi.toolEnd("call_code", "codemode", textResult("ok")), pi.settled());
+      yield* turn1.awaitTerminal();
+
+      yield* fake.emit(pi.agentStart);
+      const offer = yield* Queue.take(offers);
+      // The thread is on another provider: the dispatch is refused without failing.
+      yield* offer.dispatchIfCurrent!(Effect.void);
+      yield* offer.onSessionReplaced!();
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+      const before = afterEvents(harness);
+      yield* fake.emit(pi.toolEnd("call_code/1", "subagent", textResult("done"), parent));
+      assert.deepInclude((yield* awaitToolEvents(harness, "call_code/1", before)).item, {
+        status: "completed",
+        runId: started.runId,
+      });
+      yield* fake.emit(pi.settled());
+      // The finished job waits a moment for a wake to carry its result.
+      yield* TestClock.adjust(Duration.seconds(5));
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  piTest(
     "routes late tool_execution_end to its originating turn during a buffered wake or newer turn",
     Effect.gen(function* () {
       const { fake, harness, thread, offers } = yield* openPi({ withOffers: true });

@@ -5002,10 +5002,8 @@ describe("AcpAdapter", () => {
       assert.lengthOf(acp.offers, 1);
       assert.isTrue(yield* pendingWork);
 
-      const refused = yield* acp.offers[0]!.dispatchIfCurrent!(Effect.fail("replaced")).pipe(
-        Effect.exit,
-      );
-      assert.isTrue(Exit.isFailure(refused));
+      // The refusal reaches the adapter as a dispatch that started nothing.
+      assert.isTrue(Option.isSome(yield* acp.offers[0]!.dispatchIfCurrent!(Effect.void)));
       yield* acp.offers[0]!.onSessionReplaced!();
       assert.isFalse(yield* pendingWork);
 
