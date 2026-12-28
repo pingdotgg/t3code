@@ -40,7 +40,7 @@ import {
   type LocalAlignmentModel,
   type LocalSynthesisModel,
 } from "./localSynthesisWorker.ts";
-import { speechSentenceSpans, supertonicText } from "./synthesisAudio.ts";
+import { speechPassSpans, speechSentenceSpans, supertonicText } from "./synthesisAudio.ts";
 
 /** A preset the model names itself, one it reads from its own file, or a speaker it imitates. */
 type LocalVoice = {
@@ -75,6 +75,8 @@ type LocalModel = {
   readonly voiceOption?: false;
   /** Request options the model needs beyond voice and speed. */
   readonly options?: Readonly<Record<string, string>>;
+  /** Speaks sentences together, up to about this many letters, as its voice changes between passes. */
+  readonly passLength?: number;
   /** False for a model that rejects a language in the request, taking it from the voice. */
   readonly takesLanguage?: false;
 };
@@ -410,6 +412,8 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
       sha256: "c8ac3f94b6e73f137c0e7ecc9270bc8faec7a476ff799b87e48844d1d0987ac3",
     },
     appliesSpeed: false,
+    // About 80 seconds; the model cuts a pass off at 163.
+    passLength: 1000,
     // The model's own speakers, English first; each reads every language.
     voices: [
       { id: "Ryan" },
@@ -1968,7 +1972,12 @@ const make = Effect.gen(function* () {
       definition.takesLanguage === false
         ? undefined
         : localSynthesisLanguage(request.language, model.languages);
-    const lines = speechSentenceSpans(request.text)
+    const sentences = speechSentenceSpans(request.text);
+    const lines = (
+      definition.passLength
+        ? speechPassSpans(request.text, sentences, definition.passLength, request.from)
+        : sentences
+    )
       .map((line) => ({ ...line, text: definition.speakable?.(line.text) ?? line.text }))
       .filter((line) => line.text.trim());
     // One encoder spans the whole reply, so PCM time is MP3 time.

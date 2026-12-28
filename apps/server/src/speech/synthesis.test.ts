@@ -17,6 +17,7 @@ import {
   encodeMp3,
   pcm16Mono,
   peakLimiter,
+  speechPassSpans,
   speechSentenceSpans,
   splitAtPunctuation,
   supertonicText,
@@ -125,6 +126,31 @@ it("speaks one sentence at a time and halves a refused one at its latest break b
   ]);
   expect(splitAtPunctuation("😀😀")).toEqual(["😀", "😀"]);
   expect(splitAtPunctuation("a")).toBeUndefined();
+});
+
+it("joins sentences into passes up to a length without splitting a longer one", () => {
+  const text = "One.\nTwo. Three.\n\nA sentence over the limit. Four.";
+  const passes = speechPassSpans(text, speechSentenceSpans(text), 20);
+  expect(passes.map((pass) => pass.text)).toEqual([
+    "One. Two. Three.",
+    "A sentence over the limit.",
+    "Four.",
+  ]);
+  expect(passes.map((pass) => text.slice(pass.start, pass.end))).toEqual([
+    "One.\nTwo. Three.",
+    "A sentence over the limit.",
+    "Four.",
+  ]);
+  // Chinese takes longer to say than as many letters.
+  const chinese = "设定已确认。好的。";
+  expect(speechPassSpans(chinese, speechSentenceSpans(chinese), 26)).toHaveLength(2);
+  expect(speechPassSpans(chinese, speechSentenceSpans(chinese), 27)).toHaveLength(1);
+  // Speech picked up at "Two." waits for as little as it can.
+  expect(
+    speechPassSpans(text, speechSentenceSpans(text), 100, text.indexOf("Two")).map(
+      (pass) => pass.text,
+    ),
+  ).toEqual(["One.", "Two.", "Three.  A sentence over the limit. Four."]);
 });
 
 it("cleans text the way Supertonic's reference implementation does before it reads it", () => {

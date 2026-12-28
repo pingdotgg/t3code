@@ -42,6 +42,43 @@ export function speechSentenceSpans(text: string) {
   );
 }
 
+// Digits, symbols, and Chinese, Japanese and Korean characters each take about three times as long
+// to say as a letter.
+const SLOW_CHARACTER = /[^\p{L}\s]|[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/gu;
+const spokenLength = (text: string) => text.length + 2 * (text.match(SLOW_CHARACTER)?.length ?? 0);
+
+/**
+ * Joins consecutive `sentences` of `text` into passes about as long to say as `limit` letters, for a
+ * model whose voice changes from one pass to the next. A longer sentence keeps a pass of its own, and
+ * so do those up to `from`: speech that starts at a word is held until that word's pass is timed.
+ */
+export function speechPassSpans(
+  text: string,
+  sentences: ReturnType<typeof speechSentenceSpans>,
+  limit: number,
+  from = 0,
+) {
+  const passes: ReturnType<typeof speechSentenceSpans> = [];
+  let length = 0;
+  for (const sentence of sentences) {
+    const pass = passes.at(-1);
+    const added = spokenLength(sentence.text);
+    const held = from > 0 && pass && pass.start <= from;
+    if (pass && !held && length + added <= limit) {
+      length += added;
+      passes[passes.length - 1] = {
+        text: text.slice(pass.start, sentence.end).replaceAll("\n", " "),
+        start: pass.start,
+        end: sentence.end,
+      };
+    } else {
+      length = added;
+      passes.push(sentence);
+    }
+  }
+  return passes;
+}
+
 /**
  * Halves `text` that a model refused as too long, as Kokoro's reference pipeline does: at a
  * sentence end, else clause, comma, or space, before the middle. Text with no break, such as
