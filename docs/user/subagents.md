@@ -36,7 +36,7 @@ When a thread needs something only you can give, it shows up above the message b
 
 Its threads show only in the captain's thread details (**Agents** on a phone), with the ones that need you first and the model each one runs on. When they all run on the same model, it is named once at the top. Open one to read along, or click its pull request to review it. To change what a thread does, tell the captain, or write to the thread yourself: its message box works like any other. The captain hears what you wrote there with the next message it gets. **Ask the captain** in an open thread takes you to its chat.
 
-To hand a captain a thread you already have, drag the thread onto the captain in the sidebar, or right-click it (long-press on a phone) and choose **Move to captain**. It keeps its history and goes on with its work, and the captain hears about it with the next message it gets. To take a thread back, right-click it in the captain's thread details (long-press under **Agents** on a phone) and choose **Remove from captain**. You can take back threads the captain started, too.
+To hand a captain a thread you already have, drag the thread onto the captain in the sidebar, or right-click it (long-press on a phone) and choose **Move to captain**. It keeps its history and goes on with its work. The captain reads where it stands, tells you, and carries on with it or asks what you want. To take a thread back, right-click it in the captain's thread details (long-press under **Agents** on a phone) and choose **Remove from captain**. You can take back threads the captain started, too.
 
 - The eye button in the thread details shows the work a captain keeps out of the chat.
 - The stop button stops the captain and every thread it runs.

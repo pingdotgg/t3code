@@ -7,9 +7,26 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
-import { captainUnansweredMessage, hasUnansweredUserMessage } from "./captain.ts";
+import {
+  captainMovedMessage,
+  captainUnansweredMessage,
+  hasUnansweredUserMessage,
+  readUntoldMoves,
+} from "./captain.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+
+/** Threads moved together arrive as separate moves, and one wake covers them. */
+const MOVE_SETTLE = "1 second";
+
+const isUntoldMove = (
+  event: OrchestrationV2DomainEvent,
+): event is Extract<OrchestrationV2DomainEvent, { readonly type: "turn-item.updated" }> =>
+  event.type === "turn-item.updated" &&
+  event.payload.type === "system_notice" &&
+  event.payload.status === "completed" &&
+  event.payload.captainThread?.told === false &&
+  event.payload.captainThread.said === undefined;
 
 /**
  * A captain's text is hidden, so a turn that ends without `message_user` leaves the user with
@@ -21,6 +38,8 @@ export class CaptainReplyReactor extends Context.Service<
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+    /** Wakes a captain that was given a thread, so the user hears what becomes of it. */
+    readonly handleMove: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/CaptainReplyReactor") {}
 
@@ -84,6 +103,45 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const handleMove: CaptainReplyReactor["Service"]["handleMove"] = Effect.fnUntraced(
+    function* (event) {
+      if (!isUntoldMove(event)) return;
+      const { threadId } = event;
+      yield* Effect.sleep(MOVE_SETTLE);
+      const moves = (yield* readUntoldMoves(projections, threadId)).filter(
+        ({ captainThread }) => captainThread.said === undefined,
+      );
+      // An undone or delivered move is gone from these, and the last of several speaks for them all.
+      if (moves.at(-1)?.id !== event.payload.id) return;
+      const captain = yield* projections.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["preparing", "starting", "running", "waiting"],
+      });
+      if (captain.thread.captain == null || captain.thread.archivedAt !== null) return;
+      if (captain.thread.deletedAt !== null) return;
+      // A thread that left matters now only to a captain that may be about to use it.
+      if (captain.runs.length === 0 && !moves.some(({ captainThread }) => captainThread.taken)) {
+        return;
+      }
+      yield* engine.dispatch(
+        captainMovedMessage({
+          commandId: CommandId.make(`server:captain-moved:${event.payload.id}`),
+          threadId,
+          messageId: MessageId.make(`message:captain-moved:${event.payload.id}`),
+        }),
+      );
+    },
+    (effect, event) =>
+      effect.pipe(
+        // Its next message still brings the news.
+        Effect.catchCause((cause) =>
+          Effect.logWarning("waking a captain for a moved thread failed", {
+            threadId: event.threadId,
+            cause,
+          }),
+        ),
+      ),
+  );
+
   const start: CaptainReplyReactor["Service"]["start"] = Effect.fn("CaptainReplyReactor.start")(
     function* () {
       yield* forkParked(
@@ -93,10 +151,19 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      yield* forkParked(
+        Stream.runForEach(engine.streamReactorEvents("withTurnItems"), (event) =>
+          isUntoldMove(event) ? Effect.forkScoped(handleMove(event)) : Effect.void,
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("captain move event stream failed", { cause }),
+          ),
+        ),
+      );
     },
   );
 
-  return { start, handle } satisfies CaptainReplyReactor["Service"];
+  return { start, handle, handleMove } satisfies CaptainReplyReactor["Service"];
 });
 
 export const layer = Layer.effect(CaptainReplyReactor, make);

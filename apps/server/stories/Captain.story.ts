@@ -293,7 +293,7 @@ describe("Spec: Captains", () => {
         Story.emit(Provider.turnCompleted(thread)),
         Story.turnStarts(
           captain,
-          /The user moved these threads to you[\s\S]*"thread:moved" \(threadId `thread:moved`\)/,
+          /The user assigned these threads to you[\s\S]*"thread:moved" \(threadId `thread:moved`\)/,
         ),
         Story.emit(Provider.turnCompleted(captain)),
 
@@ -314,7 +314,7 @@ describe("Spec: Captains", () => {
         Story.when(Thread.send(captain, "what is left?")),
         Story.turnStarts(
           captain,
-          /^what is left\?\n(?![\s\S]*moved these threads to you)[\s\S]*took these threads back/,
+          /^what is left\?\n(?![\s\S]*assigned these threads to you)[\s\S]*took these threads back/,
         ),
       ),
     );
@@ -466,7 +466,7 @@ describe("Spec: Captains", () => {
         Story.advance("10 seconds"),
         Story.when(Thread.moveToCaptain(thread, captain)),
         Story.when(Thread.send(captain, "what is left?")),
-        Story.turnStarts(captain, /moved these threads to you/),
+        Story.turnStarts(captain, /assigned these threads to you/),
         Story.emit(sent("left", "Nothing.")),
         Story.emit(Provider.turnCompleted(captain)),
         Story.when(Thread.archive(captain)),
@@ -515,7 +515,7 @@ describe("Spec: Captains", () => {
         Story.when(Thread.continue(captain)),
         Story.turnStarts(
           captain,
-          /^Continue where you left off\.\n[\s\S]*moved these threads to you/,
+          /^Continue where you left off\.\n[\s\S]*assigned these threads to you/,
         ),
       ),
     );
