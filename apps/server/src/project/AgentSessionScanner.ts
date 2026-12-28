@@ -50,6 +50,13 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import {
+  listOpenCodeSessions,
+  readOpenCodeSession,
+  resolveOpenCodeDatabase,
+  type OpenCodeSession,
+} from "@t3tools/provider-opencode/server/v2/sessions";
+import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -169,6 +176,7 @@ const TranscriptRecord = Schema.Struct({
   timestamp: Schema.optional(Schema.String),
   cwd: Schema.optional(Schema.String),
   sessionId: Schema.optional(Schema.String),
+  entrypoint: Schema.optional(Schema.Unknown),
   aiTitle: Schema.optional(Schema.String),
   customTitle: Schema.optional(Schema.String),
   isSidechain: Schema.optional(Schema.Boolean),
@@ -207,6 +215,7 @@ const CodexSessionIndexEntry = Schema.Struct({
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
+const decodeOpenCodeSettings = Schema.decodeUnknownOption(OpenCodeSettings);
 const decodeTranscriptRecord = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptRecord));
 const decodeTranscriptValue = Schema.decodeUnknownOption(TranscriptRecord);
 const decodePiEntryLinks = Schema.decodeUnknownOption(
@@ -357,6 +366,7 @@ interface RawCandidate {
     readonly filePath: string;
     readonly mtimeMs: number | null;
     readonly projectRoots?: ReadonlyArray<string> | undefined;
+    readonly openCodeCwd?: string | undefined;
   }>;
 }
 
@@ -367,6 +377,8 @@ interface TranscriptCandidate {
   readonly homePath: string;
   readonly identity: TranscriptIdentity;
   readonly projectRoots?: ReadonlyArray<string> | undefined;
+  /** Set for an OpenCode session, whose `homePath` is the database that holds it. */
+  readonly openCodeCwd?: string | undefined;
 }
 
 interface MetadataReadBudget {
@@ -461,6 +473,8 @@ interface ClaudeFields {
   readonly customTitle: string | null;
   readonly model: string | undefined;
   readonly contextTokens: number | null;
+  /** Whether OpenCode was running Claude Code for every visible user and assistant record. */
+  readonly openCodeOnly: boolean | undefined;
 }
 
 const emptyClaudeFields: ClaudeFields = {
@@ -469,6 +483,7 @@ const emptyClaudeFields: ClaudeFields = {
   customTitle: null,
   model: undefined,
   contextTokens: null,
+  openCodeOnly: undefined,
 };
 
 // Claude Code's model name for its own local errors, such as "Invalid API key".
@@ -502,6 +517,10 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
     // Not a model ID that can be selected when the imported session resumes.
     model: model && model !== CLAUDE_SYNTHETIC_MODEL ? model : fields.model,
     contextTokens: contextTokens === undefined ? fields.contextTokens : contextTokens,
+    openCodeOnly:
+      claudeRole(record) === undefined
+        ? fields.openCodeOnly
+        : fields.openCodeOnly !== false && record.entrypoint === "opencode",
   };
 }
 
@@ -870,6 +889,18 @@ function parseAgentSessionRecords(
       if (text.length === 0) continue;
       retainMessage({
         role: record.message.role,
+        text,
+        createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
+        codexResponseUser: false,
+      });
+      continue;
+    }
+    if (input.source === "opencode") {
+      const role = record.message?.role;
+      const text = extractText(record.message?.content);
+      if ((role !== "user" && role !== "assistant") || text.length === 0) continue;
+      retainMessage({
+        role,
         text,
         createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
         codexResponseUser: false,
@@ -2215,6 +2246,104 @@ export const make = Effect.gen(function* () {
     return { transcripts, truncated, operationsUsed: operationBudget - operationsRemaining };
   });
 
+  /** Null when the database is missing, cannot be read, or has no OpenCode 2 tables. */
+  const readOpenCodeSessions = Effect.fn("AgentSessionScanner.readOpenCodeSessions")(function* (
+    databasePath: string,
+  ) {
+    if (Option.isNone(yield* statOption(databasePath))) return null;
+    return yield* listOpenCodeSessions(databasePath, MAX_TRANSCRIPTS_PER_SOURCE + 1).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read OpenCode sessions", { databasePath, cause }).pipe(
+          Effect.as(null),
+        ),
+      ),
+    );
+  });
+
+  // The last sequence and the session's own time stand in for a file's size and time.
+  const openCodeIdentity = (
+    databasePath: string,
+    session: OpenCodeSession,
+  ): ReturnType<typeof transcriptIdentity> => ({
+    filePath: `${databasePath}#${session.id}`,
+    size: session.lastSeq,
+    mtimeMs: session.updatedAtMs,
+    device: 0,
+    inode: null,
+    birthtimeMs: null,
+  });
+
+  /** A session's folder or, once that is gone, its project's checkout and the worktree it lost. */
+  const openCodeLocation = Effect.fnUntraced(function* (session: OpenCodeSession) {
+    const directory = path.resolve(session.directory);
+    // T3's own worktrees stay excluded after they are deleted.
+    const lost =
+      session.mainCheckout !== null &&
+      !isExcludedProjectPath(directory, new Set()) &&
+      !isExcludedProjectPath(directory, new Set(), realT3Dirs) &&
+      (yield* fileSystem.stat(directory).pipe(
+        Effect.as(false),
+        Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
+      ));
+    return lost
+      ? { cwd: session.mainCheckout, lostWorktree: directory }
+      : { cwd: session.directory, lostWorktree: null };
+  });
+
+  // For OpenCode a home is one database. One query lists it, so it spends no budget per session.
+  const discoverOpenCodeTranscripts = Effect.fn("AgentSessionScanner.discoverOpenCodeTranscripts")(
+    function* (databasePath: string, providerInstanceId: ProviderInstanceId) {
+      const transcripts: Array<TranscriptCandidate> = [];
+      const sessions = yield* readOpenCodeSessions(databasePath);
+      for (const session of sessions ?? []) {
+        const identity = openCodeIdentity(databasePath, session);
+        const { cwd } = yield* openCodeLocation(session);
+        transcripts.push({
+          filePath: identity.filePath,
+          mtimeMs: session.updatedAtMs,
+          providerInstanceId,
+          homePath: databasePath,
+          identity,
+          openCodeCwd: cwd,
+        });
+      }
+      return { transcripts, truncated: false, operationsUsed: 1 };
+    },
+  );
+
+  const readOpenCodeTranscript = Effect.fn("AgentSessionScanner.readOpenCodeTranscript")(function* (
+    databasePath: string,
+    sessionId: string,
+    cwd: string,
+  ) {
+    const session = yield* readOpenCodeSession(
+      databasePath,
+      sessionId,
+      MAX_IMPORT_HISTORY_BYTES,
+    ).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read an OpenCode session", {
+          databasePath,
+          sessionId,
+          cause,
+        }).pipe(Effect.as(null)),
+      ),
+    );
+    if (session === null || session === "limit") return session;
+    return {
+      records: session.messages.map(({ role, text, createdAtMs }): DecodedTranscriptRecord => ({
+        type: "message",
+        timestamp: DateTime.formatIso(DateTime.makeUnsafe(createdAtMs)),
+        message: { role, content: text },
+      })),
+      droppedMessageCount: 0,
+      cwd: Option.some(cwd),
+      // The parser takes the ID, title and model from here when no record holds them.
+      claudeFields: { ...emptyClaudeFields, sessionId, title: session.title, model: session.model },
+      historyBytes: 0,
+    };
+  });
+
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
@@ -2262,6 +2391,7 @@ export const make = Effect.gen(function* () {
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
       const rolloutCwd =
+        candidate.openCodeCwd ??
         (source === "codex"
           ? undefined
           : importedByFile.get(`${candidate.providerInstanceId}\0${candidate.filePath}`)
@@ -2269,7 +2399,8 @@ export const make = Effect.gen(function* () {
           (imported) =>
             imported.source.provider === source &&
             sameTranscriptIdentity(imported.source, candidate.identity),
-        )?.cwd ?? (yield* readCwd(source, candidate, budget));
+        )?.cwd ??
+        (yield* readCwd(source, candidate, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const transcript = yield* withDesktopProjectRoots(candidate, rolloutCwd);
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
@@ -2313,7 +2444,7 @@ export const make = Effect.gen(function* () {
       AgentSessionSource,
       Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
     >();
-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+    for (const source of ["claudeAgent", "codex", "pi", "opencode"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -2370,6 +2501,17 @@ export const make = Effect.gen(function* () {
             config.value.homePath,
             environmentHome("CLAUDE_CONFIG_DIR"),
           );
+        } else if (source === "opencode") {
+          const config = decodeOpenCodeSettings(instance.config ?? {});
+          // Such an instance resumes through its server, which may not hold this machine's sessions.
+          if (Option.isNone(config) || config.value.serverUrl.trim().length > 0) continue;
+          const environment = yield* mergeProviderInstanceEnvironment(
+            instance.environment,
+            hostEnvironment,
+          ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+          const databasePath = resolveOpenCodeDatabase(environment, homeDir, platform, path);
+          if (databasePath === null) continue;
+          homePath = databasePath;
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
@@ -2427,7 +2569,9 @@ export const make = Effect.gen(function* () {
           ? discoverClaudeTranscripts
           : source === "codex"
             ? discoverCodexTranscripts
-            : discoverPiTranscripts;
+            : source === "opencode"
+              ? discoverOpenCodeTranscripts
+              : discoverPiTranscripts;
       const shares = splitOperationBudget(MAX_DISCOVERY_OPERATIONS_PER_SOURCE, homes.length);
       const discovered: Array<{
         readonly transcripts: ReadonlyArray<TranscriptCandidate>;
@@ -2718,6 +2862,22 @@ export const make = Effect.gen(function* () {
       compareTranscriptsNewestFirst(left.transcript, right.transcript),
     );
 
+    // Listed again, like a file's stats: a session may have changed since the scan.
+    const openCodeSessions = new Map<string, OpenCodeSession>();
+    const openCodeDatabases = new Set(
+      eligibleTranscripts.flatMap(({ candidate }) =>
+        candidate.source === "opencode" ? [candidate.homePath] : [],
+      ),
+    );
+    let openCodeReadable = openCodeDatabases.size > 0;
+    for (const databasePath of openCodeDatabases) {
+      const sessions = yield* readOpenCodeSessions(databasePath);
+      if (sessions === null) openCodeReadable = false;
+      for (const session of sessions ?? []) {
+        openCodeSessions.set(openCodeIdentity(databasePath, session).filePath, session);
+      }
+    }
+
     const completedByFile = Map.groupBy(
       completedSources,
       (source) => `${source.providerInstanceId}\0${source.filePath}`,
@@ -2825,11 +2985,14 @@ export const make = Effect.gen(function* () {
           if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
-          const stats = yield* statOption(transcript.filePath);
+          const openCode = openCodeSessions.get(transcript.filePath);
+          const stats = yield* statOption(openCode ? candidate.homePath : transcript.filePath);
           if (Option.isNone(stats) || stats.value.type !== "File") {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "unreadable" });
           }
-          const identity = transcriptIdentity(transcript.filePath, stats.value);
+          const identity = openCode
+            ? openCodeIdentity(candidate.homePath, openCode)
+            : transcriptIdentity(transcript.filePath, stats.value);
           const completedSource = completed?.find(
             (source) =>
               source.provider === candidate.source && sameTranscriptIdentity(source, identity),
@@ -2853,12 +3016,10 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
           bytesRemaining -= identity.size;
-          const snapshot = yield* readTranscript(
-            transcript.filePath,
-            identity,
-            candidate.source,
-            decompressionBudget,
-          );
+          const location = openCode && (yield* openCodeLocation(openCode));
+          const snapshot = yield* openCode && location
+            ? readOpenCodeTranscript(candidate.homePath, openCode.id, location.cwd)
+            : readTranscript(transcript.filePath, identity, candidate.source, decompressionBudget);
           if (snapshot === "limit") {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
@@ -2866,6 +3027,10 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "unreadable" });
           }
 
+          // OpenCode keeps this conversation as its own session. Left out here, it costs no slot.
+          if (openCodeReadable && snapshot.claudeFields.openCodeOnly) {
+            return Option.none<AgentSessionRecentThread>();
+          }
           if (Option.isNone(snapshot.cwd)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "unreadable" });
           }
@@ -2879,7 +3044,11 @@ export const make = Effect.gen(function* () {
               reason: "outside-project",
             });
           }
-          const worktree = yield* rootWorktree(path.resolve(expandedCwd));
+          // Keep the missing folder on the thread: a turn then stops and asks for a folder, where
+          // the project's own checkout would let the agent edit a branch it was never on.
+          const worktree = location?.lostWorktree
+            ? { path: location.lostWorktree, branch: null }
+            : yield* rootWorktree(path.resolve(expandedCwd));
 
           const historyBase =
             candidate.source === "codex"

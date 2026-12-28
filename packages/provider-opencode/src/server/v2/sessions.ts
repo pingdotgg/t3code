@@ -1,0 +1,155 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import type * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+
+export interface OpenCodeSession {
+  readonly id: string;
+  readonly directory: string;
+  /** The Git project's main checkout, when the session ran somewhere else. */
+  readonly mainCheckout: string | null;
+  readonly updatedAtMs: number;
+  /** A new message can leave `updatedAtMs` alone, but always raises this. */
+  readonly lastSeq: number;
+}
+
+interface OpenCodeSessionMessage {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly createdAtMs: number;
+}
+
+const MESSAGE_PAGE_SIZE = 64;
+
+// Large databases and long sessions take long enough to read to stall the server's own thread.
+const readOnlyWorkerLayer = (filename: string) =>
+  NodeSqliteClient.layer({ filename, readonly: true, writerWorker: true });
+
+/** The database OpenCode 2 uses in a provider environment, or null when it keeps none on disk. */
+export function resolveOpenCodeDatabase(
+  environment: NodeJS.ProcessEnv,
+  homeDir: string,
+  platform: NodeJS.Platform,
+  path: Path.Path,
+): string | null {
+  const databaseFile = environment.OPENCODE_DB ?? "opencode.db";
+  if (databaseFile === ":memory:") return null;
+  // OpenCode asks the OS for its home, which on Windows ignores HOME.
+  const home = (platform === "win32" ? environment.USERPROFILE : environment.HOME) || homeDir;
+  const dataHome = environment.XDG_DATA_HOME || path.join(home, ".local", "share");
+  return path.resolve(dataHome, "opencode", databaseFile);
+}
+
+/**
+ * Top-level, unarchived sessions, newest first. Null without OpenCode 2's tables.
+ * `session_v2.version` cannot tell: a converted OpenCode 1 session keeps its old version.
+ */
+export const listOpenCodeSessions = Effect.fn("listOpenCodeSessions")(function* (
+  databasePath: string,
+  limit: number,
+) {
+  return yield* Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // Fail promptly on live-writer locks instead of stalling the server.
+    yield* sql.unsafe("PRAGMA busy_timeout = 100");
+    const tables = yield* sql.unsafe(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table' AND name IN ('session_v2', 'session_message')`,
+    );
+    if (tables.length < 2) return null;
+    // MAX(seq) comes from OpenCode's index on (session_id, seq), so no message is read.
+    return yield* sql.unsafe<OpenCodeSession>(
+      `SELECT s.id, s.directory, p.worktree AS mainCheckout, s.time_updated AS updatedAtMs,
+         COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id = s.id), 0) AS lastSeq
+       FROM session_v2 AS s
+       LEFT JOIN project AS p
+         ON p.id = s.project_id AND p.vcs = 'git' AND p.worktree <> s.directory
+       WHERE s.parent_id IS NULL AND s.time_archived IS NULL
+       ORDER BY s.time_updated DESC LIMIT ?`,
+      [limit],
+    );
+  }).pipe(Effect.provide(readOnlyWorkerLayer(databasePath)));
+});
+
+/** A session's visible messages, or "limit" past `maxTextBytes`: part must not pass as the whole. */
+export const readOpenCodeSession = Effect.fn("readOpenCodeSession")(function* (
+  databasePath: string,
+  sessionId: string,
+  maxTextBytes: number,
+) {
+  return yield* Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.unsafe("PRAGMA busy_timeout = 100");
+    const read = Effect.gen(function* () {
+      const partTables = yield* sql.unsafe(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_part'",
+      );
+      // An undo names the first message it hides. The hidden ones stay stored until the next prompt.
+      const [session] = yield* sql.unsafe<{
+        readonly title: string | null;
+        readonly model: string | null;
+        readonly endSeq: number | null;
+      }>(
+        // Without a model of its own, OpenCode continues a session on the one that last answered.
+        `SELECT title, COALESCE(
+             CASE WHEN json_valid(model)
+               THEN (model ->> '$.providerID') || '/' || (model ->> '$.id') END,
+             (SELECT (data ->> '$.model.providerID') || '/' || (data ->> '$.model.id')
+              FROM session_message
+              WHERE session_id = s.id AND type = 'assistant' AND json_valid(data)
+              ORDER BY seq DESC LIMIT 1)) AS model,
+           (SELECT seq FROM session_message
+            WHERE session_id = s.id
+              AND id = CASE WHEN json_valid(s.revert) THEN s.revert ->> '$.messageID' END) AS endSeq
+         FROM session_v2 AS s WHERE id = ?`,
+        [sessionId],
+      );
+      // Project the text in SQLite: tool output in the same rows can be hundreds of MB.
+      // Reading damaged JSON fails the whole query, so check it first and skip only that piece.
+      const contentText = `(SELECT group_concat(value ->> '$.text', char(10))
+        FROM json_each(data, '$.content')
+        WHERE CASE type WHEN 'object' THEN value ->> '$.type' END = 'text')`;
+      // Newer versions keep an assistant's text here. After a downgrade, the rest of it is inline.
+      const partText = `(SELECT group_concat(data ->> '$.text', char(10) ORDER BY ordinal)
+        FROM session_part
+        WHERE session_id = m.session_id AND message_id = m.id AND type = 'text'
+          AND json_valid(data))`;
+      const assistantText =
+        partTables.length > 0 ? `concat_ws(char(10), ${partText}, ${contentText})` : contentText;
+      const messages: Array<OpenCodeSessionMessage> = [];
+      let textBytes = 0;
+      let afterSeq = -1;
+      while (true) {
+        const page = yield* sql.unsafe<
+          Omit<OpenCodeSessionMessage, "text"> & {
+            readonly seq: number;
+            readonly text: unknown;
+          }
+        >(
+          `SELECT seq, type AS role, time_created AS createdAtMs,
+             CASE type WHEN 'user' THEN data ->> '$.text' ELSE ${assistantText} END AS text
+           FROM session_message AS m
+           WHERE session_id = ? AND type IN ('user', 'assistant') AND json_valid(data)
+             AND seq > ? AND seq < COALESCE(?, 9223372036854775807)
+           ORDER BY seq LIMIT ${MESSAGE_PAGE_SIZE}`,
+          [sessionId, afterSeq, session?.endSeq ?? null],
+        );
+        for (const { role, text, createdAtMs } of page) {
+          if (typeof text !== "string" || text === "") continue;
+          textBytes += text.length * 2;
+          if (textBytes > maxTextBytes) return "limit" as const;
+          messages.push({ role, text, createdAtMs });
+        }
+        if (page.length < MESSAGE_PAGE_SIZE) break;
+        afterSeq = page.at(-1)!.seq;
+      }
+      return {
+        title: session?.title?.trim() || undefined,
+        model: session?.model ?? undefined,
+        messages,
+      };
+    });
+    // One transaction, so messages OpenCode writes between pages stay out.
+    return yield* sql.withTransaction(read);
+  }).pipe(Effect.provide(readOnlyWorkerLayer(databasePath)));
+});
