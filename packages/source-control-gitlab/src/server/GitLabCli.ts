@@ -12,7 +12,6 @@ import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchema
 import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
 import {
   VcsProcessExitError,
-  VcsProcessTimeoutError,
   type VcsError,
   type VcsProcessExitFailureKind,
 } from "@t3tools/contracts/vcs";
@@ -31,7 +30,6 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
-const isVcsProcessTimeoutError = Schema.is(VcsProcessTimeoutError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
 
@@ -130,19 +128,28 @@ export class GitLabMergeRequestNotFoundError extends Schema.TaggedError<GitLabMe
   }
 }
 
+export class GitLabCliTimeoutError extends Schema.TaggedError<GitLabCliTimeoutError>()(
+  "GitLabCliTimeoutError",
+  { ...gitLabCliExecutionErrorContext, timeoutMs: Schema.Number },
+) {
+  get detail(): string {
+    return `GitLab CLI command timed out after ${this.timeoutMs}ms.`;
+  }
+
+  override get message(): string {
+    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
 export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandError>()(
   "GitLabCliCommandError",
   { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
 ) {
   get detail(): string {
     // Use the classified failure, never the upstream text, which can include credentials.
-    if (isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found") {
-      return RESOURCE_NOT_FOUND;
-    }
-    if (isVcsProcessTimeoutError(this.cause)) {
-      return `GitLab CLI command timed out after ${this.cause.timeoutMs}ms.`;
-    }
-    return "GitLab CLI command failed.";
+    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
+      ? RESOURCE_NOT_FOUND
+      : "GitLab CLI command failed.";
   }
 
   override get message(): string {
@@ -171,7 +178,8 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
             return new GitLabCliCommandError({ ...context, cause });
         }
       },
-      VcsProcessTimeoutError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsProcessTimeoutError: (cause) =>
+        new GitLabCliTimeoutError({ ...context, timeoutMs: cause.timeoutMs, cause }),
       VcsProcessStdinWriteError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessOutputReadError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessOutputLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
@@ -280,6 +288,7 @@ export const GitLabCliError = Schema.Union([
   GitLabCliAuthenticationError,
   GitLabCliRateLimitError,
   GitLabMergeRequestNotFoundError,
+  GitLabCliTimeoutError,
   GitLabCliCommandError,
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestDecodeError,
