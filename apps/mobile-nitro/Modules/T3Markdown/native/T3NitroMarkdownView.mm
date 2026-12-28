@@ -848,6 +848,8 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     quote.accessibilityLabels = T3MarkdownAccessibilityLabels();
     T3VisitQuoteText(quote.segmentViews, self);
     quote.dynamicProps = _dynamicBlockProps;
+    // A recycled quote's tables keep the props of the view they came from.
+    _dynamicBlockProps.holdsTable = YES;
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
     quote.onCopyPress = ^(NSString *code, NSString *language) {
@@ -1383,6 +1385,11 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
 }
 
 #pragma mark - Selection through tables
+
+- (BOOL)selectionMayHoldTable
+{
+  return _dynamicBlockProps.holdsTable;
+}
 
 - (NSArray<UIView *> *)selectionSegmentViews
 {

@@ -7,3 +7,6 @@ dependencies {
 // The link, file and chip icons scripts/vendor.sh copies from apps/mobile, which the markdown
 // renderer opens as assets by the paths `linksJson` names (`link-icons/github.png`).
 android.sourceSets.main.assets.srcDir(new File(rootProject.projectDir, "../Modules/T3Markdown/vendor/icons"))
+
+// Text selection through tables, shared with apps/mobile: scripts/vendor.sh extracts only this package.
+android.sourceSets.main.java.srcDir(new File(rootProject.projectDir, "../Modules/T3Markdown/vendor/enrm/android/src/main/java"))
