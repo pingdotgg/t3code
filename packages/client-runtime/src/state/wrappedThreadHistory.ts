@@ -3,19 +3,15 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { WrappedHistory, WrappedModel } from "@t3tools/contracts/wrapped";
 import {
-  COMPARED_FROM,
-  EVERYONE,
-  WRAPPED_FROM,
-  WRAPPED_UNTIL,
-} from "@t3tools/shared/wrappedEveryone";
-import {
-  retiredVendorName,
-  WRAPPED_VENDOR_NAMES,
-  wrappedFamilyOf,
-  wrappedModelName,
-} from "@t3tools/shared/wrappedReport";
+  WRAPPED_MODEL_NAMES_VERSION,
+  type WrappedHistory,
+  type WrappedModel,
+} from "@t3tools/contracts/wrapped";
+import { resolveModelAliases } from "@t3tools/shared/model";
+import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
+import { makeModelResolver } from "@t3tools/shared/wrappedModelNames";
+import { wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -30,7 +26,6 @@ const THREADS_AT_ONCE = 32;
 
 /** Clients give a prompt a bare UUID. Ids the server or an agent makes start with what they are. */
 const CLIENT_MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
-const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/u;
 
 const millis = (at: DateTime.DateTime | null | undefined) =>
   at ? DateTime.toEpochMillis(at) : null;
@@ -61,7 +56,7 @@ const readShells = Effect.fnUntraced(function* () {
   ]) {
     shells.set(shell.id, shell);
   }
-  return shells;
+  return { shells, receivedSnapshot: Option.isSome(active) };
 });
 
 /** Null for a thread the server cannot load, such as one deleted since it was listed. */
@@ -74,37 +69,28 @@ const readThread = (threadId: OrchestrationV2ThreadShell["id"]) =>
     Effect.catchTags({ OrchestrationV2GetThreadProjectionError: () => Effect.succeed(null) }),
   );
 
-function makeModels(providers: ServerConfig["providers"]) {
+function makeModels({ providers, settings }: ServerConfig) {
+  const resolveModel = makeModelResolver(
+    resolveModelAliases(settings.usageModelAliases),
+    providers,
+  );
   const drivers = new Map<string, string>(
     providers.map((provider) => [provider.instanceId, provider.driver]),
   );
-  const names = new Map<string, string>();
-  for (const { driver, models } of providers) {
-    for (const { slug, name, isCustom } of models) {
-      if (isCustom) continue;
-      const shown =
-        slug in EVERYONE.launched ? wrappedModelName(name) : WRAPPED_VENDOR_NAMES[driver];
-      if (shown !== undefined) names.set(slug, shown);
-    }
-  }
-  const listedName = (id: string) => names.get(id) ?? names.get(id.replace(EFFORT_SUFFIX, ""));
-  // A custom id of the retired provider can hold another lab's name.
-  const familyOf = (driver: string, id: string) =>
-    wrappedFamilyOf(driver, listedName(id) === undefined && retiredVendorName(driver) ? "" : id);
   const models: WrappedModel[] = [];
   const indexes = new Map<string, number>();
   return {
     models,
-    familyOf,
     // A retired provider is only listed while its settings are, and by default its id is its driver.
     driverOf: (instanceId: string) => drivers.get(instanceId) ?? instanceId,
-    indexOf: (driver: string, id: string) => {
-      const name = listedName(id) ?? retiredVendorName(driver);
-      if (name === undefined) return undefined;
+    indexOf: (driver: string, rawId: string) => {
+      const named = resolveModel(rawId, driver);
+      if (named === null) return undefined;
+      const { name, slug } = named;
       const known = indexes.get(name);
       if (known !== undefined) return known;
       indexes.set(name, models.length);
-      return models.push({ name, family: familyOf(driver, id) }) - 1;
+      return models.push({ name, family: wrappedFamilyOf(driver, slug) }) - 1;
     },
   };
 }
@@ -116,10 +102,13 @@ function makeModels(providers: ServerConfig["providers"]) {
  * send parts of a thread.
  */
 export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(function* () {
-  const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
-    concurrency: 2,
-  });
-  const { models, driverOf, familyOf, indexOf } = makeModels(providers);
+  const [config, { shells, receivedSnapshot }] = yield* Effect.all(
+    [getInitialServerConfig(), readShells()],
+    {
+      concurrency: 2,
+    },
+  );
+  const { models, driverOf, indexOf } = makeModels(config);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
     const index = threads.get(id) ?? threads.size;
@@ -148,7 +137,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     else addTurn(shell.id, shell.latestRunStartedAt, shell.latestRunCompletedAt);
   }
 
-  let isComplete = true;
+  let isComplete = receivedSnapshot;
   const read = Effect.fnUntraced(function* (id: OrchestrationV2ThreadShell["id"]) {
     const projection = yield* readThread(id);
     if (projection === null) {
@@ -156,7 +145,10 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       return true;
     }
     // A server that does not know `fields` sends the thread itself, which is far too much to read.
-    if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) return false;
+    if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) {
+      isComplete = false;
+      return false;
+    }
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
     for (const run of projection.runs) {
       addTurn(id, run.startedAt, run.completedAt);
@@ -167,7 +159,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: familyOf(driver, run.modelSelection.model),
+        f: m === undefined ? wrappedFamilyOf(driver, run.modelSelection.model) : models[m]!.family,
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -198,6 +190,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
-    ...(isComplete ? { namesRetired: 1 } : {}),
+    ...(isComplete ? { namesRetired: 1, modelNamesVersion: WRAPPED_MODEL_NAMES_VERSION } : {}),
   } satisfies WrappedHistory;
 });

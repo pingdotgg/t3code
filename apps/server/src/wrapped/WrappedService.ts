@@ -1,10 +1,13 @@
 import {
+  WRAPPED_MODEL_NAMES_VERSION,
   type WrappedHistory,
   type WrappedModel,
   WrappedReadError,
 } from "@t3tools/contracts/wrapped";
+import { modelIdCandidates, resolveModelAliases } from "@t3tools/shared/model";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
+import { makeModelResolver } from "@t3tools/shared/wrappedModelNames";
 import { wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -15,11 +18,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
 import * as UsageService from "../usage/UsageService.ts";
-import { resolveModelAliases } from "../usage/usageAggregation.ts";
 import { lookupRate, type RateTable } from "../usage/usagePricing.ts";
-import { makeModelResolver } from "./modelNames.ts";
 
 const readFailed = (cause: unknown) => new WrappedReadError({ cause });
 const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
@@ -323,6 +323,7 @@ const make = Effect.gen(function* () {
       threads: Array.from(threads.keys()),
       models,
       namesRetired: 1,
+      modelNamesVersion: WRAPPED_MODEL_NAMES_VERSION,
     } satisfies WrappedHistory;
   });
 

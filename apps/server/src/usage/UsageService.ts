@@ -20,6 +20,7 @@ import {
   UsageSummary,
   UsageReadError,
 } from "@t3tools/contracts/usage";
+import { resolveModelAliases } from "@t3tools/shared/model";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -59,7 +60,6 @@ import {
   canonicalModelFilter,
   makeUsageDayFormatter,
   preAggregateFileRecords,
-  resolveModelAliases,
   usageTimestampFilter,
   UsageAggregator,
   type PreAggregatedFileRollup,

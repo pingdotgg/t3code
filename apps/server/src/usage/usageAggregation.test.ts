@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "@effect/vitest";
+import { resolveModelAliases } from "@t3tools/shared/model";
 
 import {
   makeUsageDayFormatter,
   preAggregateFileRecords,
-  resolveModelAliases,
   UsageAggregator,
 } from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
