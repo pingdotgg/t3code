@@ -107,6 +107,7 @@
     "./composerTrigger": "./src/composerTrigger.ts",
     "./triagePrompt": "./src/triagePrompt.ts",
     "./pullRequestComposerTrigger": "./src/pullRequestComposerTrigger.ts",
+    "./composerCodeFence": "./src/composerCodeFence.ts",
     "./composerInlineTokens": "./src/composerInlineTokens.ts",
     "./assistantCitations": "./src/assistantCitations.ts",
     "./promptLinks": "./src/promptLinks.ts",

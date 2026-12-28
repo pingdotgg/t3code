@@ -75,8 +75,8 @@ function resolveCommentAnchorRect({ source, range, clickedAt }: AssistantCitatio
   if (clickedAt) {
     return new DOMRect(bounds.left + clickedAt.x, bounds.top + clickedAt.y, 0, 0);
   }
-  const rects = range.getClientRects();
-  const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+  const rects = "frame" in range ? null : range.getClientRects();
+  const rect = rects?.item(rects.length - 1) ?? range.getBoundingClientRect();
   // Code blocks and tables scroll sideways inside the message, so the cited
   // text can end in their hidden overflow. Base UI only shifts the popup while
   // it still touches the anchor, so clamp the anchor to the message's width.
