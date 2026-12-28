@@ -1,15 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, lt } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as DpopProofs from "../src/auth/DpopProofs.ts";
 import * as CloudflareApiPause from "../src/environments/CloudflareApiPause.ts";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
 import * as ManagedEndpointReleaseQueue from "../src/environments/ManagedEndpointReleaseQueue.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
+import * as PGliteRelayDb from "../testkit/PGliteRelayDb.ts";
 import type * as Boundaries from "../testkit/story/Boundaries.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -27,6 +31,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       const wrongHost = Story.Host.impostorOf(box);
       const manual = Story.Host.ref("env-manual-1");
       const dpop = Story.Dpop.ref("connect-mobile");
+      const failedJti = Crypto.randomJti();
       const setRevokedAt = (label: string, revokedAt: string | null) =>
         Story.do(label, ({ ctx }) =>
           Effect.promise(() =>
@@ -51,6 +56,35 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           });
           expect(typeof (res.body as { readonly credential: string }).credential).toBe("string");
         }),
+
+        // A used proof is refused before the relay contacts the host, which would answer 502 here.
+        Story.Host.respondWith(box, { offline: true }),
+        Story.User.connect(alice, box, { dpop, replayLast: true }),
+        Story.status(401),
+        // The limiter allows one connect per proof at a time, before any database or host work.
+        Story.External.setRateLimit("allowConnectProof", () => false),
+        Story.User.connect(alice, box, { dpop }),
+        Story.status(401),
+        Story.External.setRateLimit("allowConnectProof", () => true),
+        // A proof the relay could not record is refused before the host is contacted too.
+        Story.User.connect(alice, box, { dpop, jti: "x".repeat(256) }),
+        Story.status(401),
+        // A failed connect leaves its proof unspent; it then works once.
+        Story.User.connect(alice, box, { dpop, jti: failedJti }),
+        Story.status(502),
+        Story.expect("no replay row was written for the failed connect", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .select()
+              .from(RelaySchema.relayDpopProofs)
+              .where(eq(RelaySchema.relayDpopProofs.jti, failedJti)),
+          ).pipe(Effect.map((rows) => expect(rows).toEqual([]))),
+        ),
+        Story.Host.respondWith(box, {}),
+        Story.User.connect(alice, box, { dpop, jti: failedJti }),
+        Story.ok(),
+        Story.User.connect(alice, box, { dpop, jti: failedJti }),
+        Story.status(401),
 
         // A revoked link authorizes nothing, even while its tunnel allocation still exists.
         setRevokedAt("revoke the link only", TUNNEL_START),
@@ -138,6 +172,106 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       );
     },
   );
+
+  it.effect("gives one proof one credential while two versions of the relay are running", () => {
+    const alice = Story.User.ref("user_two_versions");
+    const box = Story.Host.ref("env-two-versions");
+    const dpop = Story.Dpop.ref("two-versions");
+    const signal = () => {
+      let fire!: () => void;
+      const fired = new Promise<void>((resolve) => {
+        fire = resolve;
+      });
+      return { fire, fired };
+    };
+    type Ctx = Story.StoryState["ctx"];
+
+    /**
+     * The second connect finds the proof unused, and the first finishes while the machine answers
+     * it. The proof then expires and `cleanUp` runs before the second connect's write lands.
+     */
+    const connectTwice = (
+      label: string,
+      versions: {
+        readonly afterFirst: (ctx: Ctx) => Effect.Effect<unknown>;
+        readonly cleanUp: (ctx: Ctx) => Effect.Effect<unknown>;
+      },
+    ) =>
+      Story.do(label, (state) =>
+        Effect.gen(function* () {
+          const { ctx } = state;
+          const { hostname } = state.getLinkedHost(box);
+          const connect = (proof: { iatOffsetSeconds?: number; replayLast?: boolean }) =>
+            state.dpopHttp(alice, dpop, "POST", `/v1/environments/${box.id}/connect`, {
+              ...proof,
+              body: { clientProofKeyThumbprint: state.ensureDpop(dpop).key.thumbprint },
+            });
+          const statuses: Array<number> = [];
+          const answer = ctx.http.hostResponders.get(hostname)!;
+          ctx.http.hostResponders.set(hostname, (recorded, request) =>
+            Effect.gen(function* () {
+              ctx.http.hostResponders.set(hostname, answer);
+              statuses.push((yield* connect({ replayLast: true })).status);
+              yield* versions.afterFirst(ctx);
+              return yield* answer(recorded, request);
+            }),
+          );
+          const query = ctx.pg.query.bind(ctx.pg);
+          const writing = signal();
+          const resume = signal();
+          let writes = 0;
+          ctx.pg.query = async (text, ...rest) => {
+            if (text.startsWith('insert into "relay_dpop_proofs"')) {
+              writes += 1;
+              if (writes === 2) {
+                writing.fire();
+                await resume.fired;
+              }
+            }
+            return query(text, ...rest);
+          };
+          // The proof has two seconds left.
+          const second = yield* Effect.forkChild(connect({ iatOffsetSeconds: -299 }));
+          yield* Effect.promise(() => writing.fired);
+          yield* TestClock.adjust("8 seconds");
+          yield* versions.cleanUp(ctx);
+          resume.fire();
+          statuses.push((yield* Fiber.join(second)).status);
+          ctx.pg.query = query;
+          expect(statuses).toEqual([200, 401]);
+        }),
+      );
+    const proofs = RelaySchema.relayDpopProofs;
+    return story(
+      Story.User.link(alice, box),
+      Story.User.connect(alice, box, { dpop }),
+      Story.ok(),
+      connectTwice("the previous version recorded the first use", {
+        // It stored the expiry without a margin.
+        afterFirst: (ctx) =>
+          Effect.flatMap(DateTime.now, (now) =>
+            Effect.promise(() =>
+              ctx.db
+                .update(proofs)
+                .set({ expiresAt: DateTime.formatIso(DateTime.add(now, { seconds: 2 })) }),
+            ),
+          ),
+        cleanUp: (ctx) =>
+          ctx
+            .run(Effect.flatMap(DpopProofs.DpopProofReplay, (replay) => replay.pruneExpired))
+            .pipe(PGliteRelayDb.onSeparateConnection, Effect.orDie),
+      }),
+      connectTwice("the previous version cleans up", {
+        afterFirst: () => Effect.void,
+        cleanUp: (ctx) =>
+          Effect.flatMap(DateTime.now, (now) =>
+            Effect.promise(() =>
+              ctx.db.delete(proofs).where(lt(proofs.expiresAt, DateTime.formatIso(now))),
+            ),
+          ),
+      }),
+    );
+  });
 
   it.effect(
     "provisions with checkpointed retries, enforces loopback origins, releases without deleting DNS, and recovers or force-disconnects",
