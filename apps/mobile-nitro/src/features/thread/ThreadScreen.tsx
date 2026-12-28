@@ -63,7 +63,10 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
+import {
+  resolveOwnMessageTitle,
+  resolveUserMessageGrouping,
+} from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -87,6 +90,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -144,7 +148,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
-import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { KeyboardInset, type KeyboardInsetView } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -256,7 +260,8 @@ interface JumpAnchor {
   readonly type: EntryCellType;
   readonly key: string;
   readonly alignment: number;
-  readonly sourceId: MessageId;
+  /** The message a link jumped to, which the feed keeps shown. */
+  readonly sourceId: MessageId | null;
   readonly lastUserMessageKey: string | undefined;
 }
 
@@ -518,6 +523,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const guestShare = useThreadGuestShare(threadRef);
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
+  const keyboardInsetRef = useRef<KeyboardInsetView>(null);
   const confirmedStopRunIds = useRef(new Set<RunId>());
   const stop = async () => {
     const runId = runControls.interruptibleRunId;
@@ -1368,7 +1374,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <KeyboardInset
+        ref={keyboardInsetRef}
+        anchorsToEnd
+        layout={{ flex: 1 }}
+        style={{ background: theme.screen }}
+      >
         <NavigationBar
           minimization="automatic"
           title={{
@@ -1431,6 +1442,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               })}
         />
         <ThreadTimelinePane
+          keyboardInsetRef={keyboardInsetRef}
           threadRef={threadRef}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
@@ -1527,6 +1539,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 }
 
 interface ThreadTimelinePaneProps {
+  readonly keyboardInsetRef: RefObject<KeyboardInsetView | null>;
   readonly threadRef: ScopedThreadRef;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
@@ -1553,6 +1566,7 @@ const NOT_CATCHING_UP_ATOM = Atom.make(false);
  */
 const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
   const {
+    keyboardInsetRef,
     threadRef,
     guestShare,
     shellPreparing,
@@ -1672,6 +1686,65 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         },
       }),
   );
+
+  // Native draws the message navigation, so scrolling never round-trips through JS.
+  useEffect(() => {
+    const host = keyboardInsetRef.current;
+    if (host === null) return;
+    let shown: ReadonlyArray<{ key: string; row: number; title: string }> = [];
+    const update = () => {
+      const { entries } = rows.getSnapshot();
+      const next = entries.flatMap(({ item }, row) => {
+        if (item.type !== "user-message" || item.data.entry.type !== "message") return [];
+        const title = resolveOwnMessageTitle(item.data.entry.message);
+        return title === null
+          ? []
+          : [{ key: item.key, row, title: title || m(msg("User message")) }];
+      });
+      const unchanged =
+        next.length === shown.length &&
+        next.every((message, index) => {
+          const previous = shown[index]!;
+          return (
+            message.key === previous.key &&
+            message.row === previous.row &&
+            message.title === previous.title
+          );
+        });
+      if (unchanged) return;
+      shown = next;
+      host.setOwnMessages(
+        next.map(({ row, title }) => ({ row, title })),
+        {
+          previous: m(msg("Previous turn")),
+          next: m(msg("Next turn")),
+          list: m(msg("Your messages")),
+          end: m(msg("Scroll to end")),
+        },
+        (index) => {
+          const key = next[index]?.key;
+          if (key === undefined) return;
+          setOpenAnchorKey(null);
+          setJumpAnchor((previous) => ({
+            type: "user-message",
+            key,
+            // The list ignores an anchor it already had, even one that a drag has since released.
+            alignment: previous?.alignment === 0.001 ? 0.002 : 0.001,
+            sourceId: previous?.sourceId ?? null,
+            lastUserMessageKey: rows
+              .getSnapshot()
+              .entries.findLast(({ item }) => item.type === "user-message")?.item.key,
+          }));
+        },
+      );
+    };
+    update();
+    const unsubscribe = rows.subscribe(update);
+    return () => {
+      unsubscribe();
+      host.setOwnMessages([], { previous: "", next: "", list: "", end: "" }, undefined);
+    };
+  }, [keyboardInsetRef, rows, m]);
 
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(threadRef));
