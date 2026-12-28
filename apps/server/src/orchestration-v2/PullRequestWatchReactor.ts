@@ -538,9 +538,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ),
   );
 
-  /** Wakes the current pass found, sent by `sendHeld` once every read of the pass is done. */
+  /** Wakes the current pass found, sent by `sendHeld` once every read a thread waits on is done. */
   let held: Array<HeldWake> = [];
   const hold = (wake: HeldWake) => Effect.sync(() => void held.push(wake));
+  /** Groups of the current pass still to be read, per thread. */
+  let unreadGroups = new Map<string, number>();
+  const countUnread = (groups: ReadonlyArray<WatchGroup>) => {
+    unreadGroups = new Map();
+    for (const group of groups) {
+      for (const threadId of new Set(group.targets.map((target) => target.thread.id))) {
+        unreadGroups.set(threadId, (unreadGroups.get(threadId) ?? 0) + 1);
+      }
+    }
+  };
 
   const sendOne = (item: HeldWake) =>
     record(item.target, item.next, item.wake, item.endedWatch).pipe(
@@ -598,12 +608,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
   });
 
-  const sendHeld = Effect.suspend(() => {
+  // A thread watching several pull requests wakes once, so its wakes wait for its own reads
+  // only: one slow host must not hold back the wakes of every other thread.
+  const sendHeldFor = (threadIds: ReadonlySet<string> | undefined) => {
     const byThread = new Map<string, Array<HeldWake>>();
+    const kept: Array<HeldWake> = [];
     for (const item of held) {
+      if (threadIds !== undefined && !threadIds.has(item.target.thread.id)) {
+        kept.push(item);
+        continue;
+      }
       byThread.set(item.target.thread.id, [...(byThread.get(item.target.thread.id) ?? []), item]);
     }
-    held = [];
+    held = kept;
     return Effect.forEach(
       byThread.values(),
       ([first, ...rest]) =>
@@ -619,7 +636,21 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             ),
       { discard: true },
     );
-  });
+  };
+  const sendHeld = Effect.suspend(() => sendHeldFor(undefined));
+  const groupRead = (group: WatchGroup) =>
+    Effect.suspend(() => {
+      const done = new Set<string>();
+      for (const threadId of new Set(group.targets.map((target) => target.thread.id))) {
+        const left = (unreadGroups.get(threadId) ?? 1) - 1;
+        if (left > 0) unreadGroups.set(threadId, left);
+        else {
+          unreadGroups.delete(threadId);
+          done.add(threadId);
+        }
+      }
+      return done.size === 0 ? Effect.void : sendHeldFor(done);
+    });
 
   const finished = (
     groupKey: string,
@@ -1035,6 +1066,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ),
       { discard: true },
     );
+    countUnread(groups);
     if (trigger === "checks") {
       yield* Effect.forEach(
         groups,
@@ -1043,6 +1075,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             Effect.catchCause(
               logFailure("pull request watch checks failed", { pullRequest: group.key }),
             ),
+            Effect.andThen(groupRead(group)),
           ),
         { concurrency: GROUP_READS, discard: true },
       );
@@ -1083,6 +1116,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
                   ),
                 ),
           ),
+          Effect.andThen(groupRead(group)),
         ),
       { concurrency: "unbounded", discard: true },
     );

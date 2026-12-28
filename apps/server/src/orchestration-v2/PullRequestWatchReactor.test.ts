@@ -20,9 +20,11 @@ import {
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -566,6 +568,111 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ["#15: merged, stopped watching"],
       );
       assert.include(wakes[0]!.text, "merged into main by juliusmarminge as 3b2f958");
+    }),
+  );
+
+  it.effect("wakes a thread once its own pull request is read, not after every slow host", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("pr-watch-slow-host-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch slow host",
+        workspaceRoot: "/workspace/watch-slow-host",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      const watching = Effect.fnUntraced(function* (name: string, number: number) {
+        const threadId = ThreadId.make(`pr-watch-slow-host-${name}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-create`),
+          threadId,
+          projectId,
+          title: `Watch ${name}`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-watch`),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number,
+          watching: true,
+          link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+        });
+        return threadId;
+      });
+      const fast = yield* watching("fast", 21);
+      const slow = yield* watching("slow", 22);
+      const slowAsked = yield* Deferred.make<void>();
+      const slowAnswers = yield* Deferred.make<void>();
+      const merged = (number: number) => ({
+        ...watchedPullRequestDetail({ projectId, number, at: "2026-10-02T12:00:00.000Z" }),
+        state: "merged" as const,
+        mergedAt: "2026-10-02T12:00:00.000Z",
+        mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
+        mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
+      });
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: (reference) =>
+                reference.number === 22
+                  ? Deferred.succeed(slowAsked, undefined).pipe(
+                      Effect.andThen(Deferred.await(slowAnswers)),
+                      Effect.as(merged(22)),
+                    )
+                  : // The fast host answers only once the slow one is being asked.
+                    Deferred.await(slowAsked).pipe(Effect.as(merged(21))),
+            }),
+          ),
+        ),
+      );
+      const wakesOf = (threadId: ThreadId) =>
+        Effect.map(orchestrator.getThreadRecords(threadId, ["messages"]), ({ messages }) =>
+          messages
+            .filter((message) => message.notification != null)
+            .map((message) => message.notification?.summary),
+        );
+      const fastWoke = yield* Effect.forkChild(
+        Stream.runHead(
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter((event) => event.type === "message.updated" && event.threadId === fast),
+          ),
+        ),
+      );
+      const sweep = yield* Effect.forkChild(reactor.sweep);
+      yield* Deferred.await(slowAsked);
+      // The test clock stands still, so two live seconds bound the wait: a wake held for the
+      // slow host fails here instead of hanging the test.
+      assert.equal(
+        yield* Effect.race(
+          Fiber.join(fastWoke).pipe(Effect.as("woke" as const)),
+          Effect.sleep("2 seconds").pipe(
+            Effect.as("held" as const),
+            Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+          ),
+        ),
+        "woke",
+      );
+      assert.deepEqual(yield* wakesOf(fast), ["#21: merged, stopped watching"]);
+      assert.deepEqual(yield* wakesOf(slow), []);
+
+      yield* Deferred.succeed(slowAnswers, undefined);
+      yield* Fiber.join(sweep);
+      assert.deepEqual(yield* wakesOf(fast), ["#21: merged, stopped watching"]);
+      assert.deepEqual(yield* wakesOf(slow), ["#22: merged, stopped watching"]);
     }),
   );
 
