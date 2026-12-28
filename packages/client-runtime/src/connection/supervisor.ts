@@ -924,7 +924,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   });
 
-  const stalledSshRoutes = new Set<string>();
+  const stalledSshRouteIds = new Set<string>();
   const establishConnection = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -941,7 +941,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           .pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
       {
         ...plan.options,
-        stalledSshRouteIds: stalledSshRoutes,
+        stalledSshRouteIds,
         silentRouteOffset: Math.max(0, attempt - 1),
       },
     );
@@ -1668,15 +1668,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
     // A stalled SSH setup can consume the whole budget on every retry. Give
     // the other routes a turn, then restore saved order if they fail too.
-    const stalled = setupProgress.preparingTarget;
-    if (
-      establishment._tag === "TimedOut" &&
-      stalled?._tag === "SshConnectionTarget" &&
-      !stalledSshRoutes.has(stalled.connectionId)
-    ) {
-      stalledSshRoutes.add(stalled.connectionId);
+    const preparing = setupProgress.preparingTarget;
+    const stalledId =
+      establishment._tag === "TimedOut" && preparing?._tag === "SshConnectionTarget"
+        ? connectionRouteId(preparing)
+        : undefined;
+    if (stalledId !== undefined && !stalledSshRouteIds.has(stalledId)) {
+      stalledSshRouteIds.add(stalledId);
     } else {
-      stalledSshRoutes.clear();
+      stalledSshRouteIds.clear();
     }
 
     if (establishment._tag === "Interrupted") {
@@ -1871,7 +1871,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
-      stalledSshRoutes.clear();
+      stalledSshRouteIds.clear();
       failureCount = 0;
       backoffFailures = 0;
       retryAfterWake = false;

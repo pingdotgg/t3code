@@ -87,7 +87,7 @@ const NEARBY_ROUTE_GRACE_MS = 100;
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
-  /** Routes that exhausted setup go last, even after a route cooling down from a drop. */
+  /** SSH routes whose preparation used up the last setup go last, even after cooled-down routes. */
   readonly stalledSshRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
   readonly silentRouteOffset?: number;
@@ -466,6 +466,7 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing", target: route.target });
+        // A failed route must not be blamed for time the next route's check spends.
         const prepared = yield* resolver
           .prepare(routeEntry(entry, route))
           .pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
