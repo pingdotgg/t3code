@@ -42,7 +42,9 @@ export function markdownWithCodexArtifactTemplateNames(markdown: string, resolve
     (line, start, code) => {
       // Blank lines are not visited. One ends most HTML blocks, so none may be added inside.
       if (html?.end === null && start > lineEnd + 1) html = null;
-      lineEnd = start + line.length;
+      // Not `line`: a comment's closing line is visited only up to its `-->`.
+      lineEnd = markdown.indexOf("\n", start);
+      if (lineEnd < 0) lineEnd = markdown.length;
       const opener = code || html?.end ? undefined : HTML_LINE.exec(line)?.[1];
       if (opener) html = { end: htmlBlockEnd(opener) };
       if (html) {

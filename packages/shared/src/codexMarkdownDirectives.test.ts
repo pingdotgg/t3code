@@ -191,6 +191,7 @@ describe("markdownWithCodexArtifactTemplateNames", () => {
   it.each([
     `<div hidden>\n${ARTIFACT_TEMPLATE}\nInternal notes\n</div>`,
     `<pre>\n\n${ARTIFACT_TEMPLATE}\n</pre>`,
+    `<div hidden>\n<!-- note --> tail\n${ARTIFACT_TEMPLATE}\n</div>`,
   ])("leaves a raw HTML block whole: %s", (markdown) => {
     expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
   });
