@@ -1,5 +1,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -23,6 +25,8 @@ import { PeerLinkError } from "@t3tools/contracts/peerLink";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -115,17 +119,50 @@ const probeResult = JSON.stringify({
   result: { content: [{ type: "text", text: '{"modes":"approval-required/plan"}' }] },
 });
 
-it.effect("keeps terminal classifications for peer-link lookup failures", () =>
-  Effect.sync(() => {
+it.effect("keeps terminal classifications through forwarded thread waits", () =>
+  Effect.gen(function* () {
+    const box = descriptorOf("environment-box", "Box");
+    const scope: McpInvocationContext.McpInvocationScope = {
+      environmentId: hereDescriptor.environmentId,
+      requestNamespace: "provider-session:test",
+      thread: undefined,
+      client: undefined,
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 1,
+    };
+
     for (const [reason, code] of [
-      ["expired", "capability_denied"],
-      ["incompatible", "capability_denied"],
       ["unknown_link", "invalid_request"],
+      ["incompatible", "capability_denied"],
+      ["expired", "capability_denied"],
     ] as const) {
-      const failure = PeerMcpClient.fromLinkError(
-        new PeerLinkError({ reason, message: `link ${reason}` }),
+      const links = layerFixedPeerLink(box, {
+        resolve: () => Effect.fail(new PeerLinkError({ reason, message: `link ${reason}` })),
+      });
+      const context = yield* Layer.build(
+        PeerForwarding.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              links,
+              layerHere,
+              Layer.succeed(
+                PeerMcpClient.PeerMcpClient,
+                PeerMcpClient.PeerMcpClient.of({ call: () => Effect.die("unused") }),
+              ),
+              Layer.succeed(
+                ThreadManagement.ThreadManagementService,
+                ThreadManagement.ThreadManagementService.of({} as never),
+              ),
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
       );
+      const failure = yield* Context.get(context, PeerForwarding.PeerForwarding)
+        .waitForThread(scope, box.environmentId, { threadId: ThreadId.make("thread:wait") })
+        .pipe(Effect.flip);
       expect(failure.code).toBe(code);
+      expect(failure.message).toBe(`link ${reason}`);
     }
   }),
 );
