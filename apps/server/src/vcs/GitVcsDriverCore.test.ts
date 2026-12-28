@@ -1935,7 +1935,7 @@ describe("pullCurrentBranch", () => {
 
       const error = yield* driver.pullCurrentBranch(cwd).pipe(Effect.flip);
 
-      assert.match(error.detail, /^The upstream branch was not found on the remote\./);
+      assert.match(error.detail, /^The upstream branch was not fetched from the remote\./);
       assert.notInclude(error.detail, "topic");
     }).pipe(Effect.provide(layerTest)),
   );
