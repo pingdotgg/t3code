@@ -1769,6 +1769,45 @@ export declare namespace PullRequestBaseMergeRules {
 }
 
 /** A repository contains the content for a project. */
+export const PullRequestBaseProtectionRepositoryRepository = Schema.Struct({
+  ...RepositoryMergeMethods.fields,
+  /** Fetch a given ref from the repository */
+  ref: Schema.NullOr(PullRequestRefUpdateRule)
+})
+export interface PullRequestBaseProtectionRepositoryRepository extends Schema.Struct.Type<typeof PullRequestBaseProtectionRepositoryRepository.fields> {}
+
+/** `query PullRequestBaseProtection` */
+export const PullRequestBaseProtection = GraphQL.query("PullRequestBaseProtection", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "ref", body: "String!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods ref(qualifiedName:$", "ref", "){...PullRequestRefUpdateRule}}"] }
+    ],
+    fragments: [
+      { name: "RepositoryMergeMethods", body: ["on Repository{mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed}"] },
+      { name: "PullRequestRefUpdateRule", body: ["on Ref{refUpdateRule{requiresLinearHistory requiredStatusCheckContexts}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    ref: Schema.String
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PullRequestBaseProtectionRepositoryRepository)
+  })
+})
+export declare namespace PullRequestBaseProtection {
+  export type Variables = typeof PullRequestBaseProtection.variables.Type
+  export type Result = typeof PullRequestBaseProtection.result.Type
+}
+
+/** A repository contains the content for a project. */
 export const PullRequestCheckContextsRepositoryRepository = Schema.Struct({
   /** Returns a single pull request from the current repository by number. */
   pullRequest: Schema.NullOr(HeadChecks)
@@ -3322,4 +3361,4 @@ export declare namespace PullRequestSourceBranch {
 }
 
 /** Every operation in pullRequestReads.graphql. */
-export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestOverview, PullRequestMergeState, PullRequestCoreEnterprise, PullRequestCoreLegacy, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestChecks, PullRequestCheckContextsLegacy, PullRequestPreview, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, SubjectPermissions, ReviewerCandidates, ReviewerCandidatesLegacy, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestMergeMessageLegacy, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestActionStateLegacy, PullRequestBranchToDelete, PullRequestSourceBranch)
+export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestOverview, PullRequestMergeState, PullRequestCoreEnterprise, PullRequestCoreLegacy, PullRequestBaseMergeRules, PullRequestBaseProtection, PullRequestCheckContexts, PullRequestChecks, PullRequestCheckContextsLegacy, PullRequestPreview, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, SubjectPermissions, ReviewerCandidates, ReviewerCandidatesLegacy, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestMergeMessageLegacy, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestActionStateLegacy, PullRequestBranchToDelete, PullRequestSourceBranch)

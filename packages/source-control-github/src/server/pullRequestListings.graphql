@@ -304,6 +304,34 @@ query PullRequestReportedChecks($ids: [ID!]!, $after: String) {
   }
 }
 
+# Enterprise Server may not have the rollup on the pull request itself.
+query PullRequestReportedChecksEnterprise($ids: [ID!]!, $after: String) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      id
+      updatedAt
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              contexts(first: 100, after: $after) {
+                ...ReportedCheckNames
+              }
+            }
+          }
+        }
+      }
+      potentialMergeCommit {
+        statusCheckRollup {
+          contexts(first: 100) {
+            ...ReportedCheckNames
+          }
+        }
+      }
+    }
+  }
+}
+
 fragment ReportedCheckNames on StatusCheckRollupContextConnection {
   nodes {
     ... on CheckRun {

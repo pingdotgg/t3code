@@ -76,7 +76,8 @@ import {
 } from "./pullRequestBatches.graphql.ts";
 import {
   PullRequestReportedChecks,
-  type PullRequestReportedChecksNodesPullRequest,
+  PullRequestReportedChecksEnterprise,
+  type PullRequestReportedChecksNodesPullRequest as ReportedChecksRow,
 } from "./pullRequestListings.graphql.ts";
 import {
   PullRequestMutationsGraphQLGroup,
@@ -410,6 +411,12 @@ const isGitHubApiResponseError = Schema.is(GitHubRequestPolicy.GitHubApiResponse
 
 const isGitHubServerError = (error: unknown): boolean =>
   isGitHubApiResponseError(error) && error.status >= 500;
+
+/** GraphQL refuses a whole document for one field that the server's schema lacks. */
+const isUndefinedField = (error: unknown): boolean =>
+  isGraphQlClientError(error) &&
+  error.reason._tag === "ResponseError" &&
+  error.reason.errors.some(({ extensions }) => extensions?.code === "undefinedField");
 
 const isMissingPullRef = ({ path, type }: GraphQLClientError.GraphQLError): boolean =>
   type === "NOT_FOUND" && path?.join(".") === "repository.pullRequest.baseRef.compare";
@@ -1327,6 +1334,7 @@ const PullRequestGraphQLGroup = GraphQLGroup.merge(
     LenientPullRequestList,
     LenientPullRequestListLegacy,
     PullRequestReportedChecks,
+    PullRequestReportedChecksEnterprise,
   ),
   PullRequestReadsGraphQLGroup,
   PullRequestReviewsGraphQLGroup,
@@ -2782,20 +2790,36 @@ export const make = Effect.gen(function* () {
     ids: ReadonlyArray<string>,
     after: string | null,
   ) =>
-    client.PullRequestReportedChecks({ ids, after }, { partial: true }).pipe(
+    (target.host.toLowerCase() === "github.com"
+      ? client
+          .PullRequestReportedChecks({ ids, after }, { partial: true })
+          .pipe(
+            Effect.map(({ data }) =>
+              data.nodes.flatMap((node) => (node?.__typename === "PullRequest" ? [node] : [])),
+            ),
+          )
+      : client.PullRequestReportedChecksEnterprise({ ids, after }, { partial: true }).pipe(
+          Effect.map(({ data }) =>
+            data.nodes.flatMap((node) =>
+              node?.__typename === "PullRequest"
+                ? [
+                    {
+                      ...node,
+                      statusCheckRollup: node.commits.nodes?.[0]?.commit.statusCheckRollup ?? null,
+                    },
+                  ]
+                : [],
+            ),
+          ),
+        )
+    ).pipe(
       graphql(target),
-      Effect.map(({ data }) =>
-        data.nodes.filter(
-          (node): node is PullRequestReportedChecksNodesPullRequest =>
-            node?.__typename === "PullRequest",
-        ),
-      ),
       Effect.catch((error) =>
         Effect.logWarning("Pull request required checks could not be read", {
           operation: target.operation,
           host: target.host,
           error: error._tag,
-        }).pipe(Effect.as<ReadonlyArray<PullRequestReportedChecksNodesPullRequest>>([])),
+        }).pipe(Effect.as<ReadonlyArray<ReportedChecksRow>>([])),
       ),
     );
   const readUnsettledRows = Effect.fn("GitHubPullRequestApi.readUnsettledRows")(function* (
@@ -2811,6 +2835,33 @@ export const make = Effect.gen(function* () {
     return new Map(read.flat().map((node) => [node.id, node]));
   });
 
+  const readEnterpriseBranchRules = Effect.fn("GitHubPullRequestApi.readEnterpriseBranchRules")(
+    function* (target: Parameters<typeof readBranchRules>[0], branch: string) {
+      const { owner, name } = parseRepositorySelector(target.repository);
+      const ref = `refs/heads/${branch}`;
+      const repository = yield* client
+        .PullRequestBaseMergeRules({ owner, name, ref, after: null })
+        .pipe(
+          Effect.map((result) => result.repository),
+          Effect.catchIf(isUndefinedField, () =>
+            client.PullRequestBaseProtection({ owner, name, ref }).pipe(
+              Effect.map(({ repository }) => repository),
+              Effect.map(
+                (repository) =>
+                  repository && {
+                    ...repository,
+                    ref: repository.ref && { ...repository.ref, rules: null },
+                  },
+              ),
+            ),
+          ),
+          graphql(target),
+          Effect.flatMap(found(target)),
+        );
+      return yield* readBranchRules(target, branch, { repository, ref: repository.ref });
+    },
+  );
+
   const readRequiredChecks = Effect.fn("GitHubPullRequestApi.readRequiredChecks")(function* (
     target: Parameters<typeof readBranchRules>[0],
     branch: string,
@@ -2818,7 +2869,9 @@ export const make = Effect.gen(function* () {
     const key = `${yield* refusalKey(target)}\0${branch}`;
     const held = yield* Cache.getOption(requiredChecksByBranch, key);
     if (Option.isSome(held)) return held.value;
-    const { ref, rules } = yield* readBranchRules(target, branch);
+    const { ref, rules } = yield* isCloud(target.host)
+      ? readBranchRules(target, branch)
+      : readEnterpriseBranchRules(target, branch);
     const required = missingRequiredChecks(
       { refUpdateRule: ref?.refUpdateRule ?? null, rules },
       [],
@@ -2840,11 +2893,10 @@ export const make = Effect.gen(function* () {
       options: {
         readonly omitChecks?: boolean | undefined;
         readonly listKey?: string;
-        readonly early?: ReadonlyMap<string, PullRequestReportedChecksNodesPullRequest>;
+        readonly early?: ReadonlyMap<string, ReportedChecksRow>;
       },
     ) {
       if (options.omitChecks === true) return items.map((item) => ({ ...item, checksState: null }));
-      if (target.host.toLowerCase() !== "github.com") return items;
       const green = items.filter((item) => item.state === "open" && item.checksState === "passing");
       const branchOf = (item: Item) =>
         `${repositoryOf(item).trim().toLowerCase()}\0${item.baseBranch}`;
@@ -2854,8 +2906,14 @@ export const make = Effect.gen(function* () {
           branches,
           ([branch, item]) =>
             readRequiredChecks({ ...target, repository: repositoryOf(item) }, item.baseBranch).pipe(
-              // Nothing says that a check is missing, so the rollup stands.
-              Effect.orElseSucceed((): ReadonlyArray<string> => []),
+              // Null, not empty: without the rules nothing says that the checks passed.
+              Effect.catch((error) =>
+                Effect.logWarning("Pull request branch rules could not be read", {
+                  operation: target.operation,
+                  host: target.host,
+                  error: error._tag,
+                }).pipe(Effect.as(null)),
+              ),
               Effect.map((required) => [branch, required] as const),
             ),
           { concurrency: 8 },
@@ -2864,20 +2922,18 @@ export const make = Effect.gen(function* () {
       const rowKey = (item: Item) => `${item.nodeId}\0${item.updatedAt}`;
       const waiting = new Map<string, { readonly item: Item; readonly required: Array<string> }>();
       for (const item of green) {
-        const required = requiredByBranch.get(branchOf(item)) ?? [];
-        if (required.length === 0 || !item.nodeId) continue;
+        const required = requiredByBranch.get(branchOf(item));
+        if (required == null || required.length === 0 || !item.nodeId) continue;
         const held = yield* Cache.getOption(reportedChecksByRow, rowKey(item));
         const missing = required.filter(
           (name) => !Option.exists(held, (reported) => reported.includes(name)),
         );
         if (missing.length > 0) waiting.set(item.nodeId, { item, required: missing });
       }
-      if (waiting.size === 0) return items;
-
       const states = new Map<string, "passing" | "pending">();
       const remembered = new Set<string>();
       const settle = Effect.fn("GitHubPullRequestApi.settleReportedChecks")(function* (
-        node: PullRequestReportedChecksNodesPullRequest,
+        node: ReportedChecksRow,
         page: number,
       ) {
         const row = waiting.get(node.id);
@@ -2919,7 +2975,7 @@ export const make = Effect.gen(function* () {
             }),
           ),
         );
-      const early: Array<PullRequestReportedChecksNodesPullRequest> = [];
+      const early: Array<ReportedChecksRow> = [];
       const unread: Array<string> = [];
       for (const [id, { item }] of waiting) {
         const node = options.early?.get(id);
@@ -2939,11 +2995,15 @@ export const make = Effect.gen(function* () {
         const again = [...waiting.keys()].filter((id) => !remembered.has(id));
         yield* Cache.set(unsettledRowsByList, options.listKey, again);
       }
-      return items.map((item) =>
-        item.nodeId && waiting.has(item.nodeId)
-          ? { ...item, checksState: states.get(item.nodeId) ?? null }
-          : item,
+      const unverified = new Set(
+        green.filter((item) => requiredByBranch.get(branchOf(item)) === null),
       );
+      return items.map((item) => {
+        if (unverified.has(item)) return { ...item, checksState: null };
+        return item.nodeId && waiting.has(item.nodeId)
+          ? { ...item, checksState: states.get(item.nodeId) ?? null }
+          : item;
+      });
     },
   );
 
@@ -3046,9 +3106,8 @@ export const make = Effect.gen(function* () {
           onFailure: (error) =>
             listingServes && isGitHubServerError(error) ? read(false) : Effect.fail(error),
         }),
-        Effect.filterOrElse(
-          (batch) => !stacks || batch.items.length === 0,
-          (batch) =>
+        Effect.flatMap((batch) =>
+          Effect.zipWith(
             Effect.forEach(
               batch.items,
               (item) => {
@@ -3056,7 +3115,7 @@ export const make = Effect.gen(function* () {
                   repository: input.repository,
                   number: item.number,
                 });
-                if (lookup === null) return Effect.succeed(item);
+                if (!stacks || lookup === null) return Effect.succeed(item);
                 return GraphQLResolver.request(lookup, stackMembershipResolver).pipe(
                   Effect.map((result) => {
                     const pullRequest = result.repository?.pullRequest;
@@ -3078,20 +3137,19 @@ export const make = Effect.gen(function* () {
                 host: input.host,
                 operation: "listPullRequestStackMemberships",
               }),
-              Effect.zipWith(
-                withMissingRequiredChecks(target, batch.items, () => input.repository, {
-                  omitChecks: input.omitChecks,
-                }),
-                (stacked, checked) => ({
-                  ...batch,
-                  items: stacked.map((item, index) => ({
-                    ...item,
-                    checksState: checked[index]?.checksState ?? null,
-                  })),
-                }),
-                { concurrent: true },
-              ),
             ),
+            withMissingRequiredChecks(target, batch.items, () => input.repository, {
+              omitChecks: input.omitChecks,
+            }),
+            (stacked, checked) => ({
+              ...batch,
+              items: stacked.map((item, index) => ({
+                ...item,
+                checksState: checked[index]?.checksState ?? null,
+              })),
+            }),
+            { concurrent: true },
+          ),
         ),
       );
       // GitHub answers a private repository the token cannot see as missing, and its error names
@@ -3134,7 +3192,7 @@ export const make = Effect.gen(function* () {
       const legacy = yield* isLegacy(input.host);
       const brief = input.brief === true;
       const early =
-        !stacks || input.omitChecks === true
+        input.omitChecks === true
           ? undefined
           : yield* readUnsettledRows({ ...input, operation: "searchPullRequests" }, query).pipe(
               Effect.forkChild,

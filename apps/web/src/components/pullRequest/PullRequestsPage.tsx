@@ -1548,7 +1548,7 @@ export function PullRequestsPage() {
   );
   const columnProps = {
     refreshing,
-    readAt: shownCount > 0 ? pullRequestListReadAt(heldEntries) : null,
+    readAt: pullRequestListReadAt(displayGroups.flatMap((group) => group.entries)),
     onRefresh: () => void refreshFromHost(),
     searchValue: search.q ?? "",
     involvement: search.involvement,

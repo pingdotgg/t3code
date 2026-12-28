@@ -280,18 +280,18 @@ export const CommitCommit = Schema.Struct({
 export interface CommitCommit extends Schema.Struct.Type<typeof CommitCommit.fields> {}
 
 /** Represents a Git commit part of a pull request. */
-export const PullRequestCommit = Schema.Struct({
+export const PullRequestRowChecksCommitsNodesPullRequestCommit = Schema.Struct({
   /** The Git commit object */
   commit: CommitCommit
 })
-export interface PullRequestCommit extends Schema.Struct.Type<typeof PullRequestCommit.fields> {}
+export interface PullRequestRowChecksCommitsNodesPullRequestCommit extends Schema.Struct.Type<typeof PullRequestRowChecksCommitsNodesPullRequestCommit.fields> {}
 
 /** The connection type for PullRequestCommit. */
-export const PullRequestCommitConnection = Schema.Struct({
+export const PullRequestRowChecksCommitsPullRequestCommitConnection = Schema.Struct({
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestCommit)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestRowChecksCommitsNodesPullRequestCommit)))
 })
-export interface PullRequestCommitConnection extends Schema.Struct.Type<typeof PullRequestCommitConnection.fields> {}
+export interface PullRequestRowChecksCommitsPullRequestCommitConnection extends Schema.Struct.Type<typeof PullRequestRowChecksCommitsPullRequestCommitConnection.fields> {}
 
 /**
  * `fragment PullRequestRowChecks on PullRequest`
@@ -300,7 +300,7 @@ export interface PullRequestCommitConnection extends Schema.Struct.Type<typeof P
  */
 export const PullRequestRowChecks = Schema.Struct({
   /** A list of commits present in this pull request's head branch not present in the base branch. */
-  commits: PullRequestCommitConnection
+  commits: PullRequestRowChecksCommitsPullRequestCommitConnection
 })
 export interface PullRequestRowChecks extends Schema.Struct.Type<typeof PullRequestRowChecks.fields> {}
 
@@ -862,5 +862,69 @@ export declare namespace PullRequestReportedChecks {
   export type Result = typeof PullRequestReportedChecks.result.Type
 }
 
+/** Represents a Git commit part of a pull request. */
+export const NodesCommitsNodesPullRequestCommit = Schema.Struct({
+  /** The Git commit object */
+  commit: PotentialMergeCommitCommit
+})
+export interface NodesCommitsNodesPullRequestCommit extends Schema.Struct.Type<typeof NodesCommitsNodesPullRequestCommit.fields> {}
+
+/** The connection type for PullRequestCommit. */
+export const NodesCommitsPullRequestCommitConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesCommitsNodesPullRequestCommit)))
+})
+export interface NodesCommitsPullRequestCommitConnection extends Schema.Struct.Type<typeof NodesCommitsPullRequestCommitConnection.fields> {}
+
+/** A repository pull request. */
+export const PullRequestReportedChecksEnterpriseNodesPullRequest = Schema.Struct({
+  __typename: Schema.Literal("PullRequest"),
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID,
+  /** Identifies the date and time when the object was last updated. */
+  updatedAt: Shared.DateTime,
+  /** A list of commits present in this pull request's head branch not present in the base branch. */
+  commits: NodesCommitsPullRequestCommitConnection,
+  /**
+   * The commit that GitHub automatically generated to test if this pull request
+   * could be merged. This field will not return a value if the pull request is
+   * merged, or if the test merge commit is still being generated. See the
+   * `mergeable` field for more details on the mergeability of the pull request.
+   */
+  potentialMergeCommit: Schema.NullOr(PotentialMergeCommitCommit)
+})
+export interface PullRequestReportedChecksEnterpriseNodesPullRequest extends Schema.Struct.Type<typeof PullRequestReportedChecksEnterpriseNodesPullRequest.fields> {}
+
+/** `query PullRequestReportedChecksEnterprise` */
+export const PullRequestReportedChecksEnterprise = GraphQL.query("PullRequestReportedChecksEnterprise", {
+  document: {
+    variables: [
+      { name: "ids", body: "[ID!]!" },
+      { name: "after", body: "String" }
+    ],
+    selections: [
+      { name: "nodes", body: ["(ids:$", "ids", "){__typename...on PullRequest{id updatedAt commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100 after:$", "after", "){...ReportedCheckNames}}}}}potentialMergeCommit{statusCheckRollup{contexts(first:100){...ReportedCheckNames}}}}}"] }
+    ],
+    fragments: [
+      { name: "ReportedCheckNames", body: ["on StatusCheckRollupContextConnection{nodes{__typename...on CheckRun{name}...on StatusContext{context}}pageInfo{hasNextPage endCursor}}"] }
+    ]
+  },
+  variables: {
+    ids: Schema.Array(Shared.ID),
+    after: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** Lookup nodes by a list of IDs. */
+    nodes: Schema.Array(Schema.NullOr(Schema.Union([
+      PullRequestReportedChecksEnterpriseNodesPullRequest,
+      NodeOther
+    ])))
+  })
+})
+export declare namespace PullRequestReportedChecksEnterprise {
+  export type Variables = typeof PullRequestReportedChecksEnterprise.variables.Type
+  export type Result = typeof PullRequestReportedChecksEnterprise.result.Type
+}
+
 /** Every operation in pullRequestListings.graphql. */
-export const PullRequestListingsGraphQLGroup = GraphQLGroup.make(PullRequestSearch, PullRequestSearchLegacy, PullRequestList, PullRequestListLegacy, PullRequestSearchWithStacks, PullRequestSearchMoved, PullRequestReportedChecks)
+export const PullRequestListingsGraphQLGroup = GraphQLGroup.make(PullRequestSearch, PullRequestSearchLegacy, PullRequestList, PullRequestListLegacy, PullRequestSearchWithStacks, PullRequestSearchMoved, PullRequestReportedChecks, PullRequestReportedChecksEnterprise)

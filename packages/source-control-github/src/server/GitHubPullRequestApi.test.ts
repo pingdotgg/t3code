@@ -1713,50 +1713,89 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("does not list checks as passing while a required check has not reported", () =>
-    Effect.gen(function* () {
-      const reported = (number: number, ...names: string[]) => ({
-        __typename: "PullRequest",
-        id: `PR_${number}`,
-        updatedAt: "2026-07-02T00:00:00Z",
-        statusCheckRollup: {
-          contexts: { nodes: names.map((name) => checkRun({ name })), pageInfo: lastPage },
+  const undefinedRules = {
+    errors: [
+      {
+        message: "Field 'rules' doesn't exist on type 'Ref'",
+        path: ["query PullRequestBaseMergeRules", "repository", "ref", "rules"],
+        extensions: { code: "undefinedField", typeName: "Ref", fieldName: "rules" },
+      },
+    ],
+  };
+  const protectedBase = {
+    data: {
+      repository: {
+        ...mergeMethods,
+        ref: {
+          refUpdateRule: { requiresLinearHistory: false, requiredStatusCheckContexts: ["Check"] },
         },
-        potentialMergeCommit: null,
-      });
-      mockedExecute.mockImplementation((call) =>
-        Effect.succeed(
-          matches(call, "PullRequestBaseMergeRules")
-            ? output(encodeJson(branchMergeRules(branchRules([requiredChecksRule("Check")]))))
-            : matches(call, "PullRequestReportedChecks")
-              ? output(
-                  encodeJson({
-                    data: { nodes: [reported(7, "Label"), reported(8, "Label", "Check")] },
-                  }),
-                )
-              : searchPage(
-                  rows(3, 7, () => ({
-                    repository: { nameWithOwner: "acme/required" },
-                    statusCheckRollup: { state: "SUCCESS" },
-                    stack: null,
-                    stackEntry: null,
-                  })),
-                ),
-        ),
-      );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const batch = yield* cli.searchPullRequests({
-        cwd: "/w",
-        host: "github.com",
-        repositories: ["acme/required"],
-        state: "open",
-        involvement: "all",
-        viewer: "bilal",
-        limit: 10,
-      });
-      // GitHub did not answer for the last row, so nothing says that its checks passed.
-      expect(batch.items.map((item) => item.checksState)).toEqual(["pending", "passing", null]);
-    }),
+      },
+    },
+  };
+  const requiredCheck = branchMergeRules(branchRules([requiredChecksRule("Check")]));
+  it.effect.each([
+    ["github.com", output(encodeJson(requiredCheck)), ["pending", "passing", null]],
+    ["acme.ghe.com", output(encodeJson(requiredCheck)), ["pending", "passing", null]],
+    ["norules.example.com", output(encodeJson(undefinedRules)), ["pending", "passing", null]],
+    ["github.com", output("{}", false, false, {}, 502), [null, null, null]],
+    ["down.example.com", output("{}", false, false, {}, 502), [null, null, null]],
+  ] as const)(
+    "lists checks on %s as passing only once the required ones reported",
+    ([host, rules, expected]) =>
+      Effect.gen(function* () {
+        const reported = (number: number, ...names: string[]) => {
+          const statusCheckRollup = {
+            contexts: { nodes: names.map((name) => checkRun({ name })), pageInfo: lastPage },
+          };
+          return {
+            __typename: "PullRequest",
+            id: `PR_${number}`,
+            updatedAt: "2026-07-02T00:00:00Z",
+            ...(host === "github.com"
+              ? { statusCheckRollup }
+              : { commits: { nodes: [{ commit: { statusCheckRollup } }] } }),
+            potentialMergeCommit: null,
+          };
+        };
+        const repository = `acme/required-${rules.status}`;
+        const green = { state: "SUCCESS" };
+        const listed = rows(3, 7, () => ({
+          repository: { nameWithOwner: repository },
+          commits: { nodes: [{ commit: { statusCheckRollup: green } }] },
+          ...(host === "github.com"
+            ? { statusCheckRollup: green, stack: null, stackEntry: null }
+            : { statusCheckRollup: undefined }),
+        }));
+        mockedExecute.mockImplementation((call) =>
+          Effect.succeed(
+            matches(call, "PullRequestBaseMergeRules")
+              ? rules
+              : matches(call, "PullRequestBaseProtection")
+                ? output(encodeJson(protectedBase))
+                : matches(call, "ReportedCheckNames")
+                  ? output(
+                      encodeJson({
+                        data: { nodes: [reported(7, "Label"), reported(8, "Label", "Check")] },
+                      }),
+                    )
+                  : searchPage(listed),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const input = {
+          cwd: "/w",
+          host,
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 10,
+        } as const;
+        const searched = yield* cli.searchPullRequests({ ...input, repositories: [repository] });
+        const single = yield* cli.listPullRequests({ ...input, repository });
+        // GitHub did not answer for the last row, so nothing says that its checks passed.
+        expect(searched.items.map((item) => item.checksState)).toEqual(expected);
+        expect(single.items.map((item) => item.checksState)).toEqual(expected);
+      }),
   );
 
   it.effect("files each searched row under the repository it came from", () =>

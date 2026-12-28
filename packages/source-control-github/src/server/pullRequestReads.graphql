@@ -427,6 +427,16 @@ query PullRequestBaseMergeRules($owner: String!, $name: String!, $ref: String!, 
   }
 }
 
+# For an Enterprise Server whose schema has no `rules` on a branch.
+query PullRequestBaseProtection($owner: String!, $name: String!, $ref: String!) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    ref(qualifiedName: $ref) {
+      ...PullRequestRefUpdateRule
+    }
+  }
+}
+
 # Every check context of the head commit, a page at a time, for a rollup past one page.
 query PullRequestCheckContexts(
   $owner: String!
