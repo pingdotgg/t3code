@@ -185,6 +185,9 @@ const buildWslNodeEnvPreamble = (
 ensure_remote_node_path || true
 `;
 
+// Linux exit codes stop at 255; wsl.exe reports its own service and VM errors as 0xFFFFFFFF.
+const LINUX_MAX_EXIT_CODE = 255;
+
 const runWslProcess = (
   args: ReadonlyArray<string>,
   stdin: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
@@ -226,7 +229,7 @@ const runWslProcess = (
         exitCode: exitCode as unknown as number,
         stdout: decodeUtf8(concatChunks(stdoutBytes)),
         stderr: decodeUtf8(concatChunks(stderrBytes)),
-        transportFailure: null,
+        transportFailure: Number(exitCode) > LINUX_MAX_EXIT_CODE ? "process" : null,
       } satisfies ShellResult;
     }),
   ).pipe(
@@ -468,8 +471,6 @@ const parseAbsolutePathField = (stdout: string, field: string): string | null =>
 export const parseWslRuntimeRoot = (stdout: string): string | null =>
   parseAbsolutePathField(stdout, "runtimeRoot");
 
-const LINUX_NATIVE_PACKAGES_MISSING_EXIT_CODE = 5;
-
 // Capture login-shell PATH because the server launches provider CLIs by name.
 const RESOLVED_PATH_LINE = `printf 'resolvedPath:%s\\n' "$PATH"`;
 // wsl.exe --exec skips the profile, so the server only sees a profile-exported T3CODE_HOME if passed on.
@@ -491,10 +492,6 @@ cd ${shellQuote(linuxServerDir)} && node <<'NODE' >/dev/null 2>&1
 // inlines its JS dependencies, so only the native packages exist on disk.
 // Resolving node-pty is what actually validates the tree.
 try { require.resolve("node-pty/package.json"); } catch (_e) { process.exit(3); }
-// The server loads this at startup, and it loads ffi-rs's Linux binding, which a
-// Windows install lacks. Don't call binaryExists(): Node sets a global __dirname
-// for stdin scripts, which makes fff look in the wrong place.
-try { require("@ff-labs/fff-node"); } catch (_e) { process.exit(${LINUX_NATIVE_PACKAGES_MISSING_EXIT_CODE}); }
 const fs = require("node:fs");
 const path = require("node:path");
 const pkgDir = path.dirname(require.resolve("node-pty/package.json"));
@@ -648,6 +645,8 @@ const probeWslRuntimeImpl = Effect.fn("DesktopWslEnvironment.probeWslRuntimeImpl
   if (resolvedPath === null) {
     return {
       ok: false,
+      // The probe always prints PATH, so the shell never ran.
+      retryable: true,
       reason: "WSL login-shell PATH could not be resolved during backend preflight.",
     } as const;
   }
@@ -715,21 +714,6 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
     } as const;
   }
 
-  // Checked before the exit codes: a Node too old to require() ES modules also fails to load fff.
-  const nodeVersion = parseNodeVersion(probe.stdout);
-  const nodeEngineRange = options.nodeEngineRange?.trim();
-  if (
-    nodeVersion !== null &&
-    nodeEngineRange &&
-    !satisfiesSemverRange(nodeVersion, nodeEngineRange)
-  ) {
-    return {
-      ok: false,
-      reason: `WSL Node.js ${nodeVersion} does not satisfy the server's required engine range (${nodeEngineRange}). Install a compatible version, and restart the desktop app.`,
-      fatal: true,
-    } as const;
-  }
-
   if (probe.exitCode === 3) {
     return {
       ok: false,
@@ -739,16 +723,22 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
     } as const;
   }
 
-  if (probe.exitCode === LINUX_NATIVE_PACKAGES_MISSING_EXIT_CODE) {
-    return {
-      ok: false,
-      reason:
-        "This checkout's Linux native packages (such as ffi-rs) could not be loaded in the WSL distro. Install the checkout's dependencies for Linux, then restart the desktop app.",
-      fatal: true,
-    } as const;
+  if (probe.exitCode === 0) {
+    const rawVersion = parseNodeVersion(probe.stdout);
+    if (
+      rawVersion !== null &&
+      options.nodeEngineRange &&
+      !satisfiesSemverRange(rawVersion, options.nodeEngineRange.trim())
+    ) {
+      const range = options.nodeEngineRange.trim();
+      return {
+        ok: false,
+        reason: `WSL Node.js ${rawVersion} does not satisfy the server's required engine range (${range}). Install a compatible version, and restart the desktop app.`,
+        fatal: true,
+      } as const;
+    }
+    return { ok: true, nodePath, resolvedPath, t3Home } as const;
   }
-
-  if (probe.exitCode === 0) return { ok: true, nodePath, resolvedPath, t3Home } as const;
 
   const toolchainCheck = yield* runWslShell(
     distro,
