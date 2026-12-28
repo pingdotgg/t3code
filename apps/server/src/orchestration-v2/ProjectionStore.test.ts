@@ -9497,6 +9497,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         [oldRecovery, true],
         [{ ...recovery, requestId: CommandId.make("limit-arm:legacy") }, false],
         [{ ...recovery, requestId: rekeyedId }, false],
+        [
+          {
+            ...recovery,
+            requestId: CommandId.make("command:fixture:usage-limit-recovery:retry-arm:legacy"),
+          },
+          false,
+        ],
         [{ ...recovery, requestId: rekeyedId, requestedBy: "scheduler" }, false],
         [{ ...recovery, requestId: rekeyedId, requestedBy: "explicit" }, true],
       ] as const) {

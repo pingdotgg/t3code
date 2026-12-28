@@ -87,6 +87,7 @@ import {
   LIMIT_RECOVERY_ARM_ID_PREFIX,
   LIMIT_RECOVERY_RECONCILE_ID_PREFIX,
   LIMIT_RECOVERY_RESUME_ID_PREFIX,
+  LIMIT_RECOVERY_RETRY_ARM_ID_PREFIX,
 } from "./LimitRecoveryRequest.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -7519,6 +7520,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         OR COALESCE(
           json_extract(t.payload_json, '$.limitRecovery.requestedBy') = 'explicit',
           json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_ARM_ID_PREFIX + "%"}
+            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RETRY_ARM_ID_PREFIX + "%"}
             AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RECONCILE_ID_PREFIX + "%"}
             AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RESUME_ID_PREFIX + "%"},
           1

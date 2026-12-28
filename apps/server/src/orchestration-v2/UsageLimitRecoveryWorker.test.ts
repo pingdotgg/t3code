@@ -56,6 +56,7 @@ it("keeps the workflow recovery choice across a server rekey", () => {
   const restart = CommandId.make("command:runtime-reconcile:startup:fixture");
   for (const [requestId, expected] of [
     ["limit-arm:fixture", "scheduler"],
+    ["command:fixture:usage-limit-recovery:retry-arm:legacy", "scheduler"],
     ["explicit:fixture", "explicit"],
   ] as const) {
     const rekeyed = rekeyLimitRecoveryRequest(
