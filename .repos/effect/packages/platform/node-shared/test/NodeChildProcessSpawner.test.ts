@@ -22,7 +22,8 @@ import * as Stream from "effect/Stream"
 import NodeChildProcess, { spawnSync } from "node:child_process"
 import NodeFs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
-import * as Net from "node:net"
+import Net from "node:net"
+import { constants as osConstants } from "node:os"
 import { join } from "node:path"
 import { vi } from "vitest"
 
@@ -50,7 +51,8 @@ describe("shared suite", { concurrent: false }, () => {
   // The proxy process layer fails to build on Windows
   if (process.platform !== "win32") {
     ChildProcessSpawnerTest.suite("NodeChildProcessSpawner.layerProxyProcess", Layer.orDie(ProxyServices), {
-      processGroups: true
+      processGroups: true,
+      inheritedFds: false
     })
   }
 })
@@ -199,6 +201,29 @@ ${proxyProcessSource}`
       while (isAlive(pid)) yield* Effect.sleep("10 millis")
     }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
 
+  it.live("keeps a proxy process whose reply waits behind a blocked event loop", () =>
+    Effect.gen(function*() {
+      const started = join(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), "started")
+      yield* Effect.gen(function*() {
+        const first = Option.getOrThrow(yield* currentPid)
+        const spawned = yield* Effect.forkChild(
+          ChildProcessSpawner.use((spawner) =>
+            spawner.string(ChildProcess.make("sh", ["-c", "> \"$1\" && echo $PPID", "_", started]))
+          ),
+          { startImmediately: true }
+        )
+        const wait = new Int32Array(new SharedArrayBuffer(4))
+        const start = performance.now()
+        while (performance.now() - start < 5_000 && !NodeFs.existsSync(started)) {
+          Atomics.wait(wait, 0, 0, 10)
+        }
+        Atomics.wait(wait, 0, 0, Math.max(1_100 - (performance.now() - start), 20))
+        assert.isTrue(NodeFs.existsSync(started))
+        assert.strictEqual(Number((yield* Fiber.join(spawned)).trim()), first)
+        assert.strictEqual(yield* proxyPid, first)
+      }).pipe(Effect.provide(proxyServices({ responseTimeout: "1 second" })))
+    }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
+
   it("generates the default launcher's program from the worker that run calls", () => {
     const script = join(__dirname, "..", "scripts", "generateProxyProcessSource.ts")
     const result = spawnSync(process.execPath, [script, "--check"], { encoding: "utf8" })
@@ -228,8 +253,8 @@ ${proxyProcessSource}`
       const runs = join(directory, "runs")
       const dropFlag = join(directory, "drop")
       yield* fs.writeFileString(dropFlag, "")
-      // The first proxy process starts commands but never acknowledges them
-      const program = `const dropSpawned = (() => {
+      // The first proxy process starts the first command but never acknowledges it
+      const program = `let drop = (() => {
   try {
     process.getBuiltinModule("node:fs").rmSync(${JSON.stringify(dropFlag)})
     return true
@@ -238,12 +263,28 @@ ${proxyProcessSource}`
   }
 })()
 const sendMessage = process.send.bind(process)
-process.send = (message, ...rest) => dropSpawned && message._tag === "Spawned" ? true : sendMessage(message, ...rest)
+process.send = (message, ...rest) => {
+  if (drop && message._tag === "Spawned") {
+    drop = false
+    return true
+  }
+  return sendMessage(message, ...rest)
+}
 ${proxyProcessSource}`
 
       yield* Effect.gen(function*() {
         const first = Option.getOrThrow(yield* currentPid)
-        const error = yield* Effect.flip(Effect.scoped(ChildProcess.make("sh", ["-c", "echo run >> \"$0\"", runs])))
+        let replies = 0
+        const error = yield* Effect.scoped(ChildProcess.make("sh", ["-c", "echo run >> \"$0\"", runs])).pipe(
+          Effect.flip,
+          // Unrelated IPC on the same proxy must not extend a missing reply's deadline
+          Effect.raceFirst(
+            Effect.forever(Effect.delay(proxyPid, "100 millis").pipe(Effect.tap(() => Effect.sync(() => replies++))))
+              .pipe(Effect.ignore, Effect.andThen(Effect.never))
+          ),
+          Effect.timeout("4 seconds")
+        )
+        assert.isAbove(replies, 0)
         assert.include(String((error.reason.cause as Error).message), "may have started")
         assert.deepStrictEqual(yield* currentPid, Option.none())
         // The command ran once
@@ -365,6 +406,57 @@ ${proxyProcessSource}`
       assert.isAbove(denied.length, 0)
     }).pipe(Effect.provide(ProxyServices), Effect.scoped, Effect.timeout("5 seconds")))
 
+  it.live("reports a duplex write failure to a later reader when EOF arrives before Spawned", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const hold = join(directory, "hold")
+      yield* fs.writeFileString(hold, "")
+      const createServer = Net.createServer
+      const wrapCreateServer = (listener: (socket: Net.Socket) => void) =>
+        createServer((socket) => {
+          listener(socket)
+          socket.once("end", () => {
+            // Let Node's own end handler finish before releasing `Spawned`
+            setImmediate(() => NodeFs.rmSync(hold, { force: true }))
+          })
+        })
+      const spy = vi.spyOn(Net, "createServer").mockImplementation(wrapCreateServer as typeof Net.createServer)
+      syncBuiltinESMExports()
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          spy.mockRestore()
+          syncBuiltinESMExports()
+        })
+      )
+
+      const program = `const fs = process.getBuiltinModule("node:fs")
+const sendMessage = process.send.bind(process)
+process.send = (message, ...rest) => {
+  if (message._tag !== "Spawned") return sendMessage(message, ...rest)
+  const release = () => fs.existsSync(${JSON.stringify(hold)}) ? setTimeout(release, 10) : sendMessage(message, ...rest)
+  release()
+  return true
+}
+${proxyProcessSource}`
+
+      yield* Effect.gen(function*() {
+        const handle = yield* ChildProcess.make("sh", ["-c", "exec 3>&-; exec sleep 10"], {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          additionalFds: { fd3: { type: "duplex" } }
+        })
+        const writeError = yield* Effect.flip(
+          Stream.run(Stream.make(new TextEncoder().encode("request")), handle.getInputFd(3))
+        )
+        const readError = yield* Effect.flip(Stream.runDrain(handle.getOutputFd(3)).pipe(Effect.timeout("2 seconds")))
+
+        assert.strictEqual(writeError._tag, "PlatformError")
+        assert.strictEqual(readError._tag, "PlatformError")
+      }).pipe(Effect.scoped, Effect.provide(proxyServices({ args: ["--input-type=module", "-e", program] })))
+    }).pipe(Effect.provide(NodeFileSystem.layer), Effect.scoped))
+
   it("fails a spawn whose exit is lost while its stdio sockets are pending", () => {
     const released: Array<number> = []
     const child = new ProxiedProcess({ ref() {}, unref() {}, release: (id) => released.push(id) }, 7, [true, true])
@@ -385,6 +477,14 @@ ${proxyProcessSource}`
     assert.isTrue(stdin.destroyed)
     assert.deepStrictEqual(released, [7])
   })
+
+  it.effect("rejects numeric file descriptors with BadArgument", () =>
+    Effect.gen(function*() {
+      for (const options of [{ stdin: 0 }, { stdout: 1 }, { stderr: 2 }, { additionalFds: { fd3: 3 } }] as const) {
+        const error = yield* Effect.flip(Effect.scoped(ChildProcess.make("echo", ["test"], options)))
+        assert.strictEqual(error.reason._tag, "BadArgument")
+      }
+    }).pipe(Effect.provide(ProxyServices)))
 })
 
 describe.skipIf(process.platform === "win32")("error descriptions", () => {
@@ -862,3 +962,15 @@ it.live("scope release closes stdin for a child that drains it on the kill signa
 
     assert.isBelow(releaseMillis, 2_000)
   }).pipe(Effect.provide(NodeServices)))
+
+it.effect.skipIf(process.platform === "win32" || "SIGEMT" in osConstants.signals)(
+  "kill fails with a typed PlatformError for an unsupported signal",
+  () =>
+    Effect.gen(function*() {
+      const handle = yield* ChildProcess.make("sleep", ["10"], { detached: false })
+      const error = yield* Effect.flip(handle.kill({ killSignal: "SIGEMT" }))
+
+      assert.strictEqual(error._tag, "PlatformError")
+      assert.strictEqual(error.reason.method, "kill")
+    }).pipe(Effect.provide(NodeServices))
+)

@@ -6,6 +6,8 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
+  createAppReturningAtom,
+  createShownConnectionPhaseAtom,
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
@@ -14,24 +16,30 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  startIdleThreadPageSaver,
+  createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
+  unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  type ChatAttachment,
   type EnvironmentId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
   type ProjectId,
-  type RuntimeMode,
   type ThreadId,
-} from "@t3tools/contracts";
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -43,6 +51,32 @@ import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+export const olderSettledThreads = createOlderSettledThreadAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
+
+/** Threads of these projects the shell left out (older settled threads), for a removal confirm. */
+export function readUnloadedThreadCount(
+  members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): number {
+  return unloadedOlderSettledCount({
+    olderSettled: (environmentId) =>
+      appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
+    scopes: [...new Set(members.map((member) => member.environmentId))].map((environmentId) => ({
+      environmentId,
+      projectIds: members.flatMap((member) =>
+        member.environmentId === environmentId ? [member.id] : [],
+      ),
+    })),
+    threads: threads.filter((thread) =>
+      members.some(
+        (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,
+      ),
+    ),
+  });
+}
 
 /**
  * New threads still in the outbox, by scoped key. The server has not created them, and a thread
@@ -78,17 +112,34 @@ export const threadFamilies = createThreadFamilyAtoms(
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
-  environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
 
 // The trial has no thread-tag filter setting, so no tag hides a thread.
 const NO_HIDDEN_TAGS = Atom.make<ReadonlyArray<string> | null>(null);
 
+/** When the app was last opened: null in the background, 0 since its launch. */
+const appOpenedAtAtom = Atom.make((get) => {
+  let openedAt = currentAppState() === "background" ? null : 0;
+  get.addFinalizer(
+    onAppStateChange((state) => {
+      openedAt = state === "background" ? null : (openedAt ?? Date.now());
+      get.setSelf(openedAt);
+    }),
+  );
+  return openedAt;
+}).pipe(Atom.keepAlive, Atom.withLabel("nitro:app-opened-at"));
+export const appReturningAtom = createAppReturningAtom(appOpenedAtAtom);
+
+export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  appReturningAtom,
+});
+
 /** Threads across every connected environment, with run and request state for list rows. */
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: shownConnectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
@@ -137,19 +188,22 @@ const steadyShells = createSteadyShellAtoms({
   connectionStateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   foregroundAtom: foregroundReturnsAtom,
+  appOpenedAtAtom,
   onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
 });
 
 /**
  * True while lists show older rows than the client holds. After the app returns or an
- * environment reconnects, rows wait so that a list changes in one update, and once more for
- * environments that miss it, not once per environment. Requests and removals do not wait.
+ * environment reconnects, rows wait briefly so that environments that answer close together
+ * change a list in one update. Requests and removals do not wait.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
 /** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
 export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
 /** The same, for hosts checking in rather than retrying: the header's syncing status. */
 export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
+/** A connected environment still syncs, but the list does not wait for it; see client-runtime. */
+export const quietThreadSyncAtom = steadyShells.quietSyncAtom;
 /** The environment's socket has not answered since the app came back. */
 export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
 /** The environments `steadyShellsHoldingAtom` holds rows for. */
@@ -204,7 +258,7 @@ export function useSidebarRowThreadKey(openThreadKey: string | null): string | n
 /** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */
 export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: shownConnectionPhaseAtom,
   snapshotAtom: steadyShells.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
@@ -213,6 +267,7 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
 }).navigationThreadShellsAtom;
 
 export const environmentProjects = createEnvironmentProjectAtoms({
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
 });
@@ -288,6 +343,33 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
   );
 }
 
+// A successful answer may have steered a running turn instead of consuming the pick.
+// Wait for its commit in the live shell, even if the user has left the thread.
+export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
+  const outcome = Atom.make((get) => {
+    if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
+    const shell = get(environmentShell.stateValueAtom(ref.environmentId));
+    const snapshot = Option.getOrNull(shell.snapshot);
+    if (
+      shell.status !== "live" ||
+      !snapshot ||
+      snapshot.snapshotSequence < sequence ||
+      get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
+    )
+      return "pending";
+    const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
+    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
+  });
+  const reconcile = () => {
+    const state = appAtomRegistry.get(outcome);
+    if (state === "pending") return;
+    unsubscribe();
+    if (state === "saved") releaseSavedModelPick(ref, pick);
+  };
+  const unsubscribe = appAtomRegistry.subscribe(outcome, reconcile);
+  reconcile();
+}
+
 /** The permissions the next message runs with; the server records them on the turn. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
@@ -321,6 +403,8 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** For a sender that keeps the text until then: the message may wait for a reconnect. */
+    readonly onSent?: () => void;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
@@ -359,6 +443,7 @@ export function sendMessage(
           runtimeMode,
           interactionMode,
           dispatchMode: "queue",
+          waitForSession: input.onSent !== undefined,
         },
       })
     : null;
@@ -382,6 +467,7 @@ export function sendMessage(
         interactionMode,
         dispatchMode,
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
       },
     });
   return (
@@ -424,3 +510,17 @@ export function warmThread(input: {
 }): () => void {
   return appAtomRegistry.mount(threadStateAtom(input.environmentId, input.threadId));
 }
+
+/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
+export const installIdleThreadPages = () =>
+  startIdleThreadPageSaver({
+    registry: appAtomRegistry,
+    threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
+    save: ({ environmentId, threadId }) =>
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.saveLatestPage,
+        { environmentId, input: { threadId } },
+        { reportFailure: false },
+      ),
+  });

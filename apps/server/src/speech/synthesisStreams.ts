@@ -1,13 +1,13 @@
 import {
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
-  type ServerSettingsError,
   type SpeechSynthesisLevel,
   type SpeechSynthesisProvider,
   type SpeechSynthesisRequest,
   type SpeechSynthesisTimings,
   type SpeechSynthesisWord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -21,7 +21,9 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
@@ -85,7 +87,7 @@ export class SpeechSynthesisStreams extends Context.Service<
     ) => Effect.Effect<string, SpeechSynthesisError | ServerSettingsError>;
     /**
      * The audio from its start, or from the frame playing at `at` seconds, then live as it is
-     * produced; `undefined` once expired or before that audio exists.
+     * produced; `undefined` after failure or expiry, or before that audio exists.
      */
     readonly read: (
       token: string,
@@ -181,7 +183,9 @@ const make = Effect.gen(function* () {
             count: job.chunks.length,
           })),
         ),
-        Effect.andThen(Deferred.succeed(first, undefined)),
+        Effect.andThen(
+          Effect.suspend(() => (job.failed ? Effect.void : Deferred.succeed(first, undefined))),
+        ),
       );
     // Speech that starts at a word is made from its sentence's start for context. Its audio is
     // held until that word is timed, then released from the frame it starts in, with the
@@ -214,7 +218,7 @@ const make = Effect.gen(function* () {
     // `force` releases what is held once no more timings can come, from the start if need be.
     const release = (force: boolean) =>
       Effect.suspend(() => {
-        if (!lead || lead.cut >= 0) return Effect.void;
+        if (!lead || lead.cut >= 0 || job.failed) return Effect.void;
         const target = lead.words.find((word) => word.end > from)?.startSeconds;
         if (target === undefined && !force) return Effect.void;
         const bytes = joined(lead.held);
@@ -294,8 +298,12 @@ const make = Effect.gen(function* () {
         job.failed = Exit.isFailure(exit);
         Queue.endUnsafe(pcm);
         const alignment = job.alignment;
+        const failFirst = Exit.isFailure(exit)
+          ? Deferred.failCause(first, exit.cause)
+          : Effect.void;
         // Held audio is released by the alignment once it has timed the last of it.
-        return (lead && alignment ? Fiber.await(alignment) : Effect.void).pipe(
+        return failFirst.pipe(
+          Effect.andThen(lead && alignment ? Fiber.await(alignment) : Effect.void),
           Effect.andThen(release(true)),
           Effect.andThen(
             SubscriptionRef.update(job.progress, (progress) => ({
@@ -305,7 +313,7 @@ const make = Effect.gen(function* () {
             })).pipe(
               Effect.andThen(
                 Exit.isFailure(exit)
-                  ? Deferred.failCause(first, exit.cause)
+                  ? Effect.void
                   : job.chunks.length
                     ? Effect.void
                     : Effect.logWarning("Speech synthesis produced no audio.", { provider }).pipe(
@@ -335,7 +343,9 @@ const make = Effect.gen(function* () {
   const read = (token: string, at?: number) =>
     Effect.sync(() => {
       const job = jobs.get(token);
-      if (!job) return undefined;
+      // Media players reconnect after a truncated response. Replaying the same failed prefix
+      // would make them retry forever instead of reporting a playback error.
+      if (!job || job.failed) return undefined;
       // Players that cannot seek a stream of unknown length open it again where they want to be.
       const served = at === undefined ? 0 : job.chunks.length;
       let head: Stream.Stream<Uint8Array> = Stream.empty;

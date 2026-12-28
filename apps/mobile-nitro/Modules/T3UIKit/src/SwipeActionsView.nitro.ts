@@ -19,12 +19,14 @@ export interface SwipeAction {
   readonly iconColor: string;
   readonly menu: MenuItem[];
   readonly menuTitle: string;
+  /** "dismiss" slides the row away, "close" returns it, "none" only reveals the buttons. */
+  readonly fullSwipe: string;
 }
 
 /**
- * apps/mobile's thread row swipe: dragging its children left reveals `actions` (the first leads and
- * fires on a full swipe, leaving the row slid out until `resetKey` changes or `close()`). One row is
- * open at a time; a scroll or a tap on the row closes it. An empty `actions` disables swiping.
+ * A row swipe. iOS: dragging the children left reveals `actions` (the first action determines full
+ * swipe behavior), one row open at a time. Android, like Gmail: a swipe past the threshold runs the
+ * first action (left) or the second (right). An empty `actions` disables swiping.
  */
 @iOS({ language: "swift", implementation: { className: "HybridSwipeActionsView" } })
 @Android({ language: "kotlin", implementation: { className: "HybridSwipeActionsView" } })

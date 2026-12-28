@@ -20,11 +20,18 @@ model.
   Narrower clients receive explicit scopes.
 - **No recoverable secrets in read models.** Only the creation response returns a raw pairing
   credential; access listings expose metadata only.
+- **A device key groups, it does not prove.** Access listings name the key a session is bound to
+  (a hash of its public half), so a client can show one device's sessions on several environments
+  together. Each environment reports its own keys and could name one that never connected to it.
+  Clients therefore use a shared key only to group rows: a revoke goes to the environments the
+  user confirmed by name and to no other. Revoking a session bound to a key ends every session of
+  that key on that environment; one without a key ends alone.
 - **DPoP binding.** Browser cookies, bearer tokens, and DPoP tokens share the scoped session model.
   DPoP binds tokens to a client proof key; an invalid proof must fail rather than fall back to
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
-  stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
-  them off.
+  stay stable; T3 Connect and CLI sessions never self-renew so revoking/unlinking cuts them off.
+  The desktop app holds the host's local bootstrap secret and replaces an expiring or revoked local
+  session automatically.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
@@ -61,6 +68,9 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
+- **Local MCP commands belong to one provider session.** Only its current credential can use its
+  gateway routes. Worktrees of the same project share discovery replies on disk. Keep credentials,
+  command arguments and environment settings out of those files.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

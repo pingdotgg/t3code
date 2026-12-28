@@ -21,3 +21,25 @@ export function useNowAfter(deadlineMs: number | null): number {
   if (snapshot.deadlineMs !== deadlineMs || snapshot.passed !== passed) setSnapshot(readNow);
   return snapshot.nowMs;
 }
+
+/**
+ * `Date.now()` captured at mount and re-read whenever the earliest pending
+ * timestamp in `deadlines` passes, so callers with future cutoffs do not
+ * subscribe to a minute tick.
+ */
+export function useNowAfterDeadlines(deadlines: ReadonlyArray<number>): number {
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  let nextDeadline: number | null = null;
+  for (const deadline of deadlines) {
+    if (Number.isFinite(deadline) && deadline > clockMs) {
+      if (nextDeadline === null || deadline < nextDeadline) {
+        nextDeadline = deadline;
+      }
+    }
+  }
+  const passed = useDeadlinePassed(nextDeadline);
+  if (passed) {
+    setClockMs((current) => Math.max(Date.now(), nextDeadline ?? current));
+  }
+  return clockMs;
+}

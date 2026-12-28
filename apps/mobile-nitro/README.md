@@ -1,6 +1,6 @@
 # T3 Code on Nitro UI (trial)
 
-A trial port of the mobile client to [Nitro UI](https://github.com/margelo/nitro-ui) `0.4.0`, Margelo's
+A trial port of the mobile client to [Nitro UI](https://github.com/margelo/nitro-ui) `0.6.1`, Margelo's
 Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app reuses
 `@t3tools/client-runtime` unchanged. Only the host layers in `src/platform`, `src/connection` and
 `src/cloud` are Nitro-specific.
@@ -29,13 +29,13 @@ Native modules in `Modules/`:
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
   (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
-- `T3Clerk`: clerk-ios 1.8.0, the version `@clerk/expo-native-components` pins, with its native
+- `T3Clerk`: clerk-ios 1.8.1, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
 - `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
   registry) in a navigation controller page sheet with a native search field;
   the model picker reuses one such root. alpha.17's stack only pushes, so the routes `apps/mobile`
-  presents as sheets or modals go through `src/navigation/createSheetStackNavigator.tsx`: our patch
+  presents as sheets or modals go through `src/navigation/createSheetSplitNavigator.tsx`: our patch
   exports the library's stack parts, and each presented route, with the cards pushed after it,
   renders its own native stack inside a `ModalScreen`. React detaches that host's ref before it
   unmounts the content, which is when the sheet snapshots itself to slide away intact.
@@ -55,7 +55,8 @@ Native modules in `Modules/`:
   for syntax highlighting with the fork's `vendor-grammars.mjs`; run it before `nitro-ui
   prepare`. `native/` replaces the Fabric component with a plain `UIView` and shims the few React
   Native helpers the renderer calls. Highlighting compiles the fork's default languages, the set
-  `apps/mobile` uses. Math, video, block slots, menus and press events are off.
+  `apps/mobile` uses. Both platforms typeset math with RaTeX. iOS uses the fork's math parser and Android
+  gets formula ranges from the shared Markdown parser before laying out text and scrollable equations.
 - `T3ReviewDiff`: `apps/mobile`'s review diff surface (`modules/t3-review-diff/ios`), its
   drawing code copied unchanged behind a HybridView. It scrolls itself, so screens give it
   `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`, not a prop. The
@@ -104,14 +105,16 @@ Release builds compile part of the JavaScript into the binary, so they are not s
 - Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
   `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
   `template`.
-- Clerk needs iOS 17. `patches/nitro-ui-cli@0.4.0.patch` raises the iOS 16 that the
+- Clerk needs iOS 17. `patches/nitro-ui-cli@0.6.1.patch` raises the iOS 16 that the
   CLI writes into its generated app package.
-- `patches/nitro-ui-renderer@0.4.0.patch` makes `List` re-measure a cell whose
-  content changed height (flow layout keeps a cell's first size otherwise) and exports
-  `RootLayoutContext`. Layout only runs after a React commit, so a native view whose height
-  changes on its own (the markdown view after an image loads) asks for a pass through it.
-- A view that sizes itself sets `NLSetMeasureCallback` on its `LayoutNode` directly; the
-  renderer's measuring initializer is internal.
+- `patches/nitro-ui-renderer@0.6.1.patch` makes `List` re-measure a cell whose
+  content changed height (flow layout keeps a cell's first size otherwise) and caches text
+  measurement and cell portal updates. Native views whose height changes outside a React commit
+  (such as the markdown view after an image loads) call `View.invalidateLayout()` /
+  `ViewState.invalidateLayout()`. It also adds `TextInput.verbatim`, whose generated bindings come
+  from running `nitrogen` in the patched package. The same goes for `List`'s `onReorder`: rows with a
+  `reorderGroup` are dragged by `UICollectionView`'s interactive movement and Android's
+  `ItemTouchHelper`, and a snapshot that arrives during a drag waits for the drop.
 - Simulator builds: `nitro-ui ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
   the simulator's linked entitlements, and Keychain reads then fail with `-34018`. Build with
   xcodebuild instead:

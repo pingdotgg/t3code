@@ -4,6 +4,7 @@ import type { MessageResolver } from "../i18n/messages";
 import { resolveDiffReviewPosition } from "../reviewCommentContext";
 import {
   buildFileDiffContentVersion,
+  buildFileDiffEntries,
   buildFileDiffIdentityKey,
   getDiffLineStat,
   getRenderablePatch,
@@ -243,11 +244,24 @@ describe("getRenderablePatch", () => {
     if (first?.kind === "files" && second?.kind === "files") {
       expect(second.sourceFiles).toBe(first.sourceFiles);
       expect(second.files[0]).not.toBe(first.files[0]);
+      const firstEntries = buildFileDiffEntries(first.files);
+      const secondEntries = buildFileDiffEntries(second.files);
+      expect(firstEntries[0]?.fileDiff).toBe(first.files[0]);
+      expect(secondEntries[0]?.fileDiff).toBe(second.files[0]);
+      expect(secondEntries[0]?.fileKey).toBe(firstEntries[0]?.fileKey);
+      expect(secondEntries[0]?.fileVersion).toBe(firstEntries[0]?.fileVersion);
       const originalCacheKey = first.files[0]?.cacheKey;
       first.files[0]!.cacheKey = "mutated:hydrated";
       expect(second.files[0]?.cacheKey).toBe(originalCacheKey);
       const third = getRenderablePatch(patch, "cache-scope");
       expect(third?.kind === "files" ? third.files[0]?.cacheKey : null).toBe(originalCacheKey);
+      const preHydrateVersion = buildFileDiffContentVersion(first.files[0]!);
+      hydratePartialDiff("merge", first.files[0]!, {
+        oldFile: { name: "cached.ts", contents: "const a = 1;\n" },
+        newFile: { name: "cached.ts", contents: "const a = 2;\n" },
+      });
+      expect(buildFileDiffContentVersion(first.files[0]!)).not.toBe(preHydrateVersion);
+      expect(buildFileDiffContentVersion(second.files[0]!)).toBe(preHydrateVersion);
     }
 
     const resolveA = (() => "reason-a") as MessageResolver;
@@ -256,6 +270,31 @@ describe("getRenderablePatch", () => {
     const rawB = getRenderablePatch("not a diff", "raw-scope", {}, resolveB);
     expect(rawA).toEqual({ kind: "raw", text: "not a diff", reason: "reason-a" });
     expect(rawB).toEqual({ kind: "raw", text: "not a diff", reason: "reason-b" });
+  });
+});
+
+describe("large patch cache", () => {
+  it("keeps a patch over the shared cache's limit with the result it came from", () => {
+    const patch = [
+      "diff --git a/large.ts b/large.ts",
+      "--- a/large.ts",
+      "+++ b/large.ts",
+      "@@ -0,0 +1 @@",
+      `+${"x".repeat(1_100_000)}`,
+    ].join("\n");
+    const source = {};
+    const parse = (options: Parameters<typeof getRenderablePatch>[2]) => {
+      const parsed = getRenderablePatch(patch, "large", options);
+      if (parsed?.kind !== "files") throw new Error("Expected parsed files");
+      return parsed;
+    };
+    const first = parse({ source });
+    const again = parse({ source });
+    expect(again.sourceFiles).toBe(first.sourceFiles);
+    // Pierre changes the files it renders, so each caller gets its own.
+    expect(again.files[0]).not.toBe(first.files[0]);
+    expect(parse({ source, ignoreWhitespace: true }).sourceFiles).not.toBe(first.sourceFiles);
+    expect(parse({ source: {} }).sourceFiles).not.toBe(first.sourceFiles);
   });
 });
 

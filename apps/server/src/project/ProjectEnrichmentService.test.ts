@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -146,6 +146,47 @@ it.effect("deduplicates requests, bounds pending work, and reloads invalidated r
         }),
       ),
     );
+  }),
+);
+
+it.effect("keeps the last repository identity when Git times out on a later lookup", () =>
+  Effect.gen(function* () {
+    const resolveCalls = yield* Ref.make(0);
+    const layerMetadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) =>
+          Ref.updateAndGet(resolveCalls, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              count === 1
+                ? Effect.succeed(identity(workspaceRoot))
+                : Effect.fail(
+                    new RepositoryIdentityResolver.RepositoryIdentityUnavailableError({
+                      cwd: workspaceRoot,
+                    }),
+                  ),
+            ),
+          ),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      const changes = yield* service.subscribeChanges;
+      yield* service.request("/widgets");
+      assert.isTrue((yield* PubSub.take(changes)).repositoryIdentityResolved);
+
+      yield* TestClock.adjust(Duration.seconds(61));
+      yield* service.request("/widgets");
+      const timedOut = yield* PubSub.take(changes);
+      assert.isFalse(timedOut.repositoryIdentityResolved);
+
+      const available = yield* service.peek("/widgets");
+      assert.equal(available.repositoryIdentity?.canonicalKey, "example.test/v1/widgets");
+    }).pipe(Effect.provide(layer(layerMetadata)));
   }),
 );
 

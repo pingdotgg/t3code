@@ -1,28 +1,31 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  AcpRegistryOperationError,
-  AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
-  AuthOrchestrationReadScope,
-} from "@t3tools/contracts";
-import { useEnvironmentScope, readEnvironmentScope } from "~/state/session";
+  canImportAcpSession,
+  canSignOutOfAcpAgent,
+  createAcpSessionList,
+  EMPTY_ACP_SESSION_LIST,
+  needsAcpSessionImport,
+} from "@t3tools/client-runtime/acp-sessions";
 import type {
   AcpRegistryConfigurableProvider,
   AcpRegistrySession,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/acpRegistry";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { useEnvironmentScope, readEnvironmentScope } from "~/state/session";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import * as Schema from "effect/Schema";
-import { useLayoutEffect, useRef, useState } from "react";
-import { msg, T, useGT } from "gt-react";
-import { m } from "../../i18n/messages";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type M, msg, T, useGT, useMessages } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
@@ -40,15 +43,7 @@ interface AcpSessionProject {
   readonly workspaceRoot: string;
 }
 
-const isAcpRegistryOperationError = Schema.is(AcpRegistryOperationError);
-
-type SessionOwnership = Pick<AcpRegistrySession, "importedThreadId" | "nativeHistoryPending">;
-
-function needsImport(session: AcpRegistrySession) {
-  return session.importedThreadId === null || session.nativeHistoryPending === true;
-}
-
-function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
+function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>, m: M) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   toastManager.add({
@@ -63,6 +58,7 @@ function reportFailure(title: string, result: AtomCommandResult<unknown, unknown
 
 function parseProviderHeaders(
   text: string,
+  m: M,
 ):
   | { readonly ok: true; readonly headers: Record<string, string> | undefined }
   | { readonly ok: false; readonly error: string } {
@@ -89,6 +85,9 @@ function parseProviderHeaders(
   }
   return { ok: true, headers: parsed as Record<string, string> };
 }
+
+const NO_SUBSCRIPTION = () => () => {};
+const NO_SESSIONS = () => EMPTY_ACP_SESSION_LIST;
 
 interface AcpSessionManagementProps {
   readonly environmentId: EnvironmentId;
@@ -122,28 +121,33 @@ function InstanceSessionManagement(
     readonly onProjectChange: (projectId: ProjectId) => void;
   },
 ) {
+  const m = useMessages();
   const gt = useGT();
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
   const { projectId } = props;
   const selectedProject = props.projects.find((project) => project.id === projectId);
   const projectGeneration = useRef(0);
-  const deletionsDuringList = useRef<Set<string> | null>(null);
-  const ownershipDuringList = useRef<Map<string, SessionOwnership> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Late continuations must not act on a replaced project scope.
   useLayoutEffect(() => {
     return () => {
       projectGeneration.current += 1;
-      deletionsDuringList.current = null;
-      ownershipDuringList.current = null;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retiring a project invalidates its pending operations even when the instance stays mounted.
   }, [projectId]);
-  const [sessions, setSessions] = useState<ReadonlyArray<AcpRegistrySession>>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [importingSessionId, setImportingSessionId] = useState<string | null>(null);
-  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+  const createList = () =>
+    projectId === null
+      ? null
+      : createAcpSessionList({
+          environmentId: props.environmentId,
+          instanceId: props.instanceId,
+          projectId,
+        });
+  const [list, setList] = useState(createList);
+  const { sessions, nextCursor, loading, importingId, deletingId } = useSyncExternalStore(
+    list?.subscribe ?? NO_SUBSCRIPTION,
+    list?.getState ?? NO_SESSIONS,
+  );
   const [loggingOut, setLoggingOut] = useState(false);
   const [providers, setProviders] = useState<ReadonlyArray<AcpRegistryConfigurableProvider>>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
@@ -154,11 +158,7 @@ function InstanceSessionManagement(
   const [previousProjectId, setPreviousProjectId] = useState(projectId);
   if (previousProjectId !== projectId) {
     setPreviousProjectId(projectId);
-    setSessions([]);
-    setNextCursor(null);
-    setLoading(false);
-    setImportingSessionId(null);
-    setDeletingSessionId(null);
+    setList(createList);
     setProviders([]);
     setLoadingProviders(false);
     setSavingProviderId(null);
@@ -184,17 +184,14 @@ function InstanceSessionManagement(
   });
   const logout = useAtomCommand(serverEnvironment.logoutAcpRegistry, { reportFailure: false });
   const canList = props.provider.nativeSessions?.canList === true;
-  const canImport =
-    props.provider.nativeSessions?.canLoad === true ||
-    props.provider.nativeSessions?.canResume === true;
-  const canLogout =
-    props.provider.auth.canLogout === true && !props.provider.setup?.canAuthenticate;
+  const canImport = canImportAcpSession(props.provider);
+  const canLogout = canSignOutOfAcpAgent(props.provider);
   const canDelete = props.provider.nativeSessions?.canDelete === true;
   const canConfigureProviders = props.provider.configurableProviders === true;
   const projectOperationPending =
     loading ||
-    importingSessionId !== null ||
-    deletingSessionId !== null ||
+    importingId !== null ||
+    deletingId !== null ||
     loadingProviders ||
     savingProviderId !== null;
 
@@ -202,98 +199,29 @@ function InstanceSessionManagement(
 
   const loadSessions = async (cursor?: string) => {
     const generation = projectGeneration.current;
-    if (projectId === null || loading) return;
-    const deletedSessionIds = new Set<string>();
-    deletionsDuringList.current = deletedSessionIds;
-    const ownershipUpdates = new Map<string, SessionOwnership>();
-    ownershipDuringList.current = ownershipUpdates;
-    setLoading(true);
-    const result = await listSessions({
-      environmentId: props.environmentId,
-      input: {
-        instanceId: props.instanceId,
-        projectId,
-        ...(cursor === undefined ? {} : { cursor }),
-      },
-    });
-    if (generation !== projectGeneration.current) return;
-    deletionsDuringList.current = null;
-    ownershipDuringList.current = null;
-    setLoading(false);
-    if (result._tag === "Success") {
-      // A pending list can return a snapshot taken before a deletion or import completed.
-      const listedSessions = result.value.sessions
-        .filter((session) => !deletedSessionIds.has(session.sessionId))
-        .map((session) => {
-          const ownership = ownershipUpdates.get(session.sessionId);
-          return ownership === undefined ? session : { ...session, ...ownership };
-        });
-      setSessions((current) =>
-        cursor === undefined ? listedSessions : [...current, ...listedSessions],
-      );
-      setNextCursor(result.value.nextCursor ?? result.value.longNextCursor ?? null);
-      return;
+    const result = await list?.load(listSessions, cursor);
+    if (result && generation === projectGeneration.current) {
+      reportFailure(gt`Could not list ACP sessions`, result, m);
     }
-    reportFailure(gt`Could not list ACP sessions`, result);
-  };
-
-  const recordOwnership = (sessionId: string, ownership: SessionOwnership) => {
-    ownershipDuringList.current?.set(sessionId, ownership);
-    setSessions((current) =>
-      current.map((candidate) =>
-        candidate.sessionId === sessionId ? { ...candidate, ...ownership } : candidate,
-      ),
-    );
   };
 
   const importNativeSession = async (session: AcpRegistrySession) => {
     const generation = projectGeneration.current;
-    if (
-      !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope) ||
-      projectId === null ||
-      importingSessionId !== null
-    )
-      return;
-    setImportingSessionId(session.sessionId);
-    const result = await importSession({
-      environmentId: props.environmentId,
-      input: {
-        instanceId: props.instanceId,
-        projectId,
-        sessionId: session.sessionId,
-        title: session.title,
-        updatedAt: session.updatedAt,
-      },
-    });
-    if (generation !== projectGeneration.current) return;
-    setImportingSessionId(null);
+    if (!readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)) return;
+    const result = await list?.importSession(session, importSession);
+    if (!result || generation !== projectGeneration.current) return;
     if (result._tag === "Success") {
-      recordOwnership(session.sessionId, {
-        importedThreadId: result.value.threadId,
-        nativeHistoryPending: false,
-      });
       toastManager.add({
         type: "success",
         title: result.value.imported ? gt`ACP session imported` : gt`ACP session already imported`,
       });
-      return;
     }
-    const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
-    const threadId = isAcpRegistryOperationError(error) ? error.threadId : undefined;
-    if (threadId !== undefined) {
-      // The thread now owns the native session; only its history copy needs a retry.
-      recordOwnership(session.sessionId, {
-        importedThreadId: threadId,
-        nativeHistoryPending: true,
-      });
-    }
-    reportFailure(gt`Could not import ACP session`, result);
+    reportFailure(gt`Could not import ACP session`, result, m);
   };
 
   const deleteNativeSession = async (session: AcpRegistrySession) => {
     const generation = projectGeneration.current;
-    if (projectId === null || deletingSessionId !== null || session.importedThreadId !== null)
-      return;
+    if (deletingId !== null || session.importedThreadId !== null) return;
     const confirmed = await ensureLocalApi().dialogs.confirm(
       gt`Permanently delete native ACP session "${{ session: session.title ?? session.sessionId }}"?`,
       { variant: "destructive" },
@@ -304,21 +232,10 @@ function InstanceSessionManagement(
       !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
     )
       return;
-    setDeletingSessionId(session.sessionId);
-    const result = await deleteSession({
-      environmentId: props.environmentId,
-      input: { instanceId: props.instanceId, projectId, sessionId: session.sessionId },
-    });
-    if (generation !== projectGeneration.current) return;
-    setDeletingSessionId(null);
-    if (result._tag === "Success") {
-      deletionsDuringList.current?.add(session.sessionId);
-      setSessions((current) =>
-        current.filter((candidate) => candidate.sessionId !== session.sessionId),
-      );
-      return;
+    const result = await list?.deleteSession(session, deleteSession);
+    if (result && generation === projectGeneration.current) {
+      reportFailure(gt`Could not delete ACP session`, result, m);
     }
-    reportFailure(gt`Could not delete ACP session`, result);
   };
 
   const loadProviders = async (resetProviderId?: string) => {
@@ -349,7 +266,7 @@ function InstanceSessionManagement(
       );
       return;
     }
-    reportFailure(gt`Could not list ACP providers`, result);
+    reportFailure(gt`Could not list ACP providers`, result, m);
   };
 
   const saveProvider = async (provider: AcpRegistryConfigurableProvider) => {
@@ -363,7 +280,7 @@ function InstanceSessionManagement(
       return;
     const draft = providerDrafts[provider.providerId];
     if (draft === undefined || draft.apiType.length === 0 || draft.baseUrl.length === 0) return;
-    const parsedHeaders = parseProviderHeaders(draft.headers);
+    const parsedHeaders = parseProviderHeaders(draft.headers, m);
     if (!parsedHeaders.ok) {
       toastManager.add({
         type: "error",
@@ -391,7 +308,7 @@ function InstanceSessionManagement(
       await loadProviders(provider.providerId);
       return;
     }
-    reportFailure(gt`Could not configure ACP provider`, result);
+    reportFailure(gt`Could not configure ACP provider`, result, m);
   };
 
   const disableConfiguredProvider = async (provider: AcpRegistryConfigurableProvider) => {
@@ -419,7 +336,7 @@ function InstanceSessionManagement(
       await loadProviders(provider.providerId);
       return;
     }
-    reportFailure(gt`Could not disable ACP provider`, result);
+    reportFailure(gt`Could not disable ACP provider`, result, m);
   };
 
   const logoutProvider = async () => {
@@ -431,11 +348,10 @@ function InstanceSessionManagement(
     });
     setLoggingOut(false);
     if (result._tag === "Success") {
-      setSessions([]);
-      setNextCursor(null);
+      list?.clear();
       return;
     }
-    reportFailure(gt`Could not log out of ACP agent`, result);
+    reportFailure(gt`Could not log out of ACP agent`, result, m);
   };
 
   return (
@@ -514,7 +430,7 @@ function InstanceSessionManagement(
                     className="flex min-w-0 items-center justify-between gap-3 py-2"
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-xs text-foreground">
+                      <p dir="auto" className="truncate text-xs text-foreground">
                         {session.title ?? session.sessionId}
                       </p>
                       <code className="block truncate text-3xs text-muted-foreground">
@@ -529,14 +445,14 @@ function InstanceSessionManagement(
                         disabled={
                           !canOperate ||
                           !canImport ||
-                          !needsImport(session) ||
-                          importingSessionId !== null
+                          !needsAcpSessionImport(session) ||
+                          importingId !== null
                         }
                         onClick={() => void importNativeSession(session)}
                       >
-                        {!needsImport(session)
+                        {!needsAcpSessionImport(session)
                           ? gt`Imported`
-                          : importingSessionId === session.sessionId
+                          : importingId === session.sessionId
                             ? gt`Importing`
                             : gt({ context: "verb" })`Import`}
                       </Button>
@@ -546,13 +462,11 @@ function InstanceSessionManagement(
                           size="xs"
                           variant="ghost-muted"
                           disabled={
-                            !canOperate ||
-                            session.importedThreadId !== null ||
-                            deletingSessionId !== null
+                            !canOperate || session.importedThreadId !== null || deletingId !== null
                           }
                           onClick={() => void deleteNativeSession(session)}
                         >
-                          {deletingSessionId === session.sessionId
+                          {deletingId === session.sessionId
                             ? gt`Deleting`
                             : gt({ context: "verb, deletes a session" })`Delete`}
                         </Button>

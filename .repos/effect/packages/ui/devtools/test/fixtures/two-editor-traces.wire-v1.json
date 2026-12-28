@@ -1,0 +1,1978 @@
+{
+  "interrupted": [
+    {
+      "_tag": "SessionStarted",
+      "seq": 1,
+      "at": 1795392417750,
+      "session": "mwsiafo5-0",
+      "app": "Workspace"
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 2,
+      "at": 1795392417751,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace",
+      "instance": 1,
+      "component": "Workspace",
+      "props": {},
+      "model": { "open": ["n1", "n2"] },
+      "commands": [],
+      "events": [],
+      "adopted": false
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 3,
+      "at": 1795392417755,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "adopted": false,
+      "boundary": 2
+    },
+    {
+      "_tag": "LayerPending",
+      "seq": 4,
+      "at": 1795392417755,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "status": "Pending"
+    },
+    {
+      "_tag": "SubscriptionStarted",
+      "seq": 5,
+      "at": 1795392417759,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "key": "effect/ui/html/document:\"keydown\"",
+      "name": "effect/ui/html/document",
+      "deps": ["keydown"]
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 6,
+      "at": 1795392417760,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "adopted": false,
+      "boundary": 3
+    },
+    {
+      "_tag": "LayerPending",
+      "seq": 7,
+      "at": 1795392417760,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "status": "Pending"
+    },
+    {
+      "_tag": "SubscriptionStarted",
+      "seq": 8,
+      "at": 1795392417760,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "key": "effect/ui/html/document:\"keydown\"",
+      "name": "effect/ui/html/document",
+      "deps": ["keydown"]
+    },
+    {
+      "_tag": "LayerReady",
+      "seq": 9,
+      "at": 1795392417770,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor"
+    },
+    {
+      "_tag": "LayerReady",
+      "seq": 10,
+      "at": 1795392417771,
+      "session": "mwsiafo5-0",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor"
+    },
+    {
+      "_tag": "MountStarted",
+      "seq": 11,
+      "at": 1795392417771,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "FocusBody",
+      "args": { "noteId": "n1" }
+    },
+    {
+      "_tag": "Update",
+      "seq": 12,
+      "at": 1795392417772,
+      "session": "mwsiafo5-0",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Mount",
+        "name": "FocusBody",
+        "seq": 11,
+        "args": { "noteId": "n1" }
+      },
+      "message": { "_tag": "CompletedFocusBody" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "MountEnded",
+      "seq": 13,
+      "at": 1795392417773,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "FocusBody",
+      "started": 11,
+      "reason": "completed",
+      "silent": false
+    },
+    {
+      "_tag": "MountStarted",
+      "seq": 14,
+      "at": 1795392417773,
+      "session": "mwsiafo5-0",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "FocusBody",
+      "args": { "noteId": "n2" }
+    },
+    {
+      "_tag": "Update",
+      "seq": 15,
+      "at": 1795392417773,
+      "session": "mwsiafo5-0",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": {
+        "_tag": "Mount",
+        "name": "FocusBody",
+        "seq": 14,
+        "args": { "noteId": "n2" }
+      },
+      "message": { "_tag": "CompletedFocusBody" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "MountEnded",
+      "seq": 16,
+      "at": 1795392417773,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "FocusBody",
+      "started": 14,
+      "reason": "completed",
+      "silent": false
+    },
+    {
+      "_tag": "Update",
+      "seq": 17,
+      "at": 1795392417826,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "input" },
+      "message": { "_tag": "UpdatedDraft", "text": "Ship the inspector" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "",
+        "status": "Dirty",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "Update",
+      "seq": 18,
+      "at": 1795392417849,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n1\"}",
+          "args": {
+            "noteId": "n1",
+            "text": "Ship the inspector",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 19,
+      "at": 1795392417851,
+      "session": "mwsiafo5-0",
+      "causedBy": 18,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 18, "index": 0 },
+      "spanId": "5d261426fabdfb31",
+      "traceId": "e5f79175c15644ab8575c39479e6826c"
+    },
+    {
+      "_tag": "Update",
+      "seq": 20,
+      "at": 1795392417861,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "input" },
+      "message": { "_tag": "UpdatedDraft", "text": "Follow the command" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Dirty",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "Update",
+      "seq": 21,
+      "at": 1795392417882,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n2\"}",
+          "args": {
+            "noteId": "n2",
+            "text": "Follow the command",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 22,
+      "at": 1795392417882,
+      "session": "mwsiafo5-0",
+      "causedBy": 21,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 21, "index": 0 },
+      "spanId": "816b96f5e9862c3c",
+      "traceId": "bf0b23b6e3daffeb7f807abbfab01345"
+    },
+    {
+      "_tag": "Update",
+      "seq": 23,
+      "at": 1795392417894,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Command",
+        "name": "notes/SaveNote",
+        "issued": { "seq": 18, "index": 0 },
+        "spanId": "5d261426fabdfb31",
+        "traceId": "e5f79175c15644ab8575c39479e6826c"
+      },
+      "message": {
+        "_tag": "SucceededSaveNote",
+        "savedAt": "2026-11-22T18:10:00Z"
+      },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "Ship the inspector",
+        "status": "Saved",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "CommandEnded",
+      "seq": 24,
+      "at": 1795392417894,
+      "session": "mwsiafo5-0",
+      "causedBy": 23,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 18, "index": 0 },
+      "spanId": "5d261426fabdfb31",
+      "traceId": "e5f79175c15644ab8575c39479e6826c",
+      "silent": false
+    },
+    {
+      "_tag": "Update",
+      "seq": 25,
+      "at": 1795392418003,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Subscription",
+        "key": "effect/ui/html/document:\"keydown\"",
+        "name": "effect/ui/html/document",
+        "deps": ["keydown"]
+      },
+      "message": { "_tag": "PressedEscape" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "Ship the inspector",
+        "status": "Saved",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Interrupt",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n1\"}",
+          "args": null
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "Update",
+      "seq": 26,
+      "at": 1795392418003,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": {
+        "_tag": "Subscription",
+        "key": "effect/ui/html/document:\"keydown\"",
+        "name": "effect/ui/html/document",
+        "deps": ["keydown"]
+      },
+      "message": { "_tag": "PressedEscape" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Interrupt",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n2\"}",
+          "args": null
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "CommandInterrupted",
+      "seq": 27,
+      "at": 1795392418004,
+      "session": "mwsiafo5-0",
+      "causedBy": 26,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 21, "index": 0 },
+      "spanId": "816b96f5e9862c3c",
+      "traceId": "bf0b23b6e3daffeb7f807abbfab01345",
+      "reason": "interrupt"
+    },
+    {
+      "_tag": "Update",
+      "seq": 28,
+      "at": 1795392418064,
+      "session": "mwsiafo5-0",
+      "path": "/Workspace",
+      "instance": 1,
+      "component": "Workspace",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedClose", "noteId": "n2" },
+      "props": {},
+      "model": { "open": ["n1"] },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": []
+    },
+    {
+      "_tag": "Unmounted",
+      "seq": 29,
+      "at": 1795392418065,
+      "session": "mwsiafo5-0",
+      "causedBy": 28,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor"
+    }
+  ],
+  "open": [
+    {
+      "_tag": "SessionStarted",
+      "seq": 1,
+      "at": 1795392418134,
+      "session": "mwsiafyt-1",
+      "app": "Workspace"
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 2,
+      "at": 1795392418134,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace",
+      "instance": 1,
+      "component": "Workspace",
+      "props": {},
+      "model": { "open": ["n1", "n2"] },
+      "commands": [],
+      "events": [],
+      "adopted": false
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 3,
+      "at": 1795392418134,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "adopted": false,
+      "boundary": 2
+    },
+    {
+      "_tag": "LayerPending",
+      "seq": 4,
+      "at": 1795392418134,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "status": "Pending"
+    },
+    {
+      "_tag": "SubscriptionStarted",
+      "seq": 5,
+      "at": 1795392418134,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "key": "effect/ui/html/document:\"keydown\"",
+      "name": "effect/ui/html/document",
+      "deps": ["keydown"]
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 6,
+      "at": 1795392418135,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "adopted": false,
+      "boundary": 3
+    },
+    {
+      "_tag": "LayerPending",
+      "seq": 7,
+      "at": 1795392418135,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "status": "Pending"
+    },
+    {
+      "_tag": "SubscriptionStarted",
+      "seq": 8,
+      "at": 1795392418135,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "key": "effect/ui/html/document:\"keydown\"",
+      "name": "effect/ui/html/document",
+      "deps": ["keydown"]
+    },
+    {
+      "_tag": "LayerReady",
+      "seq": 9,
+      "at": 1795392418149,
+      "session": "mwsiafyt-1",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor"
+    },
+    {
+      "_tag": "LayerReady",
+      "seq": 10,
+      "at": 1795392418149,
+      "session": "mwsiafyt-1",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor"
+    },
+    {
+      "_tag": "MountStarted",
+      "seq": 11,
+      "at": 1795392418150,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "FocusBody",
+      "args": { "noteId": "n1" }
+    },
+    {
+      "_tag": "Update",
+      "seq": 12,
+      "at": 1795392418150,
+      "session": "mwsiafyt-1",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Mount",
+        "name": "FocusBody",
+        "seq": 11,
+        "args": { "noteId": "n1" }
+      },
+      "message": { "_tag": "CompletedFocusBody" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "MountEnded",
+      "seq": 13,
+      "at": 1795392418150,
+      "session": "mwsiafyt-1",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "FocusBody",
+      "started": 11,
+      "reason": "completed",
+      "silent": false
+    },
+    {
+      "_tag": "MountStarted",
+      "seq": 14,
+      "at": 1795392418150,
+      "session": "mwsiafyt-1",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "FocusBody",
+      "args": { "noteId": "n2" }
+    },
+    {
+      "_tag": "Update",
+      "seq": 15,
+      "at": 1795392418150,
+      "session": "mwsiafyt-1",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": {
+        "_tag": "Mount",
+        "name": "FocusBody",
+        "seq": 14,
+        "args": { "noteId": "n2" }
+      },
+      "message": { "_tag": "CompletedFocusBody" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "MountEnded",
+      "seq": 16,
+      "at": 1795392418150,
+      "session": "mwsiafyt-1",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "FocusBody",
+      "started": 14,
+      "reason": "completed",
+      "silent": false
+    },
+    {
+      "_tag": "Update",
+      "seq": 17,
+      "at": 1795392418196,
+      "session": "mwsiafyt-1",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "input" },
+      "message": { "_tag": "UpdatedDraft", "text": "Ship the inspector" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "",
+        "status": "Dirty",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "Update",
+      "seq": 18,
+      "at": 1795392418217,
+      "session": "mwsiafyt-1",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n1\"}",
+          "args": {
+            "noteId": "n1",
+            "text": "Ship the inspector",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 19,
+      "at": 1795392418218,
+      "session": "mwsiafyt-1",
+      "causedBy": 18,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 18, "index": 0 },
+      "spanId": "e89e2f2af4b2860a",
+      "traceId": "fe822a6c6c0f8341043e13326cbc3268"
+    },
+    {
+      "_tag": "Update",
+      "seq": 20,
+      "at": 1795392418229,
+      "session": "mwsiafyt-1",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "input" },
+      "message": { "_tag": "UpdatedDraft", "text": "Follow the command" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Dirty",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "Update",
+      "seq": 21,
+      "at": 1795392418251,
+      "session": "mwsiafyt-1",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n2\"}",
+          "args": {
+            "noteId": "n2",
+            "text": "Follow the command",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 22,
+      "at": 1795392418252,
+      "session": "mwsiafyt-1",
+      "causedBy": 21,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 21, "index": 0 },
+      "spanId": "1b27830eccddc273",
+      "traceId": "c79d4e4c3c4a767d04dd5820803b2491"
+    },
+    {
+      "_tag": "Update",
+      "seq": 23,
+      "at": 1795392418258,
+      "session": "mwsiafyt-1",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Command",
+        "name": "notes/SaveNote",
+        "issued": { "seq": 18, "index": 0 },
+        "spanId": "e89e2f2af4b2860a",
+        "traceId": "fe822a6c6c0f8341043e13326cbc3268"
+      },
+      "message": {
+        "_tag": "SucceededSaveNote",
+        "savedAt": "2026-11-22T18:10:00Z"
+      },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "Ship the inspector",
+        "status": "Saved",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "CommandEnded",
+      "seq": 24,
+      "at": 1795392418258,
+      "session": "mwsiafyt-1",
+      "causedBy": 23,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 18, "index": 0 },
+      "spanId": "e89e2f2af4b2860a",
+      "traceId": "fe822a6c6c0f8341043e13326cbc3268",
+      "silent": false
+    }
+  ],
+  "closed": [
+    {
+      "_tag": "SessionStarted",
+      "seq": 1,
+      "at": 1795392418376,
+      "session": "mwsiag5k-2",
+      "app": "Workspace"
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 2,
+      "at": 1795392418376,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace",
+      "instance": 1,
+      "component": "Workspace",
+      "props": {},
+      "model": { "open": ["n1", "n2"] },
+      "commands": [],
+      "events": [],
+      "adopted": false
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 3,
+      "at": 1795392418376,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "adopted": false,
+      "boundary": 2
+    },
+    {
+      "_tag": "LayerPending",
+      "seq": 4,
+      "at": 1795392418376,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "status": "Pending"
+    },
+    {
+      "_tag": "SubscriptionStarted",
+      "seq": 5,
+      "at": 1795392418377,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "key": "effect/ui/html/document:\"keydown\"",
+      "name": "effect/ui/html/document",
+      "deps": ["keydown"]
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 6,
+      "at": 1795392418377,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "adopted": false,
+      "boundary": 3
+    },
+    {
+      "_tag": "LayerPending",
+      "seq": 7,
+      "at": 1795392418377,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "status": "Pending"
+    },
+    {
+      "_tag": "SubscriptionStarted",
+      "seq": 8,
+      "at": 1795392418377,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "key": "effect/ui/html/document:\"keydown\"",
+      "name": "effect/ui/html/document",
+      "deps": ["keydown"]
+    },
+    {
+      "_tag": "LayerReady",
+      "seq": 9,
+      "at": 1795392418392,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor"
+    },
+    {
+      "_tag": "LayerReady",
+      "seq": 10,
+      "at": 1795392418392,
+      "session": "mwsiag5k-2",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor"
+    },
+    {
+      "_tag": "MountStarted",
+      "seq": 11,
+      "at": 1795392418392,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "FocusBody",
+      "args": { "noteId": "n1" }
+    },
+    {
+      "_tag": "Update",
+      "seq": 12,
+      "at": 1795392418392,
+      "session": "mwsiag5k-2",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Mount",
+        "name": "FocusBody",
+        "seq": 11,
+        "args": { "noteId": "n1" }
+      },
+      "message": { "_tag": "CompletedFocusBody" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "MountEnded",
+      "seq": 13,
+      "at": 1795392418392,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "FocusBody",
+      "started": 11,
+      "reason": "completed",
+      "silent": false
+    },
+    {
+      "_tag": "MountStarted",
+      "seq": 14,
+      "at": 1795392418392,
+      "session": "mwsiag5k-2",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "FocusBody",
+      "args": { "noteId": "n2" }
+    },
+    {
+      "_tag": "Update",
+      "seq": 15,
+      "at": 1795392418392,
+      "session": "mwsiag5k-2",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": {
+        "_tag": "Mount",
+        "name": "FocusBody",
+        "seq": 14,
+        "args": { "noteId": "n2" }
+      },
+      "message": { "_tag": "CompletedFocusBody" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "MountEnded",
+      "seq": 16,
+      "at": 1795392418392,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "FocusBody",
+      "started": 14,
+      "reason": "completed",
+      "silent": false
+    },
+    {
+      "_tag": "Update",
+      "seq": 17,
+      "at": 1795392418438,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "input" },
+      "message": { "_tag": "UpdatedDraft", "text": "Ship the inspector" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "",
+        "status": "Dirty",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "Update",
+      "seq": 18,
+      "at": 1795392418459,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n1\"}",
+          "args": {
+            "noteId": "n1",
+            "text": "Ship the inspector",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 19,
+      "at": 1795392418459,
+      "session": "mwsiag5k-2",
+      "causedBy": 18,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 18, "index": 0 },
+      "spanId": "ba6d5ca7d35bae86",
+      "traceId": "511d934f2f6fb0533e9a25409cc7a5ed"
+    },
+    {
+      "_tag": "Update",
+      "seq": 20,
+      "at": 1795392418470,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "input" },
+      "message": { "_tag": "UpdatedDraft", "text": "Follow the command" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Dirty",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "Update",
+      "seq": 21,
+      "at": 1795392418490,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n2\"}",
+          "args": {
+            "noteId": "n2",
+            "text": "Follow the command",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 22,
+      "at": 1795392418491,
+      "session": "mwsiag5k-2",
+      "causedBy": 21,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 21, "index": 0 },
+      "spanId": "ea0b65773d6da45e",
+      "traceId": "2cd57033af41a97f91d90422b9d72231"
+    },
+    {
+      "_tag": "Update",
+      "seq": 23,
+      "at": 1795392418499,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Command",
+        "name": "notes/SaveNote",
+        "issued": { "seq": 18, "index": 0 },
+        "spanId": "ba6d5ca7d35bae86",
+        "traceId": "511d934f2f6fb0533e9a25409cc7a5ed"
+      },
+      "message": {
+        "_tag": "SucceededSaveNote",
+        "savedAt": "2026-11-22T18:10:00Z"
+      },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "Ship the inspector",
+        "status": "Saved",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "CommandEnded",
+      "seq": 24,
+      "at": 1795392418499,
+      "session": "mwsiag5k-2",
+      "causedBy": 23,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 18, "index": 0 },
+      "spanId": "ba6d5ca7d35bae86",
+      "traceId": "511d934f2f6fb0533e9a25409cc7a5ed",
+      "silent": false
+    },
+    {
+      "_tag": "Update",
+      "seq": 25,
+      "at": 1795392418611,
+      "session": "mwsiag5k-2",
+      "path": "/Workspace",
+      "instance": 1,
+      "component": "Workspace",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedClose", "noteId": "n2" },
+      "props": {},
+      "model": { "open": ["n1"] },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": []
+    },
+    {
+      "_tag": "Unmounted",
+      "seq": 26,
+      "at": 1795392418612,
+      "session": "mwsiag5k-2",
+      "causedBy": 25,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor"
+    },
+    {
+      "_tag": "CommandInterrupted",
+      "seq": 27,
+      "at": 1795392418612,
+      "session": "mwsiag5k-2",
+      "causedBy": 25,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 21, "index": 0 },
+      "spanId": "ea0b65773d6da45e",
+      "traceId": "2cd57033af41a97f91d90422b9d72231",
+      "reason": "unmount"
+    }
+  ],
+  "switched": [
+    {
+      "_tag": "SessionStarted",
+      "seq": 1,
+      "at": 1795392418673,
+      "session": "mwsiagdt-3",
+      "app": "Workspace"
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 2,
+      "at": 1795392418673,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace",
+      "instance": 1,
+      "component": "Workspace",
+      "props": {},
+      "model": { "open": ["n1", "n2"] },
+      "commands": [],
+      "events": [],
+      "adopted": false
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 3,
+      "at": 1795392418674,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "adopted": false,
+      "boundary": 2
+    },
+    {
+      "_tag": "LayerPending",
+      "seq": 4,
+      "at": 1795392418674,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "status": "Pending"
+    },
+    {
+      "_tag": "SubscriptionStarted",
+      "seq": 5,
+      "at": 1795392418674,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "key": "effect/ui/html/document:\"keydown\"",
+      "name": "effect/ui/html/document",
+      "deps": ["keydown"]
+    },
+    {
+      "_tag": "Mounted",
+      "seq": 6,
+      "at": 1795392418674,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "adopted": false,
+      "boundary": 3
+    },
+    {
+      "_tag": "LayerPending",
+      "seq": 7,
+      "at": 1795392418674,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "status": "Pending"
+    },
+    {
+      "_tag": "SubscriptionStarted",
+      "seq": 8,
+      "at": 1795392418674,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "key": "effect/ui/html/document:\"keydown\"",
+      "name": "effect/ui/html/document",
+      "deps": ["keydown"]
+    },
+    {
+      "_tag": "LayerReady",
+      "seq": 9,
+      "at": 1795392418689,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor"
+    },
+    {
+      "_tag": "LayerReady",
+      "seq": 10,
+      "at": 1795392418689,
+      "session": "mwsiagdt-3",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor"
+    },
+    {
+      "_tag": "MountStarted",
+      "seq": 11,
+      "at": 1795392418689,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "FocusBody",
+      "args": { "noteId": "n1" }
+    },
+    {
+      "_tag": "Update",
+      "seq": 12,
+      "at": 1795392418689,
+      "session": "mwsiagdt-3",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Mount",
+        "name": "FocusBody",
+        "seq": 11,
+        "args": { "noteId": "n1" }
+      },
+      "message": { "_tag": "CompletedFocusBody" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "MountEnded",
+      "seq": 13,
+      "at": 1795392418689,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "FocusBody",
+      "started": 11,
+      "reason": "completed",
+      "silent": false
+    },
+    {
+      "_tag": "MountStarted",
+      "seq": 14,
+      "at": 1795392418689,
+      "session": "mwsiagdt-3",
+      "causedBy": 1,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "FocusBody",
+      "args": { "noteId": "n2" }
+    },
+    {
+      "_tag": "Update",
+      "seq": 15,
+      "at": 1795392418689,
+      "session": "mwsiagdt-3",
+      "causedBy": 9,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": {
+        "_tag": "Mount",
+        "name": "FocusBody",
+        "seq": 14,
+        "args": { "noteId": "n2" }
+      },
+      "message": { "_tag": "CompletedFocusBody" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "",
+        "saved": "",
+        "status": "Clean",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "MountEnded",
+      "seq": 16,
+      "at": 1795392418689,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "FocusBody",
+      "started": 14,
+      "reason": "completed",
+      "silent": false
+    },
+    {
+      "_tag": "Update",
+      "seq": 17,
+      "at": 1795392418735,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "input" },
+      "message": { "_tag": "UpdatedDraft", "text": "Ship the inspector" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "",
+        "status": "Dirty",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "Update",
+      "seq": 18,
+      "at": 1795392418756,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n1\"}",
+          "args": {
+            "noteId": "n1",
+            "text": "Ship the inspector",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 19,
+      "at": 1795392418756,
+      "session": "mwsiagdt-3",
+      "causedBy": 18,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 18, "index": 0 },
+      "spanId": "9c989de3d3046971",
+      "traceId": "de647b50a4b79f49c2d63a08f68a98b8"
+    },
+    {
+      "_tag": "Update",
+      "seq": 20,
+      "at": 1795392418767,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "input" },
+      "message": { "_tag": "UpdatedDraft", "text": "Follow the command" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Dirty",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "Update",
+      "seq": 21,
+      "at": 1795392418787,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n2\"}",
+          "args": {
+            "noteId": "n2",
+            "text": "Follow the command",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 22,
+      "at": 1795392418787,
+      "session": "mwsiagdt-3",
+      "causedBy": 21,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 21, "index": 0 },
+      "spanId": "1b66562e6841e755",
+      "traceId": "20107dd672050b8bd212f307a0f24881"
+    },
+    {
+      "_tag": "Update",
+      "seq": 23,
+      "at": 1795392418796,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "source": {
+        "_tag": "Command",
+        "name": "notes/SaveNote",
+        "issued": { "seq": 18, "index": 0 },
+        "spanId": "9c989de3d3046971",
+        "traceId": "de647b50a4b79f49c2d63a08f68a98b8"
+      },
+      "message": {
+        "_tag": "SucceededSaveNote",
+        "savedAt": "2026-11-22T18:10:00Z"
+      },
+      "props": { "noteId": "n1", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Ship the inspector",
+        "saved": "Ship the inspector",
+        "status": "Saved",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 2
+    },
+    {
+      "_tag": "CommandEnded",
+      "seq": 24,
+      "at": 1795392418796,
+      "session": "mwsiagdt-3",
+      "causedBy": 23,
+      "path": "/Workspace/Editor[n1]",
+      "instance": 2,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 18, "index": 0 },
+      "spanId": "9c989de3d3046971",
+      "traceId": "de647b50a4b79f49c2d63a08f68a98b8",
+      "silent": false
+    },
+    {
+      "_tag": "Update",
+      "seq": 25,
+      "at": 1795392418908,
+      "session": "mwsiagdt-3",
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "source": { "_tag": "DomEvent", "name": "click" },
+      "message": { "_tag": "ClickedSave" },
+      "props": { "noteId": "n2", "token": { "~redacted": true } },
+      "model": {
+        "draft": "Follow the command",
+        "saved": "",
+        "status": "Saving",
+        "viewers": 1,
+        "linkPickerOpen": false
+      },
+      "commands": [
+        {
+          "_tag": "Effect",
+          "name": "notes/SaveNote",
+          "group": "{\"noteId\":\"n2\"}",
+          "args": {
+            "noteId": "n2",
+            "text": "Follow the command",
+            "token": { "~redacted": true }
+          }
+        }
+      ],
+      "events": [],
+      "lists": [],
+      "sends": [],
+      "boundary": 3
+    },
+    {
+      "_tag": "CommandInterrupted",
+      "seq": 26,
+      "at": 1795392418908,
+      "session": "mwsiagdt-3",
+      "causedBy": 25,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 21, "index": 0 },
+      "spanId": "1b66562e6841e755",
+      "traceId": "20107dd672050b8bd212f307a0f24881",
+      "reason": "switch"
+    },
+    {
+      "_tag": "CommandStarted",
+      "seq": 27,
+      "at": 1795392418909,
+      "session": "mwsiagdt-3",
+      "causedBy": 25,
+      "path": "/Workspace/Editor[n2]",
+      "instance": 3,
+      "component": "Editor",
+      "name": "notes/SaveNote",
+      "issued": { "seq": 25, "index": 0 },
+      "spanId": "e7138c431f7c87ac",
+      "traceId": "de5d3b34e8940a34634a5ab2867f8058"
+    }
+  ]
+}
