@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   dispatchCommandPalette,
@@ -8,19 +8,25 @@ import {
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { ComposerHandleContext } from "../composerHandleContext";
+import { lazyPanel } from "../lib/lazyPanel";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import type { CommandPaletteReturnContext } from "./CommandPalette.logic";
 import { CommandDialog } from "./ui/command";
 
-const LazyCommandPaletteDialog = lazy(() =>
-  import("./CommandPalette").then((module) => ({
-    default: module.CommandPaletteDialog,
-  })),
-);
+const CommandPaletteDialog = lazyPanel(async () => ({
+  default: (await import("./CommandPalette")).CommandPaletteDialog,
+}));
+
+const PRELOAD_DELAY_MS = 2_000;
 
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keys typed after Ctrl+K are lost until the dialog's code is here, so load it once startup is over
+  useEffect(() => {
+    const timer = setTimeout(CommandPaletteDialog.preload, PRELOAD_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const state = useCommandPaletteStore();
   const [dialogMounted, setDialogMounted] = useState(state.open);
   if (state.open && !dialogMounted) {
@@ -75,7 +81,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
         </div>
         {dialogMounted ? (
           <Suspense fallback={null}>
-            <LazyCommandPaletteDialog
+            <CommandPaletteDialog
               mode={state.mode}
               session={state.session}
               openIntent={state.openIntent}
