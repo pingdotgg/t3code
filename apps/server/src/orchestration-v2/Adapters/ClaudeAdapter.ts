@@ -10594,11 +10594,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (!accepted) return;
           if (isReopen) workflowStops.delete(input.taskId);
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
-          // A wake can replay the start of the run that is waiting; only a newer run ends the wait.
+          // A wake can replay the start of the run that is waiting, or of an older one. Run ids sort in
+          // the order runs opened, and only a newer run ends the wait.
           if (
             input.status !== "running" ||
             (input.reopen === true &&
-              input.nativeRunId !== waitingSubagentNotices.get(input.taskId)?.run_id)
+              (input.nativeRunId ?? "") > (waitingSubagentNotices.get(input.taskId)?.run_id ?? ""))
           ) {
             waitingSubagentNotices.delete(input.taskId);
           }

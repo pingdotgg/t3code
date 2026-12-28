@@ -12357,6 +12357,18 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             summary: "WAITING",
             runId: "run-1",
           }),
+          // A monitor event can resume it for a second wait before the wake replays the first.
+          ...(end === "loses its process"
+            ? [
+                subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-2" }),
+                F.taskNotification({
+                  taskId: TASK_ID,
+                  toolUseId: LAUNCH,
+                  summary: "STILL WAITING",
+                  runId: "run-2",
+                }),
+              ]
+            : []),
           wakeTurnInit,
         ]) {
           yield* h.claude.emitAndWait(frame);
@@ -12414,7 +12426,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           {
             resumes: { status: "completed" as const, result: "DONE" },
             "is stopped": { status: "cancelled" as const },
-            "loses its process": { status: "completed" as const, result: "WAITING" },
+            "loses its process": { status: "completed" as const, result: "STILL WAITING" },
           }[end],
         );
         // Another run may have stopped listening for this subagent by now.
