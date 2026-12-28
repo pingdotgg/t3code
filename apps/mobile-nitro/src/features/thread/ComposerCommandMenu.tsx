@@ -482,6 +482,7 @@ function modelItems(
     (option) => ({
       name: option.label,
       slug: option.selection.model,
+      ...(option.subProvider ? { subProvider: option.subProvider } : {}),
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
@@ -490,7 +491,9 @@ function modelItems(
     type: "model",
     option,
     label: option.label,
-    description: option.providerLabel,
+    description: option.subProvider
+      ? `${option.providerLabel} · ${option.subProvider}`
+      : option.providerLabel,
     modelSearchText: searchText,
   }));
 }
