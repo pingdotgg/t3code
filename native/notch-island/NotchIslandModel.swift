@@ -90,6 +90,13 @@ struct NotchIslandSnapshot: Decodable, Equatable {
 /// One chat's live transcript, as the host mirrors it from the app. The host
 /// caps how many items and how much text it sends.
 struct NotchIslandChat: Decodable, Equatable {
+    enum DispatchMode: String { case start, queue, steer }
+
+    struct SendResult: Decodable, Equatable {
+        let requestId: String
+        let accepted: Bool
+    }
+
     struct Item: Decodable, Equatable, Identifiable {
         enum Kind: String, Decodable {
             case user
@@ -156,8 +163,43 @@ struct NotchIslandChat: Decodable, Equatable {
     let state: NotchIslandSnapshot.RowState?
     let working: Bool
     let canOperate: Bool
+    let steerRunId: String?
+    let sendResult: SendResult?
     let items: [Item]
     let approval: Approval?
+}
+
+@MainActor
+final class NotchIslandDraft: ObservableObject {
+    @Published var text = "" {
+        didSet { if failed { failed = false } }
+    }
+    @Published private(set) var sending = false
+    @Published private(set) var failed = false
+    private var submitted: (id: String, text: String)?
+
+    func beginSend() -> String? {
+        guard !sending else { return nil }
+        let id = UUID().uuidString
+        submitted = (id, text)
+        failed = false
+        sending = true
+        // A lost IPC reply must not leave the field locked. A late receipt can still settle it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            guard let self, self.submitted?.id == id else { return }
+            self.sending = false
+            self.failed = true
+        }
+        return id
+    }
+
+    func resolve(_ result: NotchIslandChat.SendResult) {
+        guard let submitted, result.requestId == submitted.id else { return }
+        self.submitted = nil
+        sending = false
+        failed = !result.accepted
+        if result.accepted && text == submitted.text { text = "" }
+    }
 }
 
 /// Visible text, already localized by the host. Missing keys keep English.
@@ -179,7 +221,9 @@ struct NotchIslandLabels: Decodable, Equatable {
     /// The chat opened from the island.
     var chats = "Chats"
     var reply = "Reply…"
-    var steer = "Queue a message…"
+    var queue = "Queue"
+    var steer = "Steer"
+    var sendFailed = "Failed to send message."
     var allow = "Allow"
     var deny = "Deny"
     var popOut = "Pop out"
@@ -194,7 +238,7 @@ struct NotchIslandLabels: Decodable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case empty, openApp, needYou, working, approval, input, plan
         case stateWorking, completed, stateFailed, review, needsYouTitle, readyForReview
-        case chats, reply, steer, allow, deny, popOut, loadingChat, send, stop
+        case chats, reply, queue, steer, sendFailed, allow, deny, popOut, loadingChat, send, stop
     }
 
     init(from decoder: Decoder) throws {
@@ -218,7 +262,9 @@ struct NotchIslandLabels: Decodable, Equatable {
         readyForReview = try read(.readyForReview, base.readyForReview)
         chats = try read(.chats, base.chats)
         reply = try read(.reply, base.reply)
+        queue = try read(.queue, base.queue)
         steer = try read(.steer, base.steer)
+        sendFailed = try read(.sendFailed, base.sendFailed)
         allow = try read(.allow, base.allow)
         deny = try read(.deny, base.deny)
         popOut = try read(.popOut, base.popOut)
@@ -252,7 +298,22 @@ final class NotchIslandModel: ObservableObject {
     @Published var notchSize = CGSize(width: NotchIslandGeometry.pillBodyWidth, height: 24)
     @Published var reduceMotion = false
     /// The chat open inside the island, if any.
-    @Published var chatThreadId: String?
+    @Published var chatThreadId: String? {
+        didSet {
+            if let oldValue, oldValue != chatThreadId, drafts[oldValue]?.text.isEmpty == true {
+                drafts.removeValue(forKey: oldValue)
+            }
+        }
+    }
+    private var drafts: [String: NotchIslandDraft] = [:]
+
+    func draft(for threadId: String) -> NotchIslandDraft {
+        if let draft = drafts[threadId] { return draft }
+        let draft = NotchIslandDraft()
+        drafts[threadId] = draft
+        return draft
+    }
+
     /// The open chat's transcript; nil until the host sends it.
     @Published var chat: NotchIslandChat?
     /// The row under the pointer, which a right-click opens. Not published:
@@ -264,9 +325,9 @@ final class NotchIslandModel: ObservableObject {
     var onCloseChat: () -> Void = {}
     var onShowChatList: () -> Void = {}
     var onPopOutChat: () -> Void = {}
-    var onSendChat: (String) -> Void = { _ in }
+    var onSendChat: (NotchIslandChat, NotchIslandChat.DispatchMode) -> Void = { _, _ in }
     var onResolveApproval: (_ requestId: String, _ allow: Bool) -> Void = { _, _ in }
-    var onStopChat: () -> Void = {}
+    var onStopChat: (String) -> Void = { _ in }
     var onToggleItem: (_ itemId: String, _ open: Bool) -> Void = { _, _ in }
 
     var isChatDocked: Bool { chatThreadId != nil }

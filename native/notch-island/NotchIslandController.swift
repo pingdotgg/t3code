@@ -50,9 +50,24 @@ final class NotchIslandController {
         model.onCloseChat = { [weak self] in self?.closeChat() }
         model.onShowChatList = { [weak self] in self?.showChatList() }
         model.onPopOutChat = { [weak self] in self?.popOutChat() }
-        model.onSendChat = { [weak self] text in
-            guard let self, let threadId = self.model.chatThreadId else { return }
-            self.emitter.emit(["type": "island-chat-send", "threadId": threadId, "text": text])
+        model.onSendChat = { [weak self] chat, mode in
+            guard let self, let current = self.model.chat, current.canOperate,
+                  current.threadId == chat.threadId, self.model.chatThreadId == chat.threadId,
+                  current.working == (mode != .start) else { return }
+            let draft = self.model.draft(for: chat.threadId)
+            let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard notchIslandCanSend(text) else { return }
+            var event = [
+                "type": "island-chat-send", "threadId": chat.threadId,
+                "dispatchMode": mode.rawValue, "text": text,
+            ]
+            if mode == .steer {
+                guard let runId = chat.steerRunId, current.steerRunId == runId else { return }
+                event["steerRunId"] = runId
+            }
+            guard let id = draft.beginSend() else { return }
+            event["requestId"] = id
+            self.emitter.emit(event)
         }
         model.onResolveApproval = { [weak self] requestId, allow in
             guard let self, let threadId = self.model.chatThreadId else { return }
@@ -63,8 +78,9 @@ final class NotchIslandController {
                 "decision": allow ? "accept" : "decline",
             ])
         }
-        model.onStopChat = { [weak self] in
-            guard let self, let threadId = self.model.chatThreadId else { return }
+        model.onStopChat = { [weak self] threadId in
+            guard let self, self.model.chatThreadId == threadId, self.model.chat?.working == true,
+                  self.model.chat?.canOperate == true else { return }
             self.emitter.emit(["type": "island-chat-stop", "threadId": threadId])
         }
         model.onToggleItem = { [weak self] itemId, open in
@@ -168,6 +184,7 @@ final class NotchIslandController {
     /// The open chat's transcript. One for a chat that is no longer open is dropped.
     func apply(chat: NotchIslandChat) {
         guard chat.threadId == model.chatThreadId, chat != model.chat else { return }
+        if let result = chat.sendResult { model.draft(for: chat.threadId).resolve(result) }
         model.chat = chat
     }
 

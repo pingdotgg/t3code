@@ -1188,6 +1188,10 @@ export const DesktopNotchIslandChat = Schema.Struct({
   title: Schema.String,
   working: Schema.Boolean,
   canOperate: Schema.Boolean,
+  steerRunId: Schema.NullOr(Schema.NonEmptyString),
+  sendResult: Schema.NullOr(
+    Schema.Struct({ requestId: Schema.NonEmptyString, accepted: Schema.Boolean }),
+  ),
   items: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -1214,6 +1218,9 @@ export const DesktopNotchIslandChatCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("send"),
     threadId: Schema.NonEmptyString,
+    requestId: Schema.NonEmptyString,
+    dispatchMode: Schema.Literals(["start", "queue", "steer"]),
+    steerRunId: Schema.optionalKey(Schema.NonEmptyString),
     text: Schema.NonEmptyString.check(Schema.isMaxLength(20000)),
   }),
   Schema.Struct({

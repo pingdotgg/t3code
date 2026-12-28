@@ -10,6 +10,8 @@ const decodeLine = Schema.decodeUnknownOption(
       type: Schema.String,
       threadId: Schema.optionalKey(Schema.String),
       text: Schema.optionalKey(Schema.String),
+      dispatchMode: Schema.optionalKey(Schema.String),
+      steerRunId: Schema.optionalKey(Schema.String),
       decision: Schema.optionalKey(Schema.String),
       requestId: Schema.optionalKey(Schema.String),
       itemId: Schema.optionalKey(Schema.String),
@@ -33,5 +35,12 @@ export function parseIslandCommand(line: string, active: string | null) {
     command.type === "navigate"
   )
     return command;
-  return command.threadId === active ? command : null;
+  if (command.threadId !== active) return null;
+  if (
+    command.type === "send" &&
+    ((command.dispatchMode === "steer") !== (command.steerRunId !== undefined) ||
+      !command.text.trim())
+  )
+    return null;
+  return command;
 }

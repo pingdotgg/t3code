@@ -3,7 +3,7 @@
 import AppKit
 import SwiftUI
 
-// One chat, opened from the island with a right-click: its header, the live
+// One chat, opened from the island: its header, the live
 // transcript, what the agent is waiting on, and a composer, inside the island.
 // "Pop out" hands the chat to the app's thread pop-out window. Shared pieces
 // (glyphs, buttons, palette) live in NotchIslandView.swift.
@@ -39,7 +39,10 @@ struct NotchIslandChatView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if model.chat?.canOperate == true { NotchIslandComposer(model: model) }
+            if let chat = model.chat, chat.canOperate, chat.threadId == model.chatThreadId {
+                NotchIslandComposer(model: model, draft: model.draft(for: chat.threadId), chat: chat)
+                    .id(chat.threadId)
+            }
         }
     }
 }
@@ -763,63 +766,78 @@ func notchIslandCanSend(_ trimmedText: String) -> Bool {
     !trimmedText.isEmpty && trimmedText.utf16.count <= 20_000
 }
 
-/// One line that grows to a few; Return sends. While the agent works and the
-/// field is empty, the button stops the turn instead.
+/// Return queues while a turn is active. Steering always takes an explicit press.
 @available(macOS 13.0, *)
 private struct NotchIslandComposer: View {
     @ObservedObject var model: NotchIslandModel
-    @State private var draft = ""
+    @ObservedObject var draft: NotchIslandDraft
+    let chat: NotchIslandChat
     @FocusState private var focused: Bool
 
     var body: some View {
-        let working = model.chat?.working ?? false
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stops = working && text.isEmpty
-        let disabled = !stops && !notchIslandCanSend(text)
-        HStack(alignment: .bottom, spacing: 6) {
-            TextField(working ? model.labels.steer : model.labels.reply, text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(NotchIslandPalette.ink)
-                .lineLimit(1 ... 4)
-                .focused($focused)
-                .onSubmit(send)
-                .padding(.vertical, 5)
-            Button(action: stops ? model.onStopChat : send) {
-                Image(systemName: stops ? "stop.fill" : "arrow.up")
-                    .font(.system(size: stops ? 9 : 11, weight: .bold))
-                    .foregroundStyle(disabled ? NotchIslandPalette.muted : Color.black)
-                    .frame(width: 26, height: 26)
-                    .background(
-                        Circle().fill(
-                            disabled ? Color.white.opacity(0.1) : NotchIslandPalette.ink
-                        )
-                    )
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSend = notchIslandCanSend(text)
+        VStack(alignment: .leading, spacing: 4) {
+            if draft.failed {
+                Text(model.labels.sendFailed)
+                    .font(.system(size: 12))
+                    .foregroundStyle(NotchIslandPalette.status(.failed))
+                    .padding(.leading, 12)
             }
-            .buttonStyle(NotchIslandPressStyle())
-            .disabled(disabled)
-            .accessibilityLabel(stops ? model.labels.stop : model.labels.send)
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField(model.labels.reply, text: $draft.text, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(NotchIslandPalette.ink)
+                    .lineLimit(1 ... 4)
+                    .focused($focused)
+                    .onSubmit { model.onSendChat(chat, chat.working ? .queue : .start) }
+                    .padding(.vertical, 5)
+                if draft.sending {
+                    NotchIslandSpinner(size: 13, reduceMotion: model.reduceMotion)
+                        .frame(width: 26, height: 26)
+                } else if chat.working && !text.isEmpty {
+                    if chat.steerRunId != nil {
+                        Button(model.labels.steer) { model.onSendChat(chat, .steer) }
+                            .buttonStyle(NotchIslandSecondaryButtonStyle())
+                            .disabled(!canSend)
+                            .opacity(canSend ? 1 : 0.5)
+                    }
+                    Button(model.labels.queue) { model.onSendChat(chat, .queue) }
+                        .buttonStyle(NotchIslandPrimaryButtonStyle())
+                        .disabled(!canSend)
+                        .opacity(canSend ? 1 : 0.5)
+                } else {
+                    let disabled = !chat.working && !canSend
+                    Button {
+                        if chat.working { model.onStopChat(chat.threadId) }
+                        else { model.onSendChat(chat, .start) }
+                    } label: {
+                        Image(systemName: chat.working ? "stop.fill" : "arrow.up")
+                            .font(.system(size: chat.working ? 9 : 11, weight: .bold))
+                            .foregroundStyle(disabled ? NotchIslandPalette.muted : Color.black)
+                            .frame(width: 26, height: 26)
+                            .background(
+                                Circle().fill(disabled ? Color.white.opacity(0.1) : NotchIslandPalette.ink)
+                            )
+                    }
+                    .buttonStyle(NotchIslandPressStyle())
+                    .disabled(disabled)
+                    .accessibilityLabel(chat.working ? model.labels.stop : model.labels.send)
+                }
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(NotchIslandPalette.line)
+                    )
+            )
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 4)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.white.opacity(0.06))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(NotchIslandPalette.line)
-                )
-        )
         .onAppear { focused = true }
-        // A different chat starts from an empty field.
-        .onChange(of: model.chatThreadId) { _ in draft = "" }
-    }
-
-    private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard notchIslandCanSend(text) else { return }
-        model.onSendChat(text)
-        draft = ""
     }
 }

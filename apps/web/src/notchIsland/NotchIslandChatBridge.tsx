@@ -4,29 +4,68 @@ import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { islandItems, islandApproval } from "@t3tools/client-runtime/notch-island";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/models";
+import {
+  resolveActiveThreadRun,
+  threadCanSteer,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { DesktopNotchIslandChatCommand } from "@t3tools/contracts/ipc";
+import type { DesktopNotchIslandChat, DesktopNotchIslandChatCommand } from "@t3tools/contracts/ipc";
+import {
+  isCompactionCommandMessage,
+  isProviderNativeSubagentThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { newMessageId } from "../lib/utils";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
+  readThreadShell,
   useHiddenThreadKeys,
   useQuietThreadShell,
+  useThreadStructureValue,
   useThreadVisibleTurnItems,
 } from "../state/entities";
 import { useEnvironmentScope, readEnvironmentScope } from "../state/session";
-import { environmentThreadDetails, threadEnvironment } from "../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { popOutThread } from "../threadPopoutActions";
 import { revealThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 
+type SendResult = NonNullable<DesktopNotchIslandChat["sendResult"]>;
+
+function selectSteerRunId(projection: ThreadStructure | null) {
+  if (!projection) return null;
+  const run = resolveActiveThreadRun(projection);
+  if (!run || run.status === "waiting") return null;
+  const message = projection.messages.find((entry) => entry.id === run.userMessageId);
+  const canSteer = threadCanSteer(projection, {
+    activeRunId: run.id,
+    compactCommandIsActive: message !== undefined && isCompactionCommandMessage(message),
+    compactionRunning: projection.turnItems.some(
+      (item) => item.type === "compaction" && item.runId === run.id && item.status === "running",
+    ),
+  });
+  return canSteer ? run.id : null;
+}
+
 export function NotchIslandChatBridge() {
   const [open, setOpen] = useState<ScopedThreadRef | null>(null);
+  // The native chat can close and reopen while its send is awaiting the server.
+  const [receipts, setReceipts] = useState<ReadonlyArray<{ key: string; result: SendResult }>>([]);
+  const finish = (key: string, result: SendResult) =>
+    setReceipts((current) =>
+      [{ key, result }, ...current.filter((entry) => entry.key !== key)].slice(0, 32),
+    );
   const navigate = useNavigate();
   const m = useMessages();
   const handle = useStableCallback((command: DesktopNotchIslandChatCommand) => {
@@ -48,10 +87,27 @@ export function NotchIslandChatBridge() {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the native panel's selected chat
   useEffect(() => window.desktopBridge?.notchIsland?.onChatCommand(handle), [handle]);
-  return open ? <OpenChat key={scopedThreadKey(open)} thread={open} /> : null;
+  if (!open) return null;
+  const key = scopedThreadKey(open);
+  return (
+    <OpenChat
+      key={key}
+      thread={open}
+      sendResult={receipts.find((entry) => entry.key === key)?.result ?? null}
+      finish={finish}
+    />
+  );
 }
 
-function OpenChat({ thread }: { thread: ScopedThreadRef }) {
+function OpenChat({
+  thread,
+  sendResult,
+  finish,
+}: {
+  thread: ScopedThreadRef;
+  sendResult: SendResult | null;
+  finish: (key: string, result: SendResult) => void;
+}) {
   const { environmentId, threadId } = thread;
   const key = scopedThreadKey(thread);
   const shell = useQuietThreadShell(thread);
@@ -66,12 +122,56 @@ function OpenChat({ thread }: { thread: ScopedThreadRef }) {
   }, [hidden]);
   const items = useThreadVisibleTurnItems(thread);
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(thread));
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOperate =
+    useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+    !!shell &&
+    !isProviderNativeSubagentThread(shell.source);
+  const working = threadRuntimeIsActive(shell?.runtime);
+  const steerRunId = useThreadStructureValue(
+    canOperate && working ? thread : null,
+    selectSteerRunId,
+  );
   const approval = canOperate ? islandApproval(requests?.approvals[0]) : null;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const start = useAtomCommand(threadEnvironment.startTurn);
   const stop = useAtomCommand(threadEnvironment.interruptTurn);
   const respond = useAtomCommand(threadEnvironment.respondToApproval);
+  const send = async (command: Extract<DesktopNotchIslandChatCommand, { type: "send" }>) => {
+    const current = readThreadShell(thread);
+    if (
+      !current ||
+      current.archivedAt != null ||
+      current.deletedAt != null ||
+      isProviderNativeSubagentThread(current.source) ||
+      appAtomRegistry.get(environmentThreadShells.hiddenThreadKeysAtom).has(threadKey(thread)) ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      !command.text.trim()
+    ) {
+      return false;
+    }
+    const expectsActiveTurn = command.dispatchMode !== "start";
+    if (expectsActiveTurn !== threadRuntimeIsActive(current.runtime)) return false;
+    if (command.dispatchMode === "steer") {
+      const target = appAtomRegistry.get(
+        environmentThreadDetails.structureValueAtom(thread, selectSteerRunId),
+      );
+      if (!target || target !== current.runtime?.activeRunId || target !== command.steerRunId) {
+        return false;
+      }
+      if (isSlashCommand({ text: command.text, attachments: [] })) return false;
+    }
+    const result = await start({
+      environmentId,
+      input: {
+        threadId,
+        message: { messageId: newMessageId(), role: "user", text: command.text, attachments: [] },
+        runtimeMode: current.runtimeMode,
+        interactionMode: current.interactionMode,
+        dispatchMode: command.dispatchMode,
+      },
+    });
+    return result._tag === "Success";
+  };
   const handle = useStableCallback((command: DesktopNotchIslandChatCommand) => {
     if (command.type === "close" || command.threadId !== key || hidden || !shell) return;
     if (command.type === "toggle") {
@@ -83,19 +183,14 @@ function OpenChat({ thread }: { thread: ScopedThreadRef }) {
       });
       return;
     }
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    if (command.type === "send") {
+      void send(command).then((accepted) =>
+        finish(key, { requestId: command.requestId, accepted }),
+      );
+      return;
+    }
+    if (!canOperate || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
     if (command.type === "stop") void stop({ environmentId, input: { threadId } });
-    if (command.type === "send" && command.text.trim())
-      void start({
-        environmentId,
-        input: {
-          threadId,
-          message: { messageId: newMessageId(), role: "user", text: command.text, attachments: [] },
-          runtimeMode: shell.runtimeMode,
-          interactionMode: shell.interactionMode,
-          dispatchMode: threadRuntimeIsActive(shell.runtime) ? "queue" : "start",
-        },
-      });
     const pending = requests?.approvals[0];
     if (command.type === "approval" && pending && command.requestId === approval?.requestId) {
       void respond({
@@ -113,7 +208,9 @@ function OpenChat({ thread }: { thread: ScopedThreadRef }) {
     void window.desktopBridge?.notchIsland?.publishChat({
       threadId: key,
       title: shell.title.slice(0, 240),
-      working: threadRuntimeIsActive(shell.runtime),
+      working,
+      steerRunId: steerRunId === shell.runtime?.activeRunId ? steerRunId : null,
+      sendResult,
       items: islandItems(items, expanded),
       approval,
       canOperate,
