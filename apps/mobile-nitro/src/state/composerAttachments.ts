@@ -453,23 +453,6 @@ function setLiveDraft(
   );
 }
 
-function hydrateDrafts(
-  files: Readonly<Record<string, ReadonlyArray<DraftAttachment>>>,
-  dropped: ReadonlySet<string>,
-): void {
-  uploads();
-  const current = appAtomRegistry.get(draftsAtom);
-  const drafts = { ...current };
-  for (const key of dropped) delete drafts[key];
-  for (const [key, attachments] of Object.entries(files)) {
-    const ref = parseScopedThreadKey(key);
-    if (!ref) continue;
-    if (attachments.length === 0) delete drafts[key];
-    else drafts[key] = { environmentId: ref.environmentId, attachments };
-  }
-  appAtomRegistry.set(draftsAtom, drafts);
-}
-
 function setDraft(
   key: string,
   environmentId: EnvironmentId,
@@ -484,16 +467,19 @@ function setDraft(
 
 registerDraftFiles({
   read: () => appAtomRegistry.get(draftsAtom),
-  hydrate: (files, dropped) =>
-    hydrateDrafts(
-      Object.fromEntries(
-        Object.entries(files).map(([key, attachments]) => [
+  addSaved: (files) =>
+    Atom.batch(() => {
+      for (const [key, attachments] of Object.entries(files)) {
+        const environmentId = parseScopedThreadKey(key)?.environmentId;
+        if (environmentId === undefined || attachments.length === 0) continue;
+        // Files added while the saved drafts were being read stay first.
+        setLiveDraft(
           key,
+          environmentId,
           mergeSavedDraftAttachments(readDraftAttachments(key), attachments),
-        ]),
-      ),
-      dropped,
-    ),
+        );
+      }
+    }),
 });
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {

@@ -27,7 +27,6 @@ import {
   draftImportsPending,
   moveDraftAttachments,
   readDraftAttachments,
-  removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
@@ -127,132 +126,80 @@ function environment<Phase extends string, Config>(name: string, phase: Phase, c
   return { environmentId, phaseAtom, configAtom };
 }
 
-it("restores files with an unsent draft after relaunch", async () => {
-  const { environmentId, phaseAtom } = environment<"reconnecting" | "connected", unknown>(
-    "relaunch",
-    "reconnecting",
-    { environment: { capabilities: {} } },
-  );
-  const savedPhoto = (id: string) => ({
-    id,
-    kind: "image" as const,
-    path: `composer-attachments/${id}.png`,
-    name: `${id}.png`,
-    mimeType: "image/png",
-    sizeBytes: 1,
-    width: 1,
-    height: 1,
-    thumbnailPath: "",
-  });
-  const photo = savedPhoto("saved-photo");
-  const photoOnly = savedPhoto("photo-only");
-  const liveThreadPhoto = savedPhoto("live-thread-photo");
-  const livePhotoOnly = savedPhoto("live-photo-only");
-  const savedDrafts = {
-    "relaunch:thread": { text: "Keep this", attachments: [photo] },
-    "relaunch:photo-only": { text: "", attachments: [photoOnly] },
-    "relaunch:before-files-were-saved": { text: "Older draft" },
-  };
+const savedPhoto = (id: string) => ({
+  id,
+  kind: "image" as const,
+  path: `composer-attachments/${id}.png`,
+  name: `${id}.png`,
+  mimeType: "image/png",
+  sizeBytes: 1,
+  width: 1,
+  height: 1,
+  thumbnailPath: "",
+});
+
+const savedDrafts = async () => {
+  await flushComposerDrafts();
+  return JSON.parse(disk.get("composer-drafts.json")!).drafts;
+};
+
+it("restores an unsent draft's files after relaunch, and saves them until its message is sent", async () => {
+  const { environmentId } = environment("relaunch", "reconnecting", {});
+  const saved = savedPhoto("saved");
+  const savedAlone = savedPhoto("saved-alone");
+  const live = savedPhoto("live");
+  const edit = (id: string) => ({ text: "Edit", attachments: [savedPhoto(id)] });
   disk.set(
     "composer-drafts.json",
     JSON.stringify({
       version: 1,
       drafts: {
-        ...savedDrafts,
-        "relaunch:photo-only~queued-edit~run": {
-          text: "Edit",
-          attachments: [savedPhoto("queued-edit")],
-        },
+        "relaunch:thread": { text: "Keep this", attachments: [saved] },
+        "relaunch:photo-only": { text: "", attachments: [savedAlone] },
+        "relaunch:photo-only~queued-edit~run": edit("dropped-edit"),
+        "relaunch:idle~queued-edit~run": edit("recovered-edit"),
+        "relaunch:canceled~queued-edit~run": edit("canceled-edit"),
       },
     }),
   );
-
-  // Both attachments were added before the saved drafts finished hydrating. Live files stay first,
-  // and a live attachment on the thread means a dropped queued edit must not recover its text.
-  restoreDraftAttachments("relaunch:thread", environmentId, [liveThreadPhoto]);
-  restoreDraftAttachments("relaunch:photo-only", environmentId, [livePhotoOnly]);
-
-  runAttachmentUploadCycle.mockClear();
-  runAttachmentUploadCycle.mockReturnValue(
-    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
-  );
+  // All of this happens before the saved drafts have been read.
+  restoreDraftAttachments("relaunch:thread", environmentId, [live]);
+  setComposerDraftText("relaunch:canceled~queued-edit~run", "Edit");
+  clearComposerDraft("relaunch:canceled~queued-edit~run");
   await waitForComposerDraftsLoaded();
 
-  const ids = (thread: string) =>
-    readDraftAttachments(`relaunch:${thread}`).map((attachment) => attachment.id);
-  expect([ids("thread"), ids("photo-only")]).toEqual([
-    ["live-thread-photo", "saved-photo"],
-    ["live-photo-only", "photo-only"],
-  ]);
-  expect(readComposerDraft("relaunch:photo-only").text).toBe("");
-  expect(readComposerDraft("relaunch:before-files-were-saved").text).toBe("Older draft");
-  expect(removeCacheFiles.mock.calls).toEqual([["composer-attachments/queued-edit.png"]]);
-  await flushComposerDrafts();
-  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).toEqual({
-    "relaunch:thread": { text: "Keep this", attachments: [liveThreadPhoto, photo] },
-    "relaunch:photo-only": { text: "", attachments: [livePhotoOnly, photoOnly] },
-    "relaunch:before-files-were-saved": { text: "Older draft" },
+  expect(readDraftAttachments("relaunch:thread")).toEqual([live, saved]);
+  expect(await savedDrafts()).toEqual({
+    "relaunch:thread": { text: "Keep this", attachments: [live, saved] },
+    "relaunch:photo-only": { text: "", attachments: [savedAlone] },
+    "relaunch:idle": { text: "Edit", attachments: [savedPhoto("recovered-edit")] },
   });
-
-  // No upload outlives the app, so each restored file is sent again after reconnecting.
-  atoms.set(phaseAtom, "connected");
-  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(4);
-
-  removeDraftAttachment("relaunch:photo-only", environmentId, "photo-only");
-  removeDraftAttachment("relaunch:photo-only", environmentId, "live-photo-only");
-  await flushComposerDrafts();
-  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).not.toHaveProperty(
-    "relaunch:photo-only",
-  );
+  expect(removeCacheFiles.mock.calls.flat().toSorted()).toEqual([
+    "composer-attachments/canceled-edit.png",
+    "composer-attachments/dropped-edit.png",
+  ]);
 
   const sending = readDraftAttachments("relaunch:thread");
   const release = takeDraftAttachments("relaunch:thread", environmentId, sending);
   const sent = keepUnsentMessage("relaunch:thread", "Keep this", [], sending);
   clearComposerDraft("relaunch:thread");
-  restoreDraftAttachments("relaunch:thread", environmentId, [savedPhoto("next")]);
-  await flushComposerDrafts();
-  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts["relaunch:thread"]).toEqual({
+  expect((await savedDrafts())["relaunch:thread"]).toEqual({
     text: "Keep this",
-    attachments: [...sending, savedPhoto("next")],
+    attachments: sending,
   });
   sent();
   release();
-  await flushComposerDrafts();
-  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts["relaunch:thread"]).toEqual({
-    text: "",
-    attachments: [savedPhoto("next")],
-  });
+  expect(await savedDrafts()).not.toHaveProperty("relaunch:thread");
 });
 
-it("persists a side-chat attachment removal after its previous save already fired", async () => {
-  const { environmentId } = environment("side-chat-stale", "reconnecting", {
-    environment: { capabilities: {} },
-  });
-  const photo = {
-    id: "side-chat-photo",
-    kind: "image" as const,
-    path: "composer-attachments/side-chat-photo.png",
-    name: "side-chat-photo.png",
-    mimeType: "image/png",
-    sizeBytes: 1,
-    width: 1,
-    height: 1,
-    thumbnailPath: "",
-  };
-  const key = "side-chat-stale:thread";
-  restoreDraftAttachments(key, environmentId, [photo]);
-  setComposerDraftText(key, "/side inspect this");
-  await flushComposerDrafts();
+it("forgets a side chat's files once they are taken, though its cleared text was saved before", async () => {
+  const { environmentId } = environment("side-chat", "reconnecting", {});
+  const key = "side-chat:thread";
+  restoreDraftAttachments(key, environmentId, [savedPhoto("side-chat")]);
+  expect(await savedDrafts()).toHaveProperty(key);
 
-  // The side-chat send clears its text and the timer writes that stale attachment before the send
-  // removes it. A later flush must still rewrite the file after the attachment is taken.
-  clearComposerDraft(key);
-  await flushComposerDrafts();
-  const sending = readDraftAttachments(key);
-  takeDraftAttachments(key, environmentId, sending)();
-  await flushComposerDrafts();
-
-  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).not.toHaveProperty(key);
+  takeDraftAttachments(key, environmentId, readDraftAttachments(key))();
+  expect(await savedDrafts()).not.toHaveProperty(key);
 });
 
 it("uploads a picked attachment once, after its environment has reconnected", () => {
