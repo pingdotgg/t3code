@@ -461,7 +461,7 @@ export function snoozeWakeLabel(
   return snoozeTimeLeft(wakeMs, nowMs, resolve).remaining;
 }
 
-export function snoozeTimeLeft(wakeMs: number, nowMs: number, resolve: M) {
+function snoozeTimeLeft(wakeMs: number, nowMs: number, resolve: M) {
   // Count clock minutes: callers pass a minute-floored or live `now`, and durations keep seconds.
   const minutes = Math.max(1, Math.floor(wakeMs / 60_000) - Math.floor(nowMs / 60_000));
   if (minutes < 60) return { minutes, remaining: resolve(msg`${{ minutes: String(minutes) }}m`) };
@@ -471,6 +471,29 @@ export function snoozeTimeLeft(wakeMs: number, nowMs: number, resolve: M) {
   }
   const days = Math.ceil(minutes / (24 * 60));
   return { days, remaining: resolve(msg`${{ days: String(days) }}d`) };
+}
+
+/**
+ * "Snoozed, 3h left", or null without a set wake time ahead. The unit picks the message because
+ * languages such as Polish and Russian agree the verb with its gender as well as the count.
+ */
+export function snoozeRemainingLabel(
+  snoozedUntil: string | null,
+  options: { readonly now: string },
+  resolve: M = mSource,
+): string | null {
+  if (snoozedUntil === null || isIndefiniteSnooze(snoozedUntil)) return null;
+  const wakeMs = Date.parse(snoozedUntil);
+  const nowMs = Date.parse(options.now);
+  if (!(wakeMs > nowMs)) return null;
+  const { minutes, hours, days, remaining } = snoozeTimeLeft(wakeMs, nowMs, resolve);
+  if (minutes !== undefined) {
+    return resolve(msg`Snoozed, ${plural({ minutes }, { other: part`${{ remaining }} left` })}`);
+  }
+  if (hours !== undefined) {
+    return resolve(msg`Snoozed, ${plural({ hours }, { other: part`${{ remaining }} left` })}`);
+  }
+  return resolve(msg`Snoozed, ${plural({ days }, { other: part`${{ remaining }} left` })}`);
 }
 
 export type CustomSnoozeInput =

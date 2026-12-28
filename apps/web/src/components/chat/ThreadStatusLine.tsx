@@ -1,5 +1,5 @@
-import { isIndefiniteSnooze, snoozeTimeLeft } from "@t3tools/client-runtime/state/thread-settled";
-import { part, plural, useGT, useMessages } from "gt-react";
+import { snoozeRemainingLabel } from "@t3tools/client-runtime/state/thread-settled";
+import { useGT, useMessages } from "gt-react";
 import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -41,18 +41,9 @@ export function SnoozedThreadStatusLine(props: {
   const messages = useMessages();
   const nowMinute = useNowMinute();
   // Same rounding as the sidebar's snoozed shelf, so both read the same hour.
-  const now = Date.parse(`${nowMinute}:00.000Z`);
-  const wake = Date.parse(props.snoozedUntil ?? "");
-  let label = gt({ context: "thread status" })`Snoozed`;
-  if (props.snoozedUntil && !isIndefiniteSnooze(props.snoozedUntil) && wake > now) {
-    const { minutes, hours, days, remaining } = snoozeTimeLeft(wake, now, messages);
-    label =
-      minutes !== undefined
-        ? gt`Snoozed, ${plural({ minutes }, { other: part`${{ remaining }} left` })}`
-        : hours !== undefined
-          ? gt`Snoozed, ${plural({ hours }, { other: part`${{ remaining }} left` })}`
-          : gt`Snoozed, ${plural({ days }, { other: part`${{ remaining }} left` })}`;
-  }
+  const label =
+    snoozeRemainingLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, messages) ??
+    gt({ context: "thread status" })`Snoozed`;
   return (
     <ThreadStatusLine
       icon={<AlarmClockIcon />}
