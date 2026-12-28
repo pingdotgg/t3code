@@ -28,8 +28,8 @@ import {
   PullRequestRowLines,
 } from "./PullRequestListRow";
 import { PullRequestPrivateMark } from "./PullRequestDetailLayout";
+import { PullRequestLabelChip } from "./PullRequestLabelChip";
 import {
-  PullRequestLabelChip,
   resolvePullRequestConflict,
   resolvePullRequestState,
   reviewDecisionPresentation,

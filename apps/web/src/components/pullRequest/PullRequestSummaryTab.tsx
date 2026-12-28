@@ -61,11 +61,11 @@ import {
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { PullRequestLabelChip } from "./PullRequestLabelChip";
 import {
   PullRequestActorLabel,
   PullRequestCheckStatusIcon,
   pullRequestCheckStatusLabel,
-  PullRequestLabelChip,
   PullRequestReviewDecisionGlyph,
   PullRequestReviewOutcomeBadge,
   pullRequestReviewOutcomeLabel,

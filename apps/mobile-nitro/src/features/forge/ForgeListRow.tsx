@@ -166,7 +166,7 @@ export const PullRequestAvatar = memo(function PullRequestAvatar(props: {
 /** apps/mobile's ListRowLabel: a label as list rows show it, small, tinted by its color, truncating. */
 const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
   readonly label: { readonly name: string; readonly color: string | null } | undefined;
-  readonly labelTitle: ((name: string) => string) | undefined;
+  readonly title: string | undefined;
   readonly gapBefore?: boolean;
 }) {
   const theme = useTheme();
@@ -193,7 +193,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         iosRenderer="core-text"
         layout={visible && styles ? LABEL_TEXT_GAP_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
       >
-        {label ? (props.labelTitle?.(label.name) ?? label.name) : ""}
+        {props.title ?? label?.name ?? ""}
       </Text>
     </View>
   );
@@ -282,8 +282,12 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
         </Text>
         <View layout={hasFooter ? FOOTER_ROW_LAYOUT : COLLAPSED_FOOTER_LAYOUT}>
           <View layout={LABELS_ROW_LAYOUT}>
-            <ListRowLabelSlot labelTitle={labelTitle} label={labels[0]} />
-            <ListRowLabelSlot labelTitle={labelTitle} label={labels[1]} gapBefore />
+            <ListRowLabelSlot label={labels[0]} title={labels[0] && labelTitle?.(labels[0].name)} />
+            <ListRowLabelSlot
+              label={labels[1]}
+              title={labels[1] && labelTitle?.(labels[1].name)}
+              gapBefore
+            />
             <Text
               fontSize={11}
               color={theme.tertiary}

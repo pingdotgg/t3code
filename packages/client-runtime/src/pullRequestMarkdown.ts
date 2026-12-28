@@ -728,12 +728,10 @@ export function githubEmojiSearchQueries(query: string) {
 export function githubEmojiAliases(
   text: string,
 ): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
-  if (!text.includes(":")) return [];
-  const emojis = githubEmojis();
   const found: { index: number; text: string; emoji: string }[] = [];
   let end = 0;
   for (const match of text.matchAll(githubEmojiAlias)) {
-    const emoji = emojis.get(match[1]!);
+    const emoji = githubEmojis().get(match[1]!);
     if (emoji === undefined || match.index < end) continue;
     end = match.index + match[0].length + 1;
     found.push({ index: match.index, text: `${match[0]}:`, emoji });

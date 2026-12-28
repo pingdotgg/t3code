@@ -13,10 +13,8 @@ import {
   PullRequestRowAuthor,
   PullRequestRowLines,
 } from "../pullRequest/PullRequestListRow";
-import {
-  PullRequestLabelChip,
-  PullRequestActorAvatar,
-} from "../pullRequest/pullRequestPresentation";
+import { PullRequestLabelChip } from "../pullRequest/PullRequestLabelChip";
+import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 export type IssueRowTarget = Pick<

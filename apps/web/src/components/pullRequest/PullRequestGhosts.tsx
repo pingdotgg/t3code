@@ -32,10 +32,10 @@ import {
   PullRequestDetailTabBar,
   PullRequestDetailTitleRow,
 } from "./PullRequestDetailLayout";
+import { PullRequestLabelChip } from "./PullRequestLabelChip";
 import {
   PullRequestActorLabel,
   PullRequestDiffStat,
-  PullRequestLabelChip,
   pullRequestChecksStatePresentation,
   resolvePullRequestState,
 } from "./pullRequestPresentation";

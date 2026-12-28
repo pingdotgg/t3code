@@ -79,9 +79,9 @@ import {
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
+import { PullRequestLabelChip } from "../pullRequest/PullRequestLabelChip";
 import {
   PullRequestActorLabel,
-  PullRequestLabelChip,
   PullRequestMetaLine,
   PullRequestStateGlyph,
 } from "../pullRequest/pullRequestPresentation";
