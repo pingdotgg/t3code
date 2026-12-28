@@ -295,6 +295,9 @@ const prepare = (sql, cached) => {
   statements.set(sql, entry);
   return entry;
 };
+// SQLite ends a transaction itself on errors such as a full disk. Until the caller's ROLLBACK,
+// later statements must fail instead of committing outside it.
+let inTransaction = false;
 parentPort.on("message", (request) => {
   if (request.type === "close") {
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
@@ -312,6 +315,8 @@ parentPort.on("message", (request) => {
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
     operation = "execute";
+    if (sql === "ROLLBACK") inTransaction = false;
+    if (inTransaction && db.isTransaction === false) throw new Error("no transaction is active");
     if (request.atomic) {
       db.exec("BEGIN IMMEDIATE");
       atomic = true;
@@ -374,6 +379,7 @@ parentPort.on("message", (request) => {
       db.exec("COMMIT");
       atomic = false;
     }
+    inTransaction = db.isTransaction;
     if (counts) parentPort.postMessage({ id, rows, counts });
     else parentPort.postMessage({ id, rows: canceled() ? [] : rows });
   } catch (error) {
@@ -1185,6 +1191,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
     const statementFor = (sql: string, params: ReadonlyArray<unknown>) =>
       hasLargeBinding(params) ? prepare(sql) : Cache.get(prepareCache, sql);
 
+    // See the same flag in the worker source.
+    let inTransaction = false;
     const runStatement = (
       statement: NodeSqlite.StatementSync,
       params: ReadonlyArray<unknown>,
@@ -1194,6 +1202,10 @@ const make = Effect.fn("makeWithDatabase")(function* (
         let arrays = false;
         let result: Exit.Exit<ReadonlyArray<unknown>, SqlError.SqlError>;
         try {
+          if (statement.sourceSQL === "ROLLBACK") inTransaction = false;
+          if (inTransaction && db.isTransaction === false) {
+            throw new Error("no transaction is active");
+          }
           statement.setReadBigInts(Boolean(Context.get(fiber.context, Client.SafeIntegers)));
           if (hasRows(statement)) {
             arrays = mode === "values";
@@ -1209,6 +1221,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
               mode === "raw" ? (value as unknown as ReadonlyArray<unknown>) : [],
             );
           }
+          inTransaction = db.isTransaction;
         } catch (cause) {
           result = Exit.fail(
             new SqlError.SqlError({

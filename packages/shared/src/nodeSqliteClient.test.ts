@@ -1014,3 +1014,36 @@ it.effect("fails with the statement error when SQLite already rolled the transac
     assert.isFalse(Exit.hasDies(exit), String(exit));
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect.each([false, true])(
+  "fails the commit when a nested failure rolled the whole transaction back (worker=%s)",
+  (writerWorker) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const filename = path.join(directory, "state.sqlite");
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE saved(id INTEGER)`;
+        yield* sql`CREATE TABLE blobs(value BLOB)`;
+        yield* sql`PRAGMA max_page_count = 20`;
+        const isolated = <A, E, R>(unit: Effect.Effect<A, E, R>) =>
+          Effect.exit(sql.withTransaction(unit));
+        const exit = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* isolated(sql`INSERT INTO saved VALUES (1)`);
+              const full = yield* isolated(sql`INSERT INTO blobs VALUES (randomblob(400000))`);
+              assert.isTrue(Exit.isFailure(full));
+              yield* isolated(sql`INSERT INTO saved VALUES (3)`);
+            }),
+          )
+          .pipe(Effect.exit);
+        assert.deepEqual(yield* sql`SELECT id FROM saved`.values, []);
+        assert.isTrue(Exit.hasFails(exit), String(exit));
+        yield* sql.withTransaction(sql`INSERT INTO saved VALUES (4)`);
+        assert.deepEqual(yield* sql`SELECT id FROM saved`.values, [[4]]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
