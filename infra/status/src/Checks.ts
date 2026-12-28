@@ -106,10 +106,11 @@ const make = Effect.gen(function* () {
               .prepare(
                 `INSERT INTO services (service, checked_at, recent, state) VALUES (?, ?, ?, ?)
                  ON CONFLICT DO UPDATE SET checked_at = excluded.checked_at, recent = excluded.recent, state = excluded.state
-                 WHERE excluded.checked_at > services.checked_at`,
+                 WHERE excluded.checked_at > services.checked_at AND services.checked_at = ?`,
               )
-              .bind(service, minute, recent, state),
-            // Counts the minute only when the row above accepted it.
+              .bind(service, minute, recent, state, before?.checked_at ?? null),
+            // Counts the minute only when the row above accepted it. It refuses a repeated minute, and
+            // one that was worked out from a row another run has replaced since.
             database
               .prepare(
                 `INSERT INTO days (service, day, checks, problems, down) SELECT ?, ?, 1, ?, ? WHERE changes() = 1

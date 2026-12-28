@@ -42,8 +42,9 @@ Two Workers share one D1 database:
   site.
 
 `status.json` is what the apps will read. `connect.state` is `problems` or `down` when a maintainer
-says so, `working` when the last check was fine, and `unknown` otherwise. Problems outside T3 Connect
-appear only under `incidents`, so an app can't mistake them for a T3 Connect outage.
+says so. Otherwise it is `working` while the T3 Connect row says so, which one bad minute doesn't
+change, and `unknown` in every other case. Problems outside T3 Connect appear only under `incidents`,
+so an app can't mistake them for a T3 Connect outage.
 
 ## Deploy
 
