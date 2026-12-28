@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -180,6 +181,7 @@ const run = Effect.fn("Story.run")(function* (
   };
 
   const workers = yield* FiberSet.make<void, never>();
+  const editorConnections = new Map<string, Scope.Closeable>();
   let workerFailure: string | undefined;
   const startWorker = Effect.suspend(() => {
     const handoff = quiescence.tracker.enqueue();
@@ -427,6 +429,25 @@ const run = Effect.fn("Story.run")(function* (
             actual: String(active),
           });
         }
+        return;
+      }
+      case "EditorConnection": {
+        const open = editorConnections.get(step.connection);
+        if (!step.open) {
+          if (open !== undefined) yield* Scope.close(open, Exit.void);
+          return yield* settle;
+        }
+        const { runs } = yield* orchestrator
+          .getThreadProjection(step.threadId)
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        const held = runs.find((run) => run.editHoldId !== undefined);
+        if (held?.editHoldId === undefined)
+          return yield* new StepFailed({ message: "no message is held for editing" });
+        const connection = yield* Scope.make();
+        editorConnections.set(step.connection, connection);
+        yield* orchestrator
+          .leaseEditHold({ threadId: step.threadId, runId: held.id, holdId: held.editHoldId })
+          .pipe(Scope.provide(connection));
         return;
       }
       case "ResumeQueuedRuns": {

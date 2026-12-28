@@ -133,14 +133,16 @@ describe("resolveQueuedEditPayload", () => {
   });
 });
 
+const holder = { sessionGeneration: Atom.make(1), set: async () => "accepted" as const };
+
 describe("beginQueuedRunEdit", () => {
-  it("silently drops an untouched edit when its run starts", () => {
+  it("silently drops an untouched edit when its run starts", async () => {
     const threadKey = "env-exit:thread-untouched";
     const runId = RunId.make("run-1");
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs, async () => true);
+    await beginQueuedRunEdit(threadKey, edit([]), runs, holder);
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
 
@@ -157,7 +159,7 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs, async () => true);
+    await beginQueuedRunEdit(threadKey, edit([]), runs, holder);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "revised");
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
@@ -178,7 +180,7 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs, async () => true);
+    await beginQueuedRunEdit(threadKey, edit([]), runs, holder);
     const paste = startComposerDraftOperation(queuedEditDraftKey(threadKey, runId));
     paste.startAttachmentImport();
 
@@ -199,7 +201,7 @@ describe("beginQueuedRunEdit", () => {
       { id: runId, status: "queued" },
     ]);
     setComposerDraftText(threadKey, "other work");
-    beginQueuedRunEdit(threadKey, edit([]), runs, async () => true);
+    await beginQueuedRunEdit(threadKey, edit([]), runs, holder);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);

@@ -25,7 +25,7 @@ import {
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
   type QueuedRunsAtom,
-  type SetQueuedRunEditHold,
+  type QueuedRunEditHolder,
 } from "@t3tools/client-runtime/queued-run-edit";
 
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
@@ -71,7 +71,7 @@ export interface QueuedRunEdit {
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
   registry: appAtomRegistry,
   label: "mobile-queued-run-edits",
-  createHoldId: uuidv4,
+  createClientId: uuidv4,
 });
 
 /** Another window or device is editing this queued message. */
@@ -198,14 +198,18 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   );
 }
 
-/** `runs` is the thread's runs; the edit ends when its run leaves the queue. */
-export function beginQueuedRunEdit(
+/**
+ * Opens a queued message in the composer once the server agrees to keep it queued; until then the
+ * composer stays as it was. `runs` is the thread's runs; the edit ends when its run leaves the queue.
+ */
+export async function beginQueuedRunEdit(
   threadKey: string,
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
-  setHold: SetQueuedRunEditHold,
-): void {
-  if (isQueuedRunEditSaving(threadKey)) return;
+  holder: QueuedRunEditHolder,
+): Promise<"opened" | "refused" | "unreachable" | "busy"> {
+  const hold = await queuedRunEdits.acquireHold(threadKey, edit.runId, holder);
+  if (typeof hold === "string") return hold;
   const previous = getQueuedRunEdit(threadKey);
   if (previous !== null && previous.runId !== edit.runId) {
     clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
@@ -232,8 +236,9 @@ export function beginQueuedRunEdit(
   queuedRunEdits.begin(
     threadKey,
     { ...edit, originalText },
-    { runs, setHold, onRunLeftQueue: exitQueuedRunEdit },
+    { runs, hold, onRunLeftQueue: exitQueuedRunEdit },
   );
+  return "opened";
 }
 
 export function removeQueuedRunEditAttachment(threadKey: string, attachmentId: string): void {

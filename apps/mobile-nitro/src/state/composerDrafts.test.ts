@@ -223,6 +223,7 @@ vi.mock("../features/voice/voiceSession.ts", () => ({
 vi.mock("../i18n/messages.ts", () => ({}));
 vi.mock("./environments.ts", () => ({
   environmentCatalog: {
+    sessionGenerationAtom: () => Atom.make(1),
     catalogValueAtom: Atom.make({ entries: new Map([["destination", { enabled: true }]]) }),
   },
 }));
@@ -266,12 +267,12 @@ const {
   waitForReviewCommentsLoaded,
 } = await import("./reviewComments.ts");
 
-it("keeps a queued message's existing mention when the run starts during the edit", () => {
+it("keeps a queued message's existing mention when the run starts during the edit", async () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
   const threadKey = composerDraftKey(target);
-  beginQueuedRunEdit(target, {
+  await beginQueuedRunEdit(target, {
     runId,
     messageId: MessageId.make("message"),
     originalText: text,

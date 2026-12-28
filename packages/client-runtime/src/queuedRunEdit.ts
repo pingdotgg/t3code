@@ -105,15 +105,26 @@ export function withoutRemovedScreenshots(
   });
 }
 
-/** Resolves false when the hold was refused or the request never arrived, so it can be asked again. */
-export type SetQueuedRunEditHold = (holdId: string, held: boolean) => Promise<boolean>;
+/** `unsupported` is a server without holds, where an edit opens as it always did. */
+export type QueuedRunEditHoldAnswer = "accepted" | "refused" | "unreachable" | "unsupported";
+
+/** Holds or releases one queued message, and tells when the environment has a new connection. */
+export interface QueuedRunEditHolder {
+  readonly set: (holdId: string, held: boolean) => Promise<QueuedRunEditHoldAnswer>;
+  readonly sessionGeneration: Atom.Atom<number>;
+}
+
+/** The server's agreement to keep a message queued, without which its edit does not open. */
+export interface QueuedRunEditHold extends QueuedRunEditHolder {
+  readonly id: string;
+}
 
 const HOLD_RETRY_MS = 2_000;
 const HOLD_RELEASE_ATTEMPTS = 5;
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
 /** Holds or releases one queued message through the client's own command. */
-export function makeSetQueuedRunEditHold<E>(input: {
+export function makeQueuedRunEditHolder<E>(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly command: AtomCommand<
     {
@@ -123,41 +134,42 @@ export function makeSetQueuedRunEditHold<E>(input: {
     boolean,
     E
   >;
+  readonly sessionGenerationAtom: (environmentId: EnvironmentId) => Atom.Atom<number>;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
-}): SetQueuedRunEditHold {
+}): QueuedRunEditHolder {
   const { registry, command, environmentId, threadId, runId } = input;
-  return async (holdId, held) => {
-    const result = await runAtomCommand(
-      registry,
-      command,
-      { environmentId, input: { threadId, runId, holdId, held } },
-      { reportFailure: false },
-    );
-    if (result._tag === "Success") return result.value;
-    // Any other failure is a server too old to know holds.
-    return !(
-      isLostTransportCause(result.cause) ||
-      result.cause.reasons.some((reason) => reason._tag === "Fail" && isUnavailable(reason.error))
-    );
+  return {
+    sessionGeneration: input.sessionGenerationAtom(environmentId),
+    set: async (holdId, held) => {
+      const result = await runAtomCommand(
+        registry,
+        command,
+        { environmentId, input: { threadId, runId, holdId, held } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Success") return result.value ? "accepted" : "refused";
+      return isLostTransportCause(result.cause) ||
+        result.cause.reasons.some((reason) => reason._tag === "Fail" && isUnavailable(reason.error))
+        ? "unreachable"
+        : "unsupported";
+    },
   };
-}
-
-interface HoldState {
-  readonly id: string;
-  requested: boolean;
-  /** The hold last seen on the run, so losing it (a dropped connection) is noticed. */
-  seen: string | undefined;
 }
 
 interface ExitWatch<E> {
   readonly runs: QueuedRunsAtom;
   readonly runId: RunId;
-  readonly setHold: SetQueuedRunEditHold;
-  readonly hold: HoldState;
+  /** Null for an edit of a message that already left the queue, which only settles. */
+  readonly hold: QueuedRunEditHold | null;
+  /** The hold last seen on the run, so losing it (a dropped connection) is noticed. */
+  seen: string | undefined;
+  /** The last claim made after opening, while the server has not answered it. */
+  claiming: Promise<unknown> | null;
   readonly onRunLeftQueue: (threadKey: string, edit: E, originalSent: boolean) => void;
   cancel: (() => void) | null;
+  stopSession: (() => void) | null;
 }
 
 /**
@@ -170,7 +182,8 @@ export type FinishQueuedRunEditSave = (succeeded: boolean) => boolean;
 export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(options: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly label: string;
-  readonly createHoldId: () => string;
+  /** Unique to this window or app; it starts every hold id made here. */
+  readonly createClientId: () => string;
 }) {
   const { registry } = options;
   const atom = Atom.make<Readonly<Record<string, E>>>({}).pipe(
@@ -181,8 +194,11 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     Atom.keepAlive,
     Atom.withLabel(`${options.label}-saving`),
   );
-  // A hold outlives its edit until the server answers, so an ended edit's id is still ours.
-  const ownHoldIds = new Set<string>();
+  // A hold outlives its edit until the server answers, so an ended edit's id must stay ours.
+  let clientId: string | undefined;
+  let holdCount = 0;
+  const ownPrefix = () => `${(clientId ??= options.createClientId())}:`;
+  const acquiring = new Set<string>();
   // Each begin creates a new watch, so the watch is the edit's identity.
   const watches = new Map<string, ExitWatch<E>>();
 
@@ -217,53 +233,51 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     watch.cancel = null;
   };
 
-  const newHold = (): HoldState => {
-    const id = options.createHoldId();
-    ownHoldIds.add(id);
-    return { id, requested: false, seen: undefined };
-  };
-
   /** Another window or device is editing this queued message. */
   const isHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
-    run.editHoldId !== undefined && !ownHoldIds.has(run.editHoldId);
+    run.editHoldId !== undefined && !run.editHoldId.startsWith(ownPrefix());
 
-  // Asks once, then again only when a hold it saw is gone or the request failed, so a server without
-  // holds is not asked on every update. A refusal is followed by the other edit's hold, which is
-  // waited for once seen.
+  // Asks again for a hold the server may drop: it lasts only as long as the connection it came over.
+  const claim = (watch: ExitWatch<E>) => {
+    if (watch.hold === null) return;
+    const claiming = watch.hold.set(watch.hold.id, true).then(() => {
+      if (watch.claiming === claiming) watch.claiming = null;
+    });
+    watch.claiming = claiming;
+  };
+
   const keepHold = (runs: ReadonlyArray<QueuedRunStatus> | null, watch: ExitWatch<E>) => {
     const run = runs?.find((candidate) => candidate.id === watch.runId);
     if (run === undefined) return;
-    const { hold } = watch;
-    const wants = run.editHoldId === undefined && (!hold.requested || hold.seen !== undefined);
-    hold.seen = run.editHoldId;
-    if (!wants) return;
-    hold.requested = true;
-    void watch.setHold(hold.id, true).then((settled) => {
-      if (settled) return;
+    const lost = run.editHoldId === undefined && watch.seen !== undefined;
+    watch.seen = run.editHoldId;
+    if (lost) claim(watch);
+  };
+
+  // The server also releases it after the connection closes, so this only outlasts a passing error.
+  const releaseHold = (
+    { hold, runs, runId }: Pick<ExitWatch<E>, "hold" | "runs" | "runId">,
+    attemptsLeft = HOLD_RELEASE_ATTEMPTS,
+  ) => {
+    if (hold === null) return;
+    void hold.set(hold.id, false).then((answer) => {
+      if (answer === "accepted" || answer === "unsupported" || attemptsLeft <= 1) return;
       // oxlint-disable-next-line effecttsgo/global-timers -- the store is a plain registry object that runs outside an Effect fiber
       setTimeout(() => {
-        if (hold.seen !== undefined) return;
-        hold.requested = false;
-        // A save or an ended edit has no subscription; a save that fails asks when it resumes.
-        if (watch.cancel !== null) keepHold(registry.get(watch.runs), watch);
+        const current = registry.get(runs);
+        const run = current?.find((candidate) => candidate.id === runId);
+        if (current === null || (run?.status === "queued" && run.editHoldId === hold.id))
+          releaseHold({ hold, runs, runId }, attemptsLeft - 1);
       }, HOLD_RETRY_MS);
     });
   };
 
-  // The server also releases it when the connection closes, so this only outlasts a passing error.
-  const releaseHold = (watch: ExitWatch<E>, attemptsLeft = HOLD_RELEASE_ATTEMPTS) => {
-    const { hold } = watch;
-    if (!hold.requested) return;
-    void watch.setHold(hold.id, false).then((released) => {
-      if (released || attemptsLeft <= 1) return;
-      // oxlint-disable-next-line effecttsgo/global-timers -- the store is a plain registry object that runs outside an Effect fiber
-      setTimeout(() => {
-        const runs = registry.get(watch.runs);
-        const run = runs?.find((candidate) => candidate.id === watch.runId);
-        if (runs === null || (run?.status === "queued" && run.editHoldId === hold.id))
-          releaseHold(watch, attemptsLeft - 1);
-      }, HOLD_RETRY_MS);
-    });
+  const stopWatch = (threadKey: string) => {
+    const watch = watches.get(threadKey);
+    if (watch === undefined) return;
+    unsubscribe(watch);
+    watch.stopSession?.();
+    watches.delete(threadKey);
   };
 
   const subscribe = (threadKey: string, watch: ExitWatch<E>) => {
@@ -273,8 +287,7 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
         keepHold(runs, watch);
         return;
       }
-      unsubscribe(watch);
-      watches.delete(threadKey);
+      stopWatch(threadKey);
       const edit = get(threadKey);
       if (edit === null || edit.runId !== watch.runId) return;
       write(threadKey, null);
@@ -288,20 +301,13 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     check(registry.get(watch.runs));
   };
 
-  const stopWatch = (threadKey: string) => {
-    const watch = watches.get(threadKey);
-    if (watch === undefined) return;
-    unsubscribe(watch);
-    watches.delete(threadKey);
-  };
-
   return {
     atom,
     /** Thread keys whose edit has a save in flight. */
     savingAtom,
     get,
     /** Names the open edit's hold, which a save must own when the message is held. */
-    holdId: (threadKey: string) => watches.get(threadKey)?.hold.id,
+    holdId: (threadKey: string) => watches.get(threadKey)?.hold?.id,
     isHeldElsewhere,
     /** True once the agent is free and only the edit open here keeps its message from being sent. */
     holdsIdleAgent(
@@ -320,35 +326,72 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       return next?.id === runId && next.editHoldId !== undefined && !isHeldElsewhere(next);
     },
     /**
-     * Starts an edit in place of any open one and holds its message in the queue. False, changing
-     * nothing, while a save is in flight. If the run leaves the queue anyway, now or later, the
-     * edit is removed and `onRunLeftQueue` receives it.
+     * Asks the server to keep a message queued before its edit opens: until then the original could
+     * be sent under the user's hands. `busy` when the thread is already opening or saving an edit.
+     */
+    async acquireHold(
+      threadKey: string,
+      runId: RunId,
+      holder: QueuedRunEditHolder,
+    ): Promise<QueuedRunEditHold | "refused" | "unreachable" | "busy"> {
+      if (isSaving(threadKey) || acquiring.has(threadKey)) return "busy";
+      const open = watches.get(threadKey);
+      if (open?.runId === runId && open.hold !== null) return open.hold;
+      acquiring.add(threadKey);
+      const hold = { ...holder, id: `${ownPrefix()}${++holdCount}` };
+      let answer: QueuedRunEditHoldAnswer;
+      let reconnected: boolean;
+      const stop = registry.subscribe(holder.sessionGeneration, () => {
+        reconnected = true;
+      });
+      do {
+        reconnected = false;
+        answer = await holder.set(hold.id, true);
+      } while (reconnected && (answer === "accepted" || answer === "unreachable"));
+      stop();
+      acquiring.delete(threadKey);
+      return answer === "refused" || answer === "unreachable" ? answer : hold;
+    },
+    /**
+     * Starts an edit in place of any open one. False, changing nothing, while a save is in flight.
+     * If the run leaves the queue anyway, now or later, the edit is removed and `onRunLeftQueue`
+     * receives it.
      */
     begin(
       threadKey: string,
       edit: E,
       watch: {
         readonly runs: QueuedRunsAtom;
-        readonly setHold: SetQueuedRunEditHold;
+        readonly hold: QueuedRunEditHold | null;
         /** `originalSent` is false when the run was removed, failed, or steered into another run. */
         readonly onRunLeftQueue: (threadKey: string, edit: E, originalSent: boolean) => void;
       },
     ): boolean {
-      if (isSaving(threadKey)) return false;
+      if (isSaving(threadKey)) {
+        releaseHold({ ...watch, runId: edit.runId });
+        return false;
+      }
       const previous = watches.get(threadKey);
-      const reopened = previous?.runId === edit.runId;
       stopWatch(threadKey);
       write(threadKey, edit);
       const next: ExitWatch<E> = {
         ...watch,
         runId: edit.runId,
-        hold: reopened ? previous.hold : newHold(),
+        seen: undefined,
+        claiming: null,
         cancel: null,
+        stopSession: null,
       };
       watches.set(threadKey, next);
+      if (watch.hold !== null) {
+        // A better route or a reconnect brings a new connection, and the hold must move to it. During
+        // a save it would outlive the edit; a save that fails claims it again.
+        next.stopSession = registry.subscribe(watch.hold.sessionGeneration, () => {
+          if (!isSaving(threadKey)) claim(next);
+        });
+      }
       subscribe(threadKey, next);
-      // After the new hold: releasing first could let the queue start the message just opened.
-      if (previous !== undefined && !reopened) releaseHold(previous);
+      if (previous !== undefined && previous.hold?.id !== watch.hold?.id) releaseHold(previous);
       return true;
     },
     update(threadKey: string, f: (edit: E) => E) {
@@ -382,11 +425,13 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
         setSaving(threadKey, false);
         if (watches.get(threadKey) !== watch) return false;
         if (succeeded) {
-          // The server released the hold with the save.
+          // The server released the hold with the save, unless a claim made before it lands later.
+          void watch.claiming?.then(() => releaseHold(watch));
           stopWatch(threadKey);
           write(threadKey, null);
           return true;
         }
+        claim(watch);
         subscribe(threadKey, watch);
         return watches.get(threadKey) === watch;
       };

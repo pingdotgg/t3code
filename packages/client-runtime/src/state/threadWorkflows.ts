@@ -60,7 +60,7 @@ export interface ThreadQueueWorkflowState {
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
   readonly canSendNow: boolean;
-  /** The provider hit its usage limit, so the queue does not start by itself. */
+  /** The usage limit, not the edit, keeps a message held for editing from starting. */
   readonly usageLimited: boolean;
 }
 
@@ -305,6 +305,7 @@ export function deriveThreadQueueWorkflowState(
       (hasSteerableProviderTurn && canSteer),
     promoteSkipsCompaction,
     usageLimited:
+      queuedRuns.some(({ run }) => run.editHoldId !== undefined) &&
       usageLimitRunPresentedAsLatest(
         projection.runs,
         projection.turnItems,

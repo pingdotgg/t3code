@@ -87,6 +87,18 @@ vi.mock("../../hooks/useSettings", () => ({
 
 const runsKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
+vi.mock("../../connection/catalog", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../connection/catalog")>();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...original,
+    environmentCatalog: {
+      ...original.environmentCatalog,
+      sessionGenerationAtom: () => Atom.make(1),
+    },
+  };
+});
+
 vi.mock("../../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
   const key = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;

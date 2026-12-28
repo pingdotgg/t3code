@@ -84,6 +84,7 @@ vi.mock("./registry.ts", () => ({
   },
 }));
 vi.mock("./environments.ts", () => ({
+  environmentCatalog: { sessionGenerationAtom: () => Atom.make(1) },
   environmentPresentations: { connectionPhaseAtom: (id: string) => phaseAtoms.get(id) },
 }));
 vi.mock("./server.ts", () => ({
@@ -483,7 +484,7 @@ it("saves without the queued file and mention whose chips were deleted", async (
   } as const;
   const mention = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Other");
   const originalText = `Summarize ${[record, mention].map(formatComposerContextReference).join(" ")}`;
-  beginQueuedRunEdit(ref, {
+  await beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),
     originalText,

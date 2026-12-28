@@ -8,6 +8,8 @@ import {
   makeQueuedRunsAtom,
   resolveQueuedEditExit,
   type QueuedRunStatus,
+  type QueuedRunEditHold,
+  type QueuedRunEditHoldAnswer,
 } from "./queuedRunEdit.ts";
 
 const RUN = RunId.make("run-1");
@@ -18,29 +20,39 @@ const queued = (status = "queued", editHoldId?: string): ReadonlyArray<QueuedRun
 function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
   const registry = AtomRegistry.make();
   const runs = Atom.make<ReadonlyArray<QueuedRunStatus> | null>(initialRuns);
-  let holdCount = 0;
+  const sessionGeneration = Atom.make(1);
   const store = makeQueuedRunEditStore<{ readonly runId: RunId; readonly text: string }>({
     registry,
     label: "test-queued-run-edits",
-    createHoldId: () => `hold-${++holdCount}`,
+    createClientId: () => "me",
   });
   const holds: string[] = [];
-  const arrives = { current: true };
+  const answer: { current: QueuedRunEditHoldAnswer | Promise<QueuedRunEditHoldAnswer> } = {
+    current: "accepted",
+  };
   const exits: Array<{ threadKey: string; text: string }> = [];
-  const begin = (runId = RUN) =>
+  const open = async (runId = RUN) => {
+    const hold = await store.acquireHold("env:thread", runId, {
+      sessionGeneration,
+      set: async (holdId, held) => {
+        holds.push(`${held ? "hold" : "release"} ${runId} ${holdId}`);
+        return answer.current;
+      },
+    });
+    if (typeof hold === "string") return hold;
+    return begin(runId, hold);
+  };
+  const begin = (runId = RUN, hold: QueuedRunEditHold | null = null) =>
     store.begin(
       "env:thread",
       { runId, text: "draft" },
       {
         runs,
-        setHold: async (holdId, held) => {
-          holds.push(`${held ? "hold" : "release"} ${runId} ${holdId}`);
-          return arrives.current;
-        },
+        hold,
         onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }),
       },
     );
-  return { registry, runs, store, exits, holds, arrives, begin };
+  return { registry, runs, sessionGeneration, store, exits, holds, answer, begin, open };
 }
 
 describe("resolveQueuedEditExit", () => {
@@ -111,47 +123,64 @@ describe("makeQueuedRunEditStore", () => {
 });
 
 describe("the hold on an edited message", () => {
-  it("asks for the hold once and takes it back when a dropped connection released it", () => {
-    const { registry, runs, store, holds, begin } = setup();
-    begin();
-    registry.set(runs, queued());
-    // A server without holds, or one that refused, never shows one and is not asked again.
-    expect(holds).toEqual(["hold run-1 hold-1"]);
-    registry.set(runs, queued("queued", "hold-1"));
-    registry.set(runs, queued());
-    expect(holds.slice(1)).toEqual(["hold run-1 hold-1"]);
-    store.end("env:thread");
-    expect(holds.slice(2)).toEqual(["release run-1 hold-1"]);
+  it("opens the edit only once the server holds the message", async () => {
+    const { store, answer, open } = setup();
+    const accepted = Promise.withResolvers<QueuedRunEditHoldAnswer>();
+    answer.current = accepted.promise;
+    const opening = open();
+    expect(await open()).toBe("busy");
+    expect(store.get("env:thread")).toBeNull();
+    accepted.resolve("accepted");
+    expect(await opening).toBe(true);
+    expect(store.get("env:thread")).not.toBeNull();
   });
 
-  it("asks again when it was refused or never reached the server", async () => {
-    vi.useFakeTimers();
-    try {
-      const { registry, runs, holds, arrives, begin } = setup();
-      arrives.current = false;
-      begin();
-      arrives.current = true;
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(holds).toEqual(["hold run-1 hold-1", "hold run-1 hold-1"]);
-      registry.set(runs, queued("queued", "hold-1"));
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(holds).toHaveLength(2);
-    } finally {
-      vi.useRealTimers();
-    }
+  it.each(["refused", "unreachable"] as const)(
+    "does not open an edit when the hold is %s",
+    async (result) => {
+      const { store, answer, open } = setup();
+      answer.current = result;
+      expect(await open()).toBe(result);
+      expect(store.get("env:thread")).toBeNull();
+      // The next try is not held up by the failed one.
+      answer.current = "accepted";
+      expect(await open()).toBe(true);
+    },
+  );
+
+  it("claims the hold again over a new connection, and when it was lost", async () => {
+    const { registry, runs, sessionGeneration, store, holds, open } = setup();
+    await open();
+    registry.set(runs, queued("queued", "me:1"));
+    registry.set(sessionGeneration, 2);
+    expect(holds).toEqual(["hold run-1 me:1", "hold run-1 me:1"]);
+    registry.set(runs, queued());
+    expect(holds).toHaveLength(3);
+    store.end("env:thread");
+    expect(holds.slice(3)).toEqual(["release run-1 me:1"]);
+    registry.set(sessionGeneration, 3);
+    expect(holds).toHaveLength(4);
+  });
+
+  it("releases a claim that can land after the save it raced", async () => {
+    const { registry, sessionGeneration, store, holds, open } = setup();
+    await open();
+    registry.set(sessionGeneration, 2);
+    store.startSave("env:thread")!(true);
+    await vi.waitFor(() => expect(holds.at(-1)).toBe("release run-1 me:1"));
   });
 
   it("releases again when Cancel failed to, until the message is no longer held", async () => {
     vi.useFakeTimers();
     try {
-      const { registry, runs, store, holds, arrives, begin } = setup();
+      const { registry, runs, store, holds, answer, open } = setup();
       registry.mount(runs);
-      begin();
-      registry.set(runs, queued("queued", "hold-1"));
-      arrives.current = false;
+      await open();
+      registry.set(runs, queued("queued", "me:1"));
+      answer.current = "unreachable";
       store.end("env:thread");
       await vi.advanceTimersByTimeAsync(2_000);
-      expect(holds.slice(1)).toEqual(["release run-1 hold-1", "release run-1 hold-1"]);
+      expect(holds.slice(1)).toEqual(["release run-1 me:1", "release run-1 me:1"]);
       registry.set(runs, queued());
       await vi.advanceTimersByTimeAsync(10_000);
       expect(holds).toHaveLength(3);
@@ -160,22 +189,12 @@ describe("the hold on an edited message", () => {
     }
   });
 
-  it("waits for another device's hold to end instead of competing for it", () => {
-    const { registry, runs, store, holds, begin } = setup(queued("queued", "other"));
-    begin();
-    store.end("env:thread");
-    expect(holds).toEqual([]);
-    begin();
-    registry.set(runs, queued());
-    expect(holds).toEqual(["hold run-1 hold-2"]);
-  });
-
-  it("holds the next message before releasing the one it replaces", () => {
+  it("holds the next message before releasing the one it replaces", async () => {
     const next = RunId.make("run-2");
-    const { holds, begin } = setup([...queued(), { id: next, status: "queued" }]);
-    begin();
-    begin(next);
-    expect(holds).toEqual(["hold run-1 hold-1", "hold run-2 hold-2", "release run-1 hold-1"]);
+    const { holds, open } = setup([...queued(), { id: next, status: "queued" }]);
+    await open();
+    await open(next);
+    expect(holds).toEqual(["hold run-1 me:1", "hold run-2 me:2", "release run-1 me:1"]);
   });
 });
 
@@ -207,13 +226,13 @@ describe("makeQueuedRunsAtom", () => {
     const store = makeQueuedRunEditStore<{ readonly runId: RunId }>({
       registry,
       label: "test-queued-run-edits",
-      createHoldId: () => "hold",
+      createClientId: () => "me",
     });
     const exits: Array<string> = [];
     store.begin(
       "env:thread",
       { runId: RUN },
-      { runs, setHold: async () => true, onRunLeftQueue: (key) => exits.push(key) },
+      { runs, hold: null, onRunLeftQueue: (key) => exits.push(key) },
     );
     return {
       registry,

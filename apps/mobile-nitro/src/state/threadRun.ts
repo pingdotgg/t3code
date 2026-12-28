@@ -3,7 +3,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
-  makeSetQueuedRunEditHold,
+  makeQueuedRunEditHolder,
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
@@ -272,7 +272,7 @@ export interface QueuedRunEdit {
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
   registry: appAtomRegistry,
   label: "nitro-queued-run-edits",
-  createHoldId: randomUUID,
+  createClientId: randomUUID,
 });
 
 /** Another window or device is editing this queued message. */
@@ -462,15 +462,30 @@ export function installMovedThreadDrafts(): () => void {
 }
 
 /**
- * Opens a queued message in the composer, in a draft of its own; the edit ends by itself if the
- * run starts.
+ * Opens a queued message in the composer, in a draft of its own, once the server agrees to keep it
+ * queued; until then the composer stays as it was. The edit ends by itself if the run starts.
  */
-export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
+export async function beginQueuedRunEdit(
+  ref: ThreadRef,
+  edit: QueuedRunEdit,
+): Promise<"opened" | "refused" | "unreachable" | "busy"> {
   const key = threadKey(ref);
-  if (isQueuedRunEditSaving(ref)) return;
+  const hold = await queuedRunEdits.acquireHold(
+    key,
+    edit.runId,
+    makeQueuedRunEditHolder({
+      registry: appAtomRegistry,
+      command: threadEnvironment.holdQueuedRunForEdit,
+      sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+      environmentId: ref.environmentId,
+      threadId: ref.threadId,
+      runId: edit.runId,
+    }),
+  );
+  if (typeof hold === "string") return hold;
   const previous = queuedRunEdits.get(key);
   // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
-  if (previous?.runId === edit.runId) return;
+  if (previous?.runId === edit.runId) return "opened";
   globalVoiceSession.cancel(key);
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
@@ -494,15 +509,10 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
         (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
       ),
     }),
-    setHold: makeSetQueuedRunEditHold({
-      registry: appAtomRegistry,
-      command: threadEnvironment.holdQueuedRunForEdit,
-      environmentId: ref.environmentId,
-      threadId: ref.threadId,
-      runId: edit.runId,
-    }),
+    hold,
     onRunLeftQueue: (_key, left) => exitQueuedRunEdit(ref, left),
   });
+  return "opened";
 }
 
 /** Cancels the edit: its draft goes, and the composer is back on the thread's own. */

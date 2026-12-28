@@ -599,6 +599,28 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect("an edit hold outlives a change of connection, but not its editor", () => {
+    const story = Story.make({ name: "queue-edit-hold-handover" });
+    const t1 = Thread.ref("edit-hold-handover");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "original"), Thread.holdQueued(t1, 0)),
+      Story.editorConnection(t1, "relay", true),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // The agent is idle, so letting go of the hold for a moment would send the original.
+      Story.editorConnection(t1, "relay", false),
+      Story.editorConnection(t1, "direct", true),
+      Story.advance("1 minute"),
+      Story.runs(t1, ["completed", "queued"]),
+      Story.projection(t1, (p) => assert.equal(p.runs[1]?.editHoldId, "editor")),
+
+      Story.editorConnection(t1, "direct", false),
+      Story.advance("1 minute"),
+      Story.turnStarts(t1, "original"),
+    );
+  });
+
   it.effect("Send now and a server start release a queued command held for editing", () => {
     const story = Story.make({ name: "queue-edit-hold-release" });
     const t1 = Thread.ref("edit-hold-release");

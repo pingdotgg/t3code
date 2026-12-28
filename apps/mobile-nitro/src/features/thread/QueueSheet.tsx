@@ -133,6 +133,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // Closes the native sheet once the server-side queue empties after it had runs.
   useEffect(() => {
@@ -168,7 +175,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ),
         ],
       );
-      beginQueuedRunEdit(target, {
+      setBusyRunId(runId);
+      setFailure(null);
+      const opened = await beginQueuedRunEdit(target, {
         runId,
         messageId: entry.messageId,
         originalText,
@@ -179,7 +188,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,
       });
-      uikit().dismissSheet();
+      // The sheet may have been closed while the server answered.
+      if (!mounted.current) return;
+      setBusyRunId(null);
+      if (opened === "opened") uikit().dismissSheet();
+      // A refused message was sent, removed or opened elsewhere, which its row shows by itself.
+      if (opened === "unreachable")
+        setFailure({ reason: m(msg("The environment is not connected.")), move: true });
       return;
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;

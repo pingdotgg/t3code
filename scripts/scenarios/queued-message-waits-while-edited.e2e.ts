@@ -34,6 +34,8 @@ test(
       const editQueued = screen.getByRole("button", "Edit queued message");
       await expect(editQueued).toBeEnabled({ timeout: 60_000 });
       await editQueued.tap();
+      // The edit opens once the server holds the message.
+      await expect(screen.getByText("Editing in the composer")).toBeVisible();
       await screen.getByRole("textbox").fill("Edited queued message");
 
       const databasePath = await runPromise(

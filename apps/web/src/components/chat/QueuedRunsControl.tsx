@@ -109,7 +109,8 @@ export function QueuedRunsControl({
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
-  readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
+  /** Settles once the edit is open, or the server refused to hold its message. */
+  readonly onEditQueuedRun: (request: EditQueuedRunRequest) => Promise<void> | void;
   readonly onCancelEdit: () => void;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
@@ -232,6 +233,12 @@ export function QueuedRunsControl({
     }
   };
 
+  const edit = async (request: EditQueuedRunRequest) => {
+    setBusyRunId(request.runId);
+    await props.onEditQueuedRun(request);
+    setBusyRunId(null);
+  };
+
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
@@ -263,7 +270,7 @@ export function QueuedRunsControl({
       }
       if (!repeat) {
         setShowAll(true);
-        props.onEditQueuedRun({
+        void edit({
           runId: latest.run.id,
           messageId: latest.run.userMessageId,
           text: latest.text,
@@ -512,7 +519,7 @@ export function QueuedRunsControl({
                         }
                         onClick={() => {
                           if (item.runId !== null && item.messageId !== null) {
-                            props.onEditQueuedRun({
+                            void edit({
                               runId: item.runId,
                               messageId: item.messageId,
                               text: item.text,

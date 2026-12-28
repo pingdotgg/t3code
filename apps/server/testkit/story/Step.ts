@@ -71,6 +71,12 @@ export type Step =
       readonly expected: boolean;
     }
   | { readonly _tag: "ResumeQueuedRuns" }
+  | {
+      readonly _tag: "EditorConnection";
+      readonly threadId: ThreadId;
+      readonly connection: string;
+      readonly open: boolean;
+    }
   | { readonly _tag: "FailWrites"; readonly failing: boolean | "refused" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
@@ -174,6 +180,14 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
+
+/** The editor whose hold is on `threadId` opens or closes one of its connections. */
+export const editorConnection = (threadId: ThreadId, connection: string, open: boolean): Step => ({
+  _tag: "EditorConnection",
+  threadId,
+  connection,
+  open,
+});
 
 /** While `failing`, every event write fails with SQLITE_FULL, or with a constraint when "refused". */
 export const failWrites = (failing: boolean | "refused"): Step => ({ _tag: "FailWrites", failing });
