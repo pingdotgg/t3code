@@ -408,6 +408,14 @@ describe("composer rich text document model", () => {
     expect(roundTrip(hunk + "\n- item\nprose").value).toBe(hunk + "\n- item\n\nprose");
   });
 
+  it("reads a list below a cut-off hunk that only adds lines", () => {
+    const { content } = buildDocJson("@@ -0,0 +1,5 @@\n+foo\n\n- item\n- next", () => ({
+      label: "",
+      description: null,
+    }));
+    expect(content.at(-1)).toMatchObject({ type: "bulletList", content: [{}, {}] });
+  });
+
   describe("a paragraph after a list", () => {
     const skillLabelFor = (name: string) => ({ label: name, description: null });
     it.each([

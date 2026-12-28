@@ -635,16 +635,26 @@ type ListLinePrefix =
 
 function trackDiffHunk() {
   // Context consumes a line from both ranges. Additions and deletions consume one.
-  let remaining = 0;
+  let oldLines = 0;
+  let newLines = 0;
   const consume = (line: string) => {
     const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
-    if (header) remaining = Number(header[1] ?? 1) + Number(header[2] ?? 1);
-    else if (remaining <= 0) return false;
+    if (header) {
+      oldLines = Number(header[1] ?? 1);
+      newLines = Number(header[2] ?? 1);
+    } else if (oldLines + newLines <= 0) return false;
     // Git also takes an empty line as context: copying often drops its only space.
-    else if (line === "" || line.startsWith(" ")) remaining -= 2;
-    else if (/^[+-]/.test(line)) remaining -= 1;
-    else if (!line.startsWith("\\ ")) remaining = -1;
-    return remaining >= 0;
+    else if (line.startsWith(" ") || (line === "" && oldLines > 0 && newLines > 0)) {
+      oldLines -= 1;
+      newLines -= 1;
+    } else if (line.startsWith("-")) oldLines -= 1;
+    else if (line.startsWith("+")) newLines -= 1;
+    else if (!line.startsWith("\\ ")) {
+      oldLines = 0;
+      newLines = 0;
+      return false;
+    }
+    return oldLines + newLines >= 0;
   };
   return (source: string) => {
     if (!source.includes("\n")) return consume(source);
@@ -657,11 +667,13 @@ function trackDiffHunk() {
 function dropDiffHunkLines(doc: ProseMirrorNode, positions: Set<number>): void {
   const lineAt = (index: number) => {
     const node = doc.maybeChild(index);
-    // Any other block, or the end of the draft, ends a hunk.
+    // Any other block ends a hunk.
     return node?.type.name === "paragraph" ? paragraphText(node) : ".";
   };
+  const sorted = [...positions].sort((a, b) => a - b);
+  const last = sorted.at(-1) ?? 0;
   let scanned = 0;
-  for (const pos of [...positions].sort((a, b) => a - b)) {
+  for (const pos of sorted) {
     const $pos = doc.resolve(pos);
     if ($pos.depth !== 0 || $pos.index() < scanned) continue;
     let header = $pos.index() - 1;
@@ -671,7 +683,7 @@ function dropDiffHunkLines(doc: ProseMirrorNode, positions: Set<number>): void {
     const inHunk = trackDiffHunk();
     let index = header;
     let linePos = $pos.posAtIndex(header);
-    while (inHunk(lineAt(index))) {
+    while (linePos <= last && inHunk(lineAt(index))) {
       positions.delete(linePos);
       linePos += doc.child(index).nodeSize;
       index += 1;
