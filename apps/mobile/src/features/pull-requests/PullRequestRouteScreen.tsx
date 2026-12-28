@@ -595,7 +595,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const connected = usePullRequestConnected(params.environmentId);
   const [chosenSection, setSection] = useState<"overview" | "artifacts" | "activity" | "guide">(
     () => {
-      const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
+      const kind = parsePullRequestAnchor(params.navigationUrl, false)?.kind;
       return kind === "timeline" || kind === "commits" ? "activity" : "overview";
     },
   );
@@ -663,9 +663,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       activity: listRef("activity"),
     };
   });
+  const linkKey = `${params.navigationUrl}:${params.navigationId ?? 0}`;
+  const followedLink = useRef<string | null>(null);
   const selectSection = (next: typeof section) => {
-    if (next === section) return;
+    // A tab picked while a link waits for the pull request wins over it.
+    followedLink.current = linkKey;
     const from = shown(requestedSection.current);
+    requestedSection.current = next;
+    setSection(next);
+    if (next === section) return;
     const current =
       currentScrollOffset.current.tab === from
         ? currentScrollOffset.current.offset
@@ -673,15 +679,16 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     scrollOffsets.current[section] = current;
     const headerEnd = Math.max(-contentTopInset, bodyY.current - contentTopInset);
     const offset = pullRequestTabOffset(current, scrollOffsets.current[next], headerEnd);
-    requestedSection.current = next;
     scrollOffsets.current[next] = offset;
     currentScrollOffset.current = { tab: next, offset };
     if (next === "artifacts") artifactRestoreOffset.current = offset;
     else scrollViews.current[next]?.scrollToOffset({ offset, animated: false });
-    setSection(next);
   };
   const followLink = useEffectEvent(() => {
-    const target = parsePullRequestAnchor(params.navigationUrl);
+    const target = parsePullRequestAnchor(params.navigationUrl, !pr || !!artifacts);
+    // Only the loaded pull request says whether it has an Artifacts tab.
+    if (followedLink.current === linkKey || (target?.kind === "artifacts" && !pr)) return;
+    followedLink.current = linkKey;
     if (target?.kind === "diff" || target?.kind === "code") {
       const commit = pullRequestLinkCommit(params.navigationUrl);
       navigation.navigate("PullRequestFile", {
@@ -695,6 +702,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     } else if (target?.kind === "commits") {
       selectSection("activity");
       activity.showCommits();
+    } else if (target?.kind === "artifacts") {
+      selectSection("artifacts");
     } else if (target?.kind === "checks" || target?.kind === "summary") {
       selectSection("overview");
       // Checks and the description head Overview, which a reused screen may have scrolled past.
@@ -706,7 +715,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     // oxlint-disable-next-line react/set-state-in-effect -- URL navigation selects the PR section and makes its target visible
     followLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked URL is a fresh navigation request
-  }, [params.navigationUrl, params.navigationId]);
+  }, [linkKey, !pr]);
 
   const activityTargetIndex = activityContent.rows.findIndex(
     (row) => row.key === activityContent.targetKey,
@@ -1185,27 +1194,30 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                           {/* UIKit draws the tapped control's glass lens outside the hidden
                               tab's opacity, so only the visible tab mounts the control. */}
                           {Platform.OS !== "ios" || section === tab ? (
-                            <SegmentedControl
-                              options={[
-                                { value: "overview", label: gt`Overview` },
-                                ...(artifacts
-                                  ? [{ value: "artifacts" as const, label: gt`Artifacts` }]
-                                  : []),
-                                ...(guidesEnabled
-                                  ? [
-                                      {
-                                        value: "guide" as const,
-                                        label: gt({ context: "review guide tab" })`Guide`,
-                                      },
-                                    ]
-                                  : []),
-                                { value: "activity", label: gt`Activity` },
-                              ]}
-                              selected={section}
-                              onSelect={selectSection}
-                              role="tab"
-                              size="compact"
-                            />
+                            // UIKit sends nothing for a tap on the selected tab, which is a pick too.
+                            <View onTouchStart={() => selectSection(section)}>
+                              <SegmentedControl
+                                options={[
+                                  { value: "overview", label: gt`Overview` },
+                                  ...(artifacts
+                                    ? [{ value: "artifacts" as const, label: gt`Artifacts` }]
+                                    : []),
+                                  ...(guidesEnabled
+                                    ? [
+                                        {
+                                          value: "guide" as const,
+                                          label: gt({ context: "review guide tab" })`Guide`,
+                                        },
+                                      ]
+                                    : []),
+                                  { value: "activity", label: gt`Activity` },
+                                ]}
+                                selected={section}
+                                onSelect={selectSection}
+                                role="tab"
+                                size="compact"
+                              />
+                            </View>
                           ) : (
                             <View style={{ height: 32 }} />
                           )}

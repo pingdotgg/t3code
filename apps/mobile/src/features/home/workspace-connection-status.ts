@@ -9,6 +9,7 @@ export function workspaceConnectionStatusPresentation(
   state: WorkspaceState,
   resolve = mSource,
   syncingRows = false,
+  quietSync = false,
 ) {
-  return Workspace.workspaceConnectionStatusPresentation(state, resolve, syncingRows);
+  return Workspace.workspaceConnectionStatusPresentation(state, resolve, syncingRows, quietSync);
 }
