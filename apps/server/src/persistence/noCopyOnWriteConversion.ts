@@ -41,14 +41,18 @@ const REPLACED_FILE_HEADER = Buffer.alloc(100, "T3 Code replaced this database f
 
 /** Written by a running server, so a start pays for the conversion's checks only when it is due. */
 export const pendingPathOf = (dbPath: string) => `${dbPath}.no-cow-pending`;
+/** A No_COW file stays one, so later starts skip the check and its lsattr process. */
+const donePathOf = (dbPath: string) => `${dbPath}.no-cow-done`;
 export const copyPathOf = (dbPath: string) => `${dbPath}.no-cow-copy`;
 
-const needsConversion = (dbPath: string) =>
-  Effect.promise(async () => {
+const conversionState = (dbPath: string) =>
+  Effect.promise(async (): Promise<"due" | "done" | "skipped"> => {
     // The copy is made, marked and measured in the folder of the file, which a symlink hides.
+    // A replaced file would leave its other hard links on the old contents.
     const info = await NodeFSP.lstat(dbPath).catch(() => undefined);
-    if (!info?.isFile() || info.size < MIN_DATABASE_BYTES) return false;
-    return (await onBtrfs(dbPath)) && !(await isNoCopyOnWrite(dbPath));
+    if (!info?.isFile() || info.nlink !== 1 || info.size < MIN_DATABASE_BYTES) return "skipped";
+    if (!(await onBtrfs(dbPath))) return "skipped";
+    return (await isNoCopyOnWrite(dbPath)) ? "done" : "due";
   });
 
 const attempt = <A>(
@@ -141,6 +145,13 @@ export const replaceWithNoCopyOnWriteCopy = Effect.fn("NoCopyOnWriteConversion.r
   // opens before the lock and closes after it. SQLite "locks" a file it cannot write without a
   // lock; opening such a file fails here instead.
   const original = yield* openFile(dbPath, "r+");
+  if ((yield* attempt("open", dbPath, () => original.stat())).nlink !== 1) {
+    return yield* new NoCopyOnWriteConversionError({
+      step: "replace",
+      path: dbPath,
+      cause: new Error("The file has other hard links."),
+    });
+  }
   const copy = yield* openFile(copyPath, "wx");
   yield* attempt("mark", copyPath, async () => {
     await copy.chmod(info.mode & 0o777);
@@ -157,8 +168,11 @@ export const replaceWithNoCopyOnWriteCopy = Effect.fn("NoCopyOnWriteConversion.r
     await folder.sync().finally(() => folder.close());
     // A connection opened before the rename would use the old file beside the new file's WAL.
     // One that has used it makes the lock fail; this stops one that has not. Only after the
-    // sync: a crash must not leave the path on the old file without its header.
-    await original.write(REPLACED_FILE_HEADER, 0, REPLACED_FILE_HEADER.length, 0);
+    // sync: a crash must not leave the path on the old file without its header. Never while the
+    // old file has a name: a hard link made since the check would lose its database.
+    if ((await original.stat()).nlink === 0) {
+      await original.write(REPLACED_FILE_HEADER, 0, REPLACED_FILE_HEADER.length, 0);
+    }
     // New WAL files then match the database, so an update's backup can still clone both.
     await markNoCopyOnWrite(directory);
   }).pipe(Effect.uninterruptible);
@@ -190,8 +204,9 @@ export const convertPendingNoCopyOnWrite = Effect.fn("NoCopyOnWriteConversion.co
     if (!(yield* fs.exists(pendingPath))) return;
     // The trial's backup keeps the old blocks in use, and a rollback could not clone it back.
     if (yield* isUpdateTrial()) return;
-    if (yield* needsConversion(dbPath)) {
+    if ((yield* conversionState(dbPath)) === "due") {
       yield* reportProgress(replaceWithNoCopyOnWriteCopy(dbPath));
+      yield* fs.writeFileString(donePathOf(dbPath), "");
     } else {
       // A start that was killed during its copy can be followed by one that no longer converts.
       yield* fs.remove(copyPathOf(dbPath), { force: true });
@@ -215,7 +230,10 @@ export const noteNoCopyOnWriteConversion = Effect.fn("NoCopyOnWriteConversion.no
   function* (dbPath: string) {
     if ((yield* HostProcess.Platform) !== "linux") return;
     const fs = yield* FileSystem.FileSystem;
-    if (yield* needsConversion(dbPath)) yield* fs.writeFileString(pendingPathOf(dbPath), "");
+    if (yield* fs.exists(donePathOf(dbPath))) return;
+    const state = yield* conversionState(dbPath);
+    if (state === "due") yield* fs.writeFileString(pendingPathOf(dbPath), "");
+    if (state === "done") yield* fs.writeFileString(donePathOf(dbPath), "");
   },
   Effect.ignore({ log: true }),
 );

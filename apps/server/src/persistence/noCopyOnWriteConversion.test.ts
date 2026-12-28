@@ -57,6 +57,17 @@ it.effect(
       assert.include(refused.message, "Could not lock the database file");
       assert.isFalse(yield* fs.exists(copyPathOf(dbPath)));
 
+      // Main leaves a second name for the database readable; replacing the file would not.
+      const linkPath = `${dbPath}.link`;
+      yield* fs.link(dbPath, linkPath);
+      const linked = yield* Effect.flip(replaceWithNoCopyOnWriteCopy(dbPath));
+      assert.include(linked.message, "Could not replace the database file");
+      const viaLink = new NodeSqlite.DatabaseSync(linkPath);
+      assert.equal(viaLink.prepare("SELECT body FROM kept").get()?.body, "kept");
+      viaLink.close();
+      assert.deepEqual(yield* rows, ["kept"]);
+      yield* fs.remove(linkPath);
+
       const earlier = yield* open;
       yield* replaceWithNoCopyOnWriteCopy(dbPath);
       assert.isFalse(yield* fs.exists(copyPathOf(dbPath)));
