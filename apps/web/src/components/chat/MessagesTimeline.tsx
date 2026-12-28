@@ -320,7 +320,7 @@ interface MessagesTimelineProps {
   /** See isDetailBehindShell. */
   detailBehindShell?: boolean;
   /** The rows end before the thread does and the rest is on its way; see ThreadTimeline. */
-  oldEndHeld?: boolean;
+  rowsBehindShell?: boolean;
   runningRunId?: RunId | null;
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
@@ -466,7 +466,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
-  oldEndHeld = false,
+  rowsBehindShell = false,
   runningRunId = null,
   turnDiffSummaries,
   routeThreadKey,
@@ -559,6 +559,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
+  const [rowsShownIdentity, setRowsShownIdentity] = useState<string | null>(null);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
     () => new Map(),
   );
@@ -580,6 +581,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     setPositionedThreadKey(null);
     setSettlingListIdentity(listIdentityKey);
+    setRowsShownIdentity(null);
     // A viewer pinned in another thread must not keep live follow off here,
     // nor when that thread comes back.
     setFullscreenAppRowId(null);
@@ -812,6 +814,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rememberedPosition?.atEnd !== false &&
     lastUserMessageRowIndex(rows) >= 0;
   const opensAwayFromEnd = rememberedPosition?.atEnd === false || anchorLastUserMessage;
+  // A reader who left the end, or is being taken to a row, sees the rows. Rows an opening has
+  // shown once stay: a live shell can lead its detail, and find can close mid catch-up.
+  const holdsOldEnd =
+    rowsBehindShell && !opensAwayFromEnd && !findActive && citationRequest === null;
+  const rowsShown = !identityChanged && rowsShownIdentity === listIdentityKey;
+  if (!rowsShown && !holdsOldEnd && rows.length > 0) setRowsShownIdentity(listIdentityKey);
+  const oldEndHeld = holdsOldEnd && !rowsShown;
   // A shrinking bottom inset is a layout settle: it can reveal an earlier row whose measured
   // height the animated follow only chases, so the end follows instantly until new rows land.
   const [insetShrink, setInsetShrink] = useState({
@@ -2008,12 +2017,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   restoreRowIndex >= 0 &&
                   alignedThreadKey !== listIdentityKey &&
                   "invisible",
-                // A reader who left the end, or is being taken to a row, keeps the rows in view.
-                oldEndHeld &&
-                  !opensAwayFromEnd &&
-                  !findActive &&
-                  citationRequest === null &&
-                  "invisible",
+                oldEndHeld && "invisible",
               )}
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}

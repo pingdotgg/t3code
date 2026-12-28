@@ -88,13 +88,13 @@ export function isDetailBehindShell(detailRun: RunState | null, shellRun: RunSta
 }
 
 /**
- * Whether rows that end at `rowsRun` stop short of the thread's end: the thread shell shows a
- * later run or state, or the run was still working when the rows were kept. False without rows.
+ * Whether existing rows that end at `rowsRun` (`deriveShellLatestRun`; null for rows no run
+ * made, such as imported history) stop short of the thread's end: the thread shell shows a
+ * later run or state, or the run was still working when the rows were kept.
  */
 export function rowsEndBehindShell(rowsRun: RunState | null, shellRun: RunState | null) {
-  if (rowsRun === null) return false;
-  const working =
-    rowsRun.status === "preparing" || rowsRun.status === "starting" || rowsRun.status === "running";
+  const status = rowsRun?.status;
+  const working = status === "preparing" || status === "starting" || status === "running";
   return working || isDetailBehindShell(rowsRun, shellRun);
 }
 

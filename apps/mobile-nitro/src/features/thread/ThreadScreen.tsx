@@ -36,7 +36,7 @@ import {
   backgroundWorkRefusedRunId,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
-  deriveLatestThreadRun,
+  deriveShellLatestRun,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
@@ -1769,16 +1769,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const catchingUp = useAtomValue(environmentThreadDetails.catchingUpAtom(threadRef));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
-  const oldEndHeld =
+  const [shown, setShown] = useState(false);
+  const holdRows =
+    !shown &&
     catchingUp &&
     connected &&
     jumpId === null &&
     !openAtLastUserMessage &&
     projection !== null &&
-    rowsEndBehindShell(deriveLatestThreadRun(projection), shellRun);
-  const [shown, setShown] = useState(false);
-  if (!oldEndHeld && !shown && items.length > 0) setShown(true);
-  const holdRows = oldEndHeld && !shown;
+    items.length > 0 &&
+    rowsEndBehindShell(deriveShellLatestRun(projection), shellRun);
+  if (!holdRows && !shown && items.length > 0) setShown(true);
 
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {

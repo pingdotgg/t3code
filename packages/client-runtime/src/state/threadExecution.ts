@@ -1,6 +1,7 @@
 import {
   latestExecutedRun,
   latestRootProviderFailure,
+  isSilentIdleCompactionRun,
   latestRootProviderFailureItem,
   latestUnheldRun,
   threadErrorSummary,
@@ -260,12 +261,13 @@ function summarizeThreadRun(
 
 function presentedUsageLimitRun(
   projection: ThreadStructure,
+  runs = projection.runs,
 ): OrchestrationV2ThreadProjection["runs"][number] | null {
   const providerSession = projection.providerSessions.findLast(
     (session) => session.providerInstanceId === projection.thread.providerInstanceId,
   );
   return usageLimitRunPresentedAsLatest(
-    projection.runs,
+    runs,
     projection.turnItems,
     providerSession?.lastError ?? null,
   );
@@ -273,8 +275,26 @@ function presentedUsageLimitRun(
 
 function presentedLatestRun(
   projection: ThreadStructure,
+  runs = projection.runs,
 ): OrchestrationV2ThreadProjection["runs"][number] | null {
-  return presentedUsageLimitRun(projection) ?? latestUnheldRun(projection.runs);
+  return presentedUsageLimitRun(projection, runs) ?? latestUnheldRun(runs);
+}
+
+/**
+ * The latest run as the server reports it on the thread shell, which leaves T3 Code's own idle
+ * compactions out. Compare a shell's `latestRun` with this, not with `deriveLatestThreadRun`.
+ */
+export function deriveShellLatestRun(
+  projection: ThreadStructure,
+): Pick<ThreadRunSummary, "runId" | "status"> | null {
+  let run = presentedLatestRun(projection);
+  if (run !== null && isSilentIdleCompactionRun(run, projection)) {
+    run = presentedLatestRun(
+      projection,
+      projection.runs.filter((candidate) => !isSilentIdleCompactionRun(candidate, projection)),
+    );
+  }
+  return run === null ? null : { runId: run.id, status: run.status };
 }
 
 export function deriveLatestThreadRun(projection: ThreadStructure): ThreadRunSummary | null {

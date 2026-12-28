@@ -423,8 +423,11 @@ export function resolveDraftHeroState(input: {
 export type HeldThreadTimeline<T extends readonly unknown[]> = {
   threadKey: string | null;
   entries: T;
-  /** The run `entries` end at, so a later opening can tell they are behind the thread shell. */
-  endRun?: RunState | null;
+  /**
+   * The thread shell's latest run when `entries` were last known current, so a later opening
+   * can tell they are behind. Undefined keeps the run already remembered.
+   */
+  endRun?: RunState | null | undefined;
 };
 
 const MAX_REMEMBERED_THREAD_TIMELINES = 16;
@@ -436,7 +439,9 @@ function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown
   if (held.threadKey === null) {
     return;
   }
-  rememberedThreadTimelines.set(held.threadKey, held);
+  const endRun =
+    held.endRun === undefined ? rememberedThreadTimelines.get(held.threadKey)?.endRun : held.endRun;
+  rememberedThreadTimelines.set(held.threadKey, { ...held, endRun });
   rememberedThreadTimelineOrder = [
     ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
     held.threadKey,
@@ -467,8 +472,11 @@ export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
 }
 
-export function peekRememberedThreadTimelineEndRun(threadKey: string | null): RunState | null {
-  return threadKey === null ? null : (rememberedThreadTimelines.get(threadKey)?.endRun ?? null);
+/** Undefined when unknown; null for rows no run made. */
+export function peekRememberedThreadTimelineEndRun(
+  threadKey: string | null,
+): RunState | null | undefined {
+  return threadKey === null ? undefined : rememberedThreadTimelines.get(threadKey)?.endRun;
 }
 
 export function resetHeldThreadTimeline(): void {

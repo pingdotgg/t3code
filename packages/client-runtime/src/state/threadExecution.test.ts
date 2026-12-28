@@ -23,10 +23,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { rowsEndBehindShell } from "./threadActivityAnnouncement.ts";
 import {
   canResumeThread,
   deriveLatestThreadRun,
   deriveResumableRunId,
+  deriveShellLatestRun,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   formatSelectedEffort,
@@ -319,6 +321,33 @@ describe("thread execution presentation", () => {
       status: "running",
       turnEnded: true,
     });
+  });
+
+  // The shell leaves T3 Code's own idle compaction out of its latest run. Judged by another
+  // run, a fully synced thread would read as behind its shell and be held back on every open.
+  it("judges rows against the shell by the run the shell reports", () => {
+    const answered = { ...run("run-answered", 1, "completed"), completedAt: now };
+    const compaction = {
+      ...run("run-compaction", 2, "completed"),
+      completedAt: now,
+      userMessageId: MessageId.make("idle-compact"),
+    };
+    const prompt = {
+      id: compaction.userMessageId,
+      role: "user",
+      text: "/compact",
+      idleCompaction: "beforeCacheExpires",
+    } as unknown as (typeof v2Projection.messages)[number];
+    const projection = { ...v2Projection, runs: [answered, compaction], messages: [prompt] };
+    const shellRun = { runId: answered.id, status: answered.status };
+
+    expect(deriveLatestThreadRun(projection)?.runId).toBe(compaction.id);
+    expect(deriveShellLatestRun(projection)).toEqual(shellRun);
+    expect(rowsEndBehindShell(deriveShellLatestRun(projection), shellRun)).toBe(false);
+    // Imported history has rows before its first run.
+    expect(rowsEndBehindShell(deriveShellLatestRun({ ...projection, runs: [] }), shellRun)).toBe(
+      true,
+    );
   });
 
   it("presents a held queue as the stopped run instead of queued work", () => {

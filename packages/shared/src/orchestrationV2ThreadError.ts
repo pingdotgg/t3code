@@ -1,8 +1,9 @@
-import type {
-  OrchestrationV2LimitRecovery,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  idleCompactionOf,
+  type OrchestrationV2LimitRecovery,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
@@ -212,6 +213,34 @@ export function usageLimitRunPresentedAsLatest(
 ): OrchestrationV2Run | null {
   const blocked = usageLimitBlockedRun(runs, turnItems, sessionError);
   return blocked !== null && runs.some((run) => run.ordinal > blocked.ordinal) ? blocked : null;
+}
+
+/**
+ * A `/compact` T3 Code sent on its own is not shown as the thread's latest run unless it failed.
+ * The thread shell and a client judging its rows against that shell must agree on this.
+ */
+export function isSilentIdleCompactionRun(
+  run: Pick<OrchestrationV2Run, "id" | "status" | "userMessageId">,
+  projection: {
+    readonly messages: ReadonlyArray<
+      Parameters<typeof idleCompactionOf>[0] & { readonly id: string }
+    >;
+    readonly turnItems: ReadonlyArray<{
+      readonly type: string;
+      readonly runId?: string | null | undefined;
+      readonly status?: string | undefined;
+    }>;
+  },
+): boolean {
+  return (
+    run.status !== "failed" &&
+    projection.messages.some(
+      (message) => message.id === run.userMessageId && idleCompactionOf(message) !== undefined,
+    ) &&
+    !projection.turnItems.some(
+      (item) => item.runId === run.id && item.type === "compaction" && item.status === "failed",
+    )
+  );
 }
 
 export function latestUnheldRun(
