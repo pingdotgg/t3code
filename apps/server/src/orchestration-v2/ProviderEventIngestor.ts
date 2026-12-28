@@ -360,6 +360,42 @@ export const layer: Layer.Layer<
         return event;
       });
 
+    const cancelRequests = Effect.fn("ProviderEventIngestor.cancelRequests")(function* (
+      input: ProviderEventIngestInput,
+      threadId: ThreadId,
+      pending: ProjectionStore.ProjectionPendingNativeRequests,
+    ) {
+      if (pending.runtimeRequests.length === 0) return [];
+      const now = yield* DateTime.now;
+      const requests = yield* Effect.forEach(pending.runtimeRequests, (request) =>
+        makeDomainEvent(input, {
+          type: "runtime-request.updated",
+          threadId,
+          nodeId: request.nodeId,
+          payload: { ...request, status: "cancelled", resolvedAt: now },
+        }),
+      );
+      const nodes = yield* Effect.forEach(pending.nodes, (node) =>
+        makeDomainEvent(input, {
+          type: "node.updated",
+          threadId,
+          nodeId: node.id,
+          runId: node.runId,
+          payload: { ...node, status: "cancelled", completedAt: now },
+        }),
+      );
+      const items = yield* Effect.forEach(pending.turnItems, (item) =>
+        makeDomainEvent(input, {
+          type: "turn-item.updated",
+          threadId,
+          nodeId: item.nodeId,
+          runId: item.runId,
+          payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
+        }),
+      );
+      return [...requests, ...nodes, ...items];
+    });
+
     const dismissNativeRequests = Effect.fn("ProviderEventIngestor.dismissNativeRequests")(
       function* (
         input: ProviderEventIngestInput,
@@ -372,35 +408,34 @@ export const layer: Layer.Layer<
           providerTurnId,
           retained,
         );
-        if (pending.runtimeRequests.length === 0) return [];
-        const now = yield* DateTime.now;
-        const requests = yield* Effect.forEach(pending.runtimeRequests, (request) =>
-          makeDomainEvent(input, {
-            type: "runtime-request.updated",
-            threadId,
-            nodeId: request.nodeId,
-            payload: { ...request, status: "cancelled", resolvedAt: now },
-          }),
+        return yield* cancelRequests(input, threadId, pending);
+      },
+    );
+
+    const dismissSubagentApprovals = Effect.fn("ProviderEventIngestor.dismissSubagentApprovals")(
+      function* (
+        input: ProviderEventIngestInput,
+        requestIds: ReadonlyArray<RuntimeRequestId> = [],
+      ) {
+        if (requestIds.length === 0) return [];
+        const runtimeRequests = yield* projections
+          .getThreadRecords(input.threadId, ["runtimeRequests"], {
+            runtimeRequestStatuses: ["pending"],
+          })
+          .pipe(
+            Effect.map((records) =>
+              records.runtimeRequests.filter((request) => requestIds.includes(request.id)),
+            ),
+            Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed([]) }),
+          );
+        const shown = yield* Effect.forEach(runtimeRequests, (request) =>
+          projections.getRuntimeResponseContext(input.threadId, request.id),
         );
-        const nodes = yield* Effect.forEach(pending.nodes, (node) =>
-          makeDomainEvent(input, {
-            type: "node.updated",
-            threadId,
-            nodeId: node.id,
-            runId: node.runId,
-            payload: { ...node, status: "cancelled", completedAt: now },
-          }),
-        );
-        const items = yield* Effect.forEach(pending.turnItems, (item) =>
-          makeDomainEvent(input, {
-            type: "turn-item.updated",
-            threadId,
-            nodeId: item.nodeId,
-            runId: item.runId,
-            payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
-          }),
-        );
-        return [...requests, ...nodes, ...items];
+        return yield* cancelRequests(input, input.threadId, {
+          runtimeRequests,
+          nodes: shown.flatMap(({ node }) => node ?? []),
+          turnItems: shown.flatMap(({ item }) => item ?? []),
+        });
       },
     );
 
@@ -786,12 +821,18 @@ export const layer: Layer.Layer<
               if (yield* repeatsEndedRootTurn(input, input.event)) return [];
               return [
                 ...(isEndedProviderTurn(input.event.providerTurn.status)
-                  ? yield* dismissNativeRequests(
-                      input,
-                      input.event.providerTurn.id,
-                      input.event.threadId,
-                      input.event.retainedRuntimeRequestIds,
-                    )
+                  ? [
+                      ...(yield* dismissNativeRequests(
+                        input,
+                        input.event.providerTurn.id,
+                        input.event.threadId,
+                        input.event.retainedRuntimeRequestIds,
+                      )),
+                      ...(yield* dismissSubagentApprovals(
+                        input,
+                        input.event.subagentApprovalRequestIds,
+                      )),
+                    ]
                   : []),
                 yield* makeDomainEvent(input, {
                   type: "provider-turn.updated",
