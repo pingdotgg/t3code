@@ -123,13 +123,15 @@ export function applyUsageLimitsUpdate(input: {
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
     };
-    const explicitOverage = window.overageAllowed !== undefined;
-    if (explicitOverage || !existing || !usageWindowEquals(existing, next)) {
-      updateTimes.set(next, input.checkedAt);
-      const overageAt = explicitOverage
+    const moved = !existing || !usageWindowEquals(existing, next);
+    const overageAt =
+      window.overageAllowed !== undefined
         ? input.checkedAt
         : existing && liveOverageTimes.get(existing);
-      if (overageAt) liveOverageTimes.set(next, overageAt);
+    // A repeated decision refreshes its time without publishing an unchanged snapshot.
+    if (overageAt) liveOverageTimes.set(moved ? next : existing, overageAt);
+    if (moved) {
+      updateTimes.set(next, input.checkedAt);
       merged.set(window.id, next);
       changed = true;
     }

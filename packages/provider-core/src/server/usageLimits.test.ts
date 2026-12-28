@@ -138,8 +138,9 @@ describe("resolveUsageLimitsAfterProbe", () => {
     const repeated = applyUsageLimitsUpdate({
       previous: { checkedAt, windows: [denied] },
       checkedAt: "2026-09-03T12:00:02.000Z",
-      update: { windows: [denied] },
+      update: { windows: [{ ...denied }] },
     });
+    expect(repeated?.checkedAt).toBe(checkedAt);
     const tick = applyUsageLimitsUpdate({
       previous: repeated,
       checkedAt: "2026-09-03T12:00:04.000Z",

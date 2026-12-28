@@ -78,48 +78,41 @@ function percentFromAmounts(used: number | null | undefined, limit: number | nul
   return Number.isFinite(percent) ? clampPercent(percent) : undefined;
 }
 
-function readSpendBudget(rateLimits: NonNullable<SDKControlGetUsageResponse["rate_limits"]>): {
-  readonly percent: number | undefined;
-  readonly overageAllowed: boolean;
-  readonly zeroSpendCap: boolean;
-} {
+type ClaudeRateLimits = NonNullable<SDKControlGetUsageResponse["rate_limits"]>;
+
+function readSpendBudget(rateLimits: ClaudeRateLimits) {
   const spend = Option.getOrUndefined(
     decodeSpendBudget((rateLimits as { readonly spend?: unknown }).spend),
   );
   // Minor-unit ratios require matching currency and scale; spend.percent is rounded.
-  if (
-    spend?.enabled &&
+  return spend?.enabled &&
     spend.used.currency.trim().length > 0 &&
     spend.used.currency.trim() === spend.limit.currency.trim() &&
     spend.used.exponent === spend.limit.exponent
-  ) {
-    if (spend.limit.amount_minor === 0) {
-      return { percent: undefined, overageAllowed: false, zeroSpendCap: true };
-    }
-    const percent = percentFromAmounts(spend.used.amount_minor, spend.limit.amount_minor);
-    if (percent !== undefined) {
-      return { percent, overageAllowed: percent < 100, zeroSpendCap: false };
-    }
-  }
+    ? { used: spend.used.amount_minor, limit: spend.limit.amount_minor }
+    : undefined;
+}
+
+function readSpendPercent(rateLimits: ClaudeRateLimits) {
+  const budget = readSpendBudget(rateLimits);
+  const budgetPercent = percentFromAmounts(budget?.used, budget?.limit);
+  if (budgetPercent !== undefined) return budgetPercent;
 
   const extra = rateLimits.extra_usage;
-  if (extra?.is_enabled !== true) {
-    return { percent: undefined, overageAllowed: false, zeroSpendCap: false };
-  }
-  if (extra.monthly_limit === 0) {
-    return { percent: undefined, overageAllowed: false, zeroSpendCap: true };
-  }
-  const rawPercent =
-    percentFromAmounts(extra.used_credits, extra.monthly_limit) ?? extra.utilization;
-  const percent =
-    typeof rawPercent === "number" && Number.isFinite(rawPercent) && rawPercent >= 0
-      ? clampPercent(rawPercent)
-      : undefined;
-  return {
-    percent,
-    overageAllowed: percent === undefined ? extra.monthly_limit === null : percent < 100,
-    zeroSpendCap: false,
-  };
+  if (extra?.is_enabled !== true) return undefined;
+  const percent = percentFromAmounts(extra.used_credits, extra.monthly_limit) ?? extra.utilization;
+  return typeof percent === "number" && Number.isFinite(percent) && percent >= 0
+    ? clampPercent(percent)
+    : undefined;
+}
+
+function creditsHaveRoom(rateLimits: ClaudeRateLimits, spendPercent: number | undefined) {
+  const extra = rateLimits.extra_usage;
+  const cap =
+    readSpendBudget(rateLimits)?.limit ?? (extra?.is_enabled ? extra.monthly_limit : undefined);
+  if (cap === undefined || cap === 0) return false;
+  // A null cap is unlimited; a cap without a readable spend proves nothing.
+  return spendPercent === undefined ? cap === null : spendPercent < 100;
 }
 
 /**
@@ -260,22 +253,23 @@ export function claudeUsageResponseToLimits(input: {
     );
     overageIncluded ??= entry.display_name;
   }
-  const spend = readSpendBudget(response.rate_limits);
-  const windows = spend.overageAllowed
+  const spendPercent = readSpendPercent(response.rate_limits);
+  const extra = response.rate_limits.extra_usage;
+  const windows = creditsHaveRoom(response.rate_limits, spendPercent)
     ? planWindows.map((window) => ({ ...window, overageAllowed: true }))
     : planWindows;
-  if (spend.percent !== undefined) {
+  if (spendPercent !== undefined) {
     windows.push({
       id: "monthly_spend",
       kind: "monthly",
       label: "Monthly spend",
-      usedPercent: spend.percent,
+      usedPercent: spendPercent,
     });
   }
   return {
     limits: {
       ...makeUsageLimits({ checkedAt, windows }),
-      ...(spend.zeroSpendCap ? { zeroSpendCap: true } : {}),
+      ...(extra?.is_enabled && extra.monthly_limit === 0 ? { zeroSpendCap: true } : {}),
     },
     names: { overageIncluded },
   };
