@@ -11,7 +11,6 @@ import {
 } from "../../themePalette";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useThemeEditorStore } from "./themeEditorStore";
-import { themeEditorAppearanceToActivate } from "./themeEditor.logic";
 
 const ThemeEditorPanel = lazy(() =>
   import("./ThemeEditorPanel").then((module) => ({ default: module.ThemeEditorPanel })),
@@ -35,11 +34,7 @@ export function ThemeEditorHost() {
 
   const handleSaved = (
     savedTheme: ThemeDefinition,
-    {
-      created,
-      mergedAppearance,
-      activeAppearance,
-    }: { created: boolean; mergedAppearance?: ThemeAppearance; activeAppearance?: ThemeAppearance },
+    { created, mergedAppearance }: { created: boolean; mergedAppearance?: ThemeAppearance },
   ) => {
     if (mergedAppearance) {
       if (!setTheme(savedTheme.id)) {
@@ -64,12 +59,7 @@ export function ThemeEditorHost() {
       return true;
     }
 
-    if (
-      !setThemeHalf(
-        themeEditorAppearanceToActivate(savedTheme.appearance, activeAppearance),
-        savedTheme.id,
-      )
-    ) {
+    if (!setThemeHalf(savedTheme.appearance, savedTheme.id)) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
