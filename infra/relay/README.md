@@ -80,7 +80,8 @@ Pass `RELAY_LIVE_CLERK_USER_ID` (required when `CLERK_SECRET_KEY` is a `sk_live_
 Clerk never receives ephemeral user create/delete webhooks) or `RELAY_LIVE_CLERK_TOKEN`. With a
 `sk_test_*` key, omitting both mints and deletes an ephemeral Clerk user. Set `RELAY_LIVE_DEPLOY=1`
 (with Alchemy stage env configured) to run a full Alchemy deploy → verify → destroy cycle
-(`NO_DESTROY=1` keeps the stage for debugging).
+(`NO_DESTROY=1` keeps the stage for debugging). Every run links the same environment, so don't run two
+at once against one stage with the same user.
 
 Before considering a change complete, run the repository-wide checks from the root:
 
