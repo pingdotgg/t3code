@@ -163,7 +163,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const load = function loadDirectory(directoryPath: string, refresh = false): Promise<void> {
     const existing = requests.current.get(directoryPath);
     if (existing) {
-      if (!refresh) return existing;
+      if (!refresh && !stale.current.has(directoryPath)) return existing;
       let followUp = followUpRefreshes.current.get(directoryPath);
       if (!followUp) {
         followUp = existing.then(() => {

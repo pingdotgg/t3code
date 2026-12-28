@@ -270,17 +270,45 @@ it("reloads stale ancestors once when revealing a file in a closed host folder",
   expect(state.view.entries).toEqual([root, nested, known, added]);
 });
 
-it("drops deleted stale folders and reports a failed stale read", async () => {
+it("refreshes an in-flight stale folder before returning its next load", async () => {
   const state = setup();
   await using _screen = await render(<state.Probe />, { router: false });
-  await state.settle(0, [{ path: "src", kind: "directory" }]);
-  await act(async () => void state.view.load("src"));
-  await state.fail(1, new Error("read failed"));
-  expect(state.view.error).toBe("read failed");
+  const folder = { path: "src", kind: "directory" } as const;
+  const known = { path: "src/known.ts", kind: "file" } as const;
+  const added = { path: "src/added.ts", kind: "file" } as const;
 
-  await act(async () => state.view.refresh());
-  await state.settle(2, []);
-  await state.fail(3, new Error("read failed again"));
-  expect(state.view.entries).toEqual([]);
+  await state.settle(0, [folder]);
+  await act(async () => void state.view.load("src"));
+  await act(async () => {
+    state.view.refresh();
+    void state.view.load("src");
+  });
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src", ""]);
+
+  await state.settle(2, [folder]);
+  await state.settle(1, [known]);
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src", "", "src"]);
+  await state.settle(3, [known, added]);
+  expect(state.view.entries).toEqual([folder, known, added]);
+});
+
+it("reports a failed read when loading a loaded stale folder", async () => {
+  const state = setup();
+  await using _screen = await render(<state.Probe />, { router: false });
+  const folder = { path: "src", kind: "directory" } as const;
+  const known = { path: "src/known.ts", kind: "file" } as const;
+  await state.settle(0, [folder]);
+  await act(async () => void state.view.load("src"));
+  await state.settle(1, [known]);
+
+  await act(async () => {
+    state.view.refresh();
+    void state.view.load("src");
+  });
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src", "", "src"]);
+  await state.settle(2, [folder]);
+  await state.fail(3, new Error("read failed"));
+  expect(state.view.error).toBe("read failed");
+  expect(state.view.entries).toEqual([folder, known]);
   expect(state.calls).toHaveLength(4);
 });
