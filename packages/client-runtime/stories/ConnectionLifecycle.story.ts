@@ -846,11 +846,15 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  it.effect(
-    "[#19398] finds a server that moved to a backup port when its only route is direct",
-    () => {
-      const saved = "http://100.101.102.51:3773";
-      const moved = "http://100.101.102.51:23773";
+  it.effect.each([
+    { host: "100.101.102.51", learned: true },
+    // Loopback is never learned, so only the search finds it.
+    { host: "127.0.0.1", learned: false },
+  ])(
+    "[#19398] finds a server that moved to a backup port when its only route is $host",
+    ({ host, learned }) => {
+      const saved = `http://${host}:3773`;
+      const moved = `http://${host}:23773`;
       const box = Story.Host.define("env-moved-port", {
         label: "Moved Port",
         httpBaseUrl: saved,
@@ -893,11 +897,15 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           preparedUrlIncludes: moved,
           connected: true,
         }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: moved },
+        }),
         Connection.pushDiscovery(box, {
           directEndpoints: [{ httpBaseUrl: moved, kind: "tailnet" }],
         }),
         Story.settle(2),
-        Connection.expectEntry(box, { hasLearnedBearerRoute: true }),
+        Connection.expectEntry(box, { hasLearnedBearerRoute: learned }),
       );
     },
   );

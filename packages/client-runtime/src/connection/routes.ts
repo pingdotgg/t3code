@@ -153,14 +153,13 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
 }
 
 /**
- * The same host on the other ports its server may have moved to. Only private addresses: a public
- * one is a proxy or port forward its owner set up.
+ * The same host on the other ports its server may have moved to. Not for a public address, which
+ * is a proxy or port forward its owner set up.
  */
 export function movedServerRoutes(route: ConnectionRoute): ReadonlyArray<ConnectionRoute> {
   const profile = Option.getOrNull(route.profile);
   if (profile?._tag !== "BearerConnectionProfile") return [];
-  const kind = connectionRouteKind(route);
-  if (kind !== "lan" && kind !== "tailnet" && kind !== "vpn") return [];
+  if (connectionRouteKind(route) === "public") return [];
   const saved = parseUrl(profile.httpBaseUrl);
   if (saved?.protocol !== "http:") return [];
   const onPort = (url: string, port: number) => {
