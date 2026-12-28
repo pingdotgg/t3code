@@ -140,9 +140,7 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
       return RESOURCE_NOT_FOUND;
     }
     if (isVcsProcessTimeoutError(this.cause)) {
-      return Number.isFinite(this.cause.timeoutMs) && this.cause.timeoutMs > 0
-        ? `GitLab CLI command timed out after ${this.cause.timeoutMs}ms.`
-        : "GitLab CLI command timed out.";
+      return `GitLab CLI command timed out after ${this.cause.timeoutMs}ms.`;
     }
     return "GitLab CLI command failed.";
   }
