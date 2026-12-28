@@ -135,6 +135,30 @@ describe("Spec: Provider turn startup", () => {
     );
   });
 
+  it.effect("[#55369] a side chat keeps tool results from the parent's running first turn", () => {
+    const parent = Thread.ref("first-turn-parent");
+    const side = Thread.ref("first-turn-side");
+    return story(
+      Story.runningTurn(parent, "Investigate the workspace"),
+      Story.emit(
+        Provider.commandItem(parent, {
+          id: "cmd:early",
+          command: "cat early.txt",
+          status: "completed",
+        }),
+      ),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "What did the first command print?")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      ...Story.turnStarts(side, /What did the first command print\?$/),
+      Story.runs(parent, ["running"]),
+      Story.projection(side, ({ contextTransfers }) => {
+        assert.equal(contextTransfers[0]?.resolution?.strategy, "native_fork");
+      }),
+    );
+  });
+
   it.effect.each([true, false])(
     "uses the last kept fork boundary while the parent is busy (native capability = %s)",
     (canForkWhileSourceRunning) => {
