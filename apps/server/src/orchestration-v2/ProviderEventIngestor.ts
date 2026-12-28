@@ -976,7 +976,7 @@ export const layer: Layer.Layer<
               if (input.event.status !== "failed") {
                 return ended;
               }
-              const occurredAt = input.observedAt ?? (yield* DateTime.now);
+              const occurredAt = yield* DateTime.now;
               const reported = (yield* agentScope.oomKilled(input.threadId))
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
@@ -1022,7 +1022,6 @@ export const layer: Layer.Layer<
                 ...ended,
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
-                  occurredAt,
                   payload: makeProviderFailureTurnItem({
                     ...(input.event.failureItemId === undefined
                       ? {}

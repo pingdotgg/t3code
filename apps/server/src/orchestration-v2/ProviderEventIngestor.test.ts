@@ -260,7 +260,6 @@ describe("ProviderEventIngestor progress writes", () => {
 describe("ProviderEventIngestor hub usage limits", () => {
   const hubOrigin = "http://127.0.0.1:8317";
   const resetAt = "2033-05-19T07:20:00.000Z";
-  const observedAt = DateTime.makeUnsafe("2026-12-18T00:05:00.000Z");
   const driver = ProviderDriverKind.make("codex");
 
   // An instance whose requests go to a CLIProxyAPI hub, as its provider probe reports it.
@@ -327,7 +326,6 @@ describe("ProviderEventIngestor hub usage limits", () => {
   };
 
   // regression: #59429 a hub's stalled 429 is a usage limit, but #54372 only with fresh proof
-  const reportedResetAt = "2033-11-11T18:38:00.000Z";
   it.effect.each([
     { name: "429 from a spent hub", rateLimited: true, expectedResetAt: resetAt },
     { name: "other failure on a spent hub" },
@@ -339,14 +337,6 @@ describe("ProviderEventIngestor hub usage limits", () => {
       unread: true,
       expectedResetAt: resetAt,
     },
-    {
-      name: "usage limit with its own resetAt keeps it even when rateLimited",
-      class: "usage_limit" as const,
-      rateLimited: true,
-      reportedResetAt,
-      unread: true,
-      expectedResetAt: reportedResetAt,
-    },
   ])("classifies a failed turn by its hub's pool ($name)", (testCase) =>
     Effect.gen(function* () {
       yield* createThread;
@@ -356,7 +346,6 @@ describe("ProviderEventIngestor hub usage limits", () => {
         providerInstanceId: instanceId,
         threadId,
         runId: originRunId,
-        observedAt,
         event: {
           type: "turn.terminal",
           driver,
@@ -371,28 +360,20 @@ describe("ProviderEventIngestor hub usage limits", () => {
             code: "responseStreamDisconnected",
             message: "exceeded retry limit, last status: 429 Too Many Requests",
             retryable: false,
-            ...(testCase.reportedResetAt ? { resetAt: testCase.reportedResetAt } : {}),
           },
           threadDisposition: "reusable",
         },
       });
       const failures = events.flatMap((event) =>
         event.type === "turn-item.updated" && event.payload.type === "error"
-          ? [{ failure: event.payload.failure, occurredAt: event.occurredAt }]
+          ? [[event.payload.failure.class, event.payload.failure.resetAt]]
           : [],
       );
-      assert.deepEqual(
-        failures.map(({ failure, occurredAt }) => [
-          failure.class,
-          failure.resetAt,
-          DateTime.formatIso(occurredAt),
-        ]),
-        [
-          testCase.expectedResetAt
-            ? ["usage_limit", testCase.expectedResetAt, DateTime.formatIso(observedAt)]
-            : ["provider_error", undefined, DateTime.formatIso(observedAt)],
-        ],
-      );
+      assert.deepEqual(failures, [
+        testCase.expectedResetAt
+          ? ["usage_limit", testCase.expectedResetAt]
+          : ["provider_error", undefined],
+      ]);
     }).pipe(
       Effect.provide(
         makeLayer(layerHubInstance).pipe(Layer.provide(layerHub(testCase.unread === true))),

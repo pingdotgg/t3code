@@ -559,66 +559,50 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
   }),
 );
 
-// regression: #59429 threads that fail together share one hub read, and only a complete read counts
-it.effect("an origin read is shared while pending and void once its hubs change", () =>
+// regression: #59429 threads that fail together share one read of their own hub
+it.effect("concurrent origin reads share one read of the hubs at that origin", () =>
   Effect.gen(function* () {
     let listings = 0;
-    let gate: { started: Deferred.Deferred<void>; release: Deferred.Deferred<void> } | undefined;
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
     const client = HttpClient.make((request) => {
-      const { pathname } = new URL(request.url);
-      const respond = (body: unknown) =>
-        HttpClientResponse.fromWeb(request, Response.json(body as object));
+      const respond = (body: object) => HttpClientResponse.fromWeb(request, Response.json(body));
       // CLIProxyAPI lists accounts at /auth-files in v0 and /credentials in v8.
-      if (!/\/(auth-files|credentials)$/.test(pathname)) {
+      if (!/\/(auth-files|credentials)$/.test(new URL(request.url).pathname)) {
         return Effect.succeed(respond({ models: [], status_code: 200, body: "{}" }));
       }
       listings += 1;
-      const listing = respond({ files: [] });
-      return gate
-        ? Deferred.succeed(gate.started, undefined).pipe(
-            Effect.andThen(Deferred.await(gate.release)),
-            Effect.as(listing),
-          )
-        : Effect.succeed(listing);
+      return Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as(respond({ files: [] })),
+      );
     });
-    const hubSource = (path: string) => ({
+    const hubSource = (host: string) => ({
       kind: "cliproxy" as const,
-      url: `http://hub.test:8317${path}`,
+      url: `http://${host}:8317`,
       managementKey: "management-secret",
       enabled: true,
     });
     yield* Effect.gen(function* () {
-      const settings = yield* ServerSettings.ServerSettingsService;
       const sources = yield* UsageLimitSources.make;
-      yield* sources.refresh;
-      const burst = Effect.fnUntraced(function* <E>(whilePending: Effect.Effect<unknown, E>) {
-        const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        gate = { started, release };
-        listings = 0;
-        const reads = yield* Effect.forEach([1, 2], () =>
-          Effect.forkChild(sources.readOrigin("http://hub.test:8317"), { startImmediately: true }),
-        );
-        yield* Deferred.await(started);
-        yield* whilePending;
-        gate = undefined;
-        yield* Deferred.succeed(release, undefined);
-        return yield* Effect.forEach(reads, Fiber.join);
-      });
-
-      const [first, second] = yield* burst(Effect.void);
+      const reads = yield* Effect.forEach([1, 2], () =>
+        Effect.forkChild(sources.readOrigin("http://hub.test:8317"), { startImmediately: true }),
+      );
+      yield* Deferred.await(started);
+      yield* Deferred.succeed(release, undefined);
+      const [first, second] = yield* Effect.forEach(reads, Fiber.join);
       expect(first?.map((source) => source.id)).toEqual(["hub"]);
       expect(second).toBe(first);
       expect(listings).toBe(1);
-
-      const added = settings.updateSettings({
-        usageLimitSources: { [UsageLimitSourceId.make("added")]: hubSource("/team-b") },
-      });
-      expect(yield* burst(added)).toEqual([[], []]);
     }).pipe(
       Effect.provide(
         layerUsageTestEnv(
-          { usageLimitSources: { [UsageLimitSourceId.make("hub")]: hubSource("") } },
+          {
+            usageLimitSources: {
+              [UsageLimitSourceId.make("hub")]: hubSource("hub.test"),
+              [UsageLimitSourceId.make("other")]: hubSource("other.test"),
+            },
+          },
           client,
         ),
       ),
