@@ -279,3 +279,67 @@ it.live("copies selected CSV cells as rows and columns", () =>
     expect(copy([cell(2, 1), 0], [cell(2, 1), 2])).toBeNull();
   }).pipe(Effect.provide(makeBrowserApp())),
 );
+
+const logText = "first\n\nthird\n\n\n\tsixth\n";
+
+const PlainHost = Html.component({
+  name: "LargeTextPreviewPlainHost",
+  props: Schema.Struct({ url: Schema.String }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              h.div.class("flex h-[400px] w-[600px] flex-col").children(
+                LargeTextPreview(h, {
+                  props: {
+                    url: h.props.url,
+                    name: "notes.log",
+                    preview: logText,
+                    // Past the full-text viewer's limit, so the worker's line list draws it.
+                    sizeBytes: 65 * MEGABYTE,
+                    theme: "dark",
+                    wrap: false,
+                    delimiter: null,
+                    markdownCwd: null,
+                    isLocalFile: true,
+                  },
+                }),
+              ),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+it.live(
+  "keeps blank lines when copying selected lines of a large text file, as apps/web (#67204)",
+  () =>
+    Effect.gen(function* () {
+      const url = yield* Effect.acquireRelease(
+        Effect.sync(() => URL.createObjectURL(new Blob([logText]))),
+        (url) => Effect.sync(() => URL.revokeObjectURL(url)),
+      );
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (container) => Effect.sync(() => container.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(PlainHost, { url }, container));
+      const lines = () => [
+        ...container.querySelectorAll('[aria-label="notes.log"] .whitespace-pre'),
+      ];
+      yield* Effect.promise(() =>
+        expectElement.poll(() => lines().length, { timeout: 20_000 }).toBeGreaterThanOrEqual(6),
+      );
+      const selection = document.getSelection()!;
+      selection.setBaseAndExtent(lines()[0]!.firstChild!, 0, lines()[5]!.firstChild!, 6);
+      expect(selection.toString()).toBe("first\n\nthird\n\n\n\tsixth");
+    }).pipe(Effect.provide(makeBrowserApp())),
+);
