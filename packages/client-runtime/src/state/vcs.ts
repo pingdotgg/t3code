@@ -536,6 +536,8 @@ export async function readRefExists<E>(
           includeMatchingRemoteRefs: true,
           // Only a refresh confirms a ref created outside T3 Code since the last listing.
           refresh: cursor === undefined,
+          // A case-insensitive machine resolves another spelling of a branch it does not have.
+          listedNamesOnly: true,
           ...(cursor === undefined ? {} : { cursor }),
         },
       },

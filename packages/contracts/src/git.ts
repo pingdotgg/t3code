@@ -156,8 +156,9 @@ export const VcsListRefsInput = Schema.Struct({
   refKind: Schema.optional(Schema.Literals(["all", "local", "remote"])),
   refresh: Schema.optional(Schema.Boolean),
   /**
-   * For a list that is shown: a refreshed query is added only under a spelling Git lists. An
-   * exact-name lookup leaves this out, since Git may resolve a name it lists in another case.
+   * Adds a refreshed query only under a spelling Git lists. Without it a name Git merely resolves
+   * is added too, as a case-insensitive filesystem does for another spelling of a listed branch;
+   * clients from before this field expect that.
    */
   listedNamesOnly: Schema.optional(Schema.Boolean),
   limit: Schema.optional(

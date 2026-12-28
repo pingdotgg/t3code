@@ -2246,7 +2246,7 @@ it.effect("matches an ASCII query against accented and differently cased branche
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
-it.effect("lists a branch once when a shown search is another spelling Git resolves", () =>
+it.effect("lists a branch once when the search is another spelling Git resolves", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
     const worktree = (yield* Path.Path).join(cwd, "release checkout");
@@ -2280,13 +2280,13 @@ it.effect("lists a branch once when a shown search is another spelling Git resol
     assert.equal(first.totalCount, 3);
     assert.equal(rest.refs.find((ref) => ref.name === "Release")?.worktreePath, worktree);
 
-    // An exact-name lookup still finds the spelling Git resolves.
+    // A client from before `listedNamesOnly` still gets the spelling Git resolves.
     const lookup = yield* driver.listRefs({ cwd, query: "release", refresh: true });
     assert.include(names(lookup), "release");
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
-it.effect("lists a branch made outside T3 Code next to its case variant in a shown search", () =>
+it.effect("lists a branch made outside T3 Code next to its case variant", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
     yield* initRepoWithCommit(cwd);

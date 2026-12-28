@@ -365,13 +365,20 @@ describe("readRefExists", () => {
   it.each([
     { listed: ["main", "release"], exists: true },
     { listed: ["main"], exists: false },
+    { listed: ["main", "Release"], exists: false },
     { listed: [], exists: null },
   ])("answers $exists for release when the machine lists $listed", async ({ listed, exists }) => {
     const readRefs = {
       label: "readRefs",
       run: (_registry: AtomRegistry.AtomRegistry, { input }: { input: VcsListRefsInput }) => {
-        const refs = listed
-          .filter((name) => name.includes(input.query ?? ""))
+        const query = input.query ?? "";
+        // A case-insensitive machine resolves another spelling unless asked for listed names.
+        const resolved =
+          !input.listedNamesOnly && listed.some((name) => name.toLowerCase() === query)
+            ? [query]
+            : [];
+        const refs = [...resolved, ...listed]
+          .filter((name) => name.toLowerCase().includes(query))
           .map((name) => ({
             name,
             current: name === "main",
