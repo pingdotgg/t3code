@@ -104,6 +104,9 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { isShownUserMessageItem } from "./modelSwitch.ts";
+import { captureTurnContext, previousTurn, turnChanges } from "./turnContext.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
@@ -505,6 +508,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const mcpSessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -3341,6 +3345,44 @@ export const layer: Layer.Layer<
         status: "running",
         startedAt: run.startedAt ?? now,
       };
+      const userItem = projection.turnItems.find(
+        (item) => item.type === "user_message" && item.messageId === message.id,
+      );
+      const shownPrompt =
+        userItem?.type === "user_message" && isShownUserMessageItem(userItem)
+          ? userItem
+          : undefined;
+      const modes = {
+        runtimeMode: projection.thread.runtimeMode,
+        interactionMode: projection.thread.interactionMode,
+      };
+      const previousContext = shownPrompt
+        ? previousTurn(projection.runs, projection.attempts, run)
+        : undefined;
+      const context = shownPrompt
+        ? yield* captureTurnContext({
+            thread: projection.thread,
+            policy: resolvedRuntimePolicy,
+            provider: Option.isSome(providerRegistry)
+              ? (yield* providerRegistry.value.getProviders).find(
+                  (row) => row.instanceId === run.providerInstanceId,
+                )
+              : undefined,
+            mcp: Option.isSome(mcpSessions) ? yield* mcpSessions.value.read(threadId) : undefined,
+            goal: runningProviderThread.goal,
+            window:
+              session.getModelContextWindow?.(run.modelSelection, resolvedRuntimePolicy.cwd) ??
+              handoffUsage?.maxTokens,
+            feedback: yield* serverSettings.getSettings.pipe(
+              Effect.map((settings) => settings.agentFeedback.mode),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          }).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          )
+        : undefined;
+      const changes = context && turnChanges(previousContext, runningRun, modes, context);
       const runningAttempt: OrchestrationV2RunAttempt = {
         ...attempt,
         ...(runningProviderThread.nativeThreadRef?.nativeId == null
@@ -3348,10 +3390,8 @@ export const layer: Layer.Layer<
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),
         status: "running",
         startedAt: now,
-        startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
-          interactionMode: projection.thread.interactionMode,
-        },
+        ...(context && { turnContext: context }),
+        startedModes: modes,
       };
       const runningRootNode: OrchestrationV2ExecutionNode = {
         ...rootNode,
@@ -3462,9 +3502,6 @@ export const layer: Layer.Layer<
           }),
         });
         if (prior?.type === "handoff") {
-          const prompt = projection.turnItems.find(
-            (item) => item.type === "user_message" && item.messageId === message.id,
-          );
           const items: OrchestrationV2TurnItem[] = [
             {
               ...prior,
@@ -3483,9 +3520,9 @@ export const layer: Layer.Layer<
               updatedAt: now,
             },
           ];
-          if (prompt?.type === "user_message" && prompt.modelSwitch !== undefined) {
-            const { modelSwitch: _shownByHandoff, ...userItem } = prompt;
-            items.push(userItem);
+          if (userItem?.type === "user_message" && userItem.modelSwitch !== undefined) {
+            const { modelSwitch: _shownByHandoff, ...prompt } = userItem;
+            items.push({ ...prompt, turnChanges: changes });
           }
           for (const item of items) {
             events.push({
@@ -3499,6 +3536,23 @@ export const layer: Layer.Layer<
             });
           }
         }
+      }
+      if (
+        shownPrompt &&
+        (changes || shownPrompt.turnChanges) &&
+        !events.some(
+          (event) => event.type === "turn-item.updated" && event.payload.id === shownPrompt.id,
+        )
+      ) {
+        events.push({
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...shownPrompt, turnChanges: changes, updatedAt: now },
+        });
       }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
@@ -3938,6 +3992,13 @@ export const layer: Layer.Layer<
         checkpointScope,
         providerThread: { ...runningProviderThread, pendingBackgroundTasks },
         attempt: runningAttempt,
+        ...(shownPrompt && {
+          promptContext: {
+            previousWindow: previousContext?.context?.window,
+            changes,
+            read: projectionStore.getTurnItem({ threadId, itemId: shownPrompt.id }),
+          },
+        }),
         attemptId: attempt.id,
         baseline: providerSessions.holdForTurnStart(
           {
