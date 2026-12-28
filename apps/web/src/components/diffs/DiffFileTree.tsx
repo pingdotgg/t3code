@@ -109,6 +109,7 @@ export function DiffFileTree({
     sort: ordering.sort,
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
   });
+  const syncedSelectionModelRef = useRef<typeof model | null>(null);
   // The folders shown under expansionKey that already have their saved state applied.
   const appliedDirectories = useRef<{ key: string; paths: ReadonlySet<string> } | null>(null);
   const rememberCollapsedDirectories = useStableCallback(() => {
@@ -205,6 +206,7 @@ export function DiffFileTree({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands ancestors, selects and scrolls to the requested file in the Pierre tree model
   useEffect(() => {
     if (selectedPath === null) {
+      syncedSelectionModelRef.current = null;
       if (expansionKey === undefined) handledRevealRef.current = null;
       else handledRevealsByExpansionKey.delete(expansionKey);
       return;
@@ -212,6 +214,7 @@ export function DiffFileTree({
     const modelPath = presented.modelPath(selectedPath);
     const item = model.getItem(modelPath);
     if (item === null || item.isDirectory()) {
+      syncedSelectionModelRef.current = null;
       if (expansionKey === undefined) handledRevealRef.current = null;
       else handledRevealsByExpansionKey.delete(expansionKey);
       return;
@@ -221,11 +224,22 @@ export function DiffFileTree({
         ? handledRevealRef.current
         : handledRevealsByExpansionKey.get(expansionKey);
     if (handled?.path === selectedPath && handled.revealRequestId === revealRequestId) {
+      if (syncedSelectionModelRef.current !== model) {
+        syncedSelectionModelRef.current = model;
+        if (model.getSelectedPaths().length === 0) {
+          syncingSelectionRef.current = true;
+          item.select();
+          queueMicrotask(() => {
+            syncingSelectionRef.current = false;
+          });
+        }
+      }
       return;
     }
     const nextHandled = { path: selectedPath, revealRequestId };
     if (expansionKey === undefined) handledRevealRef.current = nextHandled;
     else handledRevealsByExpansionKey.set(expansionKey, nextHandled);
+    syncedSelectionModelRef.current = model;
     syncingSelectionRef.current = true;
     for (const path of model.getSelectedPaths()) {
       if (path !== modelPath) model.getItem(path)?.deselect();
