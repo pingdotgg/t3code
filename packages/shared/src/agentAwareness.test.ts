@@ -181,7 +181,14 @@ describe("projectThreadAwarenessV2", () => {
           status,
           settledOverride: "settled",
           latestRunBackgroundWake,
-          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" }],
+          pendingBackgroundTasks: [
+            { taskId: "watch", kind: "monitor" },
+            {
+              taskId: "pull-request-watch:github.com/owner/repo#7",
+              kind: "monitor",
+              awaited: true,
+            },
+          ],
         }),
       }),
     ).toBeNull();
