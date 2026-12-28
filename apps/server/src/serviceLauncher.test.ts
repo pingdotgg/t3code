@@ -387,18 +387,26 @@ setInterval(() => {}, 1_000);
       yield* fs.writeFileString(unitPath, unit);
       // Task Scheduler's copy: `t3 doctor` disabled it to keep the service stopped.
       let task = disabledServiceTask(unit.replace("1.1.0", "1.0.0"));
+      let taskName: string | undefined;
       const schtasks = async (...args: ReadonlyArray<string>) => {
         if (args[0] === "/Create") task = decodeServiceUnit(await NodeFSP.readFile(args[2] ?? ""));
+        taskName = args[args.indexOf("/TN") + 1];
         return { stdout: task };
       };
 
-      yield* Effect.promise(() => registerServiceTask(unitPath, "t3code-PC-theo", schtasks));
+      yield* Effect.promise(() => registerServiceTask(unitPath, "PC\\theo", schtasks));
       assert.equal(task, disabledServiceTask(unit));
       assert.deepEqual(yield* fs.readDirectory(root), ["t3code-task.xml"]);
 
       task = unit.replace("1.1.0", "1.0.0");
-      yield* Effect.promise(() => registerServiceTask(unitPath, "t3code-PC-theo", schtasks));
+      yield* Effect.promise(() => registerServiceTask(unitPath, "PC\\theo", schtasks));
       assert.equal(task, unit);
+
+      // regression: #67843. A renamed computer keeps the task, under the account's new name.
+      yield* Effect.promise(() => registerServiceTask(unitPath, "RENAMED\\theo", schtasks));
+      assert.equal(task, unit.replaceAll("PC\\theo", "RENAMED\\theo"));
+      assert.equal(taskName, "t3code-PC-theo");
+      assert.deepEqual(yield* fs.readDirectory(root), ["t3code-task.xml"]);
     }),
   );
 

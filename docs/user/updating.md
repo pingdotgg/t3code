@@ -91,7 +91,7 @@ Then follow these steps in order:
    - If you started `__service-launcher` in the foreground, press `Ctrl-C` in its terminal.
    - **Linux**: Run `systemctl --user stop t3code.service`. Keep the unit installed.
    - **macOS**: Run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist (`~/Library/LaunchAgents/com.t3tools.t3code.service.plist`).
-   - **Windows**: Open Task Scheduler, find the `t3code-<domain>-<user>` task (for `%USERDOMAIN%` and `%USERNAME%`), **disable** it, and then **End** it. Keep the task.
+   - **Windows**: Open Task Scheduler, find the `t3code-<domain>-<user>` task (for `%USERDOMAIN%` and `%USERNAME%`; if you renamed the computer, the task can still have its old name), **disable** it, and then **End** it. Keep the task.
 3. **Wait for both the launcher and server processes to exit completely** before touching the database:
    - **Linux**: Confirm `systemctl --user status t3code.service` shows the service is inactive with no running processes.
    - **macOS**: Confirm `launchctl print gui/$(id -u)/com.t3tools.t3code.service` reports that the service could not be found (plain `bootout` can return before shutdown finishes).

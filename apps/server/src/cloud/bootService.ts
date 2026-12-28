@@ -50,7 +50,11 @@ import {
   decodeServiceUnit,
   disabledServiceTask,
   encodeServiceTask,
+  escapeXmlText,
+  isSameWindowsAccount,
+  serviceTaskForUserId,
   serviceTaskIsDisabled,
+  serviceTaskUserIdOf,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
   serviceUnitLogPathOf,
@@ -192,10 +196,6 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     "WantedBy=default.target",
     "",
   ].join("\n");
-}
-
-function escapeXmlText(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 /** Launch agents cannot rely on the user's shell or PATH. */
@@ -560,7 +560,7 @@ function launchdManager(input: {
 
 export interface WindowsSession {
   readonly localAppData: string;
-  /** `DOMAIN\user`, the account whose logon starts the task. */
+  /** `DOMAIN\user`, the account the task is installed for, by its name at that time. */
   readonly userId: string;
   readonly taskName: string;
   readonly systemRoot: string;
@@ -568,6 +568,7 @@ export interface WindowsSession {
 
 /** The steps one `schtasks` command cannot do. */
 interface WindowsTaskSteps {
+  readonly register: Effect.Effect<void, BootServiceCommandError>;
   /** Disables the task, or the repeating trigger restarts a service that should stay stopped. */
   readonly disable: Effect.Effect<void, BootServiceCommandError>;
   /** Enables the task, registering it again if it was deleted. */
@@ -588,11 +589,7 @@ function schtasksManager(input: {
   const unitPath = scheduledTaskPath(input.path, input.session.localAppData);
   const schtasks = schtasksPath(input.session.systemRoot);
   const task = ["/TN", input.session.taskName];
-  const register = {
-    step: "registering the scheduled task",
-    command: schtasks,
-    args: ["/Create", "/XML", unitPath, ...task, "/F"],
-  };
+  const register = { step: "registering the scheduled task", run: input.steps.register };
   const run = { step: "starting the service", command: schtasks, args: ["/Run", ...task] };
   const stop: ReadonlyArray<BootServiceStep> = [
     { step: "disabling the scheduled task", run: input.steps.disable },
@@ -1086,15 +1083,40 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
 
   const windowsVariable = (name: string) =>
     platform === "win32" ? Config.String(name).pipe(Config.withDefault("")) : Config.succeed("");
+  const localAppData = yield* windowsVariable("LOCALAPPDATA");
+  const systemRoot =
+    (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows";
+  const currentUserId = `${yield* windowsVariable("USERDOMAIN")}\\${yield* windowsVariable("USERNAME")}`;
+  /**
+   * Renaming the computer or the account leaves the task registered under the old name, which only
+   * the unit still knows. Keep managing that task: a second one would start a second launcher.
+   */
+  const readInstalledUserId = Effect.fn("cloud.boot_service.read_installed_user_id")(function* () {
+    const unit = yield* fs.readFile(scheduledTaskPath(path, localAppData)).pipe(Effect.option);
+    const unitUserId = Option.isSome(unit)
+      ? serviceTaskUserIdOf(decodeServiceUnit(unit.value))
+      : undefined;
+    if (unitUserId === undefined || isSameWindowsAccount(unitUserId, currentUserId)) {
+      return currentUserId;
+    }
+    const queried = yield* runner
+      .run({
+        command: schtasksPath(systemRoot),
+        args: ["/Query", "/TN", serviceTaskName(unitUserId), "/HRESULT"],
+        timeout: Duration.seconds(5),
+      })
+      .pipe(Effect.option);
+    return Option.isSome(queried) && Number(queried.value.code) >>> 0 === WINDOWS_TASK_NOT_FOUND
+      ? currentUserId
+      : unitUserId;
+  });
+  const windowsUserId =
+    platform === "win32" && localAppData !== "" ? yield* readInstalledUserId() : currentUserId;
   const windowsSession: WindowsSession = {
-    localAppData: yield* windowsVariable("LOCALAPPDATA"),
-    userId: `${yield* windowsVariable("USERDOMAIN")}\\${yield* windowsVariable("USERNAME")}`,
-    taskName: serviceTaskName(
-      yield* windowsVariable("USERDOMAIN"),
-      yield* windowsVariable("USERNAME"),
-    ),
-    systemRoot:
-      (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows",
+    localAppData,
+    userId: windowsUserId,
+    taskName: serviceTaskName(windowsUserId),
+    systemRoot,
   };
   // The unit is per user, so the launcher to stop is the one serving the installed unit's home.
   const installedBaseDirOf = (unit: Option.Option<string>) =>
@@ -1105,14 +1127,36 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const schtasks = schtasksPath(windowsSession.systemRoot);
   const taskkill = `${windowsSession.systemRoot}\\System32\\taskkill.exe`;
   const powershell = `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-  const registerWindowsTask = (xmlPath: string) =>
-    runStep("registering the scheduled task", schtasks, [
-      "/Create",
-      "/XML",
-      xmlPath,
-      ...windowsTask,
-      "/F",
-    ]);
+  const registerWindowsTask = Effect.fn("cloud.boot_service.register_windows_task")(function* (
+    xmlPath: string,
+  ) {
+    const register = (definition: string) => ["/Create", "/XML", definition, ...windowsTask, "/F"];
+    const task = yield* fs.readFile(xmlPath).pipe(Effect.map(decodeServiceUnit), Effect.option);
+    const taskUserId = Option.isSome(task) ? serviceTaskUserIdOf(task.value) : undefined;
+    if (
+      Option.isSome(task) &&
+      taskUserId !== undefined &&
+      !isSameWindowsAccount(taskUserId, currentUserId)
+    ) {
+      const registered = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const renamedPath = yield* fs.makeTempFileScoped({
+            directory: path.dirname(xmlPath),
+            prefix: ".service-task-",
+          });
+          yield* fs.writeFile(
+            renamedPath,
+            encodeServiceTask(serviceTaskForUserId(task.value, currentUserId)),
+          );
+          return yield* runner.run({ command: schtasks, args: register(renamedPath) });
+        }),
+      ).pipe(Effect.option);
+      if (succeeded(registered)) return;
+      // An OpenSSH session's USERDOMAIN can be the workgroup, which names no account; the unit's
+      // own account is then still the right one.
+    }
+    yield* runStep("registering the scheduled task", schtasks, register(xmlPath));
+  });
   /** Runs a command that changes the task; false when the task is not registered. */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
@@ -1240,6 +1284,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             windows: {
               session: windowsSession,
               steps: {
+                register: Effect.suspend(() => registerWindowsTask(unitPath)),
                 disable: disableWindowsTask,
                 enable: enableWindowsTask,
                 stopLauncher: stopWindowsLauncher,

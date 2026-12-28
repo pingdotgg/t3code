@@ -33,6 +33,10 @@ const unquoteSystemdValue = (raw: string) =>
     : raw
   ).replaceAll("%%", "%");
 
+export function escapeXmlText(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 const unescapeXmlText = (value: string) =>
   value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
@@ -58,6 +62,20 @@ export const disabledServiceTask = (taskXml: string): string =>
   serviceTaskIsDisabled(taskXml)
     ? taskXml
     : taskXml.replace("  </Settings>", "    <Enabled>false</Enabled>\n  </Settings>");
+
+/** The `DOMAIN\user` a task was installed for. Its task keeps that name after a rename. */
+export function serviceTaskUserIdOf(taskXml: string): string | undefined {
+  const userId = /<UserId>([^<]*)<\/UserId>/.exec(taskXml)?.[1];
+  return userId === undefined ? undefined : unescapeXmlText(userId);
+}
+
+/** The task for another account name: Windows refuses one naming an account it cannot resolve. */
+export const serviceTaskForUserId = (taskXml: string, userId: string): string =>
+  taskXml.replace(/<UserId>[^<]*<\/UserId>/g, () => `<UserId>${escapeXmlText(userId)}</UserId>`);
+
+/** Windows account names ignore case. */
+export const isSameWindowsAccount = (a: string, b: string): boolean =>
+  a.toLowerCase() === b.toLowerCase();
 
 export function serviceUnitEnvironmentValueOf(
   contents: string,
