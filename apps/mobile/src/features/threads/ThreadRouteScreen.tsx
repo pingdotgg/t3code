@@ -28,6 +28,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -906,6 +907,14 @@ function ThreadRouteContent(
   const threadId = firstRouteParam(params.threadId);
   const routeThreadIdentity =
     environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
+  const routeThreadIdentityRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the mounted thread so a delayed resume failure alert never appears over another thread
+  useLayoutEffect(() => {
+    routeThreadIdentityRef.current = routeThreadIdentity;
+    return () => {
+      routeThreadIdentityRef.current = null;
+    };
+  }, [routeThreadIdentity]);
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
@@ -1150,6 +1159,7 @@ function ThreadRouteContent(
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
+    const resumeThreadIdentity = routeThreadIdentity;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
@@ -1167,10 +1177,17 @@ function ThreadRouteContent(
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        if (isBackgroundWorkRefusal(error)) {
-          setActivity({ thread: routeThreadIdentity, kind: "background" });
+        const sameThread =
+          resumeThreadIdentity !== null && routeThreadIdentityRef.current === resumeThreadIdentity;
+        if (sameThread && isBackgroundWorkRefusal(error)) {
+          setActivity({ thread: resumeThreadIdentity, kind: "background" });
         }
-        Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+        if (sameThread && navigation.isFocused()) {
+          Dialog.alert(
+            gt`Could not resume thread`,
+            errorDisplayMessage(error, m) ?? gt`Try again.`,
+          );
+        }
       }
       return;
     }
