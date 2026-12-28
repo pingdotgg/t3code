@@ -5604,6 +5604,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
+        // Every follower asks for the same turn-wide reconcile. They take turns here, so at most one
+        // waits for the callback permit, and one reconcile answers every request made before it began.
+        const FOLLOWER_RECONCILE_MAX_PAUSE = Duration.seconds(2);
+        const followerReconcilePermit = yield* Semaphore.make(1);
+        let followerReconcilesStarted = 0;
+        const shareFollowerReconcile = (
+          reconcile: Effect.Effect<void>,
+          stop: Deferred.Deferred<void>,
+        ) =>
+          Effect.suspend(() => {
+            const startedBefore = followerReconcilesStarted;
+            return reconcile.pipe(
+              runtimeCallbackPermit.withPermit,
+              // Agent messages and permissions queue behind each scan, so rest off the callback
+              // permit for as long as the scan took (capped) before the next follower scans.
+              Effect.timed,
+              Effect.flatMap(([took]) =>
+                Duration.isGreaterThan(took, Duration.zero)
+                  ? Deferred.await(stop).pipe(
+                      Effect.timeoutOrElse({
+                        duration: Duration.min(took, FOLLOWER_RECONCILE_MAX_PAUSE),
+                        orElse: () => Effect.void,
+                      }),
+                    )
+                  : Effect.void,
+              ),
+              Effect.when(Effect.sync(() => followerReconcilesStarted === startedBefore)),
+              followerReconcilePermit.withPermit,
+              Effect.ignoreCause,
+            );
+          });
+
         const startSubagentTranscriptFollower = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           firstReader?: AcpAdapterFlavor["readSubagentTranscript"],
@@ -5634,7 +5666,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !active.interrupted &&
                     active.nativeThreadId === subagent.rootSessionId)
                 ) {
-                  yield* runtimeCallbackPermit.withPermit(
+                  yield* shareFollowerReconcile(
                     Effect.gen(function* () {
                       if (
                         (yield* Deferred.isDone(stop)) ||
@@ -5651,8 +5683,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       ) {
                         return;
                       }
+                      followerReconcilesStarted += 1;
                       yield* reconcileOutlivingSubagents(current, { rearmOnClear: true });
                     }),
+                    stop,
                   );
                 }
               }
