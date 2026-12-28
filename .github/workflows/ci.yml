@@ -1026,8 +1026,7 @@ jobs:
               gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$1.zip" &&
               unzip -tq "$RUNNER_TEMP/$1.zip"
           }
-          # Each check writes its own ZIP. Wait for every PID so a successful
-          # download cannot mask a failed one, even if it finishes last.
+          # Wait for each PID: a bare `wait` succeeds even when a check failed.
           pids=()
           for name in "${required[@]}"; do
             (
