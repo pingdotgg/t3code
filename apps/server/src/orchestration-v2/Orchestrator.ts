@@ -1497,34 +1497,6 @@ function monitorPullRequestStamps(
   return [source.pullRequest, ...(source.otherPullRequests ?? [])];
 }
 
-function isMatchingQueuedFailureNotice(
-  message: Pick<OrchestrationV2ConversationMessage, "notification"> | undefined,
-  incoming: OrchestrationV2Notification | undefined,
-): boolean {
-  const previous = message?.notification?.source;
-  const next = incoming?.source;
-  if (
-    previous?.kind !== "monitor" ||
-    previous.failureBatch !== true ||
-    previous.otherPullRequests !== undefined ||
-    next?.kind !== "monitor" ||
-    next.failureBatch !== true ||
-    next.otherPullRequests !== undefined
-  ) {
-    return false;
-  }
-  const previousPullRequest = previous.pullRequest;
-  const nextPullRequest = next.pullRequest;
-  return (
-    previousPullRequest !== undefined &&
-    nextPullRequest !== undefined &&
-    previousPullRequest.headSha !== null &&
-    previousPullRequest.headSha === nextPullRequest.headSha &&
-    previousPullRequest.watchStartedAt === nextPullRequest.watchStartedAt &&
-    threadPullRequestKeysEqual(previousPullRequest, nextPullRequest)
-  );
-}
-
 function isStalePullRequestWatchStamp(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   stamp: MonitorPullRequestStamp,
@@ -8602,20 +8574,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: providerThread.id,
         providerInstanceId: targetRun.providerInstanceId,
       });
-      for (const queuedRun of input.projection.runs) {
-        if (queuedRun.status !== "queued") continue;
-        const queuedMessage = input.projection.messages.find(
-          (message) => message.id === queuedRun.userMessageId,
-        );
-        if (!isMatchingQueuedFailureNotice(queuedMessage, input.notification)) continue;
-        yield* emitQueuedRunCancellation({
-          command: input.command,
-          events: input.events,
-          projection: input.projection,
-          run: queuedRun,
-          now,
-        });
-      }
       yield* Ref.update(input.effects, (existing) => [
         ...existing,
         {
