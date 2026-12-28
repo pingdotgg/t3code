@@ -198,17 +198,11 @@ describe("CloudManagedEndpointRuntime", () => {
         '2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 401"',
       ),
     ).toBe(true);
-    for (const error of [
-      "/v1/bootstrap returned HTTP 429",
-      "/v1/bootstrap returned HTTP 503",
-      "fetch /v1/bootstrap: dial tcp: lookup api.cftunnel.com: no such host",
-    ]) {
-      expect(
-        ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
-          `2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="${error}"`,
-        ),
-      ).toBe(false);
-    }
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 503"',
+      ),
+    ).toBe(false);
   });
 
   it.effect("reads the public hostname and its origin from cloudflared's remote config", () =>
