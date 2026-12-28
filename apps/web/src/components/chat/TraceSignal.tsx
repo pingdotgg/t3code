@@ -11,6 +11,7 @@ import {
   ClockIcon,
   Code2Icon,
   EyeIcon,
+  FoldVerticalIcon,
   GitForkIcon,
   GlobeIcon,
   HammerIcon,
@@ -63,6 +64,7 @@ const restIcons: Record<TracePattern, LucideIcon> = {
   merge: PullRequestGlyph.merged,
   fresh: PlusIcon,
   move: ArrowRightIcon,
+  compact: FoldVerticalIcon,
   link: LinkIcon,
   wait: ClockIcon,
 };
@@ -117,6 +119,8 @@ const patterns: Record<
   fresh: { live: [], rest: [1, 1, 1, 1, 0, 1, 1, 1, 1] },
   // An arrow head.
   move: { live: [], rest: [0, 1, 0, 0, 0, 1, 0, 1, 0] },
+  // Two rows pressed into the middle.
+  compact: { live: [0, 0, 0, null, 3, null, 0, 0, 0], rest: [1, 1, 1, 0, 1, 0, 1, 1, 1] },
   link: { live: [], rest: [0, 0, 1, 0, 1, 0, 1, 0, 0] },
   // Its light comes from busyLight; this is how it stands without motion.
   busy: { live: [], rest: [0, 1, 0, 1, 1, 1, 0, 1, 0] },

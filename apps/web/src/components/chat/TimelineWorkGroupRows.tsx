@@ -436,7 +436,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
 function CompactingLabel({ createdAt }: { createdAt: string | null }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <TraceSignal pattern="wait" live />
+      <TraceSignal pattern="compact" live />
       {createdAt ? (
         <span>
           <T>
