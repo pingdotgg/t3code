@@ -47,6 +47,10 @@ export const buildNitro = Effect.fn("release.buildNitro")(function* (input: {
   const app = path.join(source, "apps/mobile-nitro");
   const android = path.join(app, "android");
   const ccache = yield* resolveCommandPath("ccache");
+  const compileJobs = host.T3_FORK_NITRO_JOBS ?? "2";
+  if (!/^[1-8]$/.test(compileJobs)) {
+    return yield* new ReleaseError({ message: "T3_FORK_NITRO_JOBS must be a number from 1 to 8." });
+  }
   const build = {
     ...options,
     env: {
@@ -54,7 +58,7 @@ export const buildNitro = Effect.fn("release.buildNitro")(function* (input: {
       ...(java ? { JAVA_HOME: java, PATH: `${path.join(java, "bin")}:${options.env.PATH}` } : {}),
       ANDROID_HOME: androidHome,
       ANDROID_SDK_ROOT: androidHome,
-      CMAKE_BUILD_PARALLEL_LEVEL: "2",
+      CMAKE_BUILD_PARALLEL_LEVEL: compileJobs,
       RAYON_NUM_THREADS: "2",
       GOMAXPROCS: "2",
       ...(ccache
@@ -101,7 +105,7 @@ android {
   const cmake = path.join(app, "node_modules/nitro-ui-runtime/android/CMakeLists.txt");
   yield* fs.writeFileString(
     cmake,
-    `set_property(GLOBAL PROPERTY JOB_POOLS compile=2 link=1)
+    `set_property(GLOBAL PROPERTY JOB_POOLS compile=${compileJobs} link=1)
 set(CMAKE_JOB_POOL_COMPILE compile)
 set(CMAKE_JOB_POOL_LINK link)
 ${yield* fs.readFileString(cmake)}`,
