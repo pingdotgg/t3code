@@ -7,7 +7,6 @@ import { Fragment, type ReactNode, type RefObject, useRef } from "react";
 
 import { environmentThreadShells } from "~/state/threads";
 import {
-  AlertDialog,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -18,6 +17,7 @@ import {
 import { ServerUpdateErrorText } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Dialog } from "../ui/dialog";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
 import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
@@ -78,16 +78,18 @@ export function UpdateEverythingDialog({
 }: UpdateEverythingDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    // AlertDialog's root never closes on an outside press; Dialog's does.
+    <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <AlertDialogPopup
+        role="alertdialog"
         className="sm:max-w-xl"
         initialFocus={cancelRef}
         finalFocus={(closeType) => closeType === "keyboard"}
       >
         <UpdateEverythingDialogContent {...content} cancelRef={cancelRef} />
       </AlertDialogPopup>
-    </AlertDialog>
+    </Dialog>
   );
 }
 

@@ -27,7 +27,6 @@ import {
   prepareLocalTrackSwitch,
 } from "./updateTrackSwitch.logic";
 import {
-  AlertDialog,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -36,6 +35,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Dialog } from "../ui/dialog";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 /** Moves this app and every connected machine to `channel`. */
@@ -55,8 +55,9 @@ export function UpdateTrackSwitchDialog({
   }
   const label = channelSwitchLabel(channel, m);
   return (
-    <AlertDialog open onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogPopup>
+    // AlertDialog's root never closes on an outside press; Dialog's does.
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <AlertDialogPopup role="alertdialog">
         <AlertDialogHeader>
           <AlertDialogTitle>
             <T>
@@ -77,7 +78,7 @@ export function UpdateTrackSwitchDialog({
           </AlertDialogClose>
         </AlertDialogFooter>
       </AlertDialogPopup>
-    </AlertDialog>
+    </Dialog>
   );
 }
 
