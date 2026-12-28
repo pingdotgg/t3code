@@ -1,5 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { providerRuntimeModeLimitMessage } from "@t3tools/client-runtime/contract-labels";
+import {
+  withRememberedModelOptions,
+  withStoredModelOptions,
+} from "@t3tools/client-runtime/model-option-memory";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
   isReasoningSelect,
@@ -16,6 +20,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
@@ -50,11 +55,14 @@ import {
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
+import type { Preferences } from "../../state/preferences.logic.ts";
+import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
   defaultNewThreadRuntimeMode,
   newChatDraftAtom,
+  rememberModelPick,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
@@ -126,6 +134,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
+  const lastModel = useAtomValue(preferencesAtom, lastModelSelectionOf);
   const draftProjectId =
     shell === null && draft !== null && draft.threadId === ref?.threadId ? draft.projectId : null;
   const projectId = shell?.projectId ?? draftProjectId;
@@ -138,10 +147,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
     settings.modelSelection ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
-          defaultNewThreadModel(config, project),
+          defaultNewThreadModel(config, project, null),
         )
       : null) ??
-    (draftProjectId ? defaultNewThreadModel(config, project) : null);
+    (draftProjectId ? defaultNewThreadModel(config, project, lastModel) : null);
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {
@@ -150,6 +159,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
     cwd: shell?.worktreePath ?? project?.workspaceRoot ?? null,
     options,
     selection,
+    /** The model saved on the thread, whatever the composer has picked since. */
+    stored: shell?.modelSelection ?? null,
     current,
     runtimeMode:
       settings.runtimeMode ??
@@ -157,6 +168,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
       (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
   };
 }
+const lastModelSelectionOf = (preferences: Preferences) => preferences.lastModelSelection;
 const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
@@ -806,15 +818,27 @@ function ModelPickerContent() {
         appAtomRegistry.set(targetAtom, { ...target, selection: next });
         target.onSelectModel(next);
       } else {
+        rememberModelPick(target.threadId, next);
         selectThreadModel(target, next);
       }
+    };
+    const restoreOptions = ({ selection: pick, driver, capabilities }: ModelOption) => {
+      const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
+      const { stored } = threadPicks;
+      return normalizeSelectionOptions(
+        stored ? withStoredModelOptions(remembered, stored) : remembered,
+        driver,
+        capabilities,
+      );
     };
     actionsRef.current = {
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
-        if (key !== current?.key) applySelection(option.selection);
+        if (key !== current?.key) {
+          applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
+        }
         uikit().dismissSheet();
       },
       toggleLegacy: (providerKey) => {

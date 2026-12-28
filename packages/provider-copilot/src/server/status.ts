@@ -139,6 +139,16 @@ const optional = <A>(operation: string, call: () => Promise<A>) =>
     Effect.orElseSucceed(() => undefined),
   );
 
+const signedInAuth = (
+  auth: Awaited<ReturnType<CopilotClientHandle["auth"]>>,
+): ServerProvider["auth"] => ({
+  status: "authenticated",
+  // The GitHub CLI's login and an instance's own token are not Copilot's to sign out of.
+  canLogout: auth.authType === "user",
+  // The account's name; clients hide this field until asked, as they do an address.
+  ...(auth.login?.trim() ? { email: auth.login.trim() } : {}),
+});
+
 const NO_ACCESS = "This GitHub account cannot use GitHub Copilot.";
 
 const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cwd: string) {
@@ -180,6 +190,7 @@ const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cw
     if (account?.chatEnabled === false) {
       if (own.models.length > 0) return { ...own, skills, agents };
       return {
+        auth,
         noAccess: account.canSignUp
           ? `${NO_ACCESS} Sign up at https://github.com/features/copilot, then refresh.`
           : `${NO_ACCESS} Check your plan, or ask your company for access.`,
@@ -260,7 +271,7 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
   const found = result.success.value;
   if (found.broken !== undefined) return failed(found.broken);
   if (found.noAccess !== undefined) {
-    return failed(found.noAccess, { auth: { status: "authenticated" } });
+    return failed(found.noAccess, { auth: signedInAuth(found.auth) });
   }
   const { auth, models, autoTiers, quota, account, skills, agents } = found;
   const plan = account?.plan;
@@ -272,14 +283,7 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
     version,
     status: models.length > 0 ? "ready" : "warning",
     auth: auth.isAuthenticated
-      ? {
-          status: "authenticated",
-          // The GitHub CLI's login and an instance's own token are not Copilot's to sign out of.
-          canLogout: auth.authType === "user",
-          ...(label === undefined ? {} : { label }),
-          // The account's name; clients hide this field until asked, as they do an address.
-          ...(auth.login?.trim() ? { email: auth.login.trim() } : {}),
-        }
+      ? { ...signedInAuth(auth), ...(label === undefined ? {} : { label }) }
       : { status: "unknown" },
     ...(models.length > 0
       ? auth.isAuthenticated

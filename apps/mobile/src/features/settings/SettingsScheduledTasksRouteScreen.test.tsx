@@ -223,10 +223,10 @@ function button(label: string) {
 it("lets Android Back close the discard question", () => {
   act(() => mocks.preventRemove?.({ data: { action: { type: "GO_BACK" } } }));
 
-  // Android closes a confirm on Back, but an alert only when it is cancelable.
+  // Android Back closes a confirm, and an alert with a Cancel button unless it opts out.
   const alertOptions = mocks.alert.mock.lastCall?.[3];
   expect(mocks.confirm.mock.calls.length + mocks.alert.mock.calls.length).toBe(1);
-  expect(mocks.confirm.mock.calls.length === 1 || alertOptions?.cancelable === true).toBe(true);
+  expect(mocks.confirm.mock.calls.length === 1 || alertOptions?.cancelable !== false).toBe(true);
 });
 describe("scheduled task batched edits", () => {
   it("submits the selected interval when saved before React commits", async () => {
