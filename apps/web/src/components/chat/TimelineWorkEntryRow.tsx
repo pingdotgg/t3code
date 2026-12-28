@@ -426,7 +426,7 @@ function TerminalRow(
   const failed =
     workEntryDisplayIndicatesToolFailure(workEntry) || (exit !== undefined && exit !== 0);
   const enabled = useClientSettings((settings) => settings.summarizeRunningCommands);
-  const summarize = enabled && props.running === true && !failed;
+  const summarize = enabled && props.running === true && !props.live && !failed;
   const { expanded, setExpanded } = useEntryDisclosure(props, props.live === true && !summarize);
   const summary = summarize && !expanded ? summarizeRunningCommand(command.input, m) : null;
   const code = commandDisplayText(command.input);

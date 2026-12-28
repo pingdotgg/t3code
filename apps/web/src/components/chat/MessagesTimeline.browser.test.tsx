@@ -380,7 +380,8 @@ describe("MessagesTimeline work rows", () => {
     await using screen = await renderElement(timeline(24));
     await vi.waitFor(() => expect(screen.text()).toContain("Check package 23"));
     expect(screen.text()).not.toContain("Check package 22");
-    await click(screen.button(/Tool calls/));
+    expect(screen.text()).not.toContain("Tool calls");
+    await click(screen.button(/Check package 23/));
     const scroller = () => screen.container.querySelector<HTMLElement>("[data-tool-group-scroll]")!;
     const atEnd = () => {
       const node = scroller();

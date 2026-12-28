@@ -1,3 +1,8 @@
+import {
+  commandDisplayText,
+  summarizeRunningCommand,
+} from "@t3tools/client-runtime/work-log/command-label";
+import { useClientSettings } from "~/hooks/useSettings";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import {
   type WorkEntryIconName,
@@ -113,6 +118,12 @@ export const WorkGroupSection = memo(function WorkGroupSection({
         isWorking &&
         workEntry.runId === latestRunId &&
         workEntry.toolLifecycleStatus === "inProgress"
+      }
+      live={
+        isExpandedToolGroup &&
+        isWorking &&
+        workEntry.runId === latestRunId &&
+        showsLiveDetail(workEntry)
       }
       displayLabel={displayLabel}
       groupAnchorKey={anchorKey}
@@ -679,48 +690,49 @@ export function LiveWorkEntryTimelineRow({
   const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
+  const summarize = useClientSettings((settings) => settings.summarizeRunningCommands);
   const item = row.entry.projectedItem?.item;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
+  const count = row.groupedEntries.length;
+  if (row.expanded) {
+    return (
+      <WorkLogButton
+        aria-expanded
+        onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+        icon={<ListChecksIcon />}
+        label={
+          <span>
+            {gt`Tool calls`} · {count}
+          </span>
+        }
+      />
+    );
+  }
   if (
+    count <= 1 &&
     item &&
     (row.active || failed || item.type === "reasoning" || item.type === "command_execution")
   ) {
-    const count = row.groupedEntries.length;
     return (
-      <>
-        {count > 1 || row.expanded ? (
-          <WorkLogButton
-            aria-expanded={row.expanded}
-            onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
-            icon={<ListChecksIcon />}
-            label={
-              <span>
-                {gt`Tool calls`} · {count}
-              </span>
-            }
-          />
-        ) : null}
-        {!row.expanded ? (
-          <WorkLogList>
-            <SimpleWorkEntryRow
-              key={row.entry.id}
-              workEntry={row.entry}
-              workspaceRoot={ctx.workspaceRoot}
-              groupAnchorKey={row.id}
-              running={row.active && row.entry.toolLifecycleStatus === "inProgress"}
-              live={row.active && showsLiveDetail(row.entry)}
-            />
-          </WorkLogList>
-        ) : null}
-      </>
+      <WorkLogList>
+        <SimpleWorkEntryRow
+          key={row.entry.id}
+          workEntry={row.entry}
+          workspaceRoot={ctx.workspaceRoot}
+          groupAnchorKey={row.id}
+          running={row.active && row.entry.toolLifecycleStatus === "inProgress"}
+          live={row.active && item.type === "reasoning" && showsLiveDetail(row.entry)}
+        />
+      </WorkLogList>
     );
   }
+  const command = item?.type === "command_execution" && item.input.trim() ? item.input : null;
   const thoughtLine =
-    row.thought && !row.expanded
+    row.thought && row.entry.itemType === "reasoning"
       ? liveThoughtLine(row.thought.detail ?? "", sliceThoughtPreviewSource)
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
@@ -772,7 +784,15 @@ export function LiveWorkEntryTimelineRow({
       ) : null}
       <LiveActivityRow
         label={
-          thoughtIsStatus ? (
+          command ? (
+            summarize && row.active && !failed ? (
+              summarizeRunningCommand(command, m)
+            ) : (
+              <bdi dir="ltr" className="font-mono">
+                {commandDisplayText(command)}
+              </bdi>
+            )
+          ) : thoughtIsStatus ? (
             row.active ? (
               gt`Thinking`
             ) : (

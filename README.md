@@ -296,11 +296,13 @@ In **Settings → System → Storage**, choose a disk and select **Analyze stora
 
 ### Live command summaries
 
-Open **Settings → Appearance** and enable **Summarize running commands** to replace the current command with a short description. This option is off by default. AK Code generates the description on your device. Select it to see the command and its output. Open **Tool calls** to review earlier activity.
+Open **Settings → Appearance** and enable **Summarize running commands** to replace the current command with a short description. This option is off by default. AK Code generates the description on your device. Select the current command or summary to see its output and earlier calls. Scroll up to pause live following. Select **Tool calls** to collapse the history.
 
 ![A live Git status check with summaries enabled](./docs/screenshots/ak-command-summary.png)
 
 ![Expanded command and terminal output](./docs/screenshots/ak-command-output.png)
+
+![Earlier calls and live output after expanding the current command](./docs/screenshots/ak-command-history.png)
 
 ### CLI sessions and AI memory
 
