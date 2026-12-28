@@ -3865,8 +3865,9 @@ export const layerWithOptions = (
                 : Effect.void;
             // Metadata can change while idle without extending the runtime's lifetime.
             const metadataOnly =
-              event.type === "provider_session.updated" &&
-              event.providerSession.status === lastSessionStatus;
+              (event.type === "provider_session.updated" &&
+                event.providerSession.status === lastSessionStatus) ||
+              (event.type === "provider_thread.updated" && event.backgroundTasksOnly === true);
             if (event.type === "provider_session.updated") {
               lastSessionStatus = event.providerSession.status;
               if (lastSessionStatus === "stopped") stoppedByProvider = true;

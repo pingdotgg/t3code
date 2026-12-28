@@ -155,7 +155,8 @@ export interface CodexWindowsShellProcess {
 export interface CodexAppServerClientFactoryShape {
   readonly open: (input: CodexAppServerClientOpenInput) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"] & {
-      readonly windowsShellProcesses?: Effect.Effect<ReadonlyArray<CodexWindowsShellProcess>>;
+      /** Null when the processes cannot be read, which does not mean they ended. */
+      readonly windowsShellProcesses?: Effect.Effect<ReadonlyArray<CodexWindowsShellProcess> | null>;
       /** Remembers the running program's file. The inner effect tells whether it is gone since. */
       readonly watchProgram?: Effect.Effect<Effect.Effect<boolean>>;
     },

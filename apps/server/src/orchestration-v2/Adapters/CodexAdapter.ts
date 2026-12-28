@@ -2526,15 +2526,17 @@ export const openCodexAppServerClient: (
     ...client,
     windowsShellProcesses: Effect.gen(function* () {
       const binding = yield* WindowsProcessEnvironment.NativeBinding;
-      if (binding === null) return [];
+      if (binding === null) return null;
       // MCP servers also inherit T3CODE_THREAD_ID. Codex stamps CODEX_THREAD_ID on its shells.
       const pids = new Set(jobPids(unit));
+      // The app-server is in its own job, so an empty list is a failed query or an ended job.
+      if (pids.size === 0) return null;
       const processes = WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
         binding,
         [...pids],
         "CODEX_THREAD_ID",
       );
-      if (!processes) return [];
+      if (!processes) return null;
       return [...processes].flatMap(([pid, { value, parentPid, commandLine }]) =>
         value
           ? [
@@ -3521,7 +3523,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const readShellProcesses = Effect.gen(function* () {
           if (client.windowsShellProcesses === undefined) return [];
           const subagents = yield* Ref.get(subagentThreads);
-          return (yield* client.windowsShellProcesses).flatMap((process) => {
+          const processes = yield* client.windowsShellProcesses.pipe(
+            // A failed native read must not keep the run from settling.
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.codex-worker-read-failed", { cause }).pipe(
+                Effect.as(null),
+              ),
+            ),
+          );
+          if (processes === null) return null;
+          return processes.flatMap((process) => {
             const subagent = subagents.get(process.threadId);
             const root =
               subagent === undefined
@@ -3534,7 +3545,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         });
         const updateDetachedWorkers = Effect.fnUntraced(function* (
           providerThread: OrchestrationV2ProviderThread,
-          processes: Effect.Success<typeof readShellProcesses>,
+          processes: NonNullable<Effect.Success<typeof readShellProcesses>>,
         ) {
           const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
           const pendingBackgroundTasks = processes
@@ -3558,28 +3569,29 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return updated;
         });
         // Runs before the terminal event: the run's last write would drop a roster it does not hold.
-        const reportWorkersAtTurnEnd = Effect.fn("CodexAdapter.reportWorkersAtTurnEnd")(
-          function* (context: ActiveCodexTurnContext) {
-            const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
-            const updated = yield* updateDetachedWorkers(
-              (nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId)) ??
-                context.providerThread,
-              yield* readShellProcesses,
-            );
-            if (updated === undefined) return;
-            yield* emitProviderEvent({
-              type: "provider_thread.updated",
-              driver: CODEX_PROVIDER,
-              providerThread: updated,
-            });
-          },
-          // A failed native read must not keep the run from settling.
-          Effect.catchCause((cause) =>
-            Effect.logWarning("orchestration-v2.codex-worker-read-failed", { cause }),
-          ),
-        );
+        const reportWorkersAtTurnEnd = Effect.fn("CodexAdapter.reportWorkersAtTurnEnd")(function* (
+          context: ActiveCodexTurnContext,
+        ) {
+          const processes = yield* readShellProcesses;
+          if (processes === null) return;
+          const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+          const updated = yield* updateDetachedWorkers(
+            (nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId)) ??
+              context.providerThread,
+            processes,
+          );
+          if (updated === undefined) return;
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver: CODEX_PROVIDER,
+            providerThread: updated,
+          });
+        });
         const refreshIdleWorkers = Effect.fn("CodexAdapter.refreshIdleWorkers")(function* () {
           const processes = yield* readShellProcesses;
+          if (processes === null) {
+            return [...rootProviderThreads.values()].some((thread) => workerRoster(thread) !== "");
+          }
           let changed = false;
           const runningThreadIds = new Set(
             [...(yield* Ref.get(activeTurns)).values()].map(
@@ -3595,8 +3607,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (runningThreadIds.has(providerThread.id)) continue;
             const updated = yield* updateDetachedWorkers(providerThread, processes);
             if (updated === undefined) continue;
-            if (workerRoster(updated) === workerRoster(providerThread)) continue;
-            changed = true;
+            // An unchanged roster is sent again, in case storing the last report failed.
+            if (workerRoster(updated) !== workerRoster(providerThread)) changed = true;
             yield* emitProviderEvent({
               type: "provider_thread.updated",
               driver: CODEX_PROVIDER,
@@ -10361,6 +10373,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           backgroundTaskProbeAfterStop: (providerThread) =>
             readShellProcesses.pipe(
               Effect.map((processes) => {
+                if (processes === null) return (taskId) => taskId.startsWith(WORKER_TASK_PREFIX);
                 const running = new Set(
                   processes
                     .filter(
