@@ -12,6 +12,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -667,6 +668,42 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+// Logs each session and offers one model through a model select, or refuses while signed out.
+const oneModelSelectAgentSource = `
+import { appendFileSync, existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+const [logPath, signedOutPath] = process.argv.slice(2);
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "initialize") {
+    send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+  } else if (method === "session/new" && existsSync(signedOutPath)) {
+    send({ id, error: { code: -32000, message: "Authentication required" } });
+  } else if (method === "session/new") {
+    appendFileSync(logPath, "session\\n");
+    const model = { id: "model", name: "Model", category: "model", type: "select" };
+    send({
+      id,
+      result: {
+        sessionId: "probe-session",
+        configOptions: [{ ...model, currentValue: "only", options: [{ value: "only", name: "Only" }] }],
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "probe-session",
+        update: { sessionUpdate: "available_commands_update", availableCommands: [] },
+      },
+    });
+  } else {
+    send({ id, result: {} });
+  }
+});
+`;
+
 const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
   Layer.provideMerge(IdAllocator.layer),
@@ -1033,6 +1070,102 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* Fiber.join(reconfigured);
 
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("probe-default");
+      }).pipe(Effect.provideService(Clock.Clock, clock));
+    }),
+  );
+
+  it.effect("starts a settled one-model agent again only when something changed", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
+      const agentPath = path.join(directory, "agent.mjs");
+      const logPath = path.join(directory, "sessions.log");
+      const signedOutPath = path.join(directory, "signed-out");
+      yield* fileSystem.writeFileString(agentPath, oneModelSelectAgentSource);
+      yield* fileSystem.writeFileString(logPath, "");
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const instanceId = ProviderInstanceId.make("acpRegistry_one_model");
+      const realClock = yield* Clock.Clock;
+      let offsetMs = 0;
+      let launchIdentity = "file-1";
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => realClock.currentTimeMillisUnsafe() + offsetMs,
+        currentTimeMillis: Effect.sync(() => realClock.currentTimeMillisUnsafe() + offsetMs),
+        currentTimeNanosUnsafe: () => realClock.currentTimeNanosUnsafe(),
+        currentTimeNanos: realClock.currentTimeNanos,
+        monotonicTimeNanosUnsafe: () => realClock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: realClock.monotonicTimeNanos,
+        // Skips the probe's 5-second wait for an agent that may still list more models.
+        sleep: (duration) =>
+          realClock.sleep(Duration.toMillis(duration) === 5_000 ? Duration.millis(50) : duration),
+      };
+
+      yield* Effect.gen(function* () {
+        const instance = yield* AcpRegistryDriver.create({
+          instanceId,
+          displayName: identity.displayName,
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ source: "local", commandPath: "test-agent" }),
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+            ...catalogWithInspection({ status: "unconfigured" }),
+            inspect: () =>
+              Effect.sync(() => ({
+                status: "ready" as const,
+                agentId: "test-agent",
+                version: null,
+                distribution: "local" as const,
+                launchIdentity,
+              })),
+            resolve: () =>
+              Effect.succeed({
+                distribution: "local" as const,
+                spawn: { command: process.execPath, args: [agentPath, logPath, signedOutPath] },
+              }),
+          }),
+        );
+        // Each check publishes readiness first, then the kept or newly probed result.
+        const isChecking = (snapshot: ServerProvider) =>
+          snapshot.message?.startsWith("Checking ACP") === true;
+        const check = Effect.gen(function* () {
+          const published = yield* instance.snapshot.streamChanges.pipe(
+            Stream.dropUntil(isChecking),
+            Stream.filter((snapshot) => !isChecking(snapshot)),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          offsetMs += 5 * 60 * 1_000;
+          yield* instance.snapshot.refresh;
+          yield* Fiber.join(published);
+          return yield* instance.snapshot.getSnapshot;
+        });
+        const sessions = fileSystem
+          .readFileString(logPath)
+          .pipe(Effect.map((log) => log.trim().split("\n").length));
+
+        // The provider's own startup check can overlap the first one.
+        yield* check;
+        yield* check;
+        const baseline = yield* sessions;
+        for (let index = 0; index < 5; index++) yield* check;
+        expect(yield* sessions).toBe(baseline);
+
+        launchIdentity = "file-2";
+        yield* check;
+        yield* check;
+        expect(yield* sessions).toBe(baseline + 1);
+
+        yield* fileSystem.writeFileString(signedOutPath, "");
+        yield* coordinator.reportAuthenticationFailure(instanceId);
+        expect((yield* check).auth.status).toBe("unauthenticated");
+
+        yield* fileSystem.remove(signedOutPath);
+        expect((yield* check).auth.status).not.toBe("unauthenticated");
+        const settled = yield* sessions;
+        yield* check;
+        expect(yield* sessions).toBe(settled);
       }).pipe(Effect.provideService(Clock.Clock, clock));
     }),
   );

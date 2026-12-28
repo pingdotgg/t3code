@@ -640,6 +640,7 @@ function registryLaunchIdentity(input: {
   readonly version: string | null;
   readonly distribution: ResolvedAcpRegistryDistribution;
   readonly commandOverride?: string;
+  readonly executableIdentity?: string;
 }): string {
   const envEntries = Object.entries(input.distribution.env).toSorted(([left], [right]) =>
     compareText(left, right),
@@ -648,6 +649,7 @@ function registryLaunchIdentity(input: {
     version: input.version,
     kind: input.distribution.kind,
     ...(input.commandOverride ? { commandOverride: input.commandOverride } : {}),
+    ...(input.executableIdentity ? { executable: input.executableIdentity } : {}),
     ...(input.distribution.packageName ? { packageName: input.distribution.packageName } : {}),
     ...(input.distribution.binaryTarget
       ? {
@@ -768,6 +770,22 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const expanded = expandHomePath(command, homeDirectory);
     return yield* Effect.promise(async () => executableResolver(expanded, platform, environment));
   });
+  /** Changes when a file is replaced in place, so an upgrade shows without launching the agent. */
+  const fileIdentity = Effect.fn("AcpRegistryCatalog.fileIdentity")(
+    function* (filePath: string) {
+      const realPath = yield* fileSystem.realPath(filePath);
+      const info = yield* fileSystem.stat(realPath);
+      return [
+        realPath,
+        String(info.size),
+        ...[info.mtime, info.birthtime].map((time) =>
+          Option.getOrNull(Option.map(time, (date) => date.getTime())),
+        ),
+        Option.getOrNull(Option.map(info.ino, String)),
+      ].join("|");
+    },
+    Effect.orElseSucceed(() => ""),
+  );
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;
@@ -2283,14 +2301,21 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         const command = settings.commandPath.trim();
         if (!command) return { status: "unconfigured" } as const;
         const executable = yield* resolveExecutable(command, environment ?? hostEnvironment);
-        if (executable !== undefined) yield* validateLocalExecutable(executable);
-        return executable === undefined
-          ? ({
-              status: "missing_runner",
-              version: null,
-              distribution: "local",
-            } as const)
-          : ({ status: "ready", agentId: command, version: null, distribution: "local" } as const);
+        if (executable === undefined) {
+          return { status: "missing_runner", version: null, distribution: "local" } as const;
+        }
+        yield* validateLocalExecutable(executable);
+        // `node /path/agent.js` upgrades the script. Later arguments may be files the agent writes.
+        const script = settings.commandArgs[0];
+        const launched =
+          script !== undefined && path.isAbsolute(script) ? [executable, script] : [executable];
+        return {
+          status: "ready",
+          agentId: command,
+          version: null,
+          distribution: "local",
+          launchIdentity: (yield* Effect.forEach(launched, fileIdentity)).join("\n"),
+        } as const;
       }
       const agentId = settings.agentId.trim();
       if (agentId.length === 0) return { status: "unconfigured" } as const;
@@ -2309,15 +2334,20 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       }
 
       const commandOverride = settings.commandPath.trim();
+      const overrideExecutable =
+        commandOverride.length > 0
+          ? yield* resolveExecutable(commandOverride, environment ?? hostEnvironment)
+          : undefined;
       const launchIdentity = registryLaunchIdentity({
         version: commandOverride.length > 0 ? null : agent.version,
         distribution,
         ...(commandOverride.length > 0 ? { commandOverride } : {}),
+        ...(overrideExecutable === undefined
+          ? {}
+          : { executableIdentity: yield* fileIdentity(overrideExecutable) }),
       });
       if (commandOverride.length > 0) {
-        const available =
-          (yield* resolveExecutable(commandOverride, environment ?? hostEnvironment)) !== undefined;
-        return available
+        return overrideExecutable !== undefined
           ? ({
               status: "ready",
               agentId,

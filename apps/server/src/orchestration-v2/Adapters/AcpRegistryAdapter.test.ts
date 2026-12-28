@@ -310,6 +310,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   };
 
   let published: AcpRegistryLiveConfiguration | undefined;
+  let authenticationFailures = 0;
   const coordinatorLayer = Layer.effect(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     Effect.gen(function* () {
@@ -319,6 +320,10 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
       }
       return AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator.of({
         ...base,
+        reportAuthenticationFailure: () =>
+          Effect.sync(() => {
+            authenticationFailures += 1;
+          }),
         publishLiveConfiguration: (targetId, config) =>
           base.publishLiveConfiguration(targetId, config).pipe(
             Effect.tap(() =>
@@ -407,12 +412,26 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     offers,
     offered,
     latestPublished: () => published,
+    authenticationFailures: () => authenticationFailures,
     awaitMarker,
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
 });
 
 describe("AcpRegistryAdapter", () => {
+  it.effect.each([
+    { code: -32000, message: "Authentication required", reported: 1 },
+    { code: -32603, message: "Internal agent error", reported: 0 },
+  ])("reports a refused sign-in to the status check ($message)", ({ code, message, reported }) =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        runtime: { onPrompt: () => Effect.fail(acpRequestError({ code, message })) },
+      });
+      assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "failed");
+      assert.equal(reg.authenticationFailures(), reported);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
     { commandPath: "/opt/bin/other-agent", offers: 0 },

@@ -90,16 +90,23 @@ const loadProbe = Effect.fn("AcpRegistryDriver.loadProbe")(function (
   });
 });
 
-function hasProvisionalCatalog(provider: ServerProvider): boolean {
-  return provider.models.filter((model) => !model.isCustom).length <= 1;
+/** A lone model is provisional unless the agent's own model select says it is the only one. */
+function hasProvisionalCatalog(provider: ServerProvider, modelsFromModelSelect: boolean): boolean {
+  const count = provider.models.filter((model) => !model.isCustom).length;
+  return count === 0 || (count === 1 && !modelsFromModelSelect);
 }
 
 /**
  * A settled catalog never expires by age: a probe starts and stops an agent process, which can cut
- * off the agent's own sign-in refresh. A new version, sign-in or explicit refresh probes again.
+ * off the agent's own sign-in refresh. A changed executable, a sign-in change or failure, or an
+ * explicit refresh probes again.
  */
-export function acpRegistryProbeTtlMs(provider: ServerProvider, provisionalProbes = 0): number {
-  if (!hasProvisionalCatalog(provider)) return Number.POSITIVE_INFINITY;
+export function acpRegistryProbeTtlMs(
+  provider: ServerProvider,
+  provisionalProbes = 0,
+  modelsFromModelSelect = false,
+): number {
+  if (!hasProvisionalCatalog(provider, modelsFromModelSelect)) return Number.POSITIVE_INFINITY;
   const ttl = PROBE_PROVISIONAL_TTL_MS * 2 ** (Math.max(1, provisionalProbes) - 1);
   return ttl <= PROBE_PROVISIONAL_MAX_TTL_MS ? ttl : Number.POSITIVE_INFINITY;
 }
@@ -110,6 +117,8 @@ interface AcpRegistryEnrichmentCache {
     readonly provider: ServerProvider;
     readonly probeStartLiveRevision?: number;
     readonly launchIdentity?: string;
+    /** Sign-in failures sessions had reported when this probe started. */
+    readonly authenticationFailures?: number;
     readonly expiresAt: number;
     /** Consecutive probes that found at most one model; drives the backoff. */
     readonly provisionalProbes?: number;
@@ -151,7 +160,8 @@ export function updateAcpRegistryEnrichmentCache(input: {
     cache.entry.provider.models.filter((model) => !model.isCustom).map((model) => model.slug),
     provider.models.filter((model) => !model.isCustom).map((model) => model.slug),
   );
-  const provisionalProbes = hasProvisionalCatalog(provider)
+  const modelsFromModelSelect = configuration.modelsFromModelSelect === true;
+  const provisionalProbes = hasProvisionalCatalog(provider, modelsFromModelSelect)
     ? (cache.entry.provisionalProbes ?? 0)
     : 0;
   return {
@@ -163,7 +173,7 @@ export function updateAcpRegistryEnrichmentCache(input: {
       provider,
       provisionalProbes,
       expiresAt: catalogChanged
-        ? now + acpRegistryProbeTtlMs(provider, provisionalProbes)
+        ? now + acpRegistryProbeTtlMs(provider, provisionalProbes, modelsFromModelSelect)
         : cache.entry.expiresAt,
     },
   };
@@ -955,22 +965,28 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           })
           .pipe(Effect.ignore);
       }
-      const currentInspection = hasRegistryAgent
-        ? yield* catalog.inspect(effectiveConfig, processEnvironment).pipe(Effect.option)
-        : Option.none();
+      const currentInspection = yield* catalog
+        .inspect(effectiveConfig, processEnvironment)
+        .pipe(Effect.option);
       const inspectedVersion =
-        Option.isSome(currentInspection) && currentInspection.value.status === "ready"
+        hasRegistryAgent &&
+        Option.isSome(currentInspection) &&
+        currentInspection.value.status === "ready"
           ? currentInspection.value.version
           : baseSnapshot.version;
       const inspectedLaunchIdentity =
         Option.isSome(currentInspection) && currentInspection.value.status === "ready"
           ? currentInspection.value.launchIdentity
           : undefined;
+      const authenticationFailures = Option.isSome(runtimeCoordinator)
+        ? yield* runtimeCoordinator.value.getAuthenticationFailures(instanceId)
+        : 0;
       const now = yield* Clock.currentTimeMillis;
       const cacheState = yield* Ref.get(enrichmentCache);
       const cached = cacheState.entry;
       if (
         cached !== null &&
+        cached.authenticationFailures === authenticationFailures &&
         isAcpRegistryCacheValid(
           cached,
           inspectedVersion,
@@ -1001,6 +1017,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           inspectedVersion !== baseSnapshot.version);
       const remember = Effect.fn("AcpRegistryDriver.rememberEnrichment")(function* (
         enriched: ServerProvider,
+        modelsFromModelSelect: boolean,
       ) {
         if (effectiveConfig.source === "local" && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
@@ -1011,7 +1028,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           // A new version or launch identity starts its own backoff. A local agent's new version
           // is only known from the probe itself, so compare that too.
           const sameRuntime = !runtimeChanged && cached?.provider.version === enriched.version;
-          const provisionalProbes = hasProvisionalCatalog(enriched)
+          const provisionalProbes = hasProvisionalCatalog(enriched, modelsFromModelSelect)
             ? (sameRuntime ? (cached?.provisionalProbes ?? 0) : 0) + 1
             : 0;
           yield* Ref.update(enrichmentCache, (current) =>
@@ -1024,8 +1041,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     ...(inspectedLaunchIdentity === undefined
                       ? {}
                       : { launchIdentity: inspectedLaunchIdentity }),
+                    authenticationFailures,
                     provisionalProbes,
-                    expiresAt: completedAt + acpRegistryProbeTtlMs(enriched, provisionalProbes),
+                    expiresAt:
+                      completedAt +
+                      acpRegistryProbeTtlMs(enriched, provisionalProbes, modelsFromModelSelect),
                   },
                 }
               : current,
@@ -1034,7 +1054,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       });
       const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
         (provider, fromSelect) =>
-          remember(provider).pipe(
+          remember(provider, fromSelect).pipe(
             Effect.andThen(
               publish({
                 provider,
@@ -1047,7 +1067,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ),
           ),
       );
-      yield* remember(enriched);
+      yield* remember(enriched, modelsFromModelSelect);
       return {
         provider: enriched,
         generation: cacheState.generation,

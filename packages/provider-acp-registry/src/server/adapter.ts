@@ -47,6 +47,7 @@ import {
   normalizeAcpRegistryCommands,
   normalizeAcpRegistryLiveConfiguration,
   normalizeAcpRegistryWebUrl,
+  acpRegistryProbeFailure,
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -214,6 +215,11 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
   const registryAgentId = options.settings.source === "local" ? "" : options.settings.agentId;
   const startupKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
+  const reportAuthenticationFailure = (error: EffectAcpErrors.AcpError) =>
+    runtimeCoordinator !== undefined &&
+    acpRegistryProbeFailure(error).reason === "authentication_failed"
+      ? runtimeCoordinator.reportAuthenticationFailure(options.instanceId)
+      : Effect.void;
   const isDevin = registryAgentId === "devin";
   const isAntigravityCli =
     options.settings.source === "local" &&
@@ -267,6 +273,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
         },
       }
     : options;
+  const makeRuntime = options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog);
   const watchKimiPromptOutcome = isKimi
     ? yield* makeKimiPromptOutcomeWatch(options.environment.KIMI_CODE_HOME)
     : undefined;
@@ -358,7 +365,17 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           alwaysSetModel: true,
         }),
     mcpOverHttp: useHttpMcpServers,
-    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
+    makeRuntime: (input) =>
+      makeRuntime(input).pipe(
+        Effect.map((runtime) => ({
+          ...runtime,
+          start: () => runtime.start().pipe(Effect.tapError(reportAuthenticationFailure)),
+          prompt: (payload, promptOptions) =>
+            runtime
+              .prompt(payload, promptOptions)
+              .pipe(Effect.tapError(reportAuthenticationFailure)),
+        })),
+      ),
     ...(runtimeCoordinator === undefined
       ? {}
       : {

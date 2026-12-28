@@ -257,12 +257,16 @@ describe("AcpRegistrySupport", () => {
       });
 
       expect(yield* resolver.inspect(localSettings)).toMatchObject({ status: "missing_runner" });
-      expect(yield* resolver.inspect(localSettings, environment)).toEqual({
+      const inspected = yield* resolver.inspect(localSettings, environment);
+      expect(inspected).toMatchObject({
         status: "ready",
         agentId: "dsh",
         version: null,
         distribution: "local",
       });
+      expect(yield* resolver.inspect(localSettings, environment)).toEqual(inspected);
+      yield* fileSystem.writeFileString(commandPath, "#!/bin/sh\n# upgraded in place\n");
+      expect(yield* resolver.inspect(localSettings, environment)).not.toEqual(inspected);
       const resolved = yield* resolver.resolve(localSettings, "/workspace", environment);
       expect(resolved).toEqual({
         distribution: "local",

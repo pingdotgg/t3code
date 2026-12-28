@@ -56,6 +56,9 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly withSessionMutation: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /** A session was refused for its sign-in, so an earlier successful probe no longer holds. */
+    readonly reportAuthenticationFailure: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
+    readonly getAuthenticationFailures: (instanceId: ProviderInstanceId) => Effect.Effect<number>;
     readonly clearAvailableCommands: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
     readonly publishAvailableCommands: (
       instanceId: ProviderInstanceId,
@@ -127,6 +130,9 @@ const selectedChanges = <S, A>(
 const make = Effect.gen(function* () {
   const foregroundStarts = yield* PubSub.unbounded<string>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
+  const authenticationFailures = yield* Ref.make<ReadonlyMap<ProviderInstanceId, number>>(
+    new Map(),
+  );
   // Each publish stores a new object, so a repeated advertisement still reaches the watchers.
   const availableCommands = yield* SubscriptionRef.make<
     ReadonlyMap<ProviderInstanceId, { readonly commands: AcpRegistryAvailableCommands }>
@@ -184,6 +190,16 @@ const make = Effect.gen(function* () {
   const withSessionMutation: AcpRegistryRuntimeCoordinator["Service"]["withSessionMutation"] = (
     effect,
   ) => sessionMutationPermit.withPermit(effect);
+
+  const reportAuthenticationFailure: AcpRegistryRuntimeCoordinator["Service"]["reportAuthenticationFailure"] =
+    (instanceId) =>
+      Ref.update(authenticationFailures, (current) =>
+        new Map(current).set(instanceId, (current.get(instanceId) ?? 0) + 1),
+      );
+
+  const getAuthenticationFailures: AcpRegistryRuntimeCoordinator["Service"]["getAuthenticationFailures"] =
+    (instanceId) =>
+      Ref.get(authenticationFailures).pipe(Effect.map((current) => current.get(instanceId) ?? 0));
 
   const clearAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["clearAvailableCommands"] =
     (instanceId) =>
@@ -323,6 +339,8 @@ const make = Effect.gen(function* () {
     withForegroundStartup,
     runBackgroundProbe,
     withSessionMutation,
+    reportAuthenticationFailure,
+    getAuthenticationFailures,
     clearAvailableCommands,
     publishAvailableCommands,
     getAvailableCommands,
