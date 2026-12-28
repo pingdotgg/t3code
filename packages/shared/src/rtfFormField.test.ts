@@ -26,6 +26,7 @@ describe("RTF drop-down form fields", () => {
       String.raw`{\pict\pngblip 123456}`,
       String.raw`{\*\do\dptxbx{\dptxbxtext{\pict\pngblip 123456}}}`,
       String.raw`{\*\do\dptxbx{\dptxbxtext{\object{\result Words}}}}`,
+      String.raw`{\shprslt{\*\do\dptxbx{\dptxbxtext Hidden}}}`,
     ]) {
       expect(shown(String.raw`\ffres1`, unseen)).toBe("Green");
       expect(shown(String.raw`\ffres1`, `${unseen}Green`)).toBeUndefined();

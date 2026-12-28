@@ -50,8 +50,8 @@ export function rtfFormFieldChoices(source: string) {
     if (shown === undefined) return;
 
     // The rest of the field is its result. Text there is what the field shows, unless it sits in
-    // an ignorable destination such as a bookmark, or in a picture or object, which the readers
-    // skip. Stopping at a nested field keeps the scans of a run of fields linear.
+    // an ignorable destination such as a bookmark, or in a picture, object or shape copy, which
+    // the readers skip. Stopping at a nested field keeps the scans of a run of fields linear.
     let ignoredFrom: number | undefined;
     for (let match; depth >= 0 && (match = next());) {
       if (match[0] === "{") depth++;
@@ -60,7 +60,7 @@ export function rtfFormFieldChoices(source: string) {
       } else if (match[0] === "\\*") {
         RTF_KEPT_STARRED.lastIndex = token.lastIndex;
         if (!RTF_KEPT_STARRED.test(source)) ignoredFrom ??= depth;
-      } else if (match[1] === "pict" || match[1] === "object") ignoredFrom ??= depth;
+      } else if (/^(?:pict|object|shprslt)$/.test(match[1] ?? "")) ignoredFrom ??= depth;
       else if (match[1] === "fldinst") return;
       else if (
         ignoredFrom === undefined &&
