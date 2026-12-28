@@ -1610,18 +1610,47 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             .join(""),
         );
         expect(yield* childAtWork(profile)).toEqual(AT_WORK);
-        // Once the Worker reports to the coordinator, the coordinator's earlier status is final.
-        yield* write(
-          [CHILD, ".system_generated", "messages", "worker-report.json"],
-          JSON.stringify({
-            id: "worker-report",
-            sender: grandchild,
-            recipient: CHILD,
-            timestamp: "2026-12-06T23:16:30Z",
-            content: "Done.",
-          }),
-        );
-        expect(yield* childAtWork(profile)).toEqual([[], []]);
+        const message = (inbox: string, id: string, body: Readonly<Record<string, unknown>>) =>
+          write(
+            [inbox, ".system_generated", "messages", `${id}.json`],
+            JSON.stringify({ id, recipient: inbox, priority: "MESSAGE_PRIORITY_HIGH", ...body }),
+          );
+        const endTurn = (conversationId: string, createdAt: string) =>
+          write(
+            [conversationId, ".system_generated", "logs", "transcript.jsonl"],
+            `${JSON.stringify({
+              step_index: 3,
+              source: "MODEL",
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              created_at: createdAt,
+              content: "All done.",
+            })}\n`,
+          );
+        // The Worker's report wakes the coordinator, which works on until it ends that turn.
+        yield* message(CHILD, "worker-report", {
+          sender: grandchild,
+          timestamp: "2026-12-06T23:16:30Z",
+          content: "Done.",
+        });
+        yield* endTurn(grandchild, "2026-12-06T23:16:31Z");
+        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
+        yield* endTurn(CHILD, "2026-12-06T23:16:40Z");
+        expect(yield* childAtWork(profile)).toEqual(STOPPED);
+        // The same holds after the runtime reported the coordinator idle.
+        yield* message(ROOT, "coordinator-idle", {
+          sender: "system",
+          timestamp: "2026-12-06T23:16:41Z",
+          content: `Subagent ${CHILD} has gone idle.`,
+          sourceMetadata: { conversationId: CHILD },
+        });
+        expect(yield* childAtWork(profile)).toEqual(STOPPED);
+        yield* message(CHILD, "worker-handoff", {
+          sender: grandchild,
+          timestamp: "2026-12-06T23:17:00Z",
+          content: "Approved task prompt.",
+        });
+        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
       }),
   );
 
@@ -1726,6 +1755,43 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* idleNotice("interviewer-idle-2", "2026-12-06T23:17:00Z");
         expect(yield* childAtWork(profile)).toEqual(STOPPED);
       }),
+  );
+
+  it.effect("keeps a child that reported mid-turn at work until its turn ends", () =>
+    Effect.gen(function* () {
+      const step = (type: string, extra: Readonly<Record<string, unknown>> = {}) => ({
+        step_index: 2,
+        source: "MODEL",
+        type,
+        status: "DONE",
+        // agy stamps a tool result when its call starts streaming, seconds before the message.
+        created_at: "2026-12-06T23:13:55Z",
+        ...extra,
+      });
+      const toolCalls = { tool_calls: [{ name: "write_file" }] };
+      for (const [lastStep, expected] of [
+        [step("GENERIC"), AT_WORK],
+        [step("PLANNER_RESPONSE", toolCalls), AT_WORK],
+        [step("PLANNER_RESPONSE", { content: "Prepared." }), STOPPED],
+        [step("PLANNER_RESPONSE", { ...toolCalls, status: "CANCELED" }), STOPPED],
+        [step("ERROR_MESSAGE"), STOPPED],
+      ] as const) {
+        const profile = yield* detachedChildProfile({
+          lastStep,
+          parentMessages: [
+            {
+              id: "status",
+              recipient: ROOT,
+              sender: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-06T23:13:59.665Z",
+              content: "Your Teamwork run is being prepared.",
+            },
+          ],
+        });
+        expect(yield* childAtWork(profile)).toEqual(expected);
+      }
+    }),
   );
 
   it.effect(
