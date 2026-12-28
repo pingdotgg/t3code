@@ -1,6 +1,17 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import { buildAgentContextIfPresent } from "@t3tools/srp-engine/engine";
 
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
+
+/**
+ * SRP declaration of the repository the thread runs in, read natively by
+ * the server and carried in the same instructions every provider already
+ * receives. Empty when there is no real working directory to read.
+ * Discovering is not authorizing; see the block itself.
+ */
+export function buildSrpInstructions(cwd: string | null | undefined): string {
+  return cwd ? buildAgentContextIfPresent(cwd) : "";
+}
 
 /** Omit feedback instructions when the tool is disabled. */
 export const AGENT_FEEDBACK_INSTRUCTIONS = {
@@ -40,11 +51,17 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const srp =
+    runtime.runtimePolicy === undefined ? "" : buildSrpInstructions(runtime.runtimePolicy.cwd);
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [
+    linked + feedback,
+    ...(workspace === "" ? [] : [workspace]),
+    ...(srp === "" ? [] : [srp]),
+  ].join("\n\n");
 }
 
 const isUnnamedSetting = (value: string) => /^(auto|default)$/i.test(value);
