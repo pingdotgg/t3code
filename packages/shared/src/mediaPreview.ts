@@ -59,6 +59,7 @@ const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
 const AUDIO_MIME_TYPE_BY_EXTENSION = new Map([
   [".mp3", "audio/mpeg"],
   [".wav", "audio/wav"],
+  [".wave", "audio/wav"],
   [".ogg", "audio/ogg"],
   [".oga", "audio/ogg"],
   [".flac", "audio/flac"],
