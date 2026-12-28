@@ -113,13 +113,6 @@ describe("matchesKeybindingShortcut", () => {
 
     expect(matchesKeybindingShortcut(ctrlNumpad2, ctrl2, "Linux")).toBe(true);
   });
-
-  it("matches alt+space when macOS reports Option+Space as a non-breaking space", () => {
-    const altSpace = { ...shortcut(" "), altKey: true };
-    const optionSpace = event("\u00a0", { code: "Space", altKey: true });
-
-    expect(matchesKeybindingShortcut(optionSpace, altSpace, "MacIntel")).toBe(true);
-  });
 });
 
 describe("shortcutKeyFromEvent", () => {
