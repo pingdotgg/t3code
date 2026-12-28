@@ -2871,13 +2871,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return last === undefined || now - last >= Duration.toMillis(REMOTE_HEAD_REFRESH_INTERVAL);
   });
 
+  // Git's own opt-outs from moving `<remote>/HEAD` on fetch; "create" and "always" still follow.
+  const followsRemoteHead = (follow: string) =>
+    follow !== "never" && follow !== "warn" && !follow.startsWith("warn-if-not-");
+
+  // Undefined when the settings cannot be read, which must not stop the fetch that follows.
   const readRemoteHeadConfig = Effect.fnUntraced(function* (
     gitCommonDir: string,
     cwd: string,
     remoteName: string,
   ) {
-    const { stdout } = yield* executeGit(
-      "GitVcsDriver.refreshRemoteHead",
+    const name = remoteName.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const config = yield* executeGit(
+      "GitVcsDriver.fetchRemoteForStatus.config",
       cwd,
       [
         "--git-dir",
@@ -2885,31 +2891,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "config",
         "--null",
         "--get-regexp",
-        "^remote\\..*\\.(fetch|followremotehead)$",
+        `^remote\\.${name}\\.(fetch|followremotehead)$`,
       ],
       // Only `git config` honors `GIT_CONFIG`; fetch reads the full config stack.
-      { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
+      { env: { GIT_CONFIG: undefined } },
     ).pipe(
       // `git config` starts no hooks, so it needs no extra process to find the ones to turn off.
       Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }),
+      Effect.option,
     );
+    if (Option.isNone(config)) return undefined;
     let follow = "";
     let fetchesEveryBranch = false;
-    for (const record of stdout.split("\0")) {
-      const [key, value = ""] = record.split("\n");
-      if (key === `remote.${remoteName}.followremotehead`) follow = value;
-      if (
-        key === `remote.${remoteName}.fetch` &&
-        value.replace(/^\+/, "") === `refs/heads/*:refs/remotes/${remoteName}/*`
-      ) {
+    for (const record of config.value.stdout.split("\0")) {
+      const [key = "", value = ""] = record.split("\n");
+      if (key.endsWith(".followremotehead")) follow = value;
+      else if (value.replace(/^\+/, "") === `refs/heads/*:refs/remotes/${remoteName}/*`) {
         fetchesEveryBranch = true;
       }
     }
-    return {
-      // Git's own opt-outs from moving `<remote>/HEAD` on fetch; "create" and "always" still follow.
-      follows: follow !== "never" && follow !== "warn" && !follow.startsWith("warn-if-not-"),
-      fetchesEveryBranch,
-    };
+    return { follows: followsRemoteHead(follow), fetchesEveryBranch };
   });
 
   // Fetch never moves an existing `<remote>/HEAD` (before Git 2.48 nothing can make it), so a
@@ -2940,7 +2941,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const gitDirArgs = ["--git-dir", gitCommonDir];
       const follows =
         background?.follows ??
-        (yield* readRemoteHeadConfig(gitCommonDir, fetchCwd, remoteName)).follows;
+        followsRemoteHead(
+          yield* runGitStdout(
+            "GitVcsDriver.refreshRemoteHead",
+            fetchCwd,
+            [...gitDirArgs, "config", "--get", `remote.${remoteName}.followRemoteHEAD`],
+            true,
+          ).pipe(Effect.map(trimAsciiWhitespace)),
+        );
       if (!follows) return;
       const before = yield* resolveDefaultBranchName(fetchCwd, remoteName, gitDirArgs);
       // `set-head --auto` rewrites `<remote>/HEAD` and appends to its reflog even when the

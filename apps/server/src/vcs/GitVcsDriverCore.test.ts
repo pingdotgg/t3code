@@ -11536,12 +11536,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["branch", "--set-upstream-to", "origin/main"]);
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
         let listings = 0;
+        let settingsTooLong = false;
         const polling = yield* makeGitVcsDriverCore().pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make((command) => {
               if (ChildProcess.isStandardCommand(command) && command.args.includes("ls-remote")) {
                 listings++;
+              }
+              if (
+                settingsTooLong &&
+                ChildProcess.isStandardCommand(command) &&
+                command.args.some((arg) => String(arg).includes("followremotehead"))
+              ) {
+                return Effect.succeed(makeSuccessfulHandle("x".repeat(1_000_001)));
               }
               return delegate.spawn(command);
             }),
@@ -11554,6 +11562,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* TestClock.adjust("5 minutes");
         yield* polling.statusDetailsRemote(cwd);
         assert.equal(yield* polling.resolveDefaultBranchName(cwd, "origin"), "main");
+
+        // Settings too long to read cannot say what the fetch would report; the poll still fetches.
+        settingsTooLong = true;
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "upstream"]);
+        yield* git(cwd, ["push", remote, "main"]);
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* TestClock.adjust("5 minutes");
+        yield* polling.statusDetailsRemote(cwd);
+        assert.equal(
+          yield* git(cwd, ["rev-parse", "origin/main"]),
+          yield* git(cwd, ["rev-parse", "main"]),
+        );
+        assert.equal(yield* polling.resolveDefaultBranchName(cwd, "origin"), "develop");
+        settingsTooLong = false;
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
 
         // A fetch that leaves the new default branch out cannot report it, so the poll asks.
         yield* git(cwd, [
