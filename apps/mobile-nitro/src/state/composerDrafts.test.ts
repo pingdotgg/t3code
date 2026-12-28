@@ -382,6 +382,9 @@ it("moves the unsent review note with the draft to the other machine", async () 
   const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
   const stop = installMovedThreadDrafts();
   try {
+    setComposerDraftRuntimeModePick("destination:moved", "approval-required");
+    setComposerDraftRuntimeModePick("env:thread", "approval-required");
+    setComposerDraftRuntimeModePick("env:thread", undefined);
     setComposerDraftText("env:thread", "Please fix this");
     const target = {
       sectionId: "git:working-tree",
@@ -408,6 +411,7 @@ it("moves the unsent review note with the draft to the other machine", async () 
     appAtomRegistry.set(shell, { handoff: { state: "departed", ...to } });
     const text = readComposerDraft("destination:moved").text;
     expect(text).toBe("Please fix this");
+    expect(readComposerDraft("destination:moved").runtimeModePick).toBe("approval-required");
     const message = takeReviewComments(to, text);
     expect(message.context?.records).toEqual([note!.record]);
     expect(message.text).toContain(note!.reference);
