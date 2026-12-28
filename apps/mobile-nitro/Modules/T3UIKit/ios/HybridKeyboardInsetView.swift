@@ -17,6 +17,10 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  var contentRiseTop: Double = 0 {
+    didSet { view.contentRiseTop = CGFloat(contentRiseTop) }
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -52,6 +56,10 @@ final class KeyboardInsetHostView: UIView {
 
   var contentRise: CGFloat = 0 {
     didSet { if contentRise != oldValue { setNeedsLayout() } }
+  }
+
+  var contentRiseTop: CGFloat = 0 {
+    didSet { if contentRiseTop != oldValue { setNeedsLayout() } }
   }
 
   override init(frame: CGRect) {
@@ -120,10 +128,21 @@ final class KeyboardInsetHostView: UIView {
       composer.transform = targetTransform
     }
     // The composer's frame includes its transform, so this follows the keyboard and a growing draft.
-    let rise = max(0, bounds.height - (composer?.frame.minY ?? bounds.height)) * contentRise
+    let contentBottom = composer?.frame.minY ?? bounds.height
+    let raised = contentRise > 0 ? children.dropLast().max { $0.bounds.height < $1.bounds.height } : nil
+    let rise = min(
+      max(0, bounds.height - contentBottom) * contentRise,
+      raised.flatMap(riseLimit(of:)) ?? .infinity)
     let contentTransform = CGAffineTransform(translationX: 0, y: -rise)
     for child in children.dropLast() where child.transform != contentTransform {
       child.transform = contentTransform
+    }
+    if let raised {
+      // A mask view, unlike a bare layer, animates with the keyboard.
+      let mask = raised.mask ?? UIView()
+      mask.backgroundColor = .black
+      mask.frame = CGRect(x: 0, y: 0, width: raised.bounds.width, height: contentBottom + rise)
+      if raised.mask !== mask { raised.mask = mask }
     }
     let composerChanged = composer !== observedComposer
     observeComposer(composer)
@@ -158,6 +177,14 @@ final class KeyboardInsetHostView: UIView {
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
+  }
+
+  /// How far a child can rise before its content passes `contentRiseTop`. The empty views around the
+  /// content only space it.
+  private func riseLimit(of child: UIView) -> CGFloat? {
+    guard let content = child.subviews.first(where: { !$0.subviews.isEmpty }) else { return nil }
+    let top = child.center.y - child.bounds.height / 2 + content.frame.minY
+    return max(0, top - contentRiseTop)
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
