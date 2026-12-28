@@ -1594,21 +1594,44 @@ describe("mobile composer drafts", () => {
     });
   });
 
-  it("keeps text typed while drafts hydrate instead of appending saved text", async () => {
-    const key = "environment-1:typed-during-load";
+  it("keeps text edited while drafts hydrate, and saved text when only a file was added", async () => {
+    const typed = "environment-1:typed-during-load";
+    const emptied = "environment-1:emptied-during-load";
+    const fileAdded = "environment-1:file-added-during-load";
+    const saved = { text: "Saved text", attachments: [] };
     composerDraftFileMocks.setDocument({
       schemaVersion: 1,
-      drafts: { [key]: { text: "Saved text", attachments: [] } },
+      drafts: { [typed]: saved, [emptied]: saved, [fileAdded]: saved },
     });
     composerDraftFileMocks.blockRead();
     ensureComposerDraftsLoaded();
     await Promise.resolve();
 
-    setComposerDraftText(key, "Live text");
+    setComposerDraftText(typed, "Live text");
+    updateComposerDraftSettings(emptied, { runtimeMode: "approval-required" });
+    setComposerDraftText(emptied, "Typed");
+    setComposerDraftText(emptied, "");
+    appendComposerDraftAttachments(
+      fileAdded,
+      [
+        {
+          id: "added",
+          type: "file",
+          name: "added.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 42,
+          fileUri: "file:///documents/t3-composer-attachments/added.pdf",
+        },
+      ],
+      { appendReference: true },
+    );
     composerDraftFileMocks.releaseRead();
     await waitForComposerDraftsLoaded();
 
-    expect(getComposerDraftSnapshot(key).text).toBe("Live text");
+    expect(getComposerDraftSnapshot(typed).text).toBe("Live text");
+    expect(getComposerDraftSnapshot(emptied).text).toBe("");
+    expect(getComposerDraftSnapshot(fileAdded).text).toContain("added.pdf");
+    expect(getComposerDraftSnapshot(fileAdded).text).toContain("Saved text");
     await flushComposerDrafts();
   });
 

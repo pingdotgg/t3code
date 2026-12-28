@@ -749,12 +749,15 @@ type ClearComposerDraftContentOptions = {
 };
 /** Clears made before the saved drafts were read, applied to them once they are. */
 const clearsBeforeLoad = new Map<string, "draft" | ClearComposerDraftContentOptions>();
+/** Drafts typed in before the saved ones were read. Adding a file only adds its chip to the text. */
+const textEditedBeforeLoad = new Set<string>();
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
   appAtomRegistry.set(composerDraftsLoadedAtom, false);
   persistRetryNeeded = false;
   clearsBeforeLoad.clear();
+  textEditedBeforeLoad.clear();
 }
 
 function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
@@ -1379,7 +1382,11 @@ export function ensureComposerDraftsLoaded(): void {
       // A photo added while the file was being read must not replace the saved draft it joins.
       drafts[key] = live
         ? restoreMissingComposerFileReferences(
-            mergeSavedComposerDraft(live, saved, live.text || saved.text),
+            mergeSavedComposerDraft(
+              live,
+              saved,
+              textEditedBeforeLoad.has(key) ? live.text : undefined,
+            ),
           )
         : saved;
     }
@@ -1404,6 +1411,7 @@ export function ensureComposerDraftsLoaded(): void {
     }
     appAtomRegistry.set(composerDraftsLoadedAtom, true);
     clearsBeforeLoad.clear();
+    textEditedBeforeLoad.clear();
     scheduleUnusedComposerAttachmentCleanup(discarded);
   });
   loadPromise = loading;
@@ -1648,6 +1656,7 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
 }
 
 export function setComposerDraftText(draftKey: string, value: string): void {
+  if (!appAtomRegistry.get(composerDraftsLoadedAtom)) textEditedBeforeLoad.add(draftKey);
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
