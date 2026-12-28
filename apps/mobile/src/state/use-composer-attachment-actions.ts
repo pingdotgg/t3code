@@ -111,9 +111,15 @@ export function useComposerAttachmentActions(props: {
     ];
     if (problems.length) Dialog.alert(title, problems.join("\n\n"));
   };
-  const onPickDraftMedia = async (source: ComposerMediaSource) => {
+  const onPickDraftMedia = async (
+    source: ComposerMediaSource,
+    onSettled?: (success: boolean) => void,
+  ) => {
     const key = props.draftKey;
-    if (!key || props.locked) return;
+    if (!key || props.locked) {
+      onSettled?.(true);
+      return;
+    }
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (operation) => {
       const result = await pickComposerMedia({
@@ -122,12 +128,14 @@ export function useComposerAttachmentActions(props: {
         source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
         resizeImages: await loadResizeImageAttachments(),
+      }).catch((error: unknown) => {
+        onSettled?.(false);
+        throw error;
       });
-      report(
-        m(msg("Could not attach photo or video")),
-        result.error,
-        await append(key, operation, result.attachments, insertion),
-      );
+      // The draft updates before append first awaits, so settling here swaps both in one render.
+      const appended = append(key, operation, result.attachments, insertion);
+      onSettled?.(result.error === null);
+      report(m(msg("Could not attach photo or video")), result.error, await appended);
     });
   };
   const onPickDraftFiles = async () => {

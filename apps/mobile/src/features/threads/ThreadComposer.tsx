@@ -88,6 +88,7 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
@@ -218,7 +219,10 @@ export interface ThreadComposerProps {
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
+  readonly onPickDraftMedia: (
+    source: ComposerMediaSource,
+    onSettled?: (success: boolean) => void,
+  ) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
@@ -671,7 +675,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
   const [compactRowWidth, setCompactRowWidth] = useState(0);
-  const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
@@ -694,6 +697,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
     nativePasteSubmit;
+  const compactAttachmentLimit =
+    (compactRowWidth >= 500 ? 3 : 1) - (pendingNativeImageCount > 0 ? 1 : 0);
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
@@ -1127,7 +1132,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 supportsFiles={
                   props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                 }
-                onPickMedia={props.onPickDraftMedia}
+                onPickMedia={(source) =>
+                  props.onPickDraftMedia(source, nativePasteSubmit.beginImages(1))
+                }
                 onPickFiles={props.onPickDraftFiles}
                 {...(canAddSecret
                   ? {
@@ -1154,6 +1161,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     minWidth:
                       compactEditor.isExpanded ||
                       stripAttachments.length > 0 ||
+                      pendingNativeImageCount > 0 ||
                       compactControl !== null
                         ? 0
                         : INLINE_EDITOR_MIN_WIDTH,
@@ -1318,7 +1326,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   }}
                 />
               </Animated.View>
-              {!showAttachmentStrip && stripAttachments.length > 0 ? (
+              {!showAttachmentStrip &&
+              (stripAttachments.length > 0 || pendingNativeImageCount > 0) ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
                   {stripAttachments.slice(0, compactAttachmentLimit).map((attachment) => (
                     <ComposerAttachmentThumbnail
@@ -1337,6 +1346,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       <Text className="text-foreground-muted text-2xs font-t3-bold">
                         +{stripAttachments.length - compactAttachmentLimit}
                       </Text>
+                    </View>
+                  ) : null}
+                  {pendingNativeImageCount > 0 ? (
+                    <View
+                      accessible
+                      accessibilityLabel={gt`Preparing attachment`}
+                      className="size-[30px] items-center justify-center rounded-lg bg-subtle"
+                    >
+                      <AppActivityIndicator size="small" />
                     </View>
                   ) : null}
                 </View>

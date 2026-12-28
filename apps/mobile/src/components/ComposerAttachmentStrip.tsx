@@ -50,7 +50,7 @@ export interface ComposerAttachmentStripProps {
   readonly imageSize?: number;
   readonly imageBorderRadius?: number;
   readonly removeButtonPlacement?: "overlay" | "gutter";
-  /** Pasted images still being prepared, shown as placeholders after the attachments. */
+  /** Images still being prepared, shown as placeholders after the attachments. */
   readonly pendingImageCount?: number;
 }
 
@@ -383,7 +383,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
           {Array.from({ length: pendingImageCount }, (_, index) => (
             <View
               key={`pending-${index}`}
-              accessibilityLabel={gt`Preparing pasted image`}
+              accessibilityLabel={gt`Preparing attachment`}
               className="items-center justify-center bg-subtle"
               style={{
                 width: size,
