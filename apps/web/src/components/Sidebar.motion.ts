@@ -694,18 +694,28 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       const folded = shouldAnimate && folds ? fold(positions!, next, shift, passesViewport) : null;
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
+      /**
+       * How far a row that comes or goes travels with the rows around it. It follows whichever
+       * neighbor moves less, or it would slide over that one.
+       */
       const ridingDelta = (
         order: readonly HTMLElement[],
         index: number,
         retained: (node: HTMLElement) => boolean,
       ) => {
-        for (let cursor = index - 1; cursor >= 0; cursor--) {
-          const node = order[cursor]!;
-          const delta = movedDelta.get(node);
-          if (delta !== undefined) return delta;
-          if (retained(node)) return remainingOffset(node);
-        }
-        return undefined;
+        const neighbor = (step: 1 | -1) => {
+          for (let cursor = index + step; order[cursor]; cursor += step) {
+            const node = order[cursor]!;
+            const delta = movedDelta.get(node);
+            if (delta !== undefined) return delta;
+            if (retained(node)) return remainingOffset(node);
+          }
+          return undefined;
+        };
+        const above = neighbor(-1);
+        const below = neighbor(1);
+        if (above === undefined) return undefined;
+        return below !== undefined && Math.abs(below) < Math.abs(above) ? below : above;
       };
       if (!shouldAnimate) clearFades();
       else {

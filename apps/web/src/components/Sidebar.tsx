@@ -2860,7 +2860,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : null;
     const targetSection = target?.section ?? null;
-    const targetGroup = target?.group ?? null;
+    // A row that cannot drop here goes back to its place, so it stays in its own group.
+    const targetGroup = target
+      ? target.group
+      : (outlines.get(String(event.active.id))?.group.id ?? null);
     setDragState((current) =>
       current === null ||
       current.activeKey !== String(event.active.id) ||
@@ -2899,6 +2902,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders === null &&
     dragState.activeSection !== "working" &&
     !groupOutlines.has(dragState.activeKey);
+  // The group the lifted thread shows it belongs to. Settling takes it out of its rows, unless it
+  // is already in Settled.
+  const liftedGroup =
+    dragState === null ||
+    isContextDrag ||
+    (dragState.targetSection === "settled" && dragState.activeSection !== "settled")
+      ? null
+      : dragState.targetGroup;
   // The heading of the group the lifted thread joins, or the one it came from while it is out over
   // a chat.
   const dragLineTarget =
@@ -2906,8 +2917,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? null
       : isContextDrag
         ? (outlines.get(dragState.activeKey)?.id ?? null)
-        : dragState.targetGroup !== null && dragState.targetSection !== "settled"
-          ? `group:${dragState.targetSection}:${dragState.targetGroup}`
+        : liftedGroup !== null
+          ? `group:${dragState.targetSection ?? dragState.activeSection}:${liftedGroup}`
           : null;
   // The list's rows and the drag's labels move the rows the lines join, so both lay them out again.
   const lineDrag =
@@ -4622,8 +4633,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
                             dragState?.activeKey === threadKey && !isContextDrag
-                              ? dragState.targetSection !== "settled" &&
-                                dragState.targetGroup !== null
+                              ? liftedGroup !== null
                               : null
                           }
                           groupLine={
@@ -4641,9 +4651,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           groupTint={groupTint(
                             // A lifted thread takes the color of the group it would join.
                             (dragState?.activeKey === threadKey && !isContextDrag
-                              ? dragState.targetGroup !== null &&
-                                dragState.targetSection !== "settled"
-                                ? groupOutlinesByGroup.get(dragState.targetGroup)
+                              ? liftedGroup !== null
+                                ? groupOutlinesByGroup.get(liftedGroup)
                                 : undefined
                               : outline
                             )?.group,

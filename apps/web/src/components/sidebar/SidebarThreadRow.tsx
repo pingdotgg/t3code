@@ -1867,7 +1867,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const inFolderVariant = variant !== "card" && variant !== "slim";
   // Folder and outline rows sit under a heading and draw the title themselves: the title's line
   // keeps its other items, and every other line joins one line under it.
-  // An outline row ends the line under its title with its pull request and provider icon.
+  // An outline row ends its last line with its pull request and provider icon.
   const endsOutline = (token: SidebarRowToken) =>
     variant === "outline" && (token.id === "pullRequest" || token.id === "agents");
   const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
@@ -1885,12 +1885,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       (token) => endsOutline(token) && token.id === id,
     ),
   );
-  const joinedLine = withoutStraySpacers(
-    (["top", "middle", "bottom"] as const)
-      .filter((line) => line !== titleLine)
-      .flatMap((line) => withoutFolderItems(props.layout[line]))
-      .concat(outlineEnd),
-  );
+  const underTitle = (["top", "middle", "bottom"] as const)
+    .filter((line) => line !== titleLine)
+    .flatMap((line) => withoutFolderItems(props.layout[line]));
+  // The rows around an outline row have one line, so it takes a second only for something to read.
+  const oneLineOutline =
+    variant === "outline" &&
+    !underTitle.some((token) => token.id !== "spacer" && nodeFor(token) !== null);
+  const joinedLine = withoutStraySpacers(underTitle.concat(outlineEnd));
   // In the row layout an end sits right after a spacer, or after a title stretching on a line
   // without one. The joined line has no title, and may have lost its spacers, so it adds one back.
   const sitsRight = (token: SidebarRowToken) => {
@@ -1920,14 +1922,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ? {
           lines: {
             top: [],
-            middle: withoutFolderItems(props.layout[titleLine]),
-            bottom: underTitleLine,
+            middle: withoutFolderItems(props.layout[titleLine]).concat(
+              oneLineOutline ? outlineEnd : [],
+            ),
+            bottom: oneLineOutline ? [] : underTitleLine,
           },
           titleLine: "middle",
           // The merged line keeps whenever any of the card's lines is kept. Outline rows keep it
           // when an end item draws, so the provider icon stays under the title.
           keepLines:
-            props.layout.keepLines.length > 0 || (variant === "outline" && endLead !== undefined)
+            !oneLineOutline &&
+            (props.layout.keepLines.length > 0 || (variant === "outline" && endLead !== undefined))
               ? ["bottom"]
               : [],
           hasContent: (token) => nodeFor(token) !== null,
