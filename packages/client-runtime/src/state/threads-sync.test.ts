@@ -808,20 +808,84 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("shows a saved copy without a cursor while it loads a snapshot", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        loadCached: Effect.succeedSome({ snapshotSequence: 0, projection: BASE_PROJECTION }),
-        completionMarker: true,
-      });
+  describe("a saved copy that may lack items", () => {
+    const loadCached = Effect.succeedSome({
+      snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+      projection: BASE_PROJECTION,
+      mayMissItems: true as const,
+    });
 
-      const opened = yield* SubscriptionRef.get(harness.threadState);
-      expect(Option.getOrThrow(opened.data).thread.title).toBe("Cached thread");
-      yield* awaitSubscriptionCount(harness, 1);
-      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
-      expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
-    }),
-  );
+    it.effect("resumes first, then takes a snapshot without leaving live", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ loadCached, completionMarker: true });
+        yield* awaitSubscriptionCount(harness, 1);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* awaitSubscriptionCount(harness, 2);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        expect((yield* SubscriptionRef.get(harness.threadState)).status).toBe("live");
+
+        const complete = { ...BASE_PROJECTION, turnItems: [QUESTION_CARD] };
+        yield* Queue.offerAll(harness.inputs, [
+          snapshot(complete, CACHED_SNAPSHOT_SEQUENCE),
+          synchronized(),
+        ]);
+        yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" && Option.getOrThrow(value.data).turnItems.length === 1,
+        );
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+      }),
+    );
+
+    it.effect("resumes again when the snapshot fails, and is not saved as complete", () =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({ loadCached, completionMarker: true }).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* awaitSubscriptionCount(harness, 2);
+        yield* Queue.offer(
+          harness.inputs,
+          new OrchestrationV2GetThreadProjectionError({ threadId: THREAD_ID, message: "gone" }),
+        );
+        yield* TestClock.adjust("1 second");
+        yield* awaitSubscriptionCount(harness, 3);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        const resumed = yield* SubscriptionRef.get(harness.threadState);
+        expect(Option.isSome(resumed.data) && Option.isNone(resumed.error)).toBe(true);
+
+        yield* Queue.offerAll(harness.inputs, [
+          titleUpdated("Live title", CACHED_SNAPSHOT_SEQUENCE + 1),
+          synchronized(),
+        ]);
+        yield* awaitThreadState(
+          harness.observed,
+          (value) => Option.getOrNull(value.data)?.thread.title === "Live title",
+        );
+        yield* Scope.close(scope, Exit.void);
+        expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+      }),
+    );
+
+    it.effect("a replayed deletion clears it without asking for a snapshot", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ loadCached, completionMarker: true });
+        yield* Queue.offerAll(harness.inputs, [
+          deleted(CACHED_SNAPSHOT_SEQUENCE + 1),
+          synchronized(),
+        ]);
+        yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+        expect(yield* Ref.get(harness.removedThreads)).toEqual([THREAD_ID]);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+      }),
+    );
+  });
 
   it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
     Effect.gen(function* () {

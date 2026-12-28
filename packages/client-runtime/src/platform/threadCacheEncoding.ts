@@ -477,11 +477,9 @@ export function makeStoredThreadSnapshotEncoder(options: {
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
   const decoded = yield* decodeRecord(yield* decodeJson(raw));
   const { turnItemTypes } = decoded;
-  // Replay never resends an item the writer skipped. With no cursor the copy still opens at
-  // once, and the thread asks for a snapshot instead of resuming.
   const stored = KNOWN_TURN_ITEM_TYPES.every((type) => turnItemTypes?.includes(type))
     ? decoded
-    : { ...decoded, snapshot: { ...decoded.snapshot, snapshotSequence: 0 } };
+    : { ...decoded, snapshot: { ...decoded.snapshot, mayMissItems: true as const } };
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

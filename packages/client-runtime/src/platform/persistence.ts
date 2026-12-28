@@ -126,6 +126,11 @@ export class ConnectionRegistrationStore extends Context.Service<
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionRegistrationStore") {}
 
+export type CachedThreadSnapshot = OrchestrationV2ThreadDetailSnapshot & {
+  /** The writer did not know every turn item type this client does. Replay never resends those. */
+  readonly mayMissItems?: true;
+};
+
 export class EnvironmentCacheStore extends Context.Service<
   EnvironmentCacheStore,
   {
@@ -141,10 +146,7 @@ export class EnvironmentCacheStore extends Context.Service<
     readonly loadThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
-    ) => Effect.Effect<
-      Option.Option<OrchestrationV2ThreadDetailSnapshot>,
-      ConnectionPersistenceError
-    >;
+    ) => Effect.Effect<Option.Option<CachedThreadSnapshot>, ConnectionPersistenceError>;
     readonly saveThread: (
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ThreadDetailSnapshot,

@@ -419,27 +419,25 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
-  it.effect("a copy whose writer skipped item types this client knows loads without a cursor", () =>
+  it.effect("a copy whose writer skipped item types this client knows is marked", () =>
     Effect.gen(function* () {
       for (const format of ["full", "compact"] as const) {
         const raw = Option.getOrThrow(
           yield* makeStoredThreadSnapshotEncoder({ format })(stored(projectionWith(3))),
         );
         const { turnItemTypes, ...record } = JSON.parse(raw);
-        const sequence = (saved: object) =>
+        const mayMissItems = (saved: object) =>
           Effect.map(
             decodeStoredThreadSnapshot(JSON.stringify(saved)),
-            ({ snapshot }) => snapshot.snapshotSequence,
+            ({ snapshot }) => "mayMissItems" in snapshot,
           );
         const older = turnItemTypes.filter((type: string) => type !== "handoff_request");
-        expect(yield* sequence({ ...record, turnItemTypes: older })).toBe(0);
+        expect(yield* mayMissItems({ ...record, turnItemTypes: older })).toBe(true);
         // Clients before the list existed skipped types too.
-        expect(yield* sequence(record)).toBe(0);
+        expect(yield* mayMissItems(record)).toBe(true);
         // A newer client skipped nothing this one knows.
         const newer = [...turnItemTypes, "future_item"];
-        expect(yield* sequence({ ...record, turnItemTypes: newer })).toBe(
-          record.snapshot.snapshotSequence,
-        );
+        expect(yield* mayMissItems({ ...record, turnItemTypes: newer })).toBe(false);
       }
     }),
   );
