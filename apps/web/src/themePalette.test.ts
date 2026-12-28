@@ -169,6 +169,7 @@ describe("theme files", () => {
         ["sidebarMutedForeground", "sidebarRowSelected"],
         ["sidebarMutedForeground", "sidebarControlSurface"],
         ["textMuted", "surfaceOverlay"],
+        ["placeholder", "surfaceOverlay"],
         ["mutedForeground", "messageSurface"],
         ["mutedForeground", "secondary"],
       ] as const;
