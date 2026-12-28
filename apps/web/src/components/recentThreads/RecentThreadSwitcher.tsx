@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { draftPromptPreview } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -12,9 +13,6 @@ import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/th
 import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -88,20 +86,10 @@ type Dispatch = (event: SwitcherEvent) => void;
 const threadKeyOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
-// Drafts share the list with threads under the sidebar's `draft:<id>` row keys.
-const DRAFT_KEY_PREFIX = "draft:";
+// Drafts share the list with threads. Thread keys start with their environment id, never a colon.
+const DRAFT_KEY_PREFIX = ":draft:";
 const draftIdOf = (key: string) =>
   key.startsWith(DRAFT_KEY_PREFIX) ? DraftId.make(key.slice(DRAFT_KEY_PREFIX.length)) : null;
-
-/** The first line of an unsent prompt, with its chips as plain text. */
-const draftTitle = (prompt: string) =>
-  assistantCitationsToPlainText(
-    composerFileLinksToPlainText(
-      replaceComposerContextReferences(prompt, (reference) => reference.label),
-    ),
-  )
-    .trim()
-    .split("\n", 1)[0];
 
 const visitKeyOf = (params: Parameters<typeof resolveThreadRouteTarget>[0]) => {
   const target = resolveThreadRouteTarget(params);
@@ -409,7 +397,7 @@ function RecentThreadRow(props: {
     draftId === null ? undefined : store.draftThreadsByThreadKey[draftId],
   );
   const draftText = useComposerDraftStore((store) =>
-    draftId === null ? "" : draftTitle(store.draftsByThreadKey[draftId]?.prompt ?? ""),
+    draftId === null ? "" : draftPromptPreview(store.draftsByThreadKey[draftId]?.prompt ?? ""),
   );
   const gt = useGT();
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
