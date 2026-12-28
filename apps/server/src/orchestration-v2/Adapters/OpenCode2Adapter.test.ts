@@ -1739,6 +1739,36 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("settles a background subagent and its own work when the agent cancels it", () =>
+    Effect.gen(function* () {
+      const { harness, thread, session } = yield* openResumed([
+        ...launchedAndRunning,
+        ...toolOk(
+          "call-script",
+          "execute",
+          { code: "work()" },
+          [{ type: "text", text: "Running" }],
+          { jobID: "cm_child" },
+          false,
+          CHILD,
+        ),
+        execInt(CHILD),
+        ...toolOk("call-cancel", "cancel", { ids: [CHILD] }, [
+          { type: "text", text: `Cancelled ${CHILD}.` },
+        ]),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      const statuses = harness
+        .eventsOf("subagent.updated")
+        .filter((event) => event.subagent.title === "Sleep")
+        .map((event) => event.subagent.status);
+      assert.equal(statuses.at(-1), "interrupted");
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, []);
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([

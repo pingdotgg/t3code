@@ -2803,6 +2803,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitSubagent(call);
     });
 
+    // A subagent stopped by the agent's `cancel` call sends no report, and neither does its own work.
+    const settleCancelledSubagents = Effect.fnUntraced(function* (
+      state: ThreadState,
+      name: string | undefined,
+      output: string,
+    ) {
+      if (name !== "cancel") return;
+      for (const call of state.calls.values()) {
+        const child = call.child;
+        if (child === undefined || !output.includes(`Cancelled ${child.sessionId}.`)) continue;
+        for (const session of sessionsOf(child).toReversed()) {
+          session.scriptJobs.clear();
+          for (const nested of session.calls.values()) yield* settleCall(nested, "interrupted");
+        }
+        yield* settleCall(call, "interrupted");
+      }
+      yield* syncRosterAncestors(state);
+    });
+
     const startChildTurn = Effect.fnUntraced(function* (child: ThreadState) {
       const subagent = child.subagent;
       if (subagent === undefined || child.active !== undefined) return;
@@ -3823,6 +3842,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           if (shellId !== undefined) shellInfo.delete(shellId);
           const output = textOf(event.data.content);
+          yield* settleCancelledSubagents(state, tool?.name, output);
           yield* emitTool(state, turn, event.data.id, "completed", {
             output,
             files: event.data.content.flatMap((part) => (part.type === "file" ? [part] : [])),
@@ -4907,8 +4927,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   moved.awaited = true;
                   yield* syncRosterAncestors(state);
                 }
+                const output = textOf(part.state.content);
+                yield* settleCancelledSubagents(state, tool.name, output);
                 yield* emitTool(state, turn, part.id, "completed", {
-                  output: textOf(part.state.content),
+                  output,
                   files: part.state.content.flatMap((content) =>
                     content.type === "file" ? [content] : [],
                   ),
