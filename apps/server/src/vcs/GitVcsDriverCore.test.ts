@@ -9247,7 +9247,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             "--no-checkout",
             "--filter=blob:none",
             "--origin",
-            "source",
+            "source+backup",
             remote,
             ".",
           ]);
@@ -9255,7 +9255,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
           const interrupted =
             "error: RPC failed; HTTP 408 curl 22 The requested URL returned error: 408\n";
-          const batchStarted = yield* Deferred.make<void>();
+          const batchStarted = yield* Deferred.make<string>();
           let adds = 0;
           let fetches = 0;
           const spawner = ChildProcessSpawner.make((command) => {
@@ -9283,9 +9283,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                   );
                 }
                 if (outcome === "exhausted") {
-                  return Deferred.succeed(batchStarted, undefined).pipe(
-                    Effect.andThen(Effect.never),
-                  );
+                  const objects = command.options.env?.GIT_OBJECT_DIRECTORY;
+                  return Deferred.succeed(
+                    batchStarted,
+                    typeof objects === "string" ? objects : "",
+                  ).pipe(Effect.andThen(Effect.never));
                 }
                 if (fetches === 1) {
                   return Effect.succeed(makeFailedHandle(interrupted));
@@ -9318,13 +9320,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             },
           );
           if (outcome !== "recovered") {
+            const fs = yield* FileSystem.FileSystem;
             const failed = yield* Effect.flip(create).pipe(Effect.forkChild);
+            let privateObjects: string | undefined;
             if (outcome === "exhausted") {
-              yield* Deferred.await(batchStarted);
+              privateObjects = yield* Deferred.await(batchStarted);
+              assert.isNotEmpty(privateObjects);
+              yield* writeTextFile(privateObjects, "pack/tmp_pack_interrupted", "incomplete");
               // Stop at the last deadline so the clock does not time out real Git cleanup.
               yield* TestClock.adjust(4 * 300_000 + 250 + 500 + 1_000);
             }
             const failure = yield* Fiber.join(failed);
+            if (privateObjects) assert.isFalse(yield* fs.exists(privateObjects));
             assert.equal(adds, 1);
             assert.equal(fetches, outcome === "authentication" ? 1 : 4);
             assert.notInclude(failure.message, "secret");

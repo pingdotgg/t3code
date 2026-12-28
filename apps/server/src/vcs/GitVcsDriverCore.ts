@@ -11149,7 +11149,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["config", "--get-regexp", "^remote\\..+\\.partialclonefilter$"],
         { allowNonZeroExit: true },
       );
-      const remote = /^remote\.([\w./-]+)\.partialclonefilter blob:none$/.exec(
+      const remote = /^remote\.(\S+)\.partialclonefilter blob:none$/.exec(
         config.stdout.trim(),
       )?.[1];
       if (config.exitCode !== 0 || !remote || config.stdoutTruncated) return false;
@@ -11163,7 +11163,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "--no-walk",
           "--missing=print",
           "--end-of-options",
-          `${ref}^{commit}`,
+          `${ref === "-" ? "@{-1}" : ref}^{commit}`,
         ],
         {
           env: { GIT_NO_LAZY_FETCH: "1" },
@@ -11178,12 +11178,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (!missing.includes(failedObject)) return false;
 
+      const commonDir = yield* readGitCommonDir(cwd);
+      if (!commonDir) return false;
+      const objectsPath = path.join(commonDir, "objects");
+      const operation = "GitVcsDriver.createWorktree.fetchObjects";
+      const objectDirectoryError = (cause: PlatformError.PlatformError) =>
+        new GitCommandError({
+          operation,
+          command: "git fetch",
+          cwd,
+          detail: "Git could not store the downloaded worktree files.",
+          cause,
+        });
+      // Only this recovery writes here. A timeout can leave a partial pack behind.
+      const privateObjects = yield* fileSystem
+        .makeTempDirectoryScoped({ directory: objectsPath, prefix: "tmp_objdir-t3code-" })
+        .pipe(Effect.mapError(objectDirectoryError));
+      const directories = yield* runGitStdout(operation, cwd, ["count-objects", "-v"]);
       const env = {
         ...(yield* upstreamRefreshEnvironment),
+        ...privateObjectDirectoryEnv(privateObjects, objectsPath, directories),
         GIT_HTTP_LOW_SPEED_LIMIT: FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
         GIT_HTTP_LOW_SPEED_TIME: FETCH_REMOTE_LOW_SPEED_SECONDS,
       };
-      const operation = "GitVcsDriver.createWorktree.fetchObjects";
       const args = [
         "-c",
         "fetch.negotiationAlgorithm=noop",
@@ -11230,6 +11247,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(result ? { exitCode: result.exitCode } : {}),
           });
         }
+        yield* adoptPrivateObjects(privateObjects, objectsPath).pipe(
+          Effect.mapError(objectDirectoryError),
+        );
         completed += batch.length;
         // A single large blob should not leave every following batch at one file.
         if (failures === 0) size = Math.min(batchLimit, size * 2);
@@ -11244,6 +11264,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       return true;
     },
+    Effect.scoped,
   );
 
   const createWorktree = Effect.fn("createWorktree")(function* (
