@@ -36,6 +36,7 @@ import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   makeAntigravityRosterBatch,
+  makeAntigravitySharedLaunchLookup,
   makeAntigravitySubagentTranscriptBatch,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
@@ -419,6 +420,7 @@ export function makeAntigravityAcpAdapterFlavor(
       };
     });
 
+  const sharedLaunchLookup = makeAntigravitySharedLaunchLookup();
   const subagentsOutlivingPrompt = (
     profileDirectory: string,
     readChildrenAtWork: typeof readAntigravityChildrenAtWork = readAntigravityChildrenAtWork,
@@ -577,7 +579,11 @@ export function makeAntigravityAcpAdapterFlavor(
           },
           readSubagentTranscript: wrapSubagentTranscriptReader(
             profileDirectory,
-            readAntigravitySubagentTranscript,
+            // A last read must not rely on a scan that began before it.
+            (input) =>
+              readAntigravitySubagentTranscript(
+                input.finalize ? input : { ...input, detachedLookup: sharedLaunchLookup },
+              ),
           ),
           makeSubagentTranscriptBatch: () =>
             wrapSubagentTranscriptReader(

@@ -595,7 +595,26 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           rootSessionId: ROOT,
           toolCallIds: ["call_alive", "call_killed"],
         }),
-      ).toEqual({ atWork: ["call_alive"], parked: [], ended: ["call_killed"] });
+      ).toEqual({
+        atWork: ["call_alive"],
+        parked: [],
+        ended: ["call_killed"],
+        killed: ["call_killed"],
+      });
+
+      // A finished sibling of the same launch can still be woken, so the launch is not over.
+      const finished = "0a591388-d9d9-439d-a2a0-90932fd25b40";
+      yield* child(finished, "SUBAGENT_STATE_ALIVE", "call_killed");
+      yield* writeJson([ROOT, ".system_generated", "messages", "report.json"], {
+        sender: finished,
+      });
+      expect(
+        yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_killed"],
+        }),
+      ).toEqual({ atWork: [], parked: [], ended: ["call_killed"] });
     }),
   );
 

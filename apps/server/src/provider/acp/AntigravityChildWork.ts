@@ -1457,10 +1457,7 @@ function parentInboxReader(profileRoot: string, rootSessionId: string) {
   return () => (inbox ??= readParentInbox(profileRoot, rootSessionId).catch(() => null));
 }
 
-/**
- * Inboxes shared by the two roster reads of one reconcile. Message text is dropped once read: only
- * the first read needs it, and a long history holds tens of megabytes of it.
- */
+/** Inboxes shared by the two roster reads of one reconcile. */
 interface RosterInboxes {
   readonly children: Map<string, ReadonlyArray<ChildMessage>>;
   getParent?: ReturnType<typeof parentInboxReader>;
@@ -1468,16 +1465,22 @@ interface RosterInboxes {
 
 async function readRosterInbox(
   profileRoot: string,
+  rootSessionId: string,
   childId: string,
   inboxes: RosterInboxes | undefined,
 ): Promise<ReadonlyArray<ChildMessage>> {
-  const known = inboxes?.children.get(childId);
+  if (inboxes === undefined) return readInbox(profileRoot, childId);
+  const known = inboxes.children.get(childId);
   if (known !== undefined) return known;
-  const messages = await readInbox(profileRoot, childId);
-  inboxes?.children.set(
-    childId,
-    messages.map(({ content: _content, ...message }) => message),
-  );
+  const messages: Array<ChildMessage> = [];
+  await forEachInboxMessage(profileRoot, childId, (message) => {
+    // Only a launch's text is used. A long history holds tens of megabytes of the rest.
+    if (detachedLaunchCall(message, rootSessionId) === undefined) {
+      Object.assign(message, { content: undefined });
+    }
+    messages.push(message);
+  });
+  inboxes.children.set(childId, messages);
   return messages;
 }
 
@@ -1803,6 +1806,30 @@ async function findDetachedInvokeRecord(
     : resolveDetachedInvokeRecord(profileRoot, rootSessionId, nativeTaskId, launches);
 }
 
+/** Polls that overlap share one launch scan; a poll after it settles scans again. */
+export function makeAntigravitySharedLaunchLookup(): DetachedInvokeLookup {
+  const inFlight = new Map<string, ReturnType<typeof scanDetachedLaunches>>();
+  return async (profileRoot, rootSessionId, nativeTaskId) => {
+    const key = NodePath.join(profileRoot, rootSessionId);
+    const share = () => {
+      const running = inFlight.get(key);
+      if (running !== undefined) return running;
+      const scan = scanDetachedLaunches(profileRoot, rootSessionId).finally(() =>
+        inFlight.delete(key),
+      );
+      inFlight.set(key, scan);
+      return scan;
+    };
+    const joined = inFlight.has(key);
+    let launches = await share();
+    // A scan that was already running can predate this launch's record.
+    if (joined && launches?.has(nativeTaskId) !== true) launches = await share();
+    return launches === undefined
+      ? undefined
+      : resolveDetachedInvokeRecord(profileRoot, rootSessionId, nativeTaskId, launches);
+  };
+}
+
 const PENDING_REPLY_TAIL_BYTES = 64 * 1024;
 const HIGH_PRIORITY_MESSAGE = "MESSAGE_PRIORITY_HIGH";
 const LOW_PRIORITY_MESSAGE = "MESSAGE_PRIORITY_LOW";
@@ -2068,6 +2095,8 @@ interface AntigravityChildrenAtWork {
   readonly atWork: ReadonlyArray<string>;
   readonly parked: ReadonlyArray<string>;
   readonly ended: ReadonlyArray<string>;
+  /** The `ended` launches whose workers were all killed, so none can resume. */
+  readonly killed?: ReadonlyArray<string>;
   readonly workerIds?: ReadonlyMap<string, ReadonlyArray<string>>;
   /** Roster model of each launch whose swarm workers all run the same one. */
   readonly models?: ReadonlyMap<string, string>;
@@ -2146,19 +2175,25 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         ? MAX_DETACHED_CHILDREN
         : 0;
       const ended = new Set<string>();
-      const markEnded = async (childId: string) => {
+      const killedChildren = new Set<string>();
+      const killedTasks = new Set<string>();
+      const markEnded = async (childId: string, killed: boolean) => {
         dead.add(childId);
+        if (killed) killedChildren.add(childId);
         const direct = directTaskIds(childId);
         if (!input.parkedChildrenOnly && direct.length === 0 && launchLookups > 0) {
           launchLookups -= 1;
           direct.push(
             ...launchTaskIds(
-              await readRosterInbox(profileRoot, childId, input.inboxes).catch(() => []),
+              await readRosterInbox(profileRoot, input.rootSessionId, childId, input.inboxes).catch(
+                () => [],
+              ),
             ),
           );
         }
         for (const taskId of direct) {
           ended.add(taskId);
+          if (killed) killedTasks.add(taskId);
           rememberModel(taskId, swarmMembers.get(childId));
         }
       };
@@ -2169,7 +2204,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         // A wake poll uses the bindings learned at discovery. Never scan unrelated inboxes.
         if (input.parkedChildrenOnly && !taskIdsByChildSessionId.has(convId)) continue;
         if (member.killed || member.stopped) {
-          await markEnded(convId);
+          await markEnded(convId, member.killed);
           continue;
         }
         if (swarmCount >= MAX_DETACHED_CHILDREN) break;
@@ -2190,11 +2225,12 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         const matched = swarmMember?.parked === true ? parked : atWork;
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
+        const killed = subagent?.state === "SUBAGENT_STATE_KILLED";
         if (
-          subagent?.state === "SUBAGENT_STATE_KILLED" ||
+          killed ||
           (swarmMember?.working && (await stoppedSwarmWorker(profileRoot, childId, getParent)))
         ) {
-          await markEnded(childId);
+          await markEnded(childId, killed);
           continue;
         }
         const direct = directTaskIds(childId);
@@ -2211,7 +2247,12 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           const { reported, stoppedAt } = parentInbox;
           if (reported.has(childId)) {
             try {
-              childMessages = await readRosterInbox(profileRoot, childId, input.inboxes);
+              childMessages = await readRosterInbox(
+                profileRoot,
+                input.rootSessionId,
+                childId,
+                input.inboxes,
+              );
             } catch {
               continue;
             }
@@ -2225,9 +2266,12 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             }
           }
           if (stoppedAt !== undefined) {
-            childMessages ??= await readRosterInbox(profileRoot, childId, input.inboxes).catch(
-              () => undefined,
-            );
+            childMessages ??= await readRosterInbox(
+              profileRoot,
+              input.rootSessionId,
+              childId,
+              input.inboxes,
+            ).catch(() => undefined);
             if (
               childMessages !== undefined &&
               (await stoppedByNotice(profileRoot, childId, childMessages, stoppedAt))
@@ -2244,7 +2288,12 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         if (swarmMember !== undefined && direct.length > 0) continue;
         if (childMessages === undefined) {
           try {
-            childMessages = await readRosterInbox(profileRoot, childId, input.inboxes);
+            childMessages = await readRosterInbox(
+              profileRoot,
+              input.rootSessionId,
+              childId,
+              input.inboxes,
+            );
           } catch {
             continue;
           }
@@ -2267,15 +2316,39 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         if (model !== undefined && others.length === 0) models.set(taskId, model);
       }
       // One launch can add several workers; the task is at work while any of them is.
+      const endedTasks = [...ended].filter(
+        (taskId) =>
+          !atWork.has(taskId) &&
+          !parked.has(taskId) &&
+          (workerIds.get(taskId)?.every((id) => dead.has(id)) ?? true),
+      );
+      // A stopped, finished or unreadable sibling is in none of the sets above, so look for one.
+      const withoutSurvivors = async () => {
+        const tasks = new Set(endedTasks.filter((taskId) => killedTasks.has(taskId)));
+        if (tasks.size === 0) return [];
+        for (const childId of new Set([...swarmMembers.keys(), ...(detachedChildIds ?? [])])) {
+          if (killedChildren.has(childId)) continue;
+          const direct = directTaskIds(childId);
+          for (const taskId of direct) tasks.delete(taskId);
+          if (direct.length > 0) continue;
+          const messages = await readRosterInbox(
+            profileRoot,
+            input.rootSessionId,
+            childId,
+            input.inboxes,
+          ).catch(() => []);
+          if (messages.length === 0) return [];
+          for (const taskId of launchTaskIds(messages)) tasks.delete(taskId);
+          if (tasks.size === 0) break;
+        }
+        return [...tasks];
+      };
+      const killed = await withoutSurvivors();
       return {
         atWork: [...atWork],
         parked: [...parked].filter((taskId) => !atWork.has(taskId)),
-        ended: [...ended].filter(
-          (taskId) =>
-            !atWork.has(taskId) &&
-            !parked.has(taskId) &&
-            (workerIds.get(taskId)?.every((id) => dead.has(id)) ?? true),
-        ),
+        ended: endedTasks,
+        ...(killed.length > 0 ? { killed } : {}),
         ...(workerIds.size > 0 ? { workerIds } : {}),
         ...(models.size > 0 ? { models } : {}),
       };
@@ -2326,9 +2399,12 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       const swarmMember = swarmMembers.get(childId);
       if (swarmMember?.killed || swarmMember?.stopped) continue;
       if (swarmMember !== undefined && !swarmMember.parked && !swarmMember.working) continue;
-      const childInbox = await readRosterInbox(profileRoot, childId, input.inboxes).catch(
-        () => undefined,
-      );
+      const childInbox = await readRosterInbox(
+        profileRoot,
+        input.rootSessionId,
+        childId,
+        input.inboxes,
+      ).catch(() => undefined);
       if (childInbox === undefined) continue;
       // Board posts are not completion notices. The roster decides for swarm workers.
       if (swarmMember === undefined) {

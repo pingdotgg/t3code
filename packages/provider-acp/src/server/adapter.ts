@@ -676,6 +676,8 @@ export interface AcpAdapterFlavor {
     readonly atWork: ReadonlyArray<string>;
     readonly parked: ReadonlyArray<string>;
     readonly ended: ReadonlyArray<string>;
+    /** The `ended` that can never resume: killed, with no surviving sibling from the launch. */
+    readonly killed?: ReadonlyArray<string>;
     readonly workerIds?: ReadonlyMap<string, ReadonlyArray<string>>;
     readonly models?: ReadonlyMap<string, AcpSubagentModel>;
   }>;
@@ -2090,6 +2092,7 @@ interface OutlivingSubagentRequest {
   /** An update since the scan began may have woken or parked what it saw. */
   stale: boolean;
   verifyReply: boolean;
+  readonly settled: Deferred.Deferred<void>;
 }
 
 interface ActiveAcpTurn {
@@ -2362,6 +2365,8 @@ interface ActiveAcpSubagent {
   /** Set while the trailing drain runs. */
   transcriptTrailingDrainStop: Deferred.Deferred<void> | undefined;
   lifecycleEpoch: number;
+  /** Killed for good, so roster scans no longer ask about it. */
+  killed: boolean;
 }
 
 interface AcpNativeChildSession {
@@ -5652,6 +5657,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   active.nativeThreadId === subagent.rootSessionId
                 ) {
                   yield* requestOutlivingSubagentReconcile(active, "transcript");
+                  // Slow scans also slow the polls, which read the same history.
+                  const request = active.outlivingSubagentRequest;
+                  if (request !== undefined) {
+                    yield* Effect.raceFirst(Deferred.await(request.settled), Deferred.await(stop));
+                  }
                 }
               }
               idleStep = changed
@@ -5784,6 +5794,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             parentProviderThreadId: context.input.providerThread.id,
             childSessionId: null,
             wakeTranscript: undefined,
+            killed: false,
             assistantText: "",
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
@@ -6001,7 +6012,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           if (flavor.subagentsOutlivingPrompt !== undefined) {
             const sessionIdle = idleOutlivingSubagents.get(subagent.rootSessionId);
-            if (taskStatus === "idle") {
+            if (taskStatus === "idle" && !subagent.killed) {
               if (sessionIdle === undefined) {
                 idleOutlivingSubagents.set(
                   subagent.rootSessionId,
@@ -6583,6 +6594,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
+        const retireKilledSubagent = (taskId: string, subagent: ActiveAcpSubagent) => {
+          // A later scan retires one that still owes a reply or still shows as waiting.
+          if (
+            subagent.task.status !== "idle" ||
+            subagent.task.parked === true ||
+            subagent.wakeTranscript !== undefined
+          ) {
+            return;
+          }
+          subagent.killed = true;
+          idleOutlivingSubagents.get(subagent.rootSessionId)?.delete(taskId);
+        };
+
         /** Applies one read of outliving subagents to the open turn: idle, park, unpark, or wake. */
         const applyOutlivingSubagentsReport = Effect.fn("applyOutlivingSubagentsReport")(function* (
           context: ActiveAcpTurn,
@@ -6603,7 +6627,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const { subagent } = candidate;
             if (
               subagent.task.status !== candidate.status ||
-              subagent.lifecycleEpoch !== candidate.epoch
+              subagent.lifecycleEpoch !== candidate.epoch ||
+              (subagent.task.parked === true) !== candidate.parked ||
+              subagent.workerIds !== candidate.workerIds
             ) {
               continue;
             }
@@ -6714,6 +6740,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
             }
           }
+          for (const taskId of reported.killed ?? []) {
+            const subagent = candidates.get(taskId)?.subagent;
+            if (subagent !== undefined) retireKilledSubagent(taskId, subagent);
+          }
         });
 
         const knownChildSessions = (candidates: OutlivingSubagentCandidates) => {
@@ -6823,6 +6853,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         sawWake = true;
                       } else if (ended) {
                         yield* setSubagentParked(subagent, false, true);
+                        if (reported.killed?.includes(taskId)) {
+                          retireKilledSubagent(taskId, subagent);
+                        }
                         yield* refreshSettledGoal(sessionId);
                       } else if (reported.atWork.includes(taskId)) {
                         subagent.wakeTranscript = "pending";
@@ -6855,6 +6888,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           atWork: ReadonlyArray<OutlivingSubagentAtWork>,
         ) {
+          if (atWork.length === 0) return atWork;
           const carryover = yield* Ref.get(carryoverSubagents);
           const tracked = new Set([
             ...context.subagents.keys(),
@@ -6869,21 +6903,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !context.subagentsBySessionId.has(child.childSessionId),
           );
         });
+        const outlivingSubagentCandidate = (
+          subagent: ActiveAcpSubagent,
+        ): OutlivingSubagentCandidate => ({
+          subagent,
+          status: subagent.task.status,
+          epoch: subagent.lifecycleEpoch,
+          parked: subagent.task.parked === true,
+          workerIds: subagent.workerIds,
+        });
         const outlivingSubagentCandidates = (context: ActiveAcpTurn, allowIdle: boolean) => {
           const candidates = new Map<string, OutlivingSubagentCandidate>();
           const add = (taskId: string, subagent: ActiveAcpSubagent) =>
-            candidates.set(taskId, {
-              subagent,
-              status: subagent.task.status,
-              epoch: subagent.lifecycleEpoch,
-              parked: subagent.task.parked === true,
-              workerIds: subagent.workerIds,
-            });
+            candidates.set(taskId, outlivingSubagentCandidate(subagent));
           for (const subagent of context.subagents.values()) {
             const taskId = outlivingSubagentTaskId(subagent);
             if (
               canIdleOutlivingSubagent(context, taskId, subagent, allowIdle) ||
-              subagent.task.status === "idle"
+              (subagent.task.status === "idle" && !subagent.killed)
             ) {
               add(taskId, subagent);
             }
@@ -6940,7 +6977,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           scan: Effect.Success<ReturnType<typeof scanOutlivingSubagents>>,
         ) {
           const isTurnActive = outlivingSubagentsTurnActive(context);
-          const adopted = new Set<string>();
           const readTranscript = flavor.makeSubagentTranscriptBatch?.();
           for (const child of yield* untrackedOutlivingSubagents(context, scan.untracked)) {
             if (!(yield* isTurnActive)) return;
@@ -6954,25 +6990,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               },
               readTranscript,
             );
-            adopted.add(child.nativeTaskId);
+            const subagent = context.subagents.get(child.nativeTaskId);
+            if (subagent !== undefined) {
+              scan.candidates.set(child.nativeTaskId, outlivingSubagentCandidate(subagent));
+            }
           }
           if (scan.reported === undefined || !(yield* isTurnActive)) return;
-          const candidates = new Map(
-            [...outlivingSubagentCandidates(context, scan.allowIdle)].filter(([taskId, now]) => {
-              if (adopted.has(taskId)) return true;
-              const seen = scan.candidates.get(taskId);
-              return (
-                seen !== undefined &&
-                seen.subagent === now.subagent &&
-                seen.status === now.status &&
-                seen.epoch === now.epoch &&
-                seen.parked === now.parked &&
-                seen.workerIds === now.workerIds
-              );
-            }),
+          yield* applyOutlivingSubagentsReport(
+            context,
+            scan.candidates,
+            scan.reported,
+            scan.allowIdle,
           );
-          if (candidates.size === 0) return;
-          yield* applyOutlivingSubagentsReport(context, candidates, scan.reported, scan.allowIdle);
           yield* watchParkedSubagents;
         });
 
@@ -7005,7 +7034,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             pending.verifyReply ||= cause === "reply";
             return;
           }
-          const request = { rerun: false, stale: false, verifyReply: cause === "reply" };
+          const request: OutlivingSubagentRequest = {
+            rerun: false,
+            stale: false,
+            verifyReply: cause === "reply",
+            settled: yield* Deferred.make<void>(),
+          };
           context.outlivingSubagentRequest = request;
           const onRequest = options.testHooks?.onOutlivingSubagentRequest;
           yield* onRequest?.(true) ?? Effect.void;
@@ -7037,10 +7071,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }).pipe(
             Effect.ensuring(
-              Effect.sync(() => {
+              Effect.suspend(() => {
                 if (context.outlivingSubagentRequest === request) {
                   context.outlivingSubagentRequest = undefined;
                 }
+                return Deferred.succeed(request.settled, undefined);
               }),
             ),
             Effect.ensuring(onRequest?.(false) ?? Effect.void),

@@ -1,10 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests run the native status fixture on a loopback HTTP server and sqlite step logs.
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
@@ -467,6 +469,37 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
       }),
   };
 
+  /** Task ids each roster read asked about. */
+  const rosterAsks: Array<ReadonlyArray<string>> = [];
+  const recordRosterAsks = (flavor: AcpAdapterFlavor): AcpAdapterFlavor => {
+    const record =
+      (
+        read: NonNullable<AcpAdapterFlavor["subagentsOutlivingPrompt"]>,
+      ): NonNullable<AcpAdapterFlavor["subagentsOutlivingPrompt"]> =>
+      (input) => {
+        rosterAsks.push(input.nativeTaskIds);
+        return read(input);
+      };
+    const { makeOutlivingSubagentsBatch, subagentsOutlivingPrompt } = flavor;
+    return {
+      ...flavor,
+      ...(subagentsOutlivingPrompt
+        ? { subagentsOutlivingPrompt: record(subagentsOutlivingPrompt) }
+        : {}),
+      ...(makeOutlivingSubagentsBatch
+        ? {
+            makeOutlivingSubagentsBatch: () => {
+              const batch = makeOutlivingSubagentsBatch();
+              return {
+                ...batch,
+                subagentsOutlivingPrompt: record(batch.subagentsOutlivingPrompt!),
+              };
+            },
+          }
+        : {}),
+    };
+  };
+
   const needsCustomFlavor =
     options.flavorOverrides !== undefined || options.enableContinuation !== false;
   const adapter = needsCustomFlavor
@@ -474,13 +507,15 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
         instanceId,
         selfInvocation,
         flavor: {
-          ...makeAntigravityAcpAdapterFlavor({
-            ...adapterOptions,
-            random: yield* SecureRandom.SecureRandom,
-            fileSystem: yield* FileSystem.FileSystem,
-            path: yield* Path.Path,
-            host: yield* ProviderHost.ProviderHost,
-          }),
+          ...recordRosterAsks(
+            makeAntigravityAcpAdapterFlavor({
+              ...adapterOptions,
+              random: yield* SecureRandom.SecureRandom,
+              fileSystem: yield* FileSystem.FileSystem,
+              path: yield* Path.Path,
+              host: yield* ProviderHost.ProviderHost,
+            }),
+          ),
           ...options.flavorOverrides,
         },
         ...(adapterOptions.continuationRequests
@@ -534,6 +569,9 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     send,
     offers,
     offered,
+    rosterAsks,
+    /** A transcript follower sleeps only once its requested scan is done. */
+    awaitSubagentsReconciled: subagentsReconciled.await,
     scheduledFinalizes,
     promptSettledWithBackgroundWork,
     promptCallbacks,
@@ -3108,6 +3146,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         yield* Queue.clear(agy.scheduledFinalizes);
         yield* profile.writeMembers("worker-1", "mentions");
+        yield* agy.awaitSubagentsReconciled;
         yield* TestClock.adjust("5 seconds");
         assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
@@ -3159,7 +3198,121 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
         assert.lengthOf(agy.offers, 4);
+
+        assert.isTrue(agy.rosterAsks.flat().includes("call_swarm_author"));
+        agy.rosterAsks.length = 0;
+        yield* agy.releaseSteer;
+        const next = yield* agy.thread.startTurn("next");
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* next.awaitTerminal()).status, "completed");
+        assert.deepEqual(agy.rosterAsks, []);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("stops asking about a parked worker killed while a turn is open", () =>
+    Effect.gen(function* () {
+      const { profile, agy, authorFinal } = yield* openSwarmAuthor(
+        "t3-ag-swarm-kill-",
+        "Task",
+        "mentions",
+      );
+      const turn1 = yield* agy.thread.startTurn("round 1");
+      yield* TestClock.adjust("3 seconds");
+      yield* turn1.awaitTerminal();
+      assert.isTrue(authorFinal()?.parked);
+
+      yield* agy.thread.startTurn("round 2");
+      yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
+        members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
+      });
+      yield* agy.send(AGY_USAGE);
+      assert.deepInclude(authorFinal(), { status: "idle", result: "Round 1 completed." });
+      assert.notProperty(authorFinal(), "parked");
+      agy.rosterAsks.length = 0;
+      yield* agy.send(AGY_USAGE);
+      assert.deepEqual(agy.rosterAsks, []);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("shares one launch lookup across native subagents started together", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-launch-wave-");
+      yield* profile.seedSubagent("old-1", { toolCallId: "call_old" });
+      const calls = ["call-a", "call-b", "call-c", "call-d"];
+      for (const id of calls) {
+        yield* profile.seedSubagent(`child-${id}`, { toolCallId: id });
+        yield* profile.writeTranscript(`child-${id}`, [
+          tStep(0, "PLANNER_RESPONSE", `Reply from ${id}`),
+        ]);
+      }
+      const firstRead = yield* Deferred.make<void>();
+      const release = Promise.withResolvers<void>();
+      let historyReads = 0;
+      const open = NodeFS.promises.open;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const spy = vi.spyOn(NodeFS.promises, "open").mockImplementation(async (...args) => {
+            if (String(args[0]).includes("/old-1/")) {
+              historyReads += 1;
+              Deferred.doneUnsafe(firstRead, Exit.void);
+              await release.promise;
+            }
+            return open(...args);
+          });
+          NodeModule.syncBuiltinESMExports();
+          return spy;
+        }),
+        (spy) =>
+          Effect.sync(() => {
+            spy.mockRestore();
+            NodeModule.syncBuiltinESMExports();
+          }),
+      );
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        // Leaves the transcript followers as the only readers of the history.
+        flavorOverrides: {
+          makeOutlivingSubagentsBatch: () => ({
+            subagentsOutlivingPrompt: () =>
+              Effect.succeed({ atWork: calls, parked: [], ended: [] }),
+          }),
+        },
+        runtime: { onPrompt: () => Effect.never },
+      });
+      yield* agy.thread.startTurn("launch");
+      for (const id of calls) {
+        yield* agy.send(
+          u.tc(id, "Run invoke_subagent", "other", "in_progress", {
+            TypeName: "research",
+            Role: id,
+            Prompt: "Work",
+          }),
+        );
+      }
+      yield* Deferred.await(firstRead);
+      release.resolve();
+      for (const id of calls) {
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === `Reply from ${id}`,
+        );
+      }
+      // The first worker's scan can predate the others, which then share one newer scan.
+      assert.isAtMost(historyReads, 2);
+
+      const before = historyReads;
+      yield* profile.writeTranscript("child-call-a", [
+        tStep(0, "PLANNER_RESPONSE", "Reply from call-a"),
+        tStep(1, "PLANNER_RESPONSE", "Later reply"),
+      ]);
+      yield* TestClock.adjust("5 seconds");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Later reply",
+      );
+      assert.isAbove(historyReads, before);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("answers a permission request during a roster scan and coalesces later scans", () =>
