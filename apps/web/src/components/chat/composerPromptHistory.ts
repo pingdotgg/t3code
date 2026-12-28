@@ -3,6 +3,7 @@ import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-mes
 import {
   EnvironmentContextRecord,
   ThreadContextRecord,
+  type ComposerContextId,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import {
@@ -123,6 +124,7 @@ function stripInlineTerminalLabels(prompt: string, headers: ReadonlyArray<string
 export function recallableComposerPrompt(
   messageText: string,
   keptContextIds: ReadonlySet<string> = new Set(),
+  boundIds?: { has(contextId: ComposerContextId): boolean },
 ): string {
   let prompt = trimMessageText(messageText);
   if (prompt.startsWith(CLAUDE_ULTRATHINK_PREFIX)) {
@@ -156,7 +158,7 @@ export function recallableComposerPrompt(
   prompt = stripInlineTerminalLabels(prompt.slice(0, end), terminalHeaders);
 
   // Chips without a record the draft can hold would render as unavailable.
-  for (const reference of collectComposerContextReferences(prompt).toReversed()) {
+  for (const reference of collectComposerContextReferences(prompt, boundIds).toReversed()) {
     if (keptContextIds.has(reference.contextId)) continue;
     let { start, end } = reference;
     if (prompt[end] === " ") end += 1;
@@ -193,6 +195,7 @@ export function recallComposerMessage(
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),
         ]),
+        new Set(records.map((record) => record.contextId)),
       ),
       (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
     ),
