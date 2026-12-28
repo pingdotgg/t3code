@@ -161,22 +161,27 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         yield* git(".", "init", "-q", "-b", "main", "app");
         yield* git("app", "commit", "-q", "--allow-empty", "-m", "app");
         yield* git("app", "worktree", "add", "-q", "-b", "feature", at("feature"));
+        const oldTarget = at("app", ".git", "worktrees", "feature");
+        yield* fileSystem.writeFileString(
+          at("feature", ".git"),
+          `gitdir: ${path.relative(at("feature"), oldTarget)}\n`,
+        );
         yield* fileSystem.rename(at("app"), at("app-moved"));
 
         const targetIndex = at("app-moved", ".git", "worktrees", "feature", "index");
+        const target = path.dirname(targetIndex);
+        yield* fileSystem.writeFileString(
+          path.join(target, "gitdir"),
+          path.relative(target, at("feature", ".git")),
+        );
         yield* fileSystem.utimes(targetIndex, 0, 0);
         yield* fileSystem.utimes(at("feature", ".git"), 0, 0);
         const indexedAt = Option.getOrThrow((yield* fileSystem.stat(targetIndex)).mtime);
-        yield* relinkMovedWorktrees(
-          at("app"),
-          at("app-moved"),
-          [{ worktreePath: at("feature") }],
-          true,
-        );
+        yield* relinkMovedWorktrees(at("app"), at("app-moved"), [{ worktreePath: at("feature") }]);
 
         assert.equal(
           yield* fileSystem.readFileString(at("feature", ".git")),
-          `gitdir: ${at("app-moved", ".git", "worktrees", "feature")}\n`,
+          `gitdir: ${at("app-moved", ".git", "worktrees", "feature").split(path.sep).join("/")}\n`,
         );
         assert.isBelow(
           Option.getOrThrow((yield* fileSystem.stat(at("feature", ".git"))).mtime).getTime(),

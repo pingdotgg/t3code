@@ -128,12 +128,12 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
   ) {
     const gitFile = path.join(worktreePath, ".git");
     const oldTarget = parseGitfileTarget(yield* fileSystem.readFileString(gitFile)) ?? "";
-    const target = path.join(worktreesDir, path.basename(oldTarget));
+    const oldTargetPath = path.resolve(worktreePath, oldTarget);
+    const target = path.join(worktreesDir, path.basename(oldTargetPath));
     const listed = (yield* fileSystem.readFileString(path.join(target, "gitdir"))).trim();
-    // A relative link would need both ends rewritten, so it stays as it is.
-    if (!path.isAbsolute(oldTarget) || !path.isAbsolute(listed)) return;
-    if (!(yield* isGone(oldTarget))) return;
-    if ((yield* realPath(path.dirname(listed))) !== (yield* realPath(worktreePath))) return;
+    const listedPath = path.resolve(target, listed);
+    if (!(yield* isGone(oldTargetPath))) return;
+    if ((yield* realPath(path.dirname(listedPath))) !== (yield* realPath(worktreePath))) return;
     // A stale worktree metadata directory can have the same timestamps as the current `.git`.
     // Its commondir must be the destination repository, and a known identity match is stronger
     // evidence than timestamps alone.
@@ -153,7 +153,9 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
       .stat(gitFile)
       .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
     // Equal timestamps are ambiguous. A stale metadata directory and the current link can tie.
-    if (repositoryIdentityMatch !== true && indexedAt <= linkAt) return;
+    // The structural checks above provide reliable move evidence when identity is unavailable.
+    // A known mismatch still wins, while a matching identity does not need timestamp evidence.
+    if (repositoryIdentityMatch !== true && indexedAt < linkAt) return;
     yield* writeFileStringAtomically({
       filePath: gitFile,
       contents: `gitdir: ${target.split(path.sep).join("/")}\n`,
@@ -175,8 +177,14 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     // While the old folder exists, the new one is a copy or another clone.
     if (!(yield* isGone(previousRoot))) return;
     const args = ["-C", workspaceRoot, "rev-parse", "--git-common-dir"];
-    const result = yield* processRunner.run({ command: "git", args, env });
-    if (result.code !== 0) return;
+    const result = yield* processRunner.run({
+      command: "git",
+      args,
+      env,
+      timeout: "10 seconds",
+      timeoutBehavior: "timedOutResult",
+    });
+    if (result.code !== 0 || result.timedOut) return;
     const commonDir = path.resolve(workspaceRoot, result.stdout.replace(/\r?\n$/, ""));
     for (const { worktreePath } of threads)
       if (worktreePath !== null)
@@ -184,6 +192,6 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
           path.join(commonDir, "worktrees"),
           worktreePath,
           repositoryIdentityMatch,
-        ).pipe(Effect.ignore);
+        ).pipe(Effect.timeout("10 seconds"), Effect.ignoreCause({ log: true }));
   });
 });

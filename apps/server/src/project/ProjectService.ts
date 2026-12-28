@@ -807,7 +807,6 @@ export const make = Effect.gen(function* () {
               );
             }),
           ),
-          Effect.timeout("10 seconds"),
           Effect.ignoreCause({ log: true }),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),

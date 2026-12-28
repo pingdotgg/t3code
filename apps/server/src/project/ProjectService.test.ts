@@ -1121,14 +1121,18 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const eventSink = yield* EventSink.EventSinkV2;
     const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
-    const stableIdentity = (identity: RepositoryIdentity | null) =>
-      identity === null
-        ? null
-        : {
+    const stableIdentity = (identity: RepositoryIdentity | null) => {
+      if (identity === null) return null;
+      // The fixture's copied `app` repository gets a path-derived test remote. Keep only that
+      // repository stable across its simulated moves, while distinct repositories remain distinct.
+      return identity.canonicalKey.startsWith("github.com/t3tools/app")
+        ? {
             ...identity,
             canonicalKey: "github.com/t3tools/app",
             locator: { ...identity.locator, remoteUrl: "git@github.com:t3tools/app.git" },
-          };
+          }
+        : identity;
+    };
     const stableEnrichment = {
       ...enrichment,
       peek: (workspaceRoot: string) =>
@@ -1230,9 +1234,20 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     yield* makeRepository("gone");
     yield* git("gone", "worktree", "add", "-q", "-b", "reused", at("reused"));
     yield* addProject("gone", ["reused"]);
+    // Keep the stale metadata older than the current link so an unavailable identity still rejects
+    // an unrelated repository with clear freshness evidence.
+    yield* fileSystem.utimes(at("other", ".git", "worktrees", "reused", "index"), 0, 0);
+    yield* fileSystem.utimes(at("reused", ".git"), 1_000, 1_000);
+    assert.isBelow(
+      Option.getOrThrow(
+        (yield* fileSystem.stat(at("other", ".git", "worktrees", "reused", "index"))).mtime,
+      ).getTime(),
+      Option.getOrThrow((yield* fileSystem.stat(at("reused", ".git"))).mtime).getTime(),
+    );
     yield* fileSystem.remove(at("gone"), { recursive: true });
     const orphaned = yield* link("reused");
     yield* changeFolder("gone", "other");
+    yield* quiescence.awaitIdle;
     assert.equal(yield* link("reused"), orphaned, "a different repository was chosen");
   }).pipe(
     Effect.scoped,
