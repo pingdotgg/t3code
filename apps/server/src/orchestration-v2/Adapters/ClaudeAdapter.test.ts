@@ -6954,6 +6954,29 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #67892 gateways may omit `input` from the initial tool_use block
+  it.effect("starts a streamed tool with empty input when the start frame omits it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Read the notes");
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "tool-message" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "tool_use", id: "toolu_no_input", name: "Read" },
+        }),
+        F.result({ result: "" }),
+      ]);
+      yield* h.awaitTerminal(1);
+      const [started] = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "dynamic_tool" ? [e.turnItem] : []));
+      assert.equal(started?.status, "running");
+      assert.deepEqual(started?.input, {});
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #17270 root text_delta frames stream into one item before the completed snapshot
   it.effect("streams Claude assistant text deltas before the completed snapshot", () =>
     Effect.gen(function* () {
