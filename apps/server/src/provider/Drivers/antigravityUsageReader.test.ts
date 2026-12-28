@@ -798,11 +798,57 @@ describe("readAntigravityUsage", () => {
             ]);
           }),
         );
+        // Partial-overlap bridge rows must stay separate per database so global cross-DB
+        // merge order keeps the bridge's model when its first key joins an earlier DB.
+        const bridgeFirstFile = path.join(dir, "a-bridge-owner.db");
+        yield* seedDatabase(bridgeFirstFile, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([
+                ...protoBytes(9, [...protoNumber(2, 20), ...protoText(11, "bridge-a")]),
+                ...protoBytes(8, stamp),
+              ]),
+            ]);
+          }),
+        );
+        const bridgeSecondFile = path.join(dir, "b-bridge-later.db");
+        yield* seedDatabase(bridgeSecondFile, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "Gemini 3 Pro"),
+                  ...protoBytes(4, [...protoNumber(2, 20), ...protoText(12, "bridge-b")]),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "Claude Opus 4.6"),
+                  ...protoBytes(4, [
+                    ...protoNumber(2, 20),
+                    ...protoText(11, "bridge-a"),
+                    ...protoText(12, "bridge-b"),
+                  ]),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
 
         const cache = makeAntigravityUsageCache();
         const first = yield* readAntigravityUsage(dir, 0, cache);
         assert.strictEqual(cache.databases.get(dupFile)?.data?.candidates.length, 1);
         assert.strictEqual(cache.databases.get(splitFile)?.data?.candidates.length, 2);
+        assert.strictEqual(cache.databases.get(bridgeSecondFile)?.data?.candidates.length, 2);
 
         const encoded = JSON.parse(encodeAntigravityUsageCache(cache)) as {
           readonly version: number;
@@ -823,6 +869,11 @@ describe("readAntigravityUsage", () => {
           records(fromCache).find((record) => record.dedupeKey === "antigravity:11:cross-id")
             ?.model,
           "gemini-3-pro",
+        );
+        assert.strictEqual(
+          records(fromCache).find((record) => record.dedupeKey === "antigravity:11:bridge-a")
+            ?.model,
+          "claude-opus-4-6",
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );

@@ -570,61 +570,60 @@ function mergeCandidateFields<T extends UsageCandidate & { owner: number }>(
   return first;
 }
 
-// Each database often records the same request across both `steps` and `gen_metadata`.
-// Collapse identical-key candidates per database before caching so duplicate rows are not
-// persisted or kept in memory, while leaving distinct unlearned `modelId`s separate for
-// cross-database model resolution.
+// Collapse candidates sharing the exact same key set per database before caching.
+// Partial-overlap bridge rows and distinct unlearned `modelId`s stay separate so
+// `resolveCandidates` preserves cross-database merge order and model resolution.
 function deduplicateDatabaseCandidates(candidates: readonly UsageCandidate[]): UsageCandidate[] {
   if (candidates.length < 2) return [...candidates];
-  const identities = new Map<string, number[]>();
-  const groups: Array<UsageCandidate & { parent: number; size: number; owner: number }> = [];
-  const find = (index: number): number => {
-    let root = index;
-    while (groups[root]!.parent !== root) root = groups[root]!.parent;
-    while (index !== root) {
-      const parent = groups[index]!.parent;
-      groups[index]!.parent = root;
-      index = parent;
+  type IndexedCandidate = UsageCandidate & { owner: number };
+  const buckets = new Map<string, IndexedCandidate[]>();
+  const kept: IndexedCandidate[] = [];
+
+  for (const [owner, candidate] of candidates.entries()) {
+    const indexed: IndexedCandidate = { ...candidate, owner };
+    if (candidate.keys.length === 0) {
+      kept.push(indexed);
+      continue;
     }
-    return root;
+    const signature =
+      candidate.keys.length === 1
+        ? candidate.keys[0]!
+        : [...new Set(candidate.keys)].sort().join("\0");
+    const bucket = buckets.get(signature);
+    if (bucket === undefined) buckets.set(signature, [indexed]);
+    else bucket.push(indexed);
+  }
+
+  const foldGroup = (group: readonly IndexedCandidate[]): IndexedCandidate => {
+    const target = { ...group[0]! };
+    for (let index = 1; index < group.length; index += 1) {
+      mergeCandidateFields(target, group[index]!, true);
+    }
+    return target;
   };
-  const canMerge = (left: UsageCandidate, right: UsageCandidate): boolean =>
-    left.modelQuality === 4 || right.modelQuality === 4 || left.modelId === right.modelId;
-  const merge = (left: number, right: number): boolean => {
-    let a = find(left);
-    let b = find(right);
-    if (a === b) return true;
-    if (!canMerge(groups[a]!, groups[b]!)) return false;
-    if (groups[a]!.size < groups[b]!.size) [a, b] = [b, a];
-    const target = groups[a]!;
-    const source = groups[b]!;
-    mergeCandidateFields(target, source, true);
-    target.size += source.size;
-    source.parent = a;
-    return true;
-  };
-  for (const candidate of candidates) {
-    const index = groups.length;
-    groups.push({ ...candidate, parent: index, size: 1, owner: index });
-    for (const key of candidate.keys) {
-      const bucket = identities.get(key);
-      if (bucket === undefined) {
-        identities.set(key, [index]);
-        continue;
-      }
-      let merged = false;
-      for (const existing of bucket) {
-        if (merge(index, existing)) merged = true;
-      }
-      if (!merged) bucket.push(index);
+
+  for (const bucket of buckets.values()) {
+    if (bucket.length === 1) {
+      kept.push(bucket[0]!);
+      continue;
+    }
+    if (bucket.some((candidate) => candidate.modelQuality === 4)) {
+      kept.push(foldGroup(bucket));
+      continue;
+    }
+    const byModelId = new Map<number, IndexedCandidate[]>();
+    for (const candidate of bucket) {
+      const group = byModelId.get(candidate.modelId);
+      if (group === undefined) byModelId.set(candidate.modelId, [candidate]);
+      else group.push(candidate);
+    }
+    for (const group of byModelId.values()) {
+      kept.push(group.length === 1 ? group[0]! : foldGroup(group));
     }
   }
-  const roots: Array<UsageCandidate & { owner: number }> = [];
-  for (const [index, group] of groups.entries()) {
-    if (group.parent === index) roots.push(group);
-  }
-  roots.sort((a, b) => a.owner - b.owner);
-  return roots.map(({ record, modelId, modelQuality, keys, timestampQuality }) => ({
+
+  kept.sort((a, b) => a.owner - b.owner);
+  return kept.map(({ record, modelId, modelQuality, keys, timestampQuality }) => ({
     record,
     modelId,
     modelQuality,
