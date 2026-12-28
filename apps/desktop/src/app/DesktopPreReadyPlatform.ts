@@ -24,6 +24,7 @@ import {
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
 } from "./DesktopLinuxUrlHandler.ts";
+import { resolveDesktopBaseDir } from "./DesktopStatePaths.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
 export interface DesktopPreReadyCommandLineReader {
@@ -198,7 +199,16 @@ export const make = Effect.gen(function* () {
                 appImagePath: appImagePath.value,
                 executablePath: process.execPath,
                 pid: process.pid,
-                t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
+                t3Home: Option.as(
+                  linuxDesktopEntryConfig.t3Home,
+                  NodePath.posix.resolve(
+                    resolveDesktopBaseDir({
+                      homeDirectory,
+                      joinPath: NodePath.posix.join,
+                      t3Home: linuxDesktopEntryConfig.t3Home,
+                    }),
+                  ),
+                ),
               }),
               { encoding: "utf8", mode: 0o755 },
             );
