@@ -123,13 +123,13 @@ import {
 import {
   clearComposerDraft,
   composerDraftContext,
+  discardFilesAfterDraftSave,
   flushComposerDrafts,
   freshSessionAtom,
   keepUnsentMessage,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
-  scheduleDraftAttachmentFileCleanup,
   sentOverSuggestionAtom,
   setComposerDraftText,
   setFreshSessionPending,
@@ -1406,8 +1406,8 @@ export const Composer = memo(function Composer(props: {
       const serverRemoved =
         appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId)) === null;
       if (failure === null || serverRemoved) {
+        discardFilesAfterDraftSave(sending);
         // A kill before the delayed save would bring the sent message back as a draft.
-        scheduleDraftAttachmentFileCleanup(sending);
         void flushComposerDrafts();
         return;
       }

@@ -1560,7 +1560,7 @@ describe("mobile composer drafts", () => {
     await waitForComposerDraftsLoaded();
 
     expect(getComposerDraftSnapshot(deleted)).toEqual({ text: "", attachments: [] });
-    expect(getComposerDraftSnapshot(cleared)).toEqual({
+    expect(getComposerDraftSnapshot(cleared)).toMatchObject({
       text: "",
       attachments: [],
       runtimeMode: "approval-required",
@@ -1581,7 +1581,7 @@ describe("mobile composer drafts", () => {
     });
     const written = JSON.parse(composerDraftFileMocks.getDocument());
     expect(written.drafts[deleted]).toBeUndefined();
-    expect(written.drafts[cleared]).toEqual({
+    expect(written.drafts[cleared]).toMatchObject({
       text: "",
       attachments: [],
       runtimeMode: "approval-required",

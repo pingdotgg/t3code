@@ -743,22 +743,18 @@ let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
 const persistenceQueue = new SerializedAsyncQueue();
-const draftsClearedWhileLoading = new Set<string>();
 type ClearComposerDraftContentOptions = {
   readonly clearModelSelection?: boolean;
   readonly clearWorkspaceSelection?: boolean;
 };
-const draftContentsClearedWhileLoading = new Map<
-  string,
-  ReadonlyArray<ClearComposerDraftContentOptions>
->();
+/** Clears made before the saved drafts were read, applied to them once they are. */
+const clearsBeforeLoad = new Map<string, "draft" | ClearComposerDraftContentOptions>();
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
   appAtomRegistry.set(composerDraftsLoadedAtom, false);
   persistRetryNeeded = false;
-  draftsClearedWhileLoading.clear();
-  draftContentsClearedWhileLoading.clear();
+  clearsBeforeLoad.clear();
 }
 
 function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
@@ -905,8 +901,11 @@ export function migrateLegacyNewTaskDraft(
   ];
 }
 
-function mergeSavedComposerDraft(existing: ComposerDraft, saved: ComposerDraft): ComposerDraft {
-  const text = mergeComposerDraftText(existing.text, saved.text);
+function mergeSavedComposerDraft(
+  existing: ComposerDraft,
+  saved: ComposerDraft,
+  text = mergeComposerDraftText(existing.text, saved.text),
+): ComposerDraft {
   return {
     ...saved,
     ...existing,
@@ -918,36 +917,6 @@ function mergeSavedComposerDraft(existing: ComposerDraft, saved: ComposerDraft):
       ...new Set([...(existing.importedShareIds ?? []), ...(saved.importedShareIds ?? [])]),
     ],
   };
-}
-
-function mergeHydratedComposerDraft(existing: ComposerDraft, saved: ComposerDraft): ComposerDraft {
-  const text = existing.text.length > 0 ? existing.text : saved.text;
-  const attachments = mergeSavedDraftAttachments(existing.attachments, saved.attachments);
-  const importedShareIds = [
-    ...new Set([...(existing.importedShareIds ?? []), ...(saved.importedShareIds ?? [])]),
-  ];
-  return restoreMissingComposerFileReferences(
-    {
-      ...saved,
-      ...existing,
-      text,
-      context: mergeReferencedComposerContext(text, saved.context, existing.context),
-      attachments,
-      ...(importedShareIds.length > 0 ? { importedShareIds } : {}),
-    },
-    attachments,
-  );
-}
-
-function mergeHydratedDraftEntries(
-  entries: ReadonlyArray<readonly [key: string, draft: ComposerDraft]>,
-): Record<string, ComposerDraft> {
-  const drafts: Record<string, ComposerDraft> = {};
-  for (const [key, draft] of entries) {
-    const existing = drafts[key];
-    drafts[key] = existing ? mergeHydratedComposerDraft(existing, draft) : draft;
-  }
-  return drafts;
 }
 
 function mergeDraftEntries(
@@ -1396,30 +1365,25 @@ export function ensureComposerDraftsLoaded(): void {
     if (unreadableDrafts.length > 0) {
       console.warn("[composer-drafts] kept drafts this build cannot read", unreadableDrafts.length);
     }
-    // A photo added while the file was being read must not replace the saved draft it joins.
-    const current = appAtomRegistry.get(composerDraftsAtom);
-    const discardedWhileLoading: ComposerAttachmentOwnership[] = [];
-    const saved = Object.entries(persisted.drafts).flatMap(([key, draft]) => {
-      if (draftsClearedWhileLoading.has(key)) {
-        discardedWhileLoading.push(...draft.attachments);
-        return [];
-      }
-      const clears = draftContentsClearedWhileLoading.get(key);
-      if (clears === undefined) return [[key, draft] as const];
-      discardedWhileLoading.push(...draft.attachments);
-      let cleared: ComposerDraft | undefined = draft;
-      for (const options of clears) {
-        if (cleared === undefined) break;
-        cleared = clearComposerDraftContentState({ [key]: cleared }, key, options)[key];
-      }
-      return cleared === undefined ? [] : [[key, cleared] as const];
-    });
-    if (saved.length > 0 || Object.keys(current).length > 0) {
-      appAtomRegistry.set(
-        composerDraftsAtom,
-        mergeHydratedDraftEntries([...Object.entries(current), ...saved]),
-      );
+    const drafts = { ...appAtomRegistry.get(composerDraftsAtom) };
+    const discarded: ComposerAttachmentOwnership[] = [];
+    for (const [key, draft] of Object.entries(persisted.drafts)) {
+      const clear = clearsBeforeLoad.get(key);
+      if (clear !== undefined) discarded.push(...draft.attachments);
+      if (clear === "draft") continue;
+      const saved = clear
+        ? clearComposerDraftContentState({ [key]: draft }, key, clear)[key]
+        : draft;
+      if (saved === undefined) continue;
+      const live = drafts[key];
+      // A photo added while the file was being read must not replace the saved draft it joins.
+      drafts[key] = live
+        ? restoreMissingComposerFileReferences(
+            mergeSavedComposerDraft(live, saved, live.text || saved.text),
+          )
+        : saved;
     }
+    if (Object.keys(persisted.drafts).length > 0) appAtomRegistry.set(composerDraftsAtom, drafts);
     if (
       persisted.stickyModelSelection !== null &&
       appAtomRegistry.get(stickyComposerModelSelectionAtom) === null
@@ -1439,11 +1403,8 @@ export function ensureComposerDraftsLoaded(): void {
       });
     }
     appAtomRegistry.set(composerDraftsLoadedAtom, true);
-    draftsClearedWhileLoading.clear();
-    draftContentsClearedWhileLoading.clear();
-    if (discardedWhileLoading.length > 0) {
-      scheduleUnusedComposerAttachmentCleanup(discardedWhileLoading);
-    }
+    clearsBeforeLoad.clear();
+    scheduleUnusedComposerAttachmentCleanup(discarded);
   });
   loadPromise = loading;
   void loading.catch((cause) => {
@@ -2356,15 +2317,15 @@ export function clearComposerDraftContent(
   },
 ): void {
   if (!appAtomRegistry.get(composerDraftsLoadedAtom)) {
-    if (!draftsClearedWhileLoading.has(draftKey)) {
-      const { clearModelSelection, clearWorkspaceSelection } = options ?? {};
-      const clears = draftContentsClearedWhileLoading.get(draftKey) ?? [];
-      draftContentsClearedWhileLoading.set(draftKey, [
-        ...clears,
-        { clearModelSelection, clearWorkspaceSelection },
-      ]);
-      schedulePersistComposerState();
+    const earlier = clearsBeforeLoad.get(draftKey);
+    if (earlier !== "draft") {
+      clearsBeforeLoad.set(draftKey, {
+        clearModelSelection: earlier?.clearModelSelection || options?.clearModelSelection,
+        clearWorkspaceSelection:
+          earlier?.clearWorkspaceSelection || options?.clearWorkspaceSelection,
+      });
     }
+    schedulePersistComposerState();
   }
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   markComposerDraftReset(draftKey);
@@ -2379,8 +2340,7 @@ export function clearComposerDraft(
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
   if (!appAtomRegistry.get(composerDraftsLoadedAtom)) {
-    draftsClearedWhileLoading.add(draftKey);
-    draftContentsClearedWhileLoading.delete(draftKey);
+    clearsBeforeLoad.set(draftKey, "draft");
     schedulePersistComposerState();
   }
   abortComposerDraftOperations(draftKey);

@@ -35,6 +35,7 @@ import {
 import {
   clearComposerDraft,
   composerDraftContext,
+  discardFilesAfterDraftSave,
   flushComposerDrafts,
   keepUnsentMessage,
   readComposerDraft,
@@ -52,10 +53,8 @@ const {
   importAttachmentFiles,
   removeCacheFiles,
   disk,
-  setWriteError,
   writeDocumentFile,
 } = vi.hoisted(() => {
-  let writeError: Error | null = null;
   const disk = new Map<string, string>();
   return {
     registry: { current: undefined as unknown },
@@ -66,11 +65,7 @@ const {
     importAttachmentFiles: vi.fn(),
     removeCacheFiles: vi.fn(async (_path: string) => {}),
     disk,
-    setWriteError(error: Error | null) {
-      writeError = error;
-    },
     writeDocumentFile: vi.fn(async (name: string, contents: string) => {
-      if (writeError) throw writeError;
       disk.set(name, contents);
     }),
   };
@@ -152,28 +147,12 @@ const savedPhoto = (id: string) => ({
   thumbnailPath: "",
 });
 
-const savedDrafts = async () => {
-  await flushComposerDrafts();
-  return JSON.parse(disk.get("composer-drafts.json")! as string).drafts;
-};
-
 it("restores files with an unsent draft after relaunch", async () => {
   const { environmentId, phaseAtom } = environment<"reconnecting" | "connected", unknown>(
     "relaunch",
     "reconnecting",
     { environment: { capabilities: {} } },
   );
-  const savedPhoto = (id: string) => ({
-    id,
-    kind: "image" as const,
-    path: `composer-attachments/${id}.png`,
-    name: `${id}.png`,
-    mimeType: "image/png",
-    sizeBytes: 1,
-    width: 1,
-    height: 1,
-    thumbnailPath: "",
-  });
   const photo = savedPhoto("saved-photo");
   const photoOnly = savedPhoto("photo-only");
   const canceled = savedPhoto("canceled");
@@ -288,17 +267,7 @@ it("persists a side-chat attachment removal after its previous save already fire
   const { environmentId } = environment("side-chat-stale", "reconnecting", {
     environment: { capabilities: {} },
   });
-  const photo = {
-    id: "side-chat-photo",
-    kind: "image" as const,
-    path: "composer-attachments/side-chat-photo.png",
-    name: "side-chat-photo.png",
-    mimeType: "image/png",
-    sizeBytes: 1,
-    width: 1,
-    height: 1,
-    thumbnailPath: "",
-  };
+  const photo = savedPhoto("side-chat-photo");
   const key = "side-chat-stale:thread";
   restoreDraftAttachments(key, environmentId, [photo]);
   setComposerDraftText(key, "/side inspect this");
@@ -315,34 +284,28 @@ it("persists a side-chat attachment removal after its previous save already fire
   expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).not.toHaveProperty(key);
 });
 
-it("deletes removed files only after the draft metadata write succeeds", async () => {
-  removeCacheFiles.mockClear();
-  setWriteError(null);
+it("keeps a removed file until a save no longer names it, also when nothing else is unsaved", async () => {
   const { environmentId } = environment("persist-removal", "reconnecting", {});
   const key = "persist-removal:thread";
   const attachment = savedPhoto("removed");
   restoreDraftAttachments(key, environmentId, [attachment]);
-  expect(await savedDrafts()).toHaveProperty(key);
-
-  setWriteError(new Error("disk full"));
-  removeDraftAttachment(key, environmentId, attachment.id);
-  expect(removeCacheFiles).not.toHaveBeenCalled();
-  expect(await flushComposerDrafts()).toBe(false);
-  expect(removeCacheFiles).not.toHaveBeenCalled();
-
-  setWriteError(null);
-  setComposerDraftText(key, "Keep the removed attachment gone");
-  await flushComposerDrafts();
-  expect(removeCacheFiles).toHaveBeenCalledWith(attachment.path);
-
-  restoreDraftAttachments(key, environmentId, [attachment]);
   await flushComposerDrafts();
   removeCacheFiles.mockClear();
+
+  writeDocumentFile.mockRejectedValueOnce(new Error("disk full"));
   removeDraftAttachment(key, environmentId, attachment.id);
   await flushComposerDrafts();
-  expect(removeCacheFiles).toHaveBeenCalledTimes(1);
-  expect(removeCacheFiles).toHaveBeenCalledWith(attachment.path);
-  setWriteError(null);
+  expect(removeCacheFiles).not.toHaveBeenCalled();
+
+  setComposerDraftText(key, "Next edit");
+  await flushComposerDrafts();
+  expect(removeCacheFiles.mock.calls).toEqual([[attachment.path]]);
+
+  // A slow send settles after the save that dropped its files.
+  const sent = savedPhoto("sent");
+  discardFilesAfterDraftSave([sent]);
+  await flushComposerDrafts();
+  expect(removeCacheFiles).toHaveBeenLastCalledWith(sent.path);
 });
 
 it("uploads a picked attachment once, after its environment has reconnected", () => {

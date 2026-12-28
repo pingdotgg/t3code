@@ -21,7 +21,6 @@ import {
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
-import { mergeSavedDraftAttachments } from "@t3tools/client-runtime/state/saved-drafts";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
@@ -61,11 +60,11 @@ import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import {
-  clearComposerDraftAttachments,
+  clearSavedDraftFiles,
+  discardFilesAfterDraftSave,
   flushComposerDrafts,
   readComposerDraft,
   registerDraftFiles,
-  scheduleDraftAttachmentFileCleanup,
   scheduleSave,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -456,23 +455,6 @@ function setLiveDraft(
   );
 }
 
-function hydrateDrafts(
-  files: Readonly<Record<string, ReadonlyArray<DraftAttachment>>>,
-  dropped: ReadonlySet<string>,
-): void {
-  uploads();
-  const current = appAtomRegistry.get(draftsAtom);
-  const drafts = { ...current };
-  for (const key of dropped) delete drafts[key];
-  for (const [key, attachments] of Object.entries(files)) {
-    const ref = parseScopedThreadKey(key);
-    if (!ref) continue;
-    if (attachments.length === 0) delete drafts[key];
-    else drafts[key] = { environmentId: ref.environmentId, attachments };
-  }
-  appAtomRegistry.set(draftsAtom, drafts);
-}
-
 function setDraft(
   key: string,
   environmentId: EnvironmentId,
@@ -485,24 +467,24 @@ function setDraft(
   else scheduleSave();
 }
 
-function discardAttachmentFilesAfterDraftSave(attachments: ReadonlyArray<DraftAttachment>): void {
+function discardRemovedFiles(attachments: ReadonlyArray<DraftAttachment>): void {
   if (attachments.length === 0) return;
-  scheduleDraftAttachmentFileCleanup(attachments);
+  discardFilesAfterDraftSave(attachments);
   void flushComposerDrafts();
 }
 
 registerDraftFiles({
   read: () => appAtomRegistry.get(draftsAtom),
-  hydrate: (files, dropped) =>
-    hydrateDrafts(
-      Object.fromEntries(
-        Object.entries(files).map(([key, attachments]) => [
-          key,
-          mergeSavedDraftAttachments(readDraftAttachments(key), attachments),
-        ]),
-      ),
-      dropped,
-    ),
+  hydrate: (files) => {
+    const saved: Record<string, Draft> = {};
+    for (const [key, attachments] of Object.entries(files)) {
+      const ref = parseScopedThreadKey(key);
+      if (ref) saved[key] = { environmentId: ref.environmentId, attachments };
+    }
+    if (Object.keys(saved).length === 0) return;
+    uploads();
+    appAtomRegistry.set(draftsAtom, { ...appAtomRegistry.get(draftsAtom), ...saved });
+  },
 });
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
@@ -516,15 +498,15 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
     environmentId,
     attachments.filter((attachment) => attachment.id !== id),
   );
-  discardAttachmentFilesAfterDraftSave(attachments.filter((attachment) => attachment.id === id));
+  discardRemovedFiles(attachments.filter((attachment) => attachment.id === id));
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
   cancelDraftImports(key);
-  clearComposerDraftAttachments(key);
+  clearSavedDraftFiles(key);
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
-  discardAttachmentFilesAfterDraftSave(attachments);
+  discardRemovedFiles(attachments);
 }
 
 // A removed environment's draft attachments and their files go with it.

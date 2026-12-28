@@ -75,9 +75,8 @@ const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
 
 const QUEUED_EDIT_MARKER = "~queued-edit~";
 
-// A clear can happen while the saved-drafts file is still being read. Keep that decision ahead of
-// hydration so a canceled attachment cannot come back from the old file.
-const clearedAttachmentDraftKeys = new Set<string>();
+/** Drafts whose files were cleared before the saved ones were read, so those do not come back. */
+const filesClearedBeforeLoad = new Set<string>();
 
 /** A queued message is edited in a draft of its own, so the thread's unsent draft survives it. */
 export function queuedEditDraftKey(threadKey: string, runId: string): string {
@@ -135,10 +134,7 @@ const unsentMessages = new Set<{
 type DraftFiles = (typeof NewChatPicks.Type)["attachments"];
 let draftFiles = {
   read: (): Readonly<Record<string, { readonly attachments: DraftFiles }>> => ({}),
-  hydrate: (
-    _files: Readonly<Record<string, DraftFiles>>,
-    _dropped: ReadonlySet<string>,
-  ): void => {},
+  hydrate: (_files: Readonly<Record<string, DraftFiles>>): void => {},
 };
 
 /** `composerAttachments.ts` imports this file, so it registers the files its composers hold. */
@@ -149,44 +145,36 @@ export function registerDraftFiles(files: typeof draftFiles): void {
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
-let writes: Promise<boolean> = Promise.resolve(true);
+let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
-let pendingAttachmentFileCleanup: DraftFiles = [];
+let filesToDiscard: DraftFiles = [];
 
-/** Keeps removed cache files until the draft metadata that drops them is durable. */
-export function scheduleDraftAttachmentFileCleanup(
-  attachments: ReadonlyArray<DraftFiles[number]>,
-): void {
+/** Deletes the files once a save no longer names them, so a failed save cannot restore dead chips. */
+export function discardFilesAfterDraftSave(attachments: DraftFiles): void {
   if (attachments.length === 0) return;
-  pendingAttachmentFileCleanup = mergeSavedDraftAttachments(
-    pendingAttachmentFileCleanup,
-    attachments,
-  );
+  filesToDiscard = mergeSavedDraftAttachments(filesToDiscard, attachments);
+  scheduleSave();
 }
 
-function discardPendingAttachmentFiles(
-  drafts: Readonly<Record<string, typeof SavedDraft.Type>>,
-): void {
-  if (pendingAttachmentFileCleanup.length === 0) return;
-  const paths = new Set<string>();
-  for (const draft of Object.values(drafts)) {
-    for (const attachment of [
-      ...(draft.attachments ?? []),
-      ...(draft.newChatPicks?.attachments ?? []),
-    ]) {
-      paths.add(attachment.path);
-      if (attachment.thumbnailPath !== "") paths.add(attachment.thumbnailPath);
-    }
-  }
-  const retained: Array<DraftFiles[number]> = [];
-  const discarded: Array<DraftFiles[number]> = [];
-  for (const attachment of pendingAttachmentFileCleanup) {
-    if (paths.has(attachment.path) || paths.has(attachment.thumbnailPath))
-      retained.push(attachment);
-    else discarded.push(attachment);
-  }
-  pendingAttachmentFileCleanup = retained;
-  if (discarded.length > 0) discardAttachmentFiles(discarded);
+function discardUnsavedFiles(drafts: Readonly<Record<string, typeof SavedDraft.Type>>): void {
+  if (filesToDiscard.length === 0) return;
+  const saved = new Set(
+    Object.values(drafts).flatMap(({ attachments = [], newChatPicks }) =>
+      [...attachments, ...(newChatPicks?.attachments ?? [])].map(({ id }) => id),
+    ),
+  );
+  discardAttachmentFiles(filesToDiscard.filter(({ id }) => !saved.has(id)));
+  // The save that just finished can predate the removal; the one scheduled with it follows.
+  filesToDiscard = filesToDiscard.filter(({ id }) => saved.has(id));
+}
+
+function withoutFiles(draft: typeof SavedDraft.Type): typeof SavedDraft.Type {
+  const { attachments = [], newChatPicks, ...rest } = draft;
+  discardFilesAfterDraftSave([...attachments, ...(newChatPicks?.attachments ?? [])]);
+  return {
+    ...rest,
+    ...(newChatPicks ? { newChatPicks: { ...newChatPicks, attachments: [] } } : {}),
+  };
 }
 
 function mergeNewChatPicks(
@@ -207,32 +195,24 @@ function load() {
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
-      const savedFiles: Record<string, DraftFiles> = {};
+      const liveFiles = draftFiles.read();
       const files: Record<string, DraftFiles> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
-        for (const [key, draft] of read.drafts) {
+        for (const [key, readDraft] of read.drafts) {
+          const draft = filesClearedBeforeLoad.has(key) ? withoutFiles(readDraft) : readDraft;
           const records = draft.context?.records ?? [];
-          const clearedAttachments = clearedAttachmentDraftKeys.has(key);
-          const savedAttachments = clearedAttachments ? [] : (draft.attachments ?? []);
-          const savedNewChatPicks =
-            clearedAttachments && draft.newChatPicks
-              ? { ...draft.newChatPicks, attachments: [] }
-              : draft.newChatPicks;
-          if (clearedAttachments) {
-            scheduleDraftAttachmentFileCleanup(
-              mergeSavedDraftAttachments(
-                draft.attachments ?? [],
-                draft.newChatPicks?.attachments ?? [],
-              ),
+          if (draft.attachments?.length) {
+            // Files added while the file was being read stay ahead of the saved ones.
+            files[key] = mergeSavedDraftAttachments(
+              files[key] ?? liveFiles[key]?.attachments ?? [],
+              draft.attachments,
             );
           }
-          savedFiles[key] = mergeSavedDraftAttachments(savedFiles[key] ?? [], savedAttachments);
-          files[key] = mergeSavedDraftAttachments(files[key] ?? [], savedAttachments);
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
-          const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, savedNewChatPicks);
+          const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
@@ -242,32 +222,23 @@ function load() {
       }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
-      // Files added while the read was in flight stay ahead of files from the old document.
-      for (const [key, { attachments }] of Object.entries(draftFiles.read())) {
-        if (!current[key]?.newChatPicks && !saved[key]?.newChatPicks) files[key] = attachments;
-      }
-      for (const [key, attachments] of Object.entries(savedFiles)) {
-        files[key] = mergeSavedDraftAttachments(files[key] ?? [], attachments);
-      }
       const drafts = { ...saved, ...current };
-      const droppedFiles = new Set<string>();
-      let changed = false;
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
-        if (marker === -1 || key in current) continue;
-        changed = true;
+        if (marker === -1 || key in current || key in liveFiles) continue;
         delete drafts[key];
+        scheduleSave();
         const threadKey = key.slice(0, marker);
-        const { [key]: added = [], [threadKey]: kept = [] } = files;
+        const { [key]: added = [], [threadKey]: kept = liveFiles[threadKey]?.attachments ?? [] } =
+          files;
         delete files[key];
-        droppedFiles.add(key);
         if (kept.length > 0 || !isEmptyComposerDraft(drafts[threadKey])) {
-          scheduleDraftAttachmentFileCleanup(added);
+          discardFilesAfterDraftSave(added);
           continue;
         }
-        files[threadKey] = added;
+        if (added.length > 0) files[threadKey] = added;
         // Attachment chips with no record are the queued message's own, which stay with it.
         const recordIds = new Set(draft.records.map((record) => record.contextId));
         const text = replaceComposerContextReferences(draft.text, (reference) =>
@@ -276,12 +247,12 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        drafts[threadKey] = { ...draft, text };
       }
       // First, so whoever waits for the drafts finds their files too.
-      draftFiles.hydrate(files, droppedFiles);
+      draftFiles.hydrate(files);
       appAtomRegistry.set(state, { drafts, ready: true });
-      if (changed) scheduleSave();
+      filesClearedBeforeLoad.clear();
     });
   return loading;
 }
@@ -339,13 +310,11 @@ function save() {
           }),
         )
         .then(() => {
-          discardPendingAttachmentFiles(drafts);
+          discardUnsavedFiles(drafts);
         });
     })
-    .then(() => true)
-    // A failed write leaves the draft in memory; the next edit writes again. The result lets file
-    // cleanup callers retain their files when the metadata removal did not reach disk.
-    .catch(() => false);
+    // A failed write leaves the draft in memory; the next edit writes again.
+    .catch(() => undefined);
 }
 
 export function scheduleSave() {
@@ -356,8 +325,8 @@ export function scheduleSave() {
   }, SAVE_DELAY_MS);
 }
 
-/** Writes a pending save now, before the OS can suspend the app ahead of its timer. Resolves false on failure. */
-export function flushComposerDrafts(): Promise<boolean> {
+/** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
+export function flushComposerDrafts(): Promise<void> {
   if (timer !== undefined) {
     clearTimeout(timer);
     timer = undefined;
@@ -380,20 +349,9 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Prevents saved attachments from returning when a clear races the initial drafts read. */
-export function clearComposerDraftAttachments(key: string): void {
-  clearedAttachmentDraftKeys.add(key);
-  const current = appAtomRegistry.get(state);
-  if (!current.ready) return;
-  const draft = current.drafts[key];
-  if (!draft?.newChatPicks || draft.newChatPicks.attachments.length === 0) return;
-  appAtomRegistry.set(state, {
-    ...current,
-    drafts: {
-      ...current.drafts,
-      [key]: { ...draft, newChatPicks: { ...draft.newChatPicks, attachments: [] } },
-    },
-  });
+/** Keeps a draft's saved files from returning when it is cleared before they were read. */
+export function clearSavedDraftFiles(key: string): void {
+  if (!appAtomRegistry.get(state).ready) filesClearedBeforeLoad.add(key);
 }
 
 /** Resolves once the saved drafts file has been read into memory. */
