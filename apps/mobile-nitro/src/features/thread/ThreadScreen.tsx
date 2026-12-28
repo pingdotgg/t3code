@@ -1657,6 +1657,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const loadError =
     projection === null && threadError !== null ? threadErrorText(threadError, m) : null;
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const summarizeRunningCommands = useAtomValue(preferencesAtom, (p) => p.summarizeRunningCommands);
   const foldBackgroundUpdates = useAtomValue(preferencesAtom, (p) => p.foldBackgroundUpdates);
   const openAtLastUserMessage = useAtomValue(
     preferencesAtom,
@@ -1828,6 +1829,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       feedCache,
       {
         toolCallVisibility,
+        summarizeRunningCommands,
         foldBackgroundUpdates,
         revealedMessageId,
         windowsHost,
@@ -2179,6 +2181,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     threadKey,
     threadRef,
     toolCallVisibility,
+    summarizeRunningCommands,
     foldBackgroundUpdates,
     windowsDrivePaths,
     windowsHost,

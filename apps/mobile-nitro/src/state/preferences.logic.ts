@@ -248,6 +248,7 @@ const Preferences = Schema.Struct({
   lightThemeId: ThemeId,
   darkThemeId: ThemeId,
   toolCallVisibility: ToolCallVisibility,
+  summarizeRunningCommands: Schema.Boolean,
   /** `null` follows the platform default (`system` on iOS, `dm-sans` on Android). */
   fontId: Schema.NullOr(MobileFontId),
   monoFontId: MobileMonoFontId,
@@ -335,6 +336,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
   toolCallVisibility: "showAll",
+  summarizeRunningCommands: false,
   fontId: null,
   monoFontId: "system",
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
@@ -479,6 +481,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ToolCallVisibility,
       record.toolCallVisibility,
       DEFAULT_PREFERENCES.toolCallVisibility,
+    ),
+    summarizeRunningCommands: boolOr(
+      record.summarizeRunningCommands,
+      DEFAULT_PREFERENCES.summarizeRunningCommands,
     ),
     fontId: nullableFieldOr(MobileFontId, record.fontId, DEFAULT_PREFERENCES.fontId),
     monoFontId: fieldOr(MobileMonoFontId, record.monoFontId, DEFAULT_PREFERENCES.monoFontId),

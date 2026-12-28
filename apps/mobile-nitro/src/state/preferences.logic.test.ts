@@ -52,6 +52,7 @@ describe("decodePreferences", () => {
       lightThemeId: "grove",
       darkThemeId: "material-you",
       toolCallVisibility: "hideSuccessful",
+      summarizeRunningCommands: true,
       markdownOpenMode: "panel",
       fontId: "dm-sans",
       monoFontId: "meslo",

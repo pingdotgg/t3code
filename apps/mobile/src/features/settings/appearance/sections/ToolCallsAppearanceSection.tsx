@@ -9,6 +9,7 @@ import { ListChoiceRow } from "../../../../components/ui/ListChoiceRow";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../../state/preferences";
 import { useAtomCommand } from "../../../../state/use-atom-command";
 import { SettingsSection } from "../../components/SettingsSection";
+import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
 
 const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   readonly value: ToolCallVisibility;
@@ -31,19 +32,30 @@ export function ToolCallsAppearanceSection() {
 
   return (
     <View className="gap-3">
-      <SettingsSection title={gt`Tool calls in chat`}>
-        {TOOL_CALL_VISIBILITY_OPTIONS.map((option, index) => (
+      <SettingsSection title={gt`Tool calls in chat`} separated>
+        {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (
           <ListChoiceRow
             key={option.value}
             label={m(option.label)}
             selected={selected === option.value}
-            separated={index > 0}
             disabled={selected === null}
             onPress={() => {
               void savePreferences({ toolCallVisibility: option.value });
             }}
           />
         ))}
+        <SettingsSwitchRow
+          label={gt`Summarize running commands`}
+          subtitle={gt`Tap a summary to see the commands.`}
+          disabled={selected === null}
+          value={
+            AsyncResult.isSuccess(preferences) &&
+            preferences.value.summarizeRunningCommands === true
+          }
+          onValueChange={(summarizeRunningCommands) =>
+            void savePreferences({ summarizeRunningCommands })
+          }
+        />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
         <T>

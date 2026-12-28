@@ -1,3 +1,4 @@
+import { mSource, msg, type M } from "gt-i18n";
 import {
   SHELL_PROGRAMS,
   SHELL_COMMAND_WRAPPERS,
@@ -13,7 +14,12 @@ type CommandProgramContext = "exec" | "shell";
 
 // A null result allows alias lookup. An explicit generic label must survive outer shell wrappers.
 const GENERIC_COMMAND = Symbol("generic command");
-type CommandProgram = string | typeof GENERIC_COMMAND | null;
+type ParsedProgram = {
+  readonly name: string;
+  readonly tokens?: readonly string[];
+  readonly index?: number;
+};
+type CommandProgram = ParsedProgram | typeof GENERIC_COMMAND | null;
 
 const MAX_COMMAND_SEGMENTS = 64;
 
@@ -1090,7 +1096,7 @@ function serializeShellTokens(
     .join(" ");
 }
 
-function staticProgramName(value: string): string | null {
+function staticProgramName(value: string): ParsedProgram | null {
   const trimmedValue = value.trim();
   if (!trimmedValue || /^[A-Za-z][A-Za-z0-9+.-]*:(?![\\/])/u.test(trimmedValue)) return null;
   const program = trimmedValue.split(/[\\/]/u).at(-1);
@@ -1102,10 +1108,10 @@ function staticProgramName(value: string): string | null {
   ) {
     return null;
   }
-  return program;
+  return { name: program };
 }
 
-function leadingPowerShellLiteral(command: string): string | null {
+function leadingPowerShellLiteral(command: string): ParsedProgram | null {
   const input = command.trimStart();
   const quote = input[0];
   if (quote !== '"' && quote !== "'") {
@@ -1137,7 +1143,7 @@ function leadingPowerShellLiteral(command: string): string | null {
   return null;
 }
 
-function powerShellCallOperatorProgramName(command: string): string | null | undefined {
+function powerShellCallOperatorProgramName(command: string): ParsedProgram | null | undefined {
   const match = command.match(/^\s*&(?:\s+|(?=["']))([\s\S]*)$/u);
   return match ? leadingPowerShellLiteral(match[1]!) : undefined;
 }
@@ -1179,7 +1185,7 @@ function powerShellAssignmentProgramName(
   const directCommand = value.match(/^(?:@?\(\s*)?([A-Za-z][A-Za-z0-9_.-]*)\b/u)?.[1];
   if (directCommand && !NON_DESCRIPTIVE_SHELL_PROGRAMS.has(directCommand.toLowerCase())) {
     const parsedCommand = commandProgramNameInternal(value, depth + 1, "shell", segmentsRemaining);
-    return { matched: true, program: parsedCommand ?? directCommand };
+    return { matched: true, program: parsedCommand ?? { name: directCommand } };
   }
 
   return {
@@ -1283,7 +1289,10 @@ function windowsShellPayloadProgramName(
   return { matched: false, program: null };
 }
 
-function startProcessProgramName(tokens: ReadonlyArray<string>, start: number): string | null {
+function startProcessProgramName(
+  tokens: ReadonlyArray<string>,
+  start: number,
+): ParsedProgram | null {
   for (let index = start; index < tokens.length; index += 1) {
     const token = tokens[index]!;
     const option = token.toLowerCase();
@@ -1302,7 +1311,7 @@ function startProcessProgramName(tokens: ReadonlyArray<string>, start: number): 
 
 function literalAssignmentProgram(
   token: string,
-): { readonly name: string; readonly program: string | null } | null {
+): { readonly name: string; readonly program: ParsedProgram | null } | null {
   const assignment = token.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/su);
   if (!assignment) return null;
   const name = assignment[1]!;
@@ -1330,7 +1339,8 @@ function programForSegment(
   program: CommandProgram,
   remainingCommand: string | null,
 ): CommandProgram {
-  return program === "sleep" &&
+  return program !== GENERIC_COMMAND &&
+    program?.name === "sleep" &&
     remainingCommand &&
     commandWithoutLeadingShellComments(remainingCommand)
     ? GENERIC_COMMAND
@@ -1338,7 +1348,7 @@ function programForSegment(
 }
 
 function literalCommandAliasProgramName(command: string): CommandProgram {
-  const aliases = new Map<string, string>();
+  const aliases = new Map<string, ParsedProgram>();
   let remainingCommand: string | null = command;
   let controlFlowDepth = 0;
 
@@ -1770,9 +1780,10 @@ function parseCommandProgramName(
         "shell",
         segmentsRemaining - 1,
       );
-      if (typeof next === "string" && !LEAD_IN_PROGRAMS.has(next.toLowerCase())) return next;
+      if (next && next !== GENERIC_COMMAND && !LEAD_IN_PROGRAMS.has(next.name.toLowerCase()))
+        return next;
     }
-    return programForSegment(tokenProgram, commandSplit.remainingCommand);
+    return programForSegment({ name: tokenProgram, tokens, index }, commandSplit.remainingCommand);
   }
 
   if ((sawAssignment || sawRedirection) && wrapper === null && commandSplit.remainingCommand) {
@@ -1804,7 +1815,7 @@ function commandProgramNameInternal(
   );
 }
 
-export function commandProgramName(command: string, windowsHost = false): string | null {
+function parseProgram(command: string, windowsHost = false): ParsedProgram | null {
   const previous = payloadShell;
   payloadShell = windowsHost ? "windows" : null;
   try {
@@ -1813,6 +1824,49 @@ export function commandProgramName(command: string, windowsHost = false): string
   } finally {
     payloadShell = previous;
   }
+}
+
+export function commandProgramName(command: string, windowsHost = false): string | null {
+  return parseProgram(command, windowsHost)?.name ?? null;
+}
+
+export function summarizeRunningCommand(code: string, resolve: M = mSource): string {
+  const parsed = parseProgram(code);
+  if (!parsed || !/^[\w.+-]{1,48}$/u.test(parsed.name)) return resolve(msg("Running command"));
+
+  const { name: program, tokens, index = 0 } = parsed;
+  const tool = program.toLowerCase().replace(/\.(?:exe|cmd)$/u, "");
+  const first = tokens?.[index + 1];
+  const second = tokens?.[index + 2];
+  if (tool === "git") {
+    const action = first === "-C" ? tokens?.[index + 3] : first;
+    if (action === "status") return resolve(msg("Checking Git status"));
+    if (action === "diff") return resolve(msg("Reviewing changes"));
+    if (action === "log") return resolve(msg("Reading commit history"));
+  }
+  if (tool === "ls" || tool === "find" || tool === "fd" || (tool === "rg" && first === "--files")) {
+    return resolve(msg("Listing files"));
+  }
+  if (tool === "rg" || tool === "grep" || tool === "ag") return resolve(msg("Searching files"));
+  if (tool === "cat" || tool === "head" || tool === "tail" || (tool === "sed" && first === "-n")) {
+    return resolve(msg("Reading files"));
+  }
+  if (
+    tool === "pytest" ||
+    tool === "vitest" ||
+    tool === "jest" ||
+    (tool === "playwright" && first === "test")
+  ) {
+    return resolve(msg("Running tests"));
+  }
+  if (/^(?:npm|pnpm|yarn|bun|vp|cargo|go|make)$/u.test(tool)) {
+    const task = first === "run" ? second : first;
+    if (task === "test") return resolve(msg("Running tests"));
+    if (task === "build") return resolve(msg("Building project"));
+    if (task === "check" || task === "lint" || task === "typecheck")
+      return resolve(msg("Running checks"));
+  }
+  return resolve(msg`Running ${{ program }}`);
 }
 
 // Escape bytes and other control characters render as invisible gaps; display

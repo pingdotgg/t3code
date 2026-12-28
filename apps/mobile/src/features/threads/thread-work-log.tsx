@@ -1,6 +1,7 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
+import { workRowCommandLabel } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   WorkLogLabel,
   WorkLogBlock,
@@ -1420,14 +1421,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     );
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);
   const answer = workEntry.questionAnswer;
-  const previewText =
-    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, false, messages);
+  const rowLabel = readTitle ?? workRowCommandLabel(row);
+  const previewText = rowLabel ?? workEntryRowLabel(workEntry, false, messages);
   const history = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
   const answerPreview = history?.preview;
-  const displayText =
-    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, messages);
+  const displayText = rowLabel ?? workEntryRowLabel(workEntry, expanded, messages);
   const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;
   const accessiblePreview = [previewText, expandedRetry ? displayText : answerPreview]
     .filter(Boolean)

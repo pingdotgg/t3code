@@ -508,6 +508,7 @@ export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly onOpenAgents?: (() => void) | undefined;
   readonly toolCallVisibility?: ToolCallVisibility;
+  readonly summarizeRunningCommands?: boolean;
   readonly foldBackgroundUpdates?: boolean;
   readonly windowsHost?: boolean;
   readonly cutOffRun?: ThreadFeedDisplay["cutOffRun"];
@@ -3580,35 +3581,33 @@ function useThreadFeedPresentation(
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
   const locale = useLocale();
-  const presentation = appendPendingThreadMessages(
-    deriveThreadFeedPresentation(
-      props.feed,
-      props.latestRun,
-      expandedTurnIds,
-      new Set(
-        Object.entries(expandedWorkGroups)
-          .filter(([, expanded]) => expanded)
-          .map(([groupId]) => groupId),
-      ),
-      props.activeWorkStartedAt,
-      props.runlessWorkActive ?? false,
-      feedCache,
-      {
-        hasSubagents: props.onOpenAgents !== undefined,
-        environmentId: props.environmentId,
-        childThreadInputs: props.childThreadInputs,
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
-        foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
-        revealedMessageId,
-        windowsHost: props.windowsHost ?? false,
-        cutOffRun: props.cutOffRun,
-      },
-      messages,
-      locale,
-    ),
+  const presented = deriveThreadFeedPresentation(
     props.feed,
-    props.queuedMessages,
+    props.latestRun,
+    expandedTurnIds,
+    new Set(
+      Object.entries(expandedWorkGroups)
+        .filter(([, expanded]) => expanded)
+        .map(([groupId]) => groupId),
+    ),
+    props.activeWorkStartedAt,
+    props.runlessWorkActive ?? false,
+    feedCache,
+    {
+      hasSubagents: props.onOpenAgents !== undefined,
+      environmentId: props.environmentId,
+      childThreadInputs: props.childThreadInputs,
+      toolCallVisibility: props.toolCallVisibility ?? "showAll",
+      summarizeRunningCommands: props.summarizeRunningCommands ?? false,
+      foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
+      revealedMessageId,
+      windowsHost: props.windowsHost ?? false,
+      cutOffRun: props.cutOffRun,
+    },
+    messages,
+    locale,
   );
+  const presentation = appendPendingThreadMessages(presented, props.feed, props.queuedMessages);
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun, feedCache);
   return { presentation, failedRunIds };
 }

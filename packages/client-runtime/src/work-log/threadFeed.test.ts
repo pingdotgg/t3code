@@ -2031,7 +2031,20 @@ describe("buildThreadFeed", () => {
     );
     expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
       id: "live-activity-row",
-      activities: [{ live: true, groupStandIn: { label: "Running vp" } }],
+      activities: [{ live: true, groupStandIn: { label: "vp check" } }],
+    });
+    const summarized = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set(),
+      new Set(),
+      startedAt,
+      true,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, summarizeRunningCommands: true },
+    );
+    expect(summarized.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ live: true, groupStandIn: { label: "Running checks" } }],
     });
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
@@ -2692,7 +2705,7 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
     expect(live[0]).toMatchObject(
       items.at(-1)!.type === "reasoning"
         ? { summary: "Thinking", thought: "next-thought" }
-        : { summary: "Running vp" },
+        : { summary: "vp check" },
     );
   }
   expect(first.status).toBe("running");
@@ -4246,7 +4259,7 @@ it("names the running command while a Read sent with it waits its turn", () => {
 
   expect(feed.find((entry) => entry.type === "work-toggle")).toMatchObject({
     live: true,
-    summary: "Running vp",
+    summary: "vp check",
   });
 });
 

@@ -252,6 +252,14 @@ The **AI CLIs** filter separates regenerable caches from session archives, file 
 
 The host cleaner draws on [XcodesCleanupKit](https://github.com/XcodesOrg/XcodesCleanupKit) and [dev-cleaner](https://github.com/jemishavasoya/dev-cleaner), both MIT licensed.
 
+### Live command summaries
+
+Open **Settings → Appearance** and enable **Summarize running commands** to replace the current command with a short description. This option is off by default. AK Code generates the description on your device. Select it to see the command and its output. Open **Tool calls** to review earlier activity.
+
+![A live Git status check with summaries enabled](./screenshots/ak-command-summary.png)
+
+![Expanded command and terminal output](./screenshots/ak-command-output.png)
+
 ### CLI sessions and AI memory
 
 Choose **New thread**, open the project picker and select **Import CLI Session**. You can also find it in the command palette.

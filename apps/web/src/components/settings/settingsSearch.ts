@@ -430,6 +430,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("wide full width column layout messages composer monitor")],
   },
   {
+    id: "summarize-running-commands",
+    title: msg("Summarize running commands"),
+    to: "/settings/appearance",
+    searchTerms: [msg("terminal shell output tool calls")],
+  },
+  {
     id: "html-preview-width",
     title: msg("HTML preview width"),
     to: "/settings/appearance",

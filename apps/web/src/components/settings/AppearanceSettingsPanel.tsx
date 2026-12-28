@@ -135,6 +135,7 @@ function WindowTranslucencySetting() {
 
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
+  const commandSummaries = searchableSetting("summarize-running-commands");
   const {
     appearanceMode,
     refreshTheme,
@@ -477,6 +478,31 @@ export function AppearanceSettingsPanel() {
                 </SelectPopup>
               </Select>
             </div>
+          }
+        />
+        <SettingsRow
+          {...commandSummaries}
+          devicePreference
+          description={gt`Show a short summary while a command runs. Expand it to see the command and its output.`}
+          resetAction={
+            settings.summarizeRunningCommands !==
+            DEFAULT_UNIFIED_SETTINGS.summarizeRunningCommands ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset ${{ title: commandSummaries.title }} to default`}
+                onClick={() =>
+                  updateSettings({
+                    summarizeRunningCommands: DEFAULT_UNIFIED_SETTINGS.summarizeRunningCommands,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.summarizeRunningCommands}
+              onCheckedChange={(checked) => updateSettings({ summarizeRunningCommands: checked })}
+              aria-label={commandSummaries.title}
+            />
           }
         />
         <SettingsRow

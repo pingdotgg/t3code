@@ -32,7 +32,7 @@ import {
 } from "./itemDetail.ts";
 import { deriveUpdateSections } from "./updateSections.ts";
 import { nodesKeepAttempts } from "./attemptNodes.ts";
-import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
+import { commandDisplayText, commandProgramName, summarizeRunningCommand } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   workEntryCommandDescription,
@@ -461,6 +461,7 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly activeTail: boolean;
     readonly failedRun: boolean;
     readonly windowsHost: boolean;
+    readonly summarizeRunningCommands: boolean;
     readonly locale: string | undefined;
     readonly rows: ReadonlyArray<ThreadFeedEntry>;
   }
@@ -2225,6 +2226,7 @@ function presentationRestart(
     previous.display.foldBackgroundUpdates !== display.foldBackgroundUpdates ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
+    previous.display.summarizeRunningCommands !== display.summarizeRunningCommands ||
     previous.display.cutOffRun !== display.cutOffRun ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.environmentId !== display.environmentId ||
@@ -2498,6 +2500,7 @@ export interface ThreadFeedDisplay {
   readonly revealedMessageId: MessageId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
+  readonly summarizeRunningCommands?: boolean;
   readonly cutOffRun?: CutOffRun | undefined;
 }
 
@@ -2624,6 +2627,7 @@ export function deriveThreadFeedPresentation(
   const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
+  const summarizeRunningCommands = display.summarizeRunningCommands ?? false;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
   const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -2971,6 +2975,7 @@ export function deriveThreadFeedPresentation(
           visibleEntry.runId !== activeRunId &&
           failedRunIds.has(visibleEntry.runId),
         windowsHost,
+        summarizeRunningCommands,
         resolve,
         locale,
       );
@@ -3203,6 +3208,7 @@ function appendPresentedFeedEntry(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  summarizeRunningCommands: boolean,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3247,6 +3253,7 @@ function appendPresentedFeedEntry(
     cached.activeTail !== activeTail ||
     cached.failedRun !== failedRun ||
     cached.windowsHost !== windowsHost ||
+    cached.summarizeRunningCommands !== summarizeRunningCommands ||
     cached.locale !== locale ||
     cached.rows.some(
       (row) => row.type === "work-toggle" && expandedWorkGroupIds.has(row.groupId) !== row.expanded,
@@ -3262,10 +3269,20 @@ function appendPresentedFeedEntry(
       activeTail,
       failedRun,
       windowsHost,
+      summarizeRunningCommands,
       resolve,
       locale,
     );
-    cached = { activeRunId, isWorking, activeTail, failedRun, windowsHost, locale, rows };
+    cached = {
+      activeRunId,
+      isWorking,
+      activeTail,
+      failedRun,
+      windowsHost,
+      summarizeRunningCommands,
+      locale,
+      rows,
+    };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -3282,6 +3299,7 @@ function appendActivityGroupRows(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  summarizeRunningCommands: boolean,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3321,6 +3339,7 @@ function appendActivityGroupRows(
       isWorking,
       activeTail && isTrailingRun,
       windowsHost,
+      summarizeRunningCommands,
       resolve,
       locale,
     );
@@ -3365,6 +3384,7 @@ function appendToolGroupRows(
   isWorking: boolean,
   activeTail: boolean,
   windowsHost: boolean,
+  summarizeRunningCommands: boolean,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3408,21 +3428,29 @@ function appendToolGroupRows(
       break;
     }
   }
-  const summary = live
-    ? (expanded || thought || streamingThoughtItemId !== undefined) &&
-      latestActivity.workEntry.itemType === "reasoning"
-      ? latestActivity.lifecycleStatus === "inProgress"
-        ? resolve(msg("Thinking"))
-        : resolve(msg("Thought"))
-      : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
-    : singleActivity !== null &&
-        singleActivity.toolLike &&
-        (toolGroupAction(singleActivity.workEntry) !== "edit" ||
-          workEntryFileAction(singleActivity.workEntry))
-      ? singleToolCallLabel(singleActivity, expanded, resolve)
-      : singleActivity !== null && !singleActivity.toolLike
-        ? singleActivity.workEntry.label
-        : groupSummary.summary;
+  const command =
+    live && !expanded && latestActivity.status !== "failure"
+      ? latestActivity.workEntry.command?.trim()
+      : undefined;
+  const summary = command
+    ? summarizeRunningCommands
+      ? summarizeRunningCommand(command, resolve)
+      : commandPreview(command)
+    : live
+      ? (expanded || thought || streamingThoughtItemId !== undefined) &&
+        latestActivity.workEntry.itemType === "reasoning"
+        ? latestActivity.lifecycleStatus === "inProgress"
+          ? resolve(msg("Thinking"))
+          : resolve(msg("Thought"))
+        : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
+      : singleActivity !== null &&
+          singleActivity.toolLike &&
+          (toolGroupAction(singleActivity.workEntry) !== "edit" ||
+            workEntryFileAction(singleActivity.workEntry))
+        ? singleToolCallLabel(singleActivity, expanded, resolve)
+        : singleActivity !== null && !singleActivity.toolLike
+          ? singleActivity.workEntry.label
+          : groupSummary.summary;
   const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;
   // Lone calls replace the header and disclose directly; lone thoughts retain the header to show text on expansion.
   if (singleActivity !== null && singleActivity.workEntry.itemType !== "reasoning") {
@@ -3980,4 +4008,16 @@ export function buildThreadFeed(
           };
   }
   return feed;
+}
+
+function commandPreview(command: string) {
+  return truncate(commandDisplayText(command), 200);
+}
+
+export function workRowCommandLabel(row: ThreadFeedActivity) {
+  const command =
+    row.groupedToolDetail && row.lifecycleStatus === "inProgress"
+      ? row.workEntry.command?.trim()
+      : undefined;
+  return command ? commandPreview(command) : row.groupStandIn?.label;
 }

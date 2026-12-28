@@ -344,6 +344,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`light mode`,
             msg({ context: "settings search keyword" })`colors`,
             msg({ context: "settings search keyword" })`tool calls`,
+            msg("Summarize running commands"),
             msg({ context: "settings search keyword" })`zen`,
             msg({ context: "settings search keyword" })`font`,
             msg({ context: "settings search keyword" })`text size`,

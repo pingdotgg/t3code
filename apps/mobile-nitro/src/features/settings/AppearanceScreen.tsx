@@ -655,6 +655,14 @@ export function AppearanceScreen() {
                   onPress={() => void savePreferences({ toolCallVisibility: option.value })}
                 />
               ))}
+              <ToggleRow
+                title={m(msg("Summarize running commands"))}
+                description={m(msg("Tap a summary to see the commands."))}
+                value={preferences.summarizeRunningCommands}
+                onChange={(summarizeRunningCommands) =>
+                  void savePreferences({ summarizeRunningCommands })
+                }
+              />
             </GroupedSection>
             <Note>
               {m(

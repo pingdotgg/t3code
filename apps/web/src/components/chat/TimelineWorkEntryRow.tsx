@@ -9,7 +9,10 @@ import {
 } from "../ui/trace";
 import { Plan } from "./TaskSteps";
 import { ShellCommandText } from "./ShellCommandBlock";
-import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+import {
+  commandDisplayText,
+  summarizeRunningCommand,
+} from "@t3tools/client-runtime/work-log/command-label";
 import { referenceDragProps } from "./referenceDrag";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
@@ -73,6 +76,7 @@ import {
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadTitle } from "../../state/threadTitles";
@@ -357,7 +361,10 @@ function rowRelatedThreads(
   return reference ? [reference] : [];
 }
 
-function useEntryDisclosure({ workEntry, groupAnchorKey, live }: WorkEntryRowProps) {
+function useEntryDisclosure(
+  { workEntry, groupAnchorKey, live }: WorkEntryRowProps,
+  autoExpand?: boolean,
+) {
   const ctx = use(TimelineRowCtx);
   const group = use(WorkGroupViewCtx);
   const { entryDisclosures } = group?.state ?? ctx.workGroupViewState;
@@ -370,7 +377,7 @@ function useEntryDisclosure({ workEntry, groupAnchorKey, live }: WorkEntryRowPro
     setOpen(next);
     syncLayout();
   };
-  return { expanded: open ?? live === true, setExpanded };
+  return { expanded: open ?? autoExpand ?? live === true, setExpanded };
 }
 
 function ReasoningRow(props: WorkEntryRowProps) {
@@ -412,13 +419,17 @@ function TerminalRow(
   },
 ) {
   const gt = useGT();
+  const m = useMessages();
   const ctx = use(TimelineRowCtx);
   const { workEntry, command } = props;
-  const { expanded, setExpanded } = useEntryDisclosure(props);
-  const code = commandDisplayText(command.input);
   const exit = command.exitCode;
   const failed =
     workEntryDisplayIndicatesToolFailure(workEntry) || (exit !== undefined && exit !== 0);
+  const enabled = useClientSettings((settings) => settings.summarizeRunningCommands);
+  const summarize = enabled && props.running === true && !failed;
+  const { expanded, setExpanded } = useEntryDisclosure(props, props.live === true && !summarize);
+  const summary = summarize && !expanded ? summarizeRunningCommand(command.input, m) : null;
+  const code = commandDisplayText(command.input);
   return (
     <TraceCollapsible
       open={expanded}
@@ -430,7 +441,7 @@ function TerminalRow(
         <TraceCollapsibleTrigger
           data-work-entry-id={workEntry.id}
           aria-busy={props.live || undefined}
-          aria-label={failed ? gt`${{ label: code }}, tool call failed` : code}
+          aria-label={failed ? gt`${{ label: code }}, tool call failed` : (summary ?? code)}
           onClick={(event) => {
             const selection = event.currentTarget.ownerDocument.getSelection();
             if (
@@ -451,14 +462,20 @@ function TerminalRow(
                 active={props.running === true && !failed}
                 wrap={expanded}
                 overlay={
-                  <bdi dir="ltr" className="font-mono whitespace-pre-wrap">
-                    {code}
-                  </bdi>
+                  summary ?? (
+                    <bdi dir="ltr" className="font-mono whitespace-pre-wrap">
+                      {code}
+                    </bdi>
+                  )
                 }
               >
-                <bdi dir="ltr" className="font-mono whitespace-pre-wrap select-text">
-                  {expanded ? <ShellCommandText code={code} /> : code}
-                </bdi>
+                {summary ? (
+                  <span className="select-text">{summary}</span>
+                ) : (
+                  <bdi dir="ltr" className="font-mono whitespace-pre-wrap select-text">
+                    {expanded ? <ShellCommandText code={code} /> : code}
+                  </bdi>
+                )}
               </LiveActivityLabel>
             </TraceTitle>
             {exit !== undefined && exit !== 0 ? (
