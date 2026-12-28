@@ -417,7 +417,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
   A,
   E,
   R,
->(attempt: Effect.Effect<A, E, R>) {
+>(attempt: Effect.Effect<A, E, R>, kind: "command" | "read" = "command") {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
@@ -427,8 +427,9 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
       return yield* exit;
     // Leaving a phone app must not hold back a message that was lost with its socket.
     const resend = Symbol("resend");
+    const usedBy = kind === "command" ? [supervisor.target.environmentId] : [];
     const replacement = yield* Effect.acquireUseRelease(
-      Effect.sync(() => setBackgroundUse(resend, [supervisor.target.environmentId])),
+      Effect.sync(() => setBackgroundUse(resend, usedBy)),
       () => nextSession(supervisor, attemptSession),
       () => Effect.sync(() => setBackgroundUse(resend, [])),
     );

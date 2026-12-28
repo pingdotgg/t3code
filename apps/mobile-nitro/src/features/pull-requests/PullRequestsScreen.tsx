@@ -333,7 +333,8 @@ export function PullRequestsScreen() {
             title: m(msg("Connect an environment")),
             detail: m(msg("Add an environment in Settings to browse its pull requests.")),
           }
-        : listing === null && (list.waiting || (returning && connectedIds.size === 0))
+        : listing === null &&
+            (list.waiting || (returning && serving.length > 0 && connectedIds.size === 0))
           ? null
           : serving.length === 0 || (listing === null && connectedIds.size === 0)
             ? {

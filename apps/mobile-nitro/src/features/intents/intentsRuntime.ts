@@ -52,7 +52,10 @@ const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
     // connected machine.
     threads: get(environmentThreadShells.threadShellsAtom).map((thread) => {
       const connectionPhase = presentations.get(thread.environmentId)?.connection.phase;
-      return thread.connectionPhase === connectionPhase ? thread : { ...thread, connectionPhase };
+      // Idle threads have no phase.
+      return thread.connectionPhase === undefined || thread.connectionPhase === connectionPhase
+        ? thread
+        : { ...thread, connectionPhase };
     }),
     projects: get(environmentProjects.projectsAtom),
     scheduledTasks,

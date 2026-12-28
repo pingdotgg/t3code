@@ -891,9 +891,10 @@ export function createThreadOutboxDelivery(): {
       }
       blockedRecoveries.delete(queuedMessage.messageId);
       active.unsubscribe();
-      wakeThreads();
+      onInputs();
     });
     blockedRecoveries.set(queuedMessage.messageId, { message: queuedMessage, unsubscribe });
+    onInputs();
   });
 
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
@@ -1642,7 +1643,7 @@ export function createThreadOutboxDelivery(): {
       Object.values(queuedMessagesByThreadKey).flatMap(([head]) =>
         head &&
         !editingQueuedMessageIds[head.messageId] &&
-        !blockedRecoveries.has(head.messageId) &&
+        blockedRecoveries.get(head.messageId)?.message !== head &&
         (head.creation === undefined || isQueuedThreadCreationSendable(head))
           ? [head.environmentId]
           : [],
