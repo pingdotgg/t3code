@@ -49,7 +49,7 @@ private constructor(
     }
 
   override fun setOnContentRoomShort(
-    listener: Callback<(short: Boolean, editorRoom: Double) -> Unit>?,
+    listener: Callback<(isShort: Boolean, editorRoom: Double) -> Unit>?,
   ) {
     host.onContentRoomShort = listener
   }
@@ -103,7 +103,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       reportContentRoom()
     }
 
-  var onContentRoomShort: Callback<(short: Boolean, editorRoom: Double) -> Unit>? = null
+  var onContentRoomShort: Callback<(isShort: Boolean, editorRoom: Double) -> Unit>? = null
     set(value) {
       field = value
       // A new listener has heard nothing yet.
