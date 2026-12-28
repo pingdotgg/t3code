@@ -11192,7 +11192,7 @@
   "86fd18fbe466175a": ["¿Quitar «", ["label"], "»?"],
   "46f452f48c809231": "Selecciona las variantes que quieres quitar. Puedes restaurarlas importando la extensión de nuevo.",
   "fb599b0210c389e2": "Puedes recuperarlo cuando quieras importando su archivo JSON.",
-  "1f359038826418ff": ["Quitar seleccionados (", ["count"], ")"],
+  "1f359038826418ff": [["count", "plural", { "=1": "Quitar seleccionado", "other": "Quitar seleccionados" }], " (", ["count"], ")"],
   "e5d2c41a59c3848f": "Quitar seleccionados",
   "ca8b75a7d7d7ce7e": "Duplicar tema",
   "f2043e87a10cb831": "Editar tema",
