@@ -1900,7 +1900,9 @@ function makeInert(node: Root | Element) {
     }
     if (
       child.tagName === "code" &&
-      /(?:^|[\s,])language-mermaid(?:$|[\s,])/i.test(String(child.properties.className ?? ""))
+      [child.properties.className]
+        .flat()
+        .some((name) => String(name).toLowerCase() === "language-mermaid")
     ) {
       child.properties.className = ["language-text"];
     }
