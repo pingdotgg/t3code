@@ -55,6 +55,56 @@ export function mayHoldNativeMath(node: Root | RootContent, source: string): boo
   );
 }
 
+const MATH_DELIMITER = /\\[\s\S]|\$+/g;
+const MATH_CLOSERS: Record<string, string> = { "\\(": "\\)", "\\[": "\\]" };
+
+/**
+ * The formulas md4c reads in `block`, a paragraph, heading or table cell, when math rendering is
+ * on. Unlike `mayHoldNativeMath` it pairs delimiters as md4c does, so `$A in b ($C)` holds none.
+ */
+export function nativeMathRanges(block: Root | RootContent, source: string) {
+  const ranges: Array<{ readonly start: number; readonly end: number }> = [];
+  const from = block.position?.start.offset ?? 0;
+  let text = source.slice(from, block.position?.end.offset);
+  if (!/\$|\\[([]/.test(text)) return ranges;
+  // A delimiter in code, a tag or a link's destination is text.
+  const blank = (node: Root | RootContent) => {
+    if (
+      node.type === "inlineCode" ||
+      node.type === "html" ||
+      node.type === "image" ||
+      (node.type === "link" && !isBareLink(node, source))
+    ) {
+      const start = node.position!.start.offset! - from;
+      const end = node.position!.end.offset! - from;
+      if (/[$\\]/.test(text.slice(start, end)))
+        text = text.slice(0, start) + " ".repeat(end - start) + text.slice(end);
+    } else if ("children" in node) node.children.forEach(blank);
+  };
+  blank(block);
+  // md4c pairs each kind of delimiter apart: `$` with the nearest opener, brackets with the first.
+  let dollar: { readonly run: string; readonly start: number } | undefined;
+  const brackets = new Map<string, number>();
+  for (const { 0: token, index } of text.matchAll(MATH_DELIMITER)) {
+    const end = index + token.length;
+    if (token[0] === "\\") {
+      const start = brackets.get(token);
+      const closer = MATH_CLOSERS[token];
+      if (closer && !brackets.has(closer)) brackets.set(closer, index);
+      if (start === undefined) continue;
+      ranges.push({ start: from + start, end: from + end });
+      brackets.delete(token);
+      if (dollar && dollar.start > start) dollar = undefined;
+    } else if (dollar?.run === token && atBoundary(BEFORE_BOUNDARY, text, end)) {
+      ranges.push({ start: from + dollar.start, end: from + end });
+      dollar = undefined;
+    } else if (token.length <= 2 && atBoundary(AFTER_BOUNDARY, text, index)) {
+      dollar = { run: token, start: index };
+    }
+  }
+  return ranges;
+}
+
 // `<img src="https://…` is an HTML attribute still streaming in, which brackets would break.
 function inUnfinishedHtmlTag(source: string, start: number): boolean {
   const tag = source.lastIndexOf("<", start - 1);

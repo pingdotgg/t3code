@@ -99,6 +99,16 @@ describe("nativeMarkdown", () => {
   });
 });
 
+it("leaves a path in a formula as TeX, and links one between shell variables", () => {
+  const prepared = (reply: string) =>
+    nativeMarkdown(reply, { fileLink, math: true, fileEmbedLabel: undefined }).markdown;
+  const formula = String.raw`$\text{See **/tmp/a.md** today}$`;
+  expect(prepared(formula)).toBe(formula);
+  expect(prepared("Set $HOME in /tmp/a.md ($PATH too).")).toBe(
+    "Set $HOME in [/tmp/a.md](</tmp/a.md>) ($PATH too).",
+  );
+});
+
 describe("the native parser", () => {
   const blockTypes = async (reply: string) => {
     const parserUrl = new URL(

@@ -37,13 +37,14 @@ export function wholeNativeMarkdown(
 ): NativeMarkdown {
   const markdown = math ? markdownWithWholeDisplayMath(source, true) : source;
   if (!fileLink || !fileEmbedLabel) {
-    const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
+    const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks, math);
     return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
   }
   const content = markdownWithInlineFileLinks(
     markdownForNativeParsing(markdown),
     fileLink,
     documentChecks,
+    math,
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {

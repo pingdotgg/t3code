@@ -1385,8 +1385,10 @@ const absolutePath = ({ drives, inSource }: { drives: boolean; inSource: boolean
   const posix = pathFrom(POSIX_ROOT, POSIX_ROOT);
   // Only a drive path splits before a drive root: POSIX allows `,a:` in a name (`/tmp/notes,a:/x.md`).
   const path = drives ? `${posix}|${pathFrom(DRIVE_ROOT, `${POSIX_ROOT}|${DRIVE_ROOT}`)}` : posix;
-  const start = `\\s(["'${TYPOGRAPHIC_QUOTES}${inSource ? "*_~" : ""}`;
-  return new RegExp(`(^|[${start}]|${PATH_SEPARATOR})(${path})`, "gu");
+  const start = `\\s(["'${TYPOGRAPHIC_QUOTES}${inSource ? "*_" : ""}`;
+  // A `~` with no other on its line is a home folder.
+  const strike = inSource ? "|~(?=[^~\\n]*~)" : "";
+  return new RegExp(`(^|[${start}]|${PATH_SEPARATOR}${strike})(${path})`, "gu");
 };
 const BARE_ABSOLUTE_PATH = absolutePath({ drives: false, inSource: false });
 const BARE_ABSOLUTE_OR_DRIVE_PATH = absolutePath({ drives: true, inSource: false });

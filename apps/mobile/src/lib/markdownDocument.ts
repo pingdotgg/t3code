@@ -13,6 +13,7 @@ import {
   markdownWithNativeAutolinks,
   mayHoldNativeMath,
   nativeAutolinkEdit,
+  nativeMathRanges,
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
@@ -545,8 +546,9 @@ export function markdownWithInlineFileLinks(
   markdown: string,
   fileLink: RegExp,
   documentChecks?: FileLinkChecks,
+  math = false,
 ): string {
-  return transformNativeMarkdown(markdown, fileLink, false, true, documentChecks);
+  return transformNativeMarkdown(markdown, fileLink, false, true, documentChecks, math);
 }
 
 function transformNativeMarkdown(
@@ -555,6 +557,7 @@ function transformNativeMarkdown(
   tableBreaks: boolean,
   autolinks: boolean,
   documentChecks?: FileLinkChecks,
+  rendersMath = false,
 ): string {
   // Wrapping URLs in the tree the other edits use saves a parse; only CJK text needs its own.
   const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
@@ -564,7 +567,10 @@ function transformNativeMarkdown(
   const checks = fileLink ? fileLinkChecks(markdown, fileLink) : undefined;
   const linkFiles =
     checks !== undefined && (checks.inlineCode || documentChecks?.inlineCode === true);
-  const linkProseFiles = checks !== undefined && (checks.prose || documentChecks?.prose === true);
+  // Every path holds a slash, so a block without one needs no parse for the document's paths.
+  const linkProseFiles =
+    checks !== undefined &&
+    (checks.prose || (documentChecks?.prose === true && /[\\/]/.test(markdown)));
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
   if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
   // Without a tree an earlier pass already parsed, URL-only edits go through the shared rewriter,
@@ -575,6 +581,14 @@ function transformNativeMarkdown(
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
+  // A link written into a formula would become part of its TeX.
+  let mathBlock: MarkdownNode | undefined;
+  let formulas: ReturnType<typeof nativeMathRanges> | undefined;
+  const inFormula = (offset: number) => {
+    if (!rendersMath || !mathBlock) return false;
+    formulas ??= nativeMathRanges(mathBlock, source);
+    return formulas.some(({ start, end }) => offset >= start && offset < end);
+  };
   const visit = (node: MarkdownNode, math = false) => {
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
@@ -587,7 +601,8 @@ function transformNativeMarkdown(
         fileLink !== undefined &&
         isInlineCodeFileLink(code, fileLink) &&
         parseMarkdownFileLink(code) !== null &&
-        !/[<>]/.test(code)
+        !/[<>]/.test(code) &&
+        !inFormula(start)
       ) {
         const edit = {
           start,
@@ -609,6 +624,7 @@ function transformNativeMarkdown(
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
+        if (inFormula(start + index)) continue;
         const escape = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
         const edit = {
           start: start + index,
@@ -619,6 +635,10 @@ function transformNativeMarkdown(
         fileEdits.push(edit);
       }
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {
+      if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
+        mathBlock = node;
+        formulas = undefined;
+      }
       const inMath = math || (linkUrls && mayHoldNativeMath(node, source));
       node.children.forEach((child, index) => {
         const previous = node.children[index - 1];
@@ -796,6 +816,7 @@ export function markdownForNativeRendering(
   markdown: string,
   fileLink: RegExp | undefined,
   documentChecks?: FileLinkChecks,
+  math = false,
 ): string {
   return transformNativeMarkdown(
     markdownForNativeParsing(markdown),
@@ -803,6 +824,7 @@ export function markdownForNativeRendering(
     true,
     true,
     documentChecks,
+    math,
   );
 }
 
