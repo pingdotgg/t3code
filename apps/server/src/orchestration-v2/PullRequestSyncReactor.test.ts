@@ -1038,7 +1038,7 @@ describe("PullRequestSyncReactor", () => {
         const edit = commandRan(MERGING_THREAD, "gh pr edit 7 --body-file body.md", "", "edit");
         // The merge reaction runs after the thread's earlier ones, so its read marks their end.
         yield* linksFrom(fixture, reactor, [
-          commandRan(MERGING_THREAD, "gh pr view 7", "", "view"),
+          commandRan(MERGING_THREAD, `git commit -m "gh pr edit 7"`, "", "commit"),
           edit,
           // A repeated settlement of the same command.
           edit,

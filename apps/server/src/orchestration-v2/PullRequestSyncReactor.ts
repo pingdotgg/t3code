@@ -275,6 +275,7 @@ function shellSegments(script: string): ReadonlyArray<string> {
 }
 
 const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
+const isEditCommand = (input: string) => isChangeRequestEditCommand(shellCode(shellScript(input)));
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
@@ -1074,10 +1075,7 @@ export const make = Effect.gen(function* () {
             ) {
               reaction = Effect.andThen(reaction, refreshUnmergedLinks(event.threadId));
             }
-            if (
-              isChangeRequestEditCommand(item.input) &&
-              endedOnce(editCommands, event.threadId, item)
-            ) {
+            if (isEditCommand(item.input) && endedOnce(editCommands, event.threadId, item)) {
               // Before the reactions above, which can wait on the host.
               reaction = Effect.andThen(refreshEditedChangeRequests(event.threadId), reaction);
             }
