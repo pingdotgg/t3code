@@ -214,6 +214,8 @@ interface ActiveTurn {
         readonly startedAt: DateTime.Utc;
         // Epoch ms after which a retry still without output fails the turn.
         readonly deadline: number;
+        // Epoch ms when `deadline` was set, so wake credit skips sleep before it.
+        readonly deadlineSetAt: number;
       }
     | undefined;
   interrupted: boolean;
@@ -1947,8 +1949,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const previous = turn.retry;
       const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
       const startedAt = previous?.startedAt ?? now;
       const retryDelayMs = Math.max(0, Math.trunc(delayMs));
+      const resetsDeadline = retryDelayMs >= PROVIDER_RETRY_BUDGET_MS || previous === undefined;
       turn.retry = {
         retry: {
           // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
@@ -1967,8 +1971,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // reset, is not a failing provider: the attempt after it gets the budget instead.
         deadline:
           retryDelayMs >= PROVIDER_RETRY_BUDGET_MS
-            ? DateTime.toEpochMillis(now) + retryDelayMs + PROVIDER_RETRY_BUDGET_MS
-            : (previous?.deadline ?? DateTime.toEpochMillis(now) + PROVIDER_RETRY_BUDGET_MS),
+            ? nowMs + retryDelayMs + PROVIDER_RETRY_BUDGET_MS
+            : (previous?.deadline ?? nowMs + PROVIDER_RETRY_BUDGET_MS),
+        deadlineSetAt: resetsDeadline ? nowMs : previous.deadlineSetAt,
       };
       yield* emitRetry(state, turn, "running");
       if (previous === undefined) {
@@ -1992,15 +1997,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (remaining > 0) {
           const slice = Math.min(remaining, RETRY_WATCH_SLICE_MS);
           yield* Effect.sleep(slice);
+          const wakeAt = DateTime.toEpochMillis(yield* DateTime.now);
           // Host sleep is not retry time: overdue timers on macOS/Windows and paused timers on
           // Linux both overrun a short slice, so shift the deadline forward by the asleep gap.
-          const sleptMs = DateTime.toEpochMillis(yield* DateTime.now) - sliceStartedAt - slice;
+          const sleptMs = wakeAt - sliceStartedAt - slice;
           if (sleptMs > HOST_SLEEP_TOLERANCE_MS) {
             yield* lock.withPermit(
               Effect.sync(() => {
                 const active = current();
                 if (active !== undefined) {
-                  turn.retry = { ...active, deadline: active.deadline + sleptMs };
+                  const creditMs = Math.min(sleptMs, Math.max(0, wakeAt - active.deadlineSetAt));
+                  if (creditMs > 0) {
+                    turn.retry = { ...active, deadline: active.deadline + creditMs };
+                  }
                 }
               }),
             );

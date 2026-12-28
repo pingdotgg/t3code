@@ -295,14 +295,23 @@ const stepEnded = (tokens: Record<string, unknown>, finish = "stop", msg = ASSIS
     cost: 0,
     tokens,
   });
-const retryEv = (attempt: number, delayMs: number, error: Record<string, unknown>) =>
-  ev("session.retry.scheduled", {
-    sessionID: SESSION,
-    assistantMessageID: ASSISTANT,
-    attempt,
-    at: 1 + delayMs,
-    error,
-  });
+const retryEv = (
+  attempt: number,
+  delayMs: number,
+  error: Record<string, unknown>,
+  label?: string,
+) =>
+  ev(
+    "session.retry.scheduled",
+    {
+      sessionID: SESSION,
+      assistantMessageID: ASSISTANT,
+      attempt,
+      at: 1 + delayMs,
+      error,
+    },
+    label,
+  );
 const modelSel = (sid: string, id: string, variant?: string, label?: string) =>
   ev(
     "session.model.selected",
@@ -5669,6 +5678,82 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .awaitTerminal()
           .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
         assert.isTrue(Option.isSome(terminal), "the turn is still retrying after awake budget");
+        assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
+      }).pipe(Effect.provideService(Clock.Clock, hostClock));
+    }),
+  );
+
+  // regression: #67454 review (credit only sleep after the current deadline was set)
+  it.effect("does not credit pre-notice sleep to a long-wait retry notice arriving on wake", () =>
+    Effect.gen(function* () {
+      const error = {
+        type: "provider.transport",
+        message: "Can't reach the provider.",
+      };
+      const longWait = {
+        type: "provider.rate-limit",
+        message: "Rate limit exceeded.",
+        status: 429,
+      };
+      const tickMs = 30_000;
+      const waitTicks = Array.from(
+        { length: (2 * PROVIDER_RETRY_BUDGET_MS) / tickMs - 1 },
+        (_, index) => `wait ${index}`,
+      );
+      const gate = makeProviderReplayGate(["sleep", "long-wait", ...waitTicks]);
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      const awake = yield* Latch.make(true);
+      const hostClock: TestClock.TestClock = {
+        ...testClock,
+        sleep: (d) => testClock.sleep(d).pipe(Effect.andThen(awake.await)),
+      };
+      yield* Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            retryEv(2, 5_000, error),
+            ev("server.heartbeat", {}, "sleep"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+            ...openRequests(),
+            retryEv(3, PROVIDER_RETRY_BUDGET_MS, longWait, "long-wait"),
+            ...waitTicks.map((label) => ev("server.heartbeat", {}, label)),
+            ...interruptSeq(),
+            execInt(),
+          ],
+          { replayGate: gate },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+        yield* Effect.promise(() => gate.waitForReached("sleep"));
+        // Pause watchRetry across 12m, then deliver the long-wait notice before watchRetry acquires lock.
+        yield* awake.close;
+        yield* TestClock.adjust("12 minutes");
+        gate.release("sleep");
+        yield* Effect.promise(() => gate.waitForReached("long-wait"));
+        gate.release("long-wait");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "error" && e.turnItem.retry?.attempt === 2,
+        );
+        yield* awake.open;
+        for (const label of waitTicks) {
+          yield* Effect.promise(() => gate.waitForReached(label));
+          yield* TestClock.adjust(tickMs);
+          assert.lengthOf(harness.terminals(), 0);
+          gate.release(label);
+        }
+        yield* TestClock.adjust(tickMs);
+        const terminal = yield* turn
+          .awaitTerminal()
+          .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+        assert.isTrue(
+          Option.isSome(terminal),
+          "post-wake long-wait notice received pre-notice sleep credit",
+        );
         assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
       }).pipe(Effect.provideService(Clock.Clock, hostClock));
     }),
