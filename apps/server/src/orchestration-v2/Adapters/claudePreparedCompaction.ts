@@ -499,20 +499,48 @@ const isThinkingBlock = (block: unknown) => {
   return type === "thinking" || type === "redacted_thinking";
 };
 
-const preservedUuids = (boundary: Entry | undefined) => {
+const preservedUuids = (
+  entries: ReadonlyArray<Entry>,
+  boundary: Entry | undefined,
+): { readonly uuids: ReadonlySet<string>; readonly unknown: boolean } => {
   const metadata = field(boundary, "compactMetadata");
   const preserved = field(metadata, "preservedMessages") ?? field(metadata, "preserved_messages");
   const ids = field(preserved, "allUuids") ?? field(preserved, "uuids");
-  return Array.isArray(ids)
-    ? new Set(ids.filter((id): id is string => typeof id === "string"))
-    : new Set<string>();
+  if (Array.isArray(ids)) {
+    const strings = ids.filter((id): id is string => typeof id === "string");
+    return {
+      uuids: new Set(strings),
+      unknown:
+        strings.length !== ids.length ||
+        strings.some((id) => !entries.some((entry) => uuidOf(entry) === id)),
+    };
+  }
+  const segment = field(metadata, "preservedSegment") ?? field(metadata, "preserved_segment");
+  if (segment === undefined) return { uuids: new Set(), unknown: false };
+  const head = field(segment, "headUuid") ?? field(segment, "head_uuid");
+  const tail = field(segment, "tailUuid") ?? field(segment, "tail_uuid");
+  if (typeof head !== "string" || typeof tail !== "string") {
+    return { uuids: new Set(), unknown: true };
+  }
+  const start = entries.findIndex((entry) => uuidOf(entry) === head);
+  const end = entries.findIndex((entry) => uuidOf(entry) === tail);
+  if (start < 0 || end < start) return { uuids: new Set(), unknown: true };
+  return {
+    uuids: new Set(
+      entries
+        .slice(start, end + 1)
+        .map(uuidOf)
+        .filter((uuid): uuid is string => uuid !== undefined),
+    ),
+    unknown: false,
+  };
 };
 
 /** The messages Claude loads through the cut, including retained and split reply entries. */
 const entriesLoadedThroughCut = (
   entries: ReadonlyArray<Entry>,
   cutPoint: string | undefined,
-): ReadonlyArray<Entry> | undefined => {
+): ReadonlyArray<Entry> | null | undefined => {
   if (cutPoint === undefined) return entries;
   const chain = activeChain(entries);
   const loadedChain = chain ?? entries;
@@ -521,7 +549,9 @@ const entriesLoadedThroughCut = (
   const throughCut = loadedChain.slice(0, end + 1);
   const boundaryIndex = throughCut.findLastIndex(isCompactBoundary);
   const boundary = boundaryIndex < 0 ? undefined : throughCut[boundaryIndex];
-  const retained = preservedUuids(boundary);
+  const preserved = preservedUuids(entries, boundary);
+  if (preserved.unknown) return null;
+  const retained = preserved.uuids;
   const startUuid = boundary === undefined ? undefined : uuidOf(boundary);
   const start =
     startUuid === undefined
@@ -531,6 +561,7 @@ const entriesLoadedThroughCut = (
           entries.findIndex((entry) => uuidOf(entry) === startUuid),
         );
   const selected = throughCut.slice(boundaryIndex + 1);
+  const cutEntryIndex = entries.findIndex((entry) => uuidOf(entry) === cutPoint);
   const selectedKeys = new Set(
     selected
       .filter(isRootAssistant)
@@ -544,7 +575,7 @@ const entriesLoadedThroughCut = (
     return (
       key !== undefined &&
       selectedKeys.has(key) &&
-      (index >= start || (uuid !== undefined && retained.has(uuid)))
+      ((index >= start && index <= cutEntryIndex) || (uuid !== undefined && retained.has(uuid)))
     );
   });
   const retainedEntries = entries.filter((entry) => {
@@ -562,6 +593,7 @@ export function claudeCompactionCutIsThinkingOnly(
 ): boolean {
   if (entries === undefined) return false;
   const selected = entriesLoadedThroughCut(entries, cutPoint);
+  if (selected === null) return true;
   if (selected === undefined) return false;
   const selectedKeys = new Set(
     selected
@@ -580,9 +612,7 @@ export function claudeCompactionCutIsThinkingOnly(
     if (key === undefined || !selectedKeys.has(key)) continue;
     const content = field(field(entry, "message"), "content");
     const group = groups.get(key) ?? [];
-    if (!Array.isArray(content) || content.length === 0) {
-      group.push(null);
-    } else {
+    if (Array.isArray(content) && content.length > 0) {
       group.push(...content);
     }
     groups.set(key, group);
@@ -722,29 +752,28 @@ export function claudePreparedCompactionTail(input: {
     return rendered;
   };
   // Claude relinks preserved messages from before the boundary when it resumes the copy.
-  // Older versions only identify a segment, so keep the source's conservative budget there.
-  const metadata = field(copyEntries[boundary], "compactMetadata");
-  const preserved = field(metadata, "preservedMessages");
-  const ids = field(preserved, "allUuids") ?? field(preserved, "uuids");
-  if (Array.isArray(ids)) {
-    const keep = new Set<unknown>(ids);
-    const retained = copyEntries.filter((entry) => keep.has(uuidOf(entry)));
+  // Older versions identify the retained splice by its segment endpoints.
+  const preserved = preservedUuids(copyEntries, copyEntries[boundary]);
+  if (preserved.unknown) return undefined;
+  if (preserved.uuids.size > 0) {
+    const keep = preserved.uuids;
+    const retained = copyEntries.filter((entry) => {
+      const uuid = uuidOf(entry);
+      return uuid !== undefined && keep.has(uuid);
+    });
+    if (retained.length !== keep.size) return undefined;
     return {
       entries: tail,
       size: tail.length,
       lines,
-      retained: retained.length === keep.size ? retained.concat(tail) : undefined,
+      retained: retained.concat(tail),
     };
   }
-  // Older Claude versions only identify the preserved splice by segment. Without the exact
-  // UUIDs, applying the copy could lose a retained thinking-only reply, so fall back to normal
-  // compaction instead of guessing the loader's splice.
-  if (field(metadata, "preservedSegment") !== undefined) return undefined;
   return {
     entries: tail,
     size: tail.length,
     lines,
-    retained: preserved || field(metadata, "preservedSegment") ? undefined : tail,
+    retained: tail,
   };
 }
 

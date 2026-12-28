@@ -3572,20 +3572,58 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
   });
 
   it.effect.each([
-    { name: "unknown", version: undefined, resumesAtThinking: false, segmentOnly: false },
+    {
+      name: "unknown",
+      version: undefined,
+      resumesAtThinking: false,
+      segmentOnly: false,
+      prepareDeclines: false,
+    },
     {
       name: "malformed unknown",
       version: "unknown",
       resumesAtThinking: false,
       segmentOnly: false,
+      prepareDeclines: false,
     },
-    { name: "malformed dev", version: "dev", resumesAtThinking: false, segmentOnly: false },
-    { name: "older", version: "2.1.325", resumesAtThinking: false, segmentOnly: false },
-    { name: "current", version: "2.1.326", resumesAtThinking: true, segmentOnly: false },
-    { name: "segment-only", version: "2.1.111", resumesAtThinking: false, segmentOnly: true },
+    {
+      name: "malformed dev",
+      version: "dev",
+      resumesAtThinking: false,
+      segmentOnly: false,
+      prepareDeclines: false,
+    },
+    {
+      name: "older",
+      version: "2.1.325",
+      resumesAtThinking: false,
+      segmentOnly: false,
+      prepareDeclines: false,
+    },
+    {
+      name: "current",
+      version: "2.1.326",
+      resumesAtThinking: true,
+      segmentOnly: false,
+      prepareDeclines: false,
+    },
+    {
+      name: "segment-only",
+      version: "2.1.111",
+      resumesAtThinking: false,
+      segmentOnly: true,
+      prepareDeclines: false,
+    },
+    {
+      name: "thinking-only cut",
+      version: "2.1.325",
+      resumesAtThinking: false,
+      segmentOnly: false,
+      prepareDeclines: true,
+    },
   ] as const)(
     "does not retain obsolete thinking-only replies for $name Claude Code",
-    ({ version, resumesAtThinking, segmentOnly }) =>
+    ({ version, resumesAtThinking, segmentOnly, prepareDeclines }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const configDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -3647,7 +3685,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             message: { role: "user", content: "Summary of the earlier prompt." },
           }),
           entry(5, "user", "Now answer with text."),
-          entry(6, "assistant", [{ type: "text", text: "done" }], "end_turn", "msg-cut"),
+          entry(
+            6,
+            "assistant",
+            prepareDeclines
+              ? [{ type: "thinking", thinking: "The cut is thinking-only." }]
+              : [{ type: "text", text: "done" }],
+            "end_turn",
+            "msg-cut",
+          ),
         ];
         yield* fileSystem.writeFileString(sourcePath, transcript[0] + "\n");
         let tailAfterClose: ReadonlyArray<string> | undefined;
@@ -3767,6 +3813,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           providerThread: h.providerThread,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         });
+        if (prepareDeclines) {
+          assert.isNull(prepared);
+          assert.lengthOf(h.claude.forkCalls(), 0);
+          return;
+        }
         assert.isNotNull(prepared);
         assert.lengthOf(h.claude.forkCalls(), 1);
         if (prepared === null) return;
@@ -4022,6 +4073,33 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     const groupedEntries = readClaudeTranscriptText(groupedTextAndThinking.join("\n")).entries;
     assert.isFalse(claudeCompactionCutIsThinkingOnly(groupedEntries, "a-group-thinking"));
 
+    const thinkingCutWithPostCutSibling = [
+      line(
+        "a-post-cut-thinking",
+        "a2",
+        "assistant",
+        [{ type: "thinking", thinking: "Thinking at the cut." }],
+        "end_turn",
+        "msg-post-cut-sibling",
+      ),
+      line("a-post-cut-user", "a-post-cut-thinking", "user", "After the cut"),
+      line(
+        "a-post-cut-text",
+        "a-post-cut-user",
+        "assistant",
+        [{ type: "text", text: "Text after the cut." }],
+        "end_turn",
+        "msg-post-cut-sibling",
+      ),
+    ];
+    assert.isTrue(
+      claudeCompactionCutIsThinkingOnly(
+        readClaudeTranscriptText(thinkingCutWithPostCutSibling.join("\n")).entries,
+        "a-post-cut-thinking",
+      ),
+      "post-cut siblings cannot mask a thinking-only cut",
+    );
+
     const groupedToolUseAndThinking = [
       line(
         "a-group-tool",
@@ -4052,6 +4130,24 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.isFalse(
       claudeCompactionCutIsThinkingOnly(readClaudeTranscriptText(emptyContent).entries),
       "an empty content snapshot is not thinking-only",
+    );
+    const emptyThenThinking = [
+      emptyContent,
+      line(
+        "a-empty-then-thinking",
+        "a-empty-content",
+        "assistant",
+        [{ type: "thinking", thinking: "Thinking remains after an empty snapshot." }],
+        "end_turn",
+        "msg-empty",
+      ),
+    ];
+    assert.isTrue(
+      claudeCompactionCutIsThinkingOnly(
+        readClaudeTranscriptText(emptyThenThinking.join("\n")).entries,
+        "a-empty-then-thinking",
+      ),
+      "an empty snapshot cannot mask a thinking-only reply",
     );
     const emptyMessageId = [
       line(
@@ -4130,7 +4226,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       entry.uuid === "old-boundary"
         ? {
             ...entry,
-            compactMetadata: { preservedMessages: { uuids: ["old-thinking"] } },
+            compactMetadata: { preserved_messages: { uuids: ["old-thinking"] } },
           }
         : entry,
     );
