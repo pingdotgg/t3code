@@ -720,6 +720,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         environmentId: laptop.environmentId,
         threadId: "thread:laptop-full",
         title: "thread:laptop-full",
+        receiverLabel: "Box",
       });
 
       // A plan-mode agent here may not steer that thread there: the box
