@@ -134,7 +134,7 @@ export function threadUndoLabel(
   resolve: MessageResolver = mSource,
 ) {
   const touchFirst =
-    typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+    typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
   const shortcut = touchFirst ? null : shortcutLabelForCommand(keybindings, "thread.undo");
   return shortcut ? resolve(msg`${{ shortcut }} to undo`) : resolve(msg("Undo"));
 }
