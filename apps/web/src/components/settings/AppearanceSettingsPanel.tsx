@@ -158,7 +158,7 @@ export function AppearanceSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
+      <SettingsSection {...subsection("appearance")} variant="plain" hideTitle>
         <div id={searchableSetting("theme").id}>
           <ThemeLibrary
             appearanceMode={appearanceMode}
