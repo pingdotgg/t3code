@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
   buildUsageSourceRows,
+  removeUsageSource,
   saveUsageSource,
   usageSourceForm,
   usageSourceId,
@@ -44,24 +45,49 @@ describe("adding usage limit sources", () => {
   );
 });
 
+const environmentWith = (id: string, usageLimitSources: object) =>
+  ({
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    machine: "laptop",
+    online: true,
+    canManage: true,
+    canWriteSettings: true,
+    providers: [],
+    config: { settings: { ...DEFAULT_SERVER_SETTINGS, usageLimitSources } },
+  }) as unknown as ProvidersEnvironment;
+
+it("removes one of two sources at the same address, and only its namesake elsewhere", async () => {
+  const source = (label: string) => ({
+    kind: "http",
+    url: "https://hub.test",
+    label,
+    managementKey: "marker",
+    enabled: true,
+  });
+  const rows = buildUsageSourceRows([
+    environmentWith("a", { "a-personal": source("Personal"), "a-team": source("Team") }),
+    environmentWith("b", { "b-team": source("Team") }),
+  ]);
+  const written: unknown[] = [];
+  await removeUsageSource(
+    rows.find(({ name }) => name === "Personal")!.cells,
+    async (environmentId, patch) => {
+      written.push([environmentId, patch]);
+      return AsyncResult.success(null);
+    },
+  );
+  expect(written).toEqual([["a", { usageLimitSources: { "a-personal": null } }]]);
+  expect(rows.find(({ name }) => name === "Team")!.cells.map(({ id }) => id)).toEqual([
+    "a-team",
+    "b-team",
+  ]);
+});
+
 describe("editing a usage limit source", () => {
   const url = "https://hub.test";
   const environment = (id: string, managementKey: string, enabled: boolean) =>
-    ({
-      environmentId: EnvironmentId.make(id),
-      label: id,
-      machine: "laptop",
-      online: true,
-      canManage: true,
-      canWriteSettings: true,
-      providers: [],
-      config: {
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          usageLimitSources: { [`${id}-hub`]: { kind: "http", url, managementKey, enabled } },
-        },
-      },
-    }) as unknown as ProvidersEnvironment;
+    environmentWith(id, { [`${id}-hub`]: { kind: "http", url, managementKey, enabled } });
   const environments = [environment("a", "marker-a", false), environment("b", "marker-b", true)];
   const [row] = buildUsageSourceRows(environments);
 

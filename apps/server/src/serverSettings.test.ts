@@ -457,6 +457,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps a text generator and its key when another client adds one under its id", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const id = ProviderInstanceId.make("openai");
+      const add = (apiKey: string) =>
+        service.updateSettings({
+          textGenerators: {
+            [id]: {
+              add: {
+                kind: "openaiCompatible",
+                baseUrl: "https://api.openai.com/v1",
+                apiKey,
+                enabled: true,
+              },
+            },
+          },
+        });
+      yield* add("first-key");
+      const error = yield* Effect.flip(add("second-key"));
+      assert.equal(error.operation, "create-text-generator");
+      assert.equal((yield* service.getSettings).textGenerators[id]?.apiKey, "first-key");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("refuses to save over a settings file it cannot parse", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

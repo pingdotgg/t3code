@@ -5,6 +5,8 @@ import {
   type ListTextGeneratorModelsInput,
   type ListTextGeneratorModelsResult,
   type ServerSettings,
+  ServerSettingsError,
+  type TextGeneratorAdd,
   TextGeneratorConfig,
   type TextGeneratorKind,
   type TextGeneratorModel,
@@ -30,6 +32,7 @@ import {
 import {
   type EnvironmentWriteOutcome,
   type MatrixRow,
+  matrixCells,
   type MatrixState,
   type RefusedWrite,
   sortMatrixRows,
@@ -47,7 +50,12 @@ import {
   secretSettingDraftValue,
   settingSecretSources,
 } from "./secretRequest.ts";
-import type { AtomCommand, AtomCommandResult } from "./state/runtime.ts";
+import {
+  type AtomCommand,
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "./state/runtime.ts";
 
 type TextGenerators = ServerSettings["textGenerators"];
 const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
@@ -126,8 +134,11 @@ export function nextTextGeneratorId(
   base: string,
   settings: Pick<ServerSettings, "providerInstances" | "textGenerators">,
   providers: ReadonlyArray<Pick<ServerProvider, "instanceId">>,
+  /** Ids the server says are taken, though these settings don't show it yet. */
+  refused: ReadonlyArray<ProviderInstanceId> = [],
 ): ProviderInstanceId {
   const taken = new Set<string>([
+    ...refused,
     ...Object.keys(settings.providerInstances),
     ...Object.keys(settings.textGenerators),
     ...providers.map((provider) => provider.instanceId),
@@ -174,25 +185,18 @@ export function buildTextGeneratorRows(
   environments: ReadonlyArray<ProvidersEnvironment>,
   resolve: M = mSource,
 ): ReadonlyArray<TextGeneratorRow> {
-  const found = new Map<string, TextGeneratorCell[]>();
-  for (const environment of environments) {
-    const generators = Object.entries(environment.config?.settings.textGenerators ?? {});
-    for (const [id, config] of generators) {
-      const key = JSON.stringify([config.kind, config.baseUrl, config.label ?? ""]);
-      // One environment can have the same service twice, such as with two keys.
-      let copy = 1;
-      while (
-        found
-          .get(`${key}:${copy}`)
-          ?.some((cell) => cell.environment.environmentId === environment.environmentId)
-      ) {
-        copy += 1;
-      }
-      const cells = found.get(`${key}:${copy}`) ?? [];
-      cells.push({ environment, id: ProviderInstanceId.make(id), config });
-      found.set(`${key}:${copy}`, cells);
-    }
-  }
+  const found = matrixCells(
+    environments.flatMap((environment) =>
+      Object.entries(environment.config?.settings.textGenerators ?? {}).map(
+        ([id, config]): TextGeneratorCell => ({
+          environment,
+          id: ProviderInstanceId.make(id),
+          config,
+        }),
+      ),
+    ),
+    ({ config }) => JSON.stringify([config.kind, config.baseUrl, config.label ?? ""]),
+  );
   const unread = environments.flatMap(({ environmentId, online, config }) =>
     online && config === null
       ? [[environmentId, { kind: "unknown", failed: false } satisfies MatrixState] as const]
@@ -436,7 +440,10 @@ export interface TextGeneratorCommands {
     environmentId: EnvironmentId,
     patch: {
       readonly textGenerators: Readonly<
-        Record<ProviderInstanceId, TextGeneratorConfig | TextGeneratorUpdate | null>
+        Record<
+          ProviderInstanceId,
+          TextGeneratorConfig | TextGeneratorUpdate | TextGeneratorAdd | null
+        >
       >;
     },
   ) => Promise<AtomCommandResult<unknown, unknown>>;
@@ -452,6 +459,43 @@ const updateEntry = ({ config }: ProvidersEnvironment, next: TextGeneratorConfig
   config?.environment.capabilities.textGeneratorUpdates === true ? { update: next } : next;
 
 const REMOVED: RefusedWrite = { refused: msg("This text generator no longer exists.") };
+const NO_SETTINGS = { providerInstances: {}, textGenerators: {} };
+const isSettingsError = Schema.is(ServerSettingsError);
+
+/**
+ * Saves a new generator under the first free id and returns that id. Another client can take it
+ * first: the server then refuses and the next id is tried. Older servers can't refuse, so there
+ * the id is only as fresh as the settings this client has.
+ */
+export async function addTextGenerator(
+  {
+    environmentId,
+    config,
+    providers,
+  }: Pick<ProvidersEnvironment, "environmentId" | "config" | "providers">,
+  preset: TextGeneratorPreset["id"],
+  generator: TextGeneratorConfig,
+  { settings, update }: Pick<TextGeneratorCommands, "settings" | "update">,
+): Promise<{
+  readonly id: ProviderInstanceId;
+  readonly result: AtomCommandResult<unknown, unknown>;
+}> {
+  const canRefuse = config?.environment.capabilities.textGeneratorAdds === true;
+  const refused: ProviderInstanceId[] = [];
+  for (;;) {
+    const current = settings(environmentId) ?? NO_SETTINGS;
+    const id = nextTextGeneratorId(preset, current, providers, refused);
+    const result = await update(environmentId, {
+      textGenerators: { [id]: canRefuse ? { add: generator } : generator },
+    });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return { id, result };
+    const error = squashAtomCommandFailure(result);
+    if (!isSettingsError(error) || error.operation !== "create-text-generator") {
+      return { id, result };
+    }
+    refused.push(id);
+  }
+}
 
 /** Asks the service for its models with these settings on each environment, then saves them there. */
 export async function saveTextGenerator(
@@ -484,7 +528,7 @@ export async function saveTextGenerator(
   };
   const outcome = await writeToEnvironments(environments, async (environment) => {
     const { environmentId, providers } = environment;
-    const current = settings(environmentId) ?? { providerInstances: {}, textGenerators: {} };
+    const current = settings(environmentId) ?? NO_SETTINGS;
     const id =
       editing === null
         ? nextTextGeneratorId(preset, current, providers)
@@ -502,7 +546,9 @@ export async function saveTextGenerator(
     };
     const checked = await listModels({ environmentId, input: { id, config: next } });
     if (checked._tag === "Failure") return checked;
-    if (editing === null) return update(environmentId, { textGenerators: { [id]: next } });
+    if (editing === null) {
+      return (await addTextGenerator(environment, preset, next, { settings, update })).result;
+    }
     // It can be removed during the check, and saving would add it back.
     if (readGenerator(settings(environmentId)?.textGenerators ?? {}, id) === undefined) {
       return REMOVED;

@@ -93,6 +93,34 @@ export function sortMatrixRows<Row extends MatrixRow>(rows: ReadonlyArray<Row>):
   );
 }
 
+/**
+ * The cells of each row, by its key: what `keyOf` calls the same thing is one row on every
+ * environment. An environment can have it twice, such as with two keys. The second starts another
+ * row, so nothing done to a row reaches an entry it doesn't show.
+ */
+export function matrixCells<Cell extends { readonly environment: MatrixEnvironment }>(
+  cells: ReadonlyArray<Cell>,
+  keyOf: (cell: Cell) => string,
+): ReadonlyMap<string, ReadonlyArray<Cell>> {
+  const rows = new Map<string, Cell[]>();
+  for (const cell of cells) {
+    const key = keyOf(cell);
+    const { environmentId } = cell.environment;
+    let copy = 1;
+    while (
+      rows
+        .get(`${key}:${copy}`)
+        ?.some(({ environment }) => environment.environmentId === environmentId)
+    ) {
+      copy += 1;
+    }
+    const row = rows.get(`${key}:${copy}`);
+    if (row === undefined) rows.set(`${key}:${copy}`, [cell]);
+    else row.push(cell);
+  }
+  return rows;
+}
+
 /** What a row's own page remembers of it. */
 export interface MatrixPage {
   readonly key: string;

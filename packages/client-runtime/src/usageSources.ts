@@ -12,6 +12,7 @@ import {
 } from "./environmentForm.ts";
 import {
   type EnvironmentWriteOutcome,
+  matrixCells,
   type MatrixRow,
   type MatrixState,
   type RefusedWrite,
@@ -147,17 +148,23 @@ const usageSourceKey = ({ kind, url }: Pick<UsageLimitSourceConfig, "kind" | "ur
 export function buildUsageSourceRows(
   environments: ReadonlyArray<ProvidersEnvironment>,
 ): ReadonlyArray<UsageSourceRow> {
-  const found = new Map<string, UsageSourceCell[]>();
-  for (const environment of environments) {
-    for (const [id, source] of Object.entries(
-      environment.config?.settings.usageLimitSources ?? {},
-    )) {
-      const key = usageSourceKey(source);
-      const cells = found.get(key) ?? [];
-      cells.push({ environment, id: UsageLimitSourceId.make(id), source });
-      found.set(key, cells);
-    }
-  }
+  const repeated = new Set<string>();
+  const all = environments.flatMap((environment) => {
+    const seen = new Set<string>();
+    return Object.entries(environment.config?.settings.usageLimitSources ?? {}).map(
+      ([id, source]): UsageSourceCell => {
+        const key = usageSourceKey(source);
+        if (seen.has(key)) repeated.add(key);
+        seen.add(key);
+        return { environment, id: UsageLimitSourceId.make(id), source };
+      },
+    );
+  });
+  const found = matrixCells(all, ({ source }) => {
+    const key = usageSourceKey(source);
+    // The name tells two at one address apart, so each joins its own namesake elsewhere.
+    return repeated.has(key) ? JSON.stringify([key, source.label?.trim() ?? ""]) : key;
+  });
   const unread = environments.flatMap(({ environmentId, online, config }) =>
     online && config === null
       ? [[environmentId, { kind: "unknown", failed: false } satisfies MatrixState] as const]
@@ -450,22 +457,15 @@ export async function saveUsageSource(
   return { sent, outcome };
 }
 
-/** One per environment, which can have the same address twice. */
 export const usageSourceSwitchTargets = ({
   cells,
-}: UsageSourceRow): ReadonlyArray<SwitchTarget<ProvidersEnvironment>> => [
-  ...new Map(
-    cells
-      .filter(({ environment }) => environment.online)
-      .map(({ environment, id, source }) => {
-        const lock = usageSourceLock(environment, id);
-        return [
-          environment.environmentId,
-          { environment, on: source.enabled, blocked: { on: lock, off: lock } },
-        ] as const;
-      }),
-  ).values(),
-];
+}: UsageSourceRow): ReadonlyArray<SwitchTarget<ProvidersEnvironment>> =>
+  cells
+    .filter(({ environment }) => environment.online)
+    .map(({ environment, id, source }) => {
+      const lock = usageSourceLock(environment, id);
+      return { environment, on: source.enabled, blocked: { on: lock, off: lock } };
+    });
 
 export const setUsageSourceEnabled = (
   { cells }: UsageSourceRow,
@@ -486,14 +486,11 @@ export const removeUsageSource = (
   update: UpdateUsageSources,
 ): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> =>
   writeToEnvironments(
-    // One environment can have the same address twice, and one write removes both.
-    [...new Set(cells.map(({ environment }) => environment))],
-    ({ environmentId }) =>
-      update(environmentId, {
-        usageLimitSources: Object.fromEntries(
-          cells.flatMap(({ environment, id }) =>
-            environment.environmentId === environmentId ? [[id, null]] : [],
-          ),
-        ),
+    cells.map(({ environment }) => environment),
+    (environment) =>
+      update(environment.environmentId, {
+        usageLimitSources: {
+          [cells.find((cell) => cell.environment === environment)!.id]: null,
+        },
       }),
   );

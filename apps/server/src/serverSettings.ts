@@ -381,6 +381,25 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+function ensureAddedTextGeneratorsAreNew(
+  settings: ServerSettings,
+  patch: ServerSettingsPatch,
+  settingsPath: string,
+): Effect.Effect<void, ServerSettingsError> {
+  const taken = Object.entries(patch.textGenerators ?? {}).find(
+    ([id, entry]) => entry !== null && "add" in entry && Object.hasOwn(settings.textGenerators, id),
+  );
+  return taken === undefined
+    ? Effect.void
+    : Effect.fail(
+        new ServerSettingsError({
+          settingsPath,
+          operation: "create-text-generator",
+          providerInstanceId: taken[0],
+        }),
+      );
+}
+
 /** Applies an updater to one project's overrides without replacing concurrent changes. */
 function applyProjectSettingsOverridesUpdate(
   settings: ServerSettings,
@@ -2017,6 +2036,7 @@ const make = Effect.gen(function* () {
         patch,
         (current) =>
           ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.andThen(ensureAddedTextGeneratorsAreNew(current, patch, settingsPath)),
             Effect.as(applyServerSettingsPatch(current, patch)),
           ),
         guard,
@@ -2026,6 +2046,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+          yield* ensureAddedTextGeneratorsAreNew(current, patch, settingsPath);
           const patched = applyServerSettingsPatch(current, patch);
           return applyProviderInstanceMutation(patched, mutation);
         }),

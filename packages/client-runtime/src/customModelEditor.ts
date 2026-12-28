@@ -27,6 +27,10 @@ export interface EditorDescriptor {
   readonly choices: ReadonlyArray<EditorChoice>;
   readonly currentBooleanValue?: boolean | undefined;
   readonly description?: string | undefined;
+  /** What the control means to T3 Code. The form doesn't show it. */
+  readonly role?: ProviderOptionDescriptor["role"];
+  /** The saved option, written back as it was unless something here changed. */
+  readonly saved?: ProviderOptionDescriptor;
 }
 
 export interface CustomModelDraft {
@@ -205,6 +209,7 @@ function descriptorToEditor(descriptor: ProviderOptionDescriptor): EditorDescrip
     id: descriptor.id,
     label: descriptor.label,
     ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
+    ...(descriptor.role !== undefined ? { role: descriptor.role } : {}),
     ...(descriptor.type === "boolean" && descriptor.currentValue !== undefined
       ? { currentBooleanValue: descriptor.currentValue }
       : {}),
@@ -222,9 +227,16 @@ export function draftFromDefinition(entry: CustomModelDefinition): CustomModelDr
   return {
     slug: entry.slug,
     name: entry.name === entry.slug ? "" : entry.name,
-    descriptors: (entry.capabilities?.optionDescriptors ?? []).map(descriptorToEditor),
+    descriptors: (entry.capabilities?.optionDescriptors ?? []).map((saved) => ({
+      ...descriptorToEditor(saved),
+      saved,
+    })),
   };
 }
+
+/** What the form shows of an option, to tell whether it was edited. */
+const optionContent = ({ key: _key, saved: _saved, choices, ...option }: EditorDescriptor) =>
+  JSON.stringify([option, choices.map(({ key: _choiceKey, ...choice }) => choice)]);
 
 /** Claude context choices require runtime suffix mappings that custom entries do not carry. */
 function descriptorsFromCapabilities(
@@ -263,6 +275,10 @@ export function validateDraft(draft: CustomModelDraft, resolve: M = mSource): st
 
 export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinition {
   const descriptors: ProviderOptionDescriptor[] = draft.descriptors.map((descriptor) => {
+    const { saved, role } = descriptor;
+    if (saved && optionContent(descriptor) === optionContent(descriptorToEditor(saved))) {
+      return saved;
+    }
     const id = descriptor.id.trim();
     const label = descriptor.label.trim();
     if (descriptor.type === "boolean") {
@@ -274,6 +290,7 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
         ...(descriptor.currentBooleanValue !== undefined
           ? { currentValue: descriptor.currentBooleanValue }
           : {}),
+        ...(role === "mode" ? { role } : {}),
       };
     }
     const options = descriptor.choices.map((choice) => ({
@@ -290,6 +307,7 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
       ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
       options,
       ...(currentValue ? { currentValue } : {}),
+      ...(role !== undefined ? { role } : {}),
     };
   });
   const name = draft.name.trim();
@@ -383,6 +401,7 @@ export const withOptionPreset = (
           choices: (preset.choices ?? []).map(choiceFromPreset),
           currentBooleanValue: undefined,
           description: undefined,
+          role: undefined,
         },
   );
 
@@ -477,14 +496,7 @@ export const customModelDraft = (mode: CustomModelMode): CustomModelDraft =>
 /** Whether closing the form would lose something, incomplete options included. */
 function customModelDraftChanged(mode: CustomModelMode, draft: CustomModelDraft): boolean {
   const content = ({ slug, name, descriptors }: CustomModelDraft) =>
-    JSON.stringify([
-      slug,
-      name,
-      descriptors.map(({ key: _key, choices, ...descriptor }) => [
-        descriptor,
-        choices.map(({ key: _choiceKey, ...choice }) => choice),
-      ]),
-    ]);
+    JSON.stringify([slug, name, descriptors.map(optionContent)]);
   return content(draft) !== content(customModelDraft(mode));
 }
 
