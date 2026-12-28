@@ -3,7 +3,6 @@ import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Proj
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
-  createDeferredWorkAfterMatcher,
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldUpdateIds,
   turnItemFoldReplyEntry,
@@ -1571,10 +1570,7 @@ function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<Messa
   return ids;
 }
 
-function feedEntryToTurnFoldReplyEntries(
-  entry: ThreadFeedEntry,
-  hasDeferredWorkAfter: ReturnType<typeof createDeferredWorkAfterMatcher>,
-): TurnFoldReplyEntry[] {
+function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyEntry[] {
   if (entry.type === "message" && entry.message.role === "assistant") {
     const assistantItem =
       entry.message.projectedItem?.item.type === "assistant_message"
@@ -1588,13 +1584,12 @@ function feedEntryToTurnFoldReplyEntries(
         hasAttachments: entry.message.attachments.length > 0,
         phase: assistantItem?.phase,
         delivery: assistantItem?.delivery,
-        deferredWorkAfter: hasDeferredWorkAfter(assistantItem),
+        retainedBeforeDeferredWork: assistantItem?.retainedBeforeDeferredWork === true,
       },
     ];
   }
   if (entry.type === "activity-group") {
     return entry.activities.map((activity) => {
-      hasDeferredWorkAfter(activity.projectedItem.item);
       return activity.workEntry.questionAnswer !== undefined
         ? { kind: "question-answer" }
         : turnItemFoldReplyEntry(activity.projectedItem.item);
@@ -1749,7 +1744,6 @@ function deriveFeedFoldRetainedAssistantIds(
     const wakeIndexes = foldBackgroundUpdates
       ? group.wakeNoticeIndexes
       : new Set(group.wakeSegments.map((segment) => segment.startIndex));
-    const hasDeferredWorkAfter = createDeferredWorkAfterMatcher();
     const replies: TurnFoldReplyEntry[] = [];
     for (let index = 0; index <= group.entries.length; index += 1) {
       if (steerIndexes.has(index)) replies.push({ kind: "steer" });
@@ -1758,7 +1752,7 @@ function deriveFeedFoldRetainedAssistantIds(
       }
       const entry = group.entries[index];
       if (entry !== undefined) {
-        replies.push(...feedEntryToTurnFoldReplyEntries(entry, hasDeferredWorkAfter));
+        replies.push(...feedEntryToTurnFoldReplyEntries(entry));
       }
     }
     const superseded = foldBackgroundUpdates

@@ -139,6 +139,7 @@ type HistoryRow = Pick<
     readonly attemptStatus?: string | null | undefined;
     readonly persistentOutput?: boolean;
     readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
+    readonly retainedBeforeDeferredWork?: true;
     readonly text?: string | undefined;
     readonly phase?: AssistantMessagePhase | undefined;
     readonly delivery?: string | undefined;
@@ -417,6 +418,7 @@ function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
 }
 
 export type DeferredWorkGroup<Row extends HistoryRow> = {
+  readonly retainedReplies: ReadonlyArray<Row>;
   readonly anchor: Row;
   readonly rows: ReadonlyArray<Row>;
   readonly deferredTurn: boolean;
@@ -698,6 +700,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
       : undefined;
   const segments = new Map<string, number>();
   const groups = new Map<string, Row[]>();
+  const retainedByGroup = new Map<string, Row[]>();
   for (const row of items) {
     const item = row.item;
     if (item.runId == null) continue;
@@ -736,20 +739,33 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
         }
       }
     }
-    if (!eligible) continue;
     const key = `${runKey}:${segments.get(runKey) ?? 0}:${item.attemptId ?? ""}`;
+    if (!eligible) {
+      if (
+        item.type === "assistant_message" &&
+        runInfoByKey?.get(runKey)?.retainedAssistantIds.has(String(row.sourceItemId))
+      ) {
+        const replies = retainedByGroup.get(key) ?? [];
+        replies.push(row);
+        retainedByGroup.set(key, replies);
+      }
+      continue;
+    }
     const group = groups.get(key) ?? [];
     group.push(row);
     groups.set(key, group);
   }
   const planned: DeferredWorkGroup<Row>[] = [];
-  for (const group of groups.values()) {
+  for (const [key, group] of groups) {
     // Clients only detect `deferredWork` on work-item anchors and merge within `[anchor.ordinal, lastOrdinal]`.
     const anchorIndex = group.findIndex((row) => isFoldableWorkItem(row.item));
     if (anchorIndex < 0) continue;
     const rows = anchorIndex === 0 ? group : group.slice(anchorIndex);
     if (rows.length <= inlineLimit) continue;
     planned.push({
+      retainedReplies: (retainedByGroup.get(key) ?? []).filter(
+        (row) => row.position > rows[0]!.position && row.position < rows.at(-1)!.position,
+      ),
       anchor: rows[0]!,
       rows,
       deferredTurn: mode === "turn" && rows.some((row) => !isDeferrableWorkItem(row.item)),
@@ -782,6 +798,7 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
   const omitted = new Set<Row>();
   const anchors = new Map<Row, Row>();
   for (const {
+    retainedReplies,
     anchor: first,
     rows,
     deferredTurn,
@@ -806,6 +823,9 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
             omitted.has(row) &&
             (row.item.type === "assistant_message" || row.item.type === "subagent"),
         );
+    for (const reply of retainedReplies) {
+      anchors.set(reply, { ...reply, item: { ...reply.item, retainedBeforeDeferredWork: true } });
+    }
     anchors.set(first, {
       ...first,
       item: {

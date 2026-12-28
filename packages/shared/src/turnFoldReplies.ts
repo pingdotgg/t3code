@@ -20,8 +20,8 @@ export type TurnFoldReplyEntry =
       readonly hasAttachments?: boolean;
       readonly phase?: AssistantMessagePhase;
       readonly delivery?: AssistantMessageDelivery;
-      /** History paging left out work that ran after this reply. */
-      readonly deferredWorkAfter?: boolean;
+      /** The server selected this reply before paging out later work. */
+      readonly retainedBeforeDeferredWork?: boolean;
     }
   | { readonly kind: "steer" }
   /** A settled subagent wake run folded into this turn starts here. */
@@ -114,25 +114,6 @@ export function turnItemFoldReplyEntry(
   return {
     kind: "work",
     toolName: item?.type === "dynamic_tool" ? (item.toolName ?? undefined) : undefined,
-  };
-}
-
-/**
- * Tells whether history paging left out work that ran after an item. Call it with a run's items in
- * order: the row that stands for the missing work comes before the replies it was grouped across.
- */
-export function createDeferredWorkAfterMatcher(): (
-  item: OrchestrationV2TurnItem | undefined,
-) => boolean {
-  let anchor: OrchestrationV2TurnItem | undefined;
-  return (item) => {
-    if (item?.deferredWork !== undefined) anchor = item;
-    return (
-      item !== undefined &&
-      anchor?.deferredWork !== undefined &&
-      item.runId === anchor.runId &&
-      item.ordinal < anchor.deferredWork.lastOrdinal
-    );
   };
 }
 
@@ -390,8 +371,7 @@ function detailedAnswerBeforeStatus(
   ) {
     return null;
   }
-  // The server saw the missing rows and would have left this reply out with them had it folded.
-  if (answer.deferredWorkAfter === true) return answer;
+  if (answer.retainedBeforeDeferredWork === true) return answer;
   if (tools === 0) return null;
   // The last of several long outputs in a row is not a standalone answer.
   const previous = replyBefore(

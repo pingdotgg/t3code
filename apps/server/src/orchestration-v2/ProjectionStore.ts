@@ -3437,6 +3437,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly attemptStatus?: string | null;
       readonly persistentOutput?: boolean;
       readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
+      readonly retainedBeforeDeferredWork?: true;
       /** Where the window read found the row, so later reads skip its key. Never sent. */
       readonly rowid?: number;
     };
@@ -5060,6 +5061,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const longTurn = tail?.long_turn === 1;
       const workStart = Math.max(boundary.ordinal, tail?.ordinal ?? 0);
       const turnOmittedItemIds: string[] = [];
+      const retainedReplyIds = new Set<string>();
       const turnDeferredWorkByAnchorId = new Map<
         string,
         NonNullable<OrchestrationV2TurnItem["deferredWork"]>
@@ -5269,6 +5271,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 continue;
               }
               const anchor = visibleRows[0]!;
+              for (const reply of group.retainedReplies) {
+                if (reply.item.ordinal < visibleRows.at(-1)!.item.ordinal)
+                  retainedReplyIds.add(reply.sourceItemId);
+              }
               const last = visibleRows.at(-1)!;
               for (const deferredRow of visibleRows.slice(1)) {
                 turnOmittedItemIds.push(deferredRow.sourceItemId);
@@ -5411,7 +5417,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ORDER BY ordinal ASC, turn_item_id ASC
                 )
               `;
-      return { query, turnDeferredWorkByAnchorId };
+      return { query, turnDeferredWorkByAnchorId, retainedReplyIds };
     });
 
     const turnItemPredicates = (
@@ -6034,6 +6040,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )(boundedTurnItemRows);
         const storedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
           (item, index) => {
+            if (item.type === "assistant_message" && windowPlan?.retainedReplyIds.has(item.id)) {
+              return { ...item, retainedBeforeDeferredWork: true as const };
+            }
             const turnDeferredWork = windowPlan?.turnDeferredWorkByAnchorId.get(String(item.id));
             if (turnDeferredWork !== undefined) {
               return { ...item, deferredWork: turnDeferredWork };
@@ -12348,9 +12357,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       sourceThreadId: row.sourceThreadId,
                       sourceItemId: row.sourceItemId,
                       item: projectTurnItemForWire(
-                        row.item.deferredWork === undefined
-                          ? item
-                          : { ...item, deferredWork: row.item.deferredWork },
+                        item.type === "assistant_message" && row.item.retainedBeforeDeferredWork
+                          ? { ...item, retainedBeforeDeferredWork: true }
+                          : row.item.deferredWork === undefined
+                            ? item
+                            : { ...item, deferredWork: row.item.deferredWork },
                       ),
                     };
                   }),

@@ -1596,8 +1596,21 @@ describe("threadHistoryPaging", () => {
     expect(idsOf(defer(assistantRow(163, statusText, { hasAttachments: true })))).not.toContain(
       "item-161",
     );
-    // Clients tell from this ordinal that the build after the answer (ordinal 162) is missing.
-    expect(reopened[1]!.item.deferredWork?.lastOrdinal).toBe(163);
+    expect(reopened[2]!.item).toMatchObject({ retainedBeforeDeferredWork: true });
+    const fourTools = [
+      ...beforeStatus,
+      workItem(163),
+      workItem(164),
+      workItem(165),
+      assistantRow(166, statusText),
+    ];
+    for (const mode of ["work", "turn"] as const) {
+      const page = deferWorkHistoryRows(fourTools, undefined, "item-161", mode);
+      expect(idsOf(page)).toContain("item-161");
+      expect(page.find((row) => String(row.sourceItemId) === "item-161")!.item).not.toHaveProperty(
+        "retainedBeforeDeferredWork",
+      );
+    }
 
     // 2. Workflow subagents and latest-run subagents stay inline.
     const withSubagents = [

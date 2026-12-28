@@ -4092,27 +4092,37 @@ describe("createWorkRowCopyCoordinator", () => {
 });
 
 it("keeps a detailed answer visible when paging left out the build before its status", () => {
-  const reply = (id: string, ordinal: number, text: string): OrchestrationV2TurnItem => ({
+  const reply = (
+    id: string,
+    ordinal: number,
+    text: string,
+    selected = false,
+  ): OrchestrationV2TurnItem => ({
     ...assistantMessage(),
     id: TurnItemId.make(id),
     messageId: MessageId.make(id),
     ordinal,
     text,
+    ...(selected ? { retainedBeforeDeferredWork: true as const } : {}),
   });
   // The rows threadHistoryPaging.test.ts expects for a reopened turn.
-  const shownReplies = (lastOrdinal: number) =>
+  const shownReplies = (selected: boolean, includeAnchor = true) =>
     deriveThreadFeedPresentation(
       buildThreadFeed([
         projected(userMessage(), 0),
-        projected(
-          {
-            ...command(),
-            ordinal: 2,
-            deferredWork: { cursor: "work", itemCount: 161, lastOrdinal },
-          },
-          1,
-        ),
-        projected(reply("answer", 162, "x".repeat(1024)), 2),
+        ...(includeAnchor
+          ? [
+              projected(
+                {
+                  ...command(),
+                  ordinal: 2,
+                  deferredWork: { cursor: "work", itemCount: 161, lastOrdinal: 163 },
+                },
+                1,
+              ),
+            ]
+          : []),
+        projected(reply("answer", 162, "x".repeat(1024), selected), 2),
         projected(reply("status", 164, "Build finished. ".padEnd(443, "x")), 3),
       ]),
       {
@@ -4125,9 +4135,10 @@ it("keeps a detailed answer visible when paging left out the build before its st
     ).flatMap((row) =>
       row.type === "message" && row.message.role === "assistant" ? [row.message.id] : [],
     );
-  expect(shownReplies(163)).toEqual(["answer", "status"]);
-  // All of the missing work ran before the answer.
-  expect(shownReplies(161)).toEqual(["status"]);
+  expect(shownReplies(true)).toEqual(["answer", "status"]);
+  // Filtering out a delegate anchor must not drop the decision.
+  expect(shownReplies(true, false)).toEqual(["answer", "status"]);
+  expect(shownReplies(false)).toEqual(["status"]);
 });
 
 it.each(["hideAll", "hideSuccessful"] as const)(
