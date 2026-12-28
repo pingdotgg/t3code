@@ -989,6 +989,40 @@ export function deriveThreadPendingBackgroundTasks(
   });
 }
 
+const noBackgroundWorkItems = (): ThreadStructure["turnItems"] => [];
+
+// The activity line and details choose their last match differently. Keep candidates for
+// both in projection order, including collisions between native and local ids.
+export function makeBackgroundWorkTurnItemsSelector(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+) {
+  if (tasks.length === 0) return noBackgroundWorkItems;
+  const itemKeys = new Set<string>();
+  const subagentIds = new Set<string>();
+  for (const task of tasks) {
+    itemKeys.add(task.nativeItemId ?? task.taskId);
+    if (task.itemId !== undefined) itemKeys.add(task.itemId);
+    else if (task.kind === "subagent") subagentIds.add(task.taskId);
+  }
+
+  let previous: ThreadStructure["turnItems"] | undefined;
+  let matches: ThreadStructure["turnItems"] = [];
+  return (structure: ThreadStructure | null) => {
+    const items = structure?.turnItems;
+    if (items !== previous) {
+      previous = items;
+      matches =
+        items?.filter(
+          (item) =>
+            itemKeys.has(item.id) ||
+            (item.nativeItemRef?.nativeId != null && itemKeys.has(item.nativeItemRef.nativeId)) ||
+            (item.type === "subagent" && subagentIds.has(item.subagentId)),
+        ) ?? [];
+    }
+    return matches;
+  };
+}
+
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   resolve: M = mSource,
