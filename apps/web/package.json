@@ -66,6 +66,7 @@
     "jszip": "catalog:",
     "katex": "^0.18.2",
     "lucide-react": "^0.564.0",
+    "mediabunny": "1.66.8",
     "parse5": "8.0.1",
     "pdfjs-dist": "6.4.299",
     "pele": "catalog:",

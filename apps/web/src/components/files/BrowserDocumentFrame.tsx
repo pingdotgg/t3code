@@ -45,17 +45,20 @@ import {
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
 import {
+  Fragment,
   type MouseEvent,
   type ReactNode,
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { isElectron } from "~/env";
 import { lazyPanel } from "~/lib/lazyPanel";
+import { HtmlVideoCast } from "../media/HtmlVideoCast";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
@@ -211,14 +214,16 @@ export function BrowserDocumentFrame(props: {
       actions={props.pdfActions}
     />
   ) : props.htmlRender ? (
-    <HtmlRenderDocument
-      key={key}
-      src={props.src}
-      title={props.title}
-      threadRef={props.threadRef}
-      className="min-h-0 flex-1"
-      {...(props.onComplete ? { onComplete: props.onComplete } : {})}
-    />
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <HtmlRenderDocument
+        key={key}
+        src={props.src}
+        title={props.title}
+        threadRef={props.threadRef}
+        className="min-h-0 flex-1"
+        {...(props.onComplete ? { onComplete: props.onComplete } : {})}
+      />
+    </div>
   ) : (
     <FileDocument
       key={props.documentId ?? key}
@@ -283,6 +288,7 @@ function FileDocument(props: {
   readonly src: string;
   readonly title: string;
 }) {
+  const frameName = useId();
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
     shown: { key: props.documentKey, src: props.src },
     next: null,
@@ -342,29 +348,40 @@ function FileDocument(props: {
     <div className="relative min-h-0 flex-1">
       {[next, frames.shown].map((revision) =>
         revision === null ? null : (
-          <iframe
-            key={revision.key}
-            ref={revision === next ? nextFrame : shownFrame}
-            src={revision.src}
-            title={props.title}
-            className="absolute inset-0 size-full border-0"
-            style={{ backgroundColor: "Canvas" }}
-            sandbox="allow-scripts allow-forms allow-popups allow-downloads"
-            inert={revision === next}
-            aria-hidden={revision === next ? true : undefined}
-            onLoad={(event) => {
-              const restore = revision === next ? scroll.current : restoreOnLoad.current;
-              restoreOnLoad.current = null;
-              if (restore === null) {
-                if (revision === next) reveal(revision);
-                return;
+          <Fragment key={revision.key}>
+            <iframe
+              name={
+                window.desktopBridge?.videoCast
+                  ? `t3-document-${frameName}-${revision === next ? "next" : "shown"}`
+                  : undefined
               }
-              const page = event.currentTarget.contentWindow;
-              if (page !== null) {
-                postMessageFrom(view, page, filePreviewRestoreScrollMessage(restore));
-              }
-            }}
-          />
+              ref={revision === next ? nextFrame : shownFrame}
+              src={revision.src}
+              title={props.title}
+              className="absolute inset-0 size-full border-0"
+              style={{ backgroundColor: "Canvas" }}
+              sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+              inert={revision === next}
+              aria-hidden={revision === next ? true : undefined}
+              onLoad={(event) => {
+                const restore = revision === next ? scroll.current : restoreOnLoad.current;
+                restoreOnLoad.current = null;
+                if (restore === null) {
+                  if (revision === next) reveal(revision);
+                  return;
+                }
+                const page = event.currentTarget.contentWindow;
+                if (page !== null) {
+                  postMessageFrom(view, page, filePreviewRestoreScrollMessage(restore));
+                }
+              }}
+            />
+            <HtmlVideoCast
+              frameRef={revision === next ? nextFrame : shownFrame}
+              visible={revision !== next}
+              src={props.src}
+            />
+          </Fragment>
         ),
       )}
     </div>
@@ -421,6 +438,7 @@ export function HtmlRenderDocument(props: {
     if (selection) handleSelection(props.onAskInSideChat?.(selection.text));
   };
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
+  const frameName = useId();
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
     () =>
@@ -606,6 +624,7 @@ export function HtmlRenderDocument(props: {
     <>
       <iframe
         ref={frameRef}
+        name={window.desktopBridge?.videoCast ? `t3-document-${frameName}` : undefined}
         src={src}
         title={props.title}
         // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
@@ -632,6 +651,11 @@ export function HtmlRenderDocument(props: {
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
+      />
+      <HtmlVideoCast
+        frameRef={frameRef}
+        src={props.src}
+        reserveCorner={props.containScroll === true}
       />
       {(props.onCite || props.onAskInSideChat) && selection ? (
         <AssistantSelectionMenu

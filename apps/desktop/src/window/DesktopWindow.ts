@@ -23,6 +23,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import htmlVideoPage from "../cast/htmlVideoPage.js?raw";
 import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
@@ -509,6 +510,18 @@ function syncWindowAppearance(
 
 type RevealSubscription = (listener: () => void) => void;
 
+// Observe only the sandboxed document viewers created by our renderer. The script
+// gets ordinary page permissions, never a preload or a desktop IPC endpoint.
+function observeDocumentVideos(contents: Electron.WebContents) {
+  contents.on("frame-created", (_event, { frame }) => {
+    if (!frame || frame.parent !== contents.mainFrame) return;
+    frame.on("dom-ready", () => {
+      if (frame.isDestroyed() || frame.detached || !frame.name.startsWith("t3-document-")) return;
+      void frame.executeJavaScript(htmlVideoPage).catch(() => {});
+    });
+  });
+}
+
 function bindFirstRevealTrigger(
   subscribers: readonly RevealSubscription[],
   reveal: () => void,
@@ -756,6 +769,7 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
+    observeDocumentVideos(window.webContents);
     window.webContents.on("dom-ready", () => {
       void trackHostComposition(window.webContents).catch(() => {});
     });
@@ -1009,6 +1023,7 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
+      observeDocumentVideos(popout.webContents);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);

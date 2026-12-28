@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  VideoCastEvent,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -128,6 +129,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
+  videoCast: {
+    send: (session, command) =>
+      ipcRenderer.invoke(IpcChannels.VIDEO_CAST_COMMAND, { session, command }),
+    listen: (session, receive) => {
+      const handler = (_event: Electron.IpcRendererEvent, key: string, data: VideoCastEvent) => {
+        if (key === session) receive(data);
+      };
+      ipcRenderer.on(IpcChannels.VIDEO_CAST_EVENT, handler);
+      return () => {
+        ipcRenderer.off(IpcChannels.VIDEO_CAST_EVENT, handler);
+      };
+    },
+  },
   restartAudioService: () => ipcRenderer.invoke(IpcChannels.RESTART_AUDIO_SERVICE_CHANNEL),
   setNotificationBadge: (badge) =>
     ipcRenderer.invoke(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, badge),

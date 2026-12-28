@@ -53,6 +53,7 @@ import { cn } from "~/lib/utils";
 import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
+import { VideoCastButton } from "../media/VideoCastButton";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { previewFailureText } from "./previewFailureMessages";
@@ -528,7 +529,10 @@ export function AttachmentFilePreview(props: {
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
     <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
   ) : kind === "video" ? (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
+    <div
+      data-cast-player=""
+      className="relative flex min-h-0 flex-1 items-center justify-center bg-black"
+    >
       <video
         ref={attachVideo}
         controls
@@ -537,6 +541,17 @@ export function AttachmentFilePreview(props: {
         aria-label={props.name}
         className="max-h-full max-w-full"
         onError={() => setError(gt`Unable to load video.`)}
+      />
+      <VideoCastButton
+        key={attachmentId ?? props.name}
+        source={{
+          kind: "video",
+          name: props.name,
+          src: url,
+          ...(!props.file && props.asset && resource
+            ? { asset: { environmentId: props.asset.environmentId, resource } }
+            : {}),
+        }}
       />
     </div>
   ) : kind === "image" ? (

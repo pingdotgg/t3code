@@ -11,6 +11,7 @@ import { focusFullscreenVideo } from "../../lib/videoFullscreenFocus";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
+import { VideoCastButton } from "./VideoCastButton";
 
 interface MediaVideoPlayerProps {
   readonly src: string | null;
@@ -32,6 +33,7 @@ interface MediaVideoPlayerProps {
     | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
+  readonly castSource?: MediaActionSource | undefined;
 }
 
 export function MediaVideoPlayer({
@@ -52,6 +54,7 @@ export function MediaVideoPlayer({
   onNaturalDimensions,
   onRetry,
   actionsSource,
+  castSource,
 }: MediaVideoPlayerProps) {
   const gt = useGT();
   const [playbackSource, setPlaybackSource] = useState<{
@@ -158,6 +161,7 @@ export function MediaVideoPlayer({
       className={cn("relative inline-block align-middle", className)}
       style={style}
       data-markdown-copy={copyMarkdown}
+      data-cast-player=""
     >
       {failed && !onOpen ? (
         <span
@@ -243,6 +247,12 @@ export function MediaVideoPlayer({
             <PlayIcon aria-hidden className="size-4 fill-current" />
           </span>
         </button>
+      ) : null}
+      {src && !onOpen && !failed ? (
+        <VideoCastButton
+          key={sourceRevision ?? label}
+          source={castSource ?? actionsSource ?? { kind: "video", name: label, src }}
+        />
       ) : null}
     </span>
   );
