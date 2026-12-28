@@ -1,3 +1,4 @@
+import type { PreviewDownload } from "./previewDownload";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -56,7 +57,9 @@ export default function OfficeViewer(
     { type: "epub-page" }
   > | null>(null);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
+  const [downloadFailed, setDownloadFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<PreviewDownload | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
   const pendingPages = useRef(new Set<string>());
@@ -102,7 +105,6 @@ export default function OfficeViewer(
           ),
         30_000,
       );
-    if (!props.allowLargeFile) timerRef.current = startTimeout();
     submitPassword.current = (password) => {
       timerRef.current = startTimeout();
       worker.postMessage({ type: "unlock", password }, []);
@@ -152,17 +154,18 @@ export default function OfficeViewer(
       props.src,
       controller.signal,
       props.allowLargeFile ? Infinity : officePreviewDownloadLimit(props.kind),
-      { sizeBytes: props.sizeBytes },
+      { sizeBytes: props.sizeBytes, onProgress: setProgress },
     )
       .then((bytes) => {
         if (!controller.signal.aborted) {
-          if (props.allowLargeFile) timerRef.current = startTimeout();
+          timerRef.current = startTimeout();
           setFileSize(bytes.byteLength);
           worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
         }
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
+        setDownloadFailed(true);
         setDownloadTooLarge(previewDownloadFailure(cause));
         fail(
           previewErrorText(cause, readMessages()(msg("Could not read this file.")), readMessages()),
@@ -194,6 +197,8 @@ export default function OfficeViewer(
         onLoadAnyway={props.allowLargeFile ? undefined : props.onLoadAnyway}
       />
     );
+  if (error && downloadFailed)
+    return <FileSurfaceFailure message={error} onRetry={props.onRetry} />;
   if (error)
     return (
       <div
@@ -397,7 +402,7 @@ export default function OfficeViewer(
           )}
         </>
       ) : (
-        <FileSurfaceLoading />
+        <FileSurfaceLoading progress={progress} />
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { trackDownload, type DownloadProgress } from "@t3tools/client-runtime/download-progress";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
@@ -240,7 +241,28 @@ async function downloadWebLink(uri: string, file: ExpoFile, signal: AbortSignal)
   }
 }
 
+async function downloadPreviewFile(
+  url: string,
+  file: ExpoFile,
+  signal: AbortSignal,
+  publish?: (progress: DownloadProgress) => void,
+) {
+  const { File } = await import("expo-file-system");
+  const meter = publish && trackDownload(signal, publish);
+  try {
+    await File.downloadFileAsync(url, file, {
+      signal,
+      ...(meter
+        ? { onProgress: ({ bytesWritten, totalBytes }) => meter.update(bytesWritten, totalBytes) }
+        : {}),
+    });
+  } finally {
+    meter?.stop();
+  }
+}
+
 export async function openAttachmentInViewer(input: {
+  readonly onProgress?: (progress: DownloadProgress) => void;
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
@@ -256,7 +278,7 @@ export async function openAttachmentInViewer(input: {
     } else if (input.webLink) {
       await downloadWebLink(input.uri, cached.file, input.signal);
     } else {
-      await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
+      await downloadPreviewFile(input.uri, cached.file, input.signal, input.onProgress);
     }
     if (input.signal.aborted) return;
     const endHandoff = beginForegroundHandoff();
@@ -282,9 +304,9 @@ export async function downloadAttachmentForPreview(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
+  readonly onProgress?: (progress: DownloadProgress) => void;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
-  const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
   try {
     if (input.signal.aborted) {
@@ -309,7 +331,7 @@ export async function downloadAttachmentForPreview(input: {
         await cached.file.write(Uint8Array.from(bytes));
       }
     } else {
-      await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
+      await downloadPreviewFile(input.url, cached.file, input.signal, input.onProgress);
     }
     if (input.signal.aborted) {
       cached.preview.dispose();

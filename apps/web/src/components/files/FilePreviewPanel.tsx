@@ -116,6 +116,8 @@ import {
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
+import { downloadResponse } from "./downloadResponse";
+import { withDownloadToast } from "./fileDownloadToast";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
@@ -496,19 +498,21 @@ function WorkspaceFileSaveAction(props: {
       disabled={saving}
       onPress={() => {
         setSaving(true);
-        void (async () => {
+        void withDownloadToast(m, m(msg("Downloading file…")), async (download) => {
           const url = await refreshAssetUrl();
           if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
-          const response = await fetch(url);
+          const response = await fetch(url, { signal: download.signal });
           if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
           // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
-          const downloadUrl = URL.createObjectURL(await response.blob());
+          const file = await downloadResponse(response, download).blob();
+          download.signal.throwIfAborted();
+          const downloadUrl = URL.createObjectURL(file);
           setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
           const anchor = document.createElement("a");
           anchor.href = downloadUrl;
           anchor.download = props.name.split(/[\\/]/).at(-1) || props.name;
           anchor.click();
-        })()
+        })
           .catch((cause: unknown) =>
             toastManager.add({
               type: "error",

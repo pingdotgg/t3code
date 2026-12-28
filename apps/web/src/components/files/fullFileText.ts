@@ -1,3 +1,4 @@
+import { type DownloadProgress, trackDownload } from "@t3tools/client-runtime/download-progress";
 import { useAtomValue } from "@effect/atom-react";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import * as Effect from "effect/Effect";
@@ -85,28 +86,51 @@ const decodeText = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>) =>
   });
 
 /** A file's text so far, at most once per interval, ending at its whole text or past a cap. */
-export const downloadText = (src: string) =>
-  HttpClient.get(src).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.map((response) => response.stream),
-    Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
-    // The asset token is a path segment, which span URL redaction keeps.
-    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-    Stream.unwrap,
-    decodeText,
-    Stream.scan(
-      () => EMPTY,
-      (file, part) => (typeof part === "string" ? append(part, file) : append(part.whole)),
-    ),
-    Stream.takeUntil(tooLarge),
-    Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SWAP_INTERVAL),
-    Stream.map((swaps) => swaps[swaps.length - 1]!),
-  );
+export const downloadText = (src: string, publish?: (value: DownloadProgress) => void) =>
+  Stream.suspend(() => {
+    const meter = publish ? trackDownload(undefined, publish) : undefined;
+    let received = 0;
+    return HttpClient.get(src).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.map((response) => {
+        const encoding = response.headers["content-encoding"];
+        const total =
+          !encoding || encoding === "identity"
+            ? Number(response.headers["content-length"])
+            : undefined;
+        return response.stream.pipe(
+          Stream.tap((chunk) =>
+            Effect.sync(() => {
+              received += chunk.byteLength;
+              meter?.update(received, total);
+            }),
+          ),
+        );
+      }),
+      Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+      // The asset token is a path segment, which span URL redaction keeps.
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Stream.unwrap,
+      decodeText,
+      Stream.scan(
+        () => EMPTY,
+        (file, part) => (typeof part === "string" ? append(part, file) : append(part.whole)),
+      ),
+      Stream.takeUntil(tooLarge),
+      Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SWAP_INTERVAL),
+      Stream.map((swaps) => swaps[swaps.length - 1]!),
+      Stream.ensuring(Effect.sync(() => meter?.stop())),
+    );
+  });
+
+export const fullFileProgress = Atom.family((_src: string) =>
+  Atom.make<DownloadProgress | null>(null),
+);
 
 /** `src` is the asset URL with its revision, so a changed file downloads again. */
 const fullFileTextAtom = Atom.family((src: string) =>
   connectionAtomRuntime
-    .atom(downloadText(src))
+    .atom((get) => downloadText(src, (progress) => get.set(fullFileProgress(src), progress)))
     .pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-text:${src}`)),
 );
 

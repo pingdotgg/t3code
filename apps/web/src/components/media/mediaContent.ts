@@ -1,6 +1,7 @@
 import { type M, getMessages, msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { downloadResponse, type FileDownload } from "../files/downloadResponse";
 import { base64Bytes } from "~/lib/base64";
 
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
@@ -55,9 +56,12 @@ function readDataUrlBlob(src: string, m: M): Blob {
   }
 }
 
-async function fetchMediaBlob(src: string): Promise<Blob> {
-  const response = await fetch(src).catch(() => null);
-  if (response?.ok) return response.blob();
+async function fetchMediaBlob(src: string, download?: FileDownload): Promise<Blob> {
+  const response = await (download ? fetch(src, { signal: download.signal }) : fetch(src)).catch(
+    () => null,
+  );
+  download?.signal.throwIfAborted();
+  if (response?.ok) return downloadResponse(response, download).blob();
   // An <img> can show media that fetch() may not read (CORS, CSP, cookies); desktop reads it natively.
   const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
   const native =
@@ -81,10 +85,10 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   );
 }
 
-export async function readMediaBlob(src: string): Promise<Blob> {
+export async function readMediaBlob(src: string, download?: FileDownload): Promise<Blob> {
   const m = await getMessages();
   if (/^data:/i.test(src)) return readDataUrlBlob(src, m);
-  const blob = await fetchMediaBlob(src);
+  const blob = await fetchMediaBlob(src, download);
   if (blob.type.split(";", 1)[0] === "text/html") {
     throw new Error(
       (await getMessages())(
@@ -95,8 +99,14 @@ export async function readMediaBlob(src: string): Promise<Blob> {
   return blob;
 }
 
-export async function downloadMedia(src: string, name: string): Promise<void> {
-  const url = URL.createObjectURL(await readMediaBlob(src));
+export async function downloadMedia(
+  src: string,
+  name: string,
+  download?: FileDownload,
+): Promise<void> {
+  const blob = await readMediaBlob(src, download);
+  download?.signal.throwIfAborted();
+  const url = URL.createObjectURL(blob);
   try {
     const anchor = document.createElement("a");
     anchor.href = url;

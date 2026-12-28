@@ -1,3 +1,7 @@
+import {
+  type DownloadProgress,
+  withDownloadProgress,
+} from "@t3tools/client-runtime/download-progress";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   errorDisplayMessage,
@@ -59,6 +63,7 @@ async function readAttachmentText(
   key: AttachmentTextKey,
   signal: AbortSignal,
   newUrl: string | null,
+  update: (received: number, total?: number) => void,
 ) {
   if (isLocalUri(key.uri)) {
     return readFilePreviewResponse({ ok: true, body: new File(key.uri).readableStream() }, signal);
@@ -82,7 +87,7 @@ async function readAttachmentText(
   });
   // The size of a host file can be out of date, but an attachment never changes.
   const size = key.resource._tag === "attachment" ? key.sizeBytes : 0;
-  return readFilePreviewResponse(response, signal, size);
+  return readFilePreviewResponse(response, signal, size, update);
 }
 
 class AttachmentTextReadError extends Schema.TaggedError<AttachmentTextReadError>()(
@@ -94,18 +99,29 @@ class AttachmentTextReadError extends Schema.TaggedError<AttachmentTextReadError
   },
 ) {}
 
+export const attachmentProgress = Atom.family((_uri: string | null) =>
+  Atom.make<DownloadProgress | null>(null),
+);
+
 // Plain-object keys compare structurally (Effect `Equal`/`Hash`). Unmounting the
 // last reader interrupts the read, which aborts the fetch.
 export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
-  Atom.make(
+  Atom.make((get) =>
     Effect.tryPromise({
-      try: (signal) =>
-        downloadWithRetry((newUrl) => readAttachmentText(key, signal, newUrl), {
+      try: (signal) => {
+        const progress = attachmentProgress(key.uri);
+        return withDownloadProgress(
           signal,
-          canRetry: () => !isLocalUri(key.uri),
-          refresh: async () =>
-            key.environmentId && refreshAssetUrl(key.environmentId, key.resource, signal),
-        }),
+          (value) => get.set(progress, value),
+          (update) =>
+            downloadWithRetry((newUrl) => readAttachmentText(key, signal, newUrl, update), {
+              signal,
+              canRetry: () => !isLocalUri(key.uri),
+              refresh: async () =>
+                key.environmentId && refreshAssetUrl(key.environmentId, key.resource, signal),
+            }),
+        );
+      },
       catch: (cause) =>
         new AttachmentTextReadError({
           ...(cause instanceof Error
@@ -260,6 +276,7 @@ export function useAttachmentDocument(input: {
   return {
     kind: openNative ? ("unsupported" as const) : kind,
     ...presentation,
+    progress: attachmentProgress(uri),
     uri,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
     resource,

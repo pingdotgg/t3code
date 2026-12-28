@@ -1,9 +1,14 @@
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
-import { useAtomValue } from "@effect/atom-react";
+import {
+  type DownloadProgress,
+  withDownloadProgress,
+} from "@t3tools/client-runtime/download-progress";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   downloadError,
   downloadWithRetry,
   filePreviewResponseSize,
+  readFilePreviewResponse,
 } from "@t3tools/client-runtime/file-preview";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -43,6 +48,7 @@ import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import {
   ExternalFilePreview,
+  FileDownloadStatus,
   FittedImage,
   SystemFilePreview,
   urlMenuItems,
@@ -59,7 +65,15 @@ class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("Att
   cause: Schema.Defect(),
 }) {}
 
-async function readText(url: string, ranged: boolean, fresh: boolean, signal: AbortSignal) {
+const textProgress = Atom.family((_url: string) => Atom.make<DownloadProgress | null>(null));
+
+async function readText(
+  url: string,
+  ranged: boolean,
+  fresh: boolean,
+  signal: AbortSignal,
+  update: (received: number, total?: number) => void,
+) {
   const response = await fetch(url, {
     signal,
     headers: {
@@ -67,6 +81,9 @@ async function readText(url: string, ranged: boolean, fresh: boolean, signal: Ab
       ...(fresh ? { "Cache-Control": "no-cache" } : {}),
     },
   });
+  if (response.body && typeof response.body.getReader === "function") {
+    return readFilePreviewResponse(response, signal, filePreviewResponseSize(response), update);
+  }
   const bytes = new Uint8Array(await response.arrayBuffer());
   // Android keeps the start of a cut download, and can return only that part the next time.
   const size = Math.min(filePreviewResponseSize(response) ?? 0, FILE_TEXT_PREVIEW_MAX_BYTES + 1);
@@ -79,13 +96,23 @@ async function readText(url: string, ranged: boolean, fresh: boolean, signal: Ab
 }
 
 const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>
-  Atom.make(
+  Atom.make((get) =>
     Effect.tryPromise({
       // Not with a new address: that one changes `key.url`, which starts another read.
-      try: (signal) =>
-        downloadWithRetry((_, isRetry) => readText(key.url, key.ranged, isRetry, signal), {
+      try: (signal) => {
+        const progress = textProgress(key.url);
+        return withDownloadProgress(
           signal,
-        }),
+          (value) => get.set(progress, value),
+          (update) =>
+            downloadWithRetry(
+              (_, isRetry) => readText(key.url, key.ranged, isRetry, signal, update),
+              {
+                signal,
+              },
+            ),
+        );
+      },
       catch: (cause) =>
         new AttachmentTextError({
           message: cause instanceof Error ? cause.message : mNow(msg("Could not read this file.")),
@@ -304,7 +331,10 @@ function AttachmentText(props: {
   const setWordWrap = (update: (current: boolean) => boolean) =>
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const [url, setUrl] = useState(props.url);
-  const result = useAtomValue(attachmentTextAtom({ url, ranged: props.ranged }));
+  const atom = attachmentTextAtom({ url, ranged: props.ranged });
+  const result = useAtomValue(atom);
+  const progress = useAtomValue(textProgress(url));
+  const retry = useAtomRefresh(atom);
   const content = AsyncResult.getOrElse(result, () => null);
   const readError = Option.getOrNull(AsyncResult.error(result))?.cause;
   // A URL minted again, as after a reconnect, loads only a text that is not shown yet.
@@ -379,8 +409,11 @@ function AttachmentText(props: {
               icon="exclamationmark.triangle"
               title={m(msg("Couldn't show this file"))}
               detail={formatQueryError(result.cause, m)}
+              onRetry={retry}
             />
           )
+        ) : progress ? (
+          <FileDownloadStatus progress={progress} />
         ) : (
           <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
         )

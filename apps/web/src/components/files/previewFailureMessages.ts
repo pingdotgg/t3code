@@ -11,6 +11,7 @@ const PREVIEW_FAILURE_MESSAGES = {
   ...ZIP_ERROR_MESSAGES,
   "file-load-failed": msg("The file could not be loaded. Close it and try again."),
   "file-unavailable": msg("The file is unavailable."),
+  "download-cancelled": msg("Download cancelled"),
   "document-unavailable": msg("This file is unavailable."),
   "document-too-large": msg("This file is too large to preview."),
   "preview-failed": msg("Could not preview this file."),

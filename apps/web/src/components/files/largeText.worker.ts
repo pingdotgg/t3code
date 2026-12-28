@@ -1,3 +1,4 @@
+import { trackDownload } from "@t3tools/client-runtime/download-progress";
 import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
@@ -107,6 +108,7 @@ function decodeUtf16Chunk(decoder: TextDecoder, bytes?: Uint8Array<ArrayBuffer>)
 async function* textChunks(
   reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
   limit: number,
+  onChunk: (size: number) => void,
 ) {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let length = 0;
@@ -115,6 +117,7 @@ async function* textChunks(
     if (next.done) break;
     parts.push(next.value);
     length += next.value.length;
+    onChunk(length);
   }
   if (!parts.length) return;
   const prefix =
@@ -137,6 +140,7 @@ async function* textChunks(
     const next = await reader.read();
     if (next.done) break;
     chunk = next.value;
+    onChunk(downloaded + chunk.length);
   }
   if (decoder) decodeUtf16Chunk(decoder);
 }
@@ -167,7 +171,15 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     throw new PreviewError({ code: "document-too-large", sizeBytes: total });
   }
   const reader = response.body.getReader();
-  const stream = textChunks(reader, limit);
+  const meter =
+    input.src && !input.src.startsWith("blob:")
+      ? trackDownload(
+          undefined,
+          (progress) => reply({ type: "progress", progress }),
+          total ?? input.sizeBytes,
+        )
+      : undefined;
+  const stream = textChunks(reader, limit, (size) => meter?.update(size));
   let state = 0;
   let fieldStart = true;
   let cr = false;
@@ -343,6 +355,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     meta();
     await page(0);
   } finally {
+    meter?.stop();
     void reader.cancel().catch(() => undefined);
   }
 }

@@ -1,3 +1,9 @@
+import {
+  type DownloadProgress,
+  downloadDetails,
+  trackDownload,
+} from "@t3tools/client-runtime/download-progress";
+import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -6,7 +12,7 @@ import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
@@ -64,6 +70,7 @@ export function ExternalFilePreview(props: {
   readonly detail: string;
   /** Replaces Open in Safari with the caller's own way to open the file. */
   readonly onOpen?: () => void;
+  readonly onRetry?: () => void;
 }) {
   const { url, onOpen } = props;
   const m = useMessages();
@@ -81,7 +88,10 @@ export function ExternalFilePreview(props: {
     >
       <ListMessage icon={props.icon} title={props.title} detail={props.detail} />
       {url === null ? null : (
-        <View layout={{ flexDirection: "row", gap: 12 }}>
+        <View
+          layout={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 12 }}
+        >
+          {props.onRetry ? <Button label={m(msg("Try again"))} onPress={props.onRetry} /> : null}
           {onOpen ? (
             <Button
               label={m(msg({ context: "verb, opens a file" })`Open`)}
@@ -117,6 +127,61 @@ export function openElsewhereHint(resolve: MessageResolver): string {
     : resolve(msg("Open it in Safari or share it to another app."));
 }
 
+export function FileDownloadStatus(props: {
+  readonly progress: DownloadProgress;
+  readonly detail?: string | null;
+  readonly onCancel?: () => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { amount, percent, fraction, speed } = downloadDetails(props.progress, m);
+  return (
+    <View
+      layout={{
+        flex: 1,
+        justifyContent: "center",
+        alignItems: "center",
+        gap: 12,
+        paddingLeft: 24,
+        paddingRight: 24,
+      }}
+    >
+      <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+        {m(msg("Downloading file…"))}
+      </Text>
+      <Text fontSize={13} color={theme.muted} textAlign="center">
+        {[amount, speed, percent].filter(Boolean).join(" · ")}
+      </Text>
+      {fraction !== null ? (
+        <View
+          layout={{
+            width: "100%",
+            maxWidth: 260,
+            height: 4,
+            flexDirection: "row",
+            overflow: "hidden",
+          }}
+          style={{ background: theme.subtle, cornerRadius: 2 }}
+        >
+          <View
+            layout={{ flex: fraction }}
+            style={{ background: theme.primary, cornerRadius: 2 }}
+          />
+          <View layout={{ flex: 1 - fraction }} />
+        </View>
+      ) : null}
+      {props.detail ? (
+        <Text fontSize={12} color={theme.muted} textAlign="center">
+          {props.detail}
+        </Text>
+      ) : null}
+      {props.onCancel && (
+        <Button label={m(msg("Cancel"))} tone="secondary" compact onPress={props.onCancel} />
+      )}
+    </View>
+  );
+}
+
 const SYSTEM_VIEWER_MAX_BYTES = 50 * 1024 * 1024;
 
 /**
@@ -130,12 +195,16 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
   const [state, setState] = useState<"opening" | "opened" | { readonly error: string | null }>(
     "opening",
   );
+  const [progress, setProgress] = useState<DownloadProgress | null>(null);
+  const active = useRef<AbortController | null>(null);
   const opening = state === "opening";
   const cached = useRef<string | null>(null);
   const path = `${directory}/${name.split(/[\\/]/).at(-1)?.trim() || "file"}`;
   useEffect(() => {
     if (!opening || url === null) return;
     const controller = new AbortController();
+    active.current = controller;
+    const meter = trackDownload(controller.signal, setProgress);
     void (async () => {
       try {
         // Open pressed again: the first download stays cached until this screen unmounts.
@@ -155,21 +224,33 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
         const response = await platformFetch(url, { signal: controller.signal });
         if (!response.ok)
           throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
-        const bytes = await readBoundedResponseBytes(response, SYSTEM_VIEWER_MAX_BYTES, () =>
-          controller.abort(),
+        const total = filePreviewResponseSize(response);
+        meter.update(0, total);
+        const bytes = await readBoundedResponseBytes(
+          response,
+          SYSTEM_VIEWER_MAX_BYTES,
+          () => controller.abort(),
+          (received) => meter.update(received, total),
         );
+        meter.stop();
         if (bytes === null) {
           setState({ error: m(msg("This file is too large to preview.")) });
           return;
         }
+        if (controller.signal.aborted) return;
+        if (total !== undefined && bytes.byteLength < total)
+          throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
         await t3Platform().writeCacheFileBytes(path, bytes.buffer);
         cached.current = path;
         if (controller.signal.aborted) return;
         previewCacheFile(path, name);
         setState("opened");
-      } catch (error: unknown) {
+      } catch {
         if (controller.signal.aborted) return;
-        setState({ error: error instanceof Error ? error.message : null });
+        setState({ error: m(msg("The file could not be loaded. Reconnect and try again.")) });
+      } finally {
+        meter.stop();
+        if (!controller.signal.aborted) setProgress(null);
       }
     })();
     return () => controller.abort();
@@ -181,6 +262,17 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
         .catch(() => undefined),
     [directory],
   );
+  if (opening && progress)
+    return (
+      <FileDownloadStatus
+        progress={progress}
+        onCancel={() => {
+          active.current?.abort();
+          setProgress(null);
+          setState({ error: m(msg("Download cancelled")) });
+        }}
+      />
+    );
   if (opening) return <ListMessage icon="ellipsis" title={m(msg("Opening in file viewer..."))} />;
   if (state !== "opened") {
     return (
@@ -188,6 +280,10 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
         url={url}
         icon="exclamationmark.triangle"
         title={m(msg("Could not open document"))}
+        onRetry={() => {
+          setProgress(null);
+          setState("opening");
+        }}
         detail={
           state.error ??
           m(
@@ -332,6 +428,7 @@ async function readBoundedResponseBytes(
   response: Response,
   maxBytes: number,
   abort: () => void,
+  onProgress?: (received: number) => void,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
   if (response.body && typeof response.body.getReader === "function") {
     const reader = response.body.getReader();
@@ -351,6 +448,7 @@ async function readBoundedResponseBytes(
           return null;
         }
         chunks.push(value);
+        onProgress?.(received);
       }
     } finally {
       if (finished) reader.releaseLock();

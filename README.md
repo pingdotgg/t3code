@@ -138,6 +138,12 @@ Expand **Tasks** above the composer to see what’s in progress. Click the perce
 
 ![Live checklist](./docs/screenshots/ak-dark-tasks.png)
 
+### Remote file transfers
+
+Open a file on a connected host to see bytes received and transfer speed. When the host provides a total, the preview also shows a percentage. Cancel an in-progress transfer or retry a failed one.
+
+![Remote file transfers](./docs/screenshots/ak-dark-download.png)
+
 ### Build history
 
 Follow current work above the composer. Open **Thread details → Build history** to review completed runs and expand their lanes.

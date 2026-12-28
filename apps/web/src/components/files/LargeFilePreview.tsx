@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { FileTransferStatus } from "./fileSurfaceChrome";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
@@ -6,7 +8,12 @@ import { useEffect, useEffectEvent, useImperativeHandle, type RefObject } from "
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { LargeTextPreview } from "./LargeTextPreview";
-import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
+import {
+  fullFileProgress,
+  countLineBreaks,
+  useFullFileMarkdown,
+  useFullFileText,
+} from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 
@@ -50,6 +57,21 @@ function estimatedLines(preview: string, sizeBytes: number): number {
   return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
 }
 
+function FullTextProgress(props: { readonly src: string; readonly sizeBytes: number }) {
+  const progress = useAtomValue(fullFileProgress(props.src));
+  if (!progress) return null;
+  const totalBytes =
+    progress.totalBytes ??
+    (props.sizeBytes > 0 && props.sizeBytes >= progress.receivedBytes
+      ? props.sizeBytes
+      : undefined);
+  return (
+    <div className="shrink-0 border-b border-border/60 px-3 py-2">
+      <FileTransferStatus progress={{ ...progress, totalBytes }} />
+    </div>
+  );
+}
+
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   const file = useFullFileText(props.src, props.preview);
   const isDone = typeof file === "object" && file.done;
@@ -63,6 +85,7 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
   return (
     <>
+      {!file.done && <FullTextProgress src={props.src} sizeBytes={props.sizeBytes} />}
       <CopyText copyContents={props.copyContents} text={file.done ? file.text : null} />
       {props.markdownCwd !== null ? (
         <MarkdownText {...props} markdownCwd={props.markdownCwd} file={file} />

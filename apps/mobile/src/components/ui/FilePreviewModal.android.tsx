@@ -1,8 +1,10 @@
+import type { DownloadProgress } from "@t3tools/client-runtime/download-progress";
+import { FileDownloadStatus } from "../../features/files/FilePreviewFeedback";
 import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useState } from "react";
 import { Modal, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -120,6 +122,7 @@ function DocumentPreview(props: {
 }) {
   const gt = useGT();
   const { uri, name } = props.source;
+  const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
@@ -141,6 +144,7 @@ function DocumentPreview(props: {
           (props.source.kind === "pdf" ? "application/pdf" : "application/octet-stream"),
       },
       signal: controller.signal,
+      onProgress: setProgress,
       webLink: props.source.webLink,
     };
     const opened = openAttachmentInViewer(input);
@@ -163,6 +167,7 @@ function DocumentPreview(props: {
           <Text className="text-foreground-muted" numberOfLines={2}>
             {name ?? gt`Document`}
           </Text>
+          {progress && <FileDownloadStatus progress={progress} />}
           <View className="items-end">
             <Button label={gt`Cancel`} tone="text" onPress={props.onRequestClose} />
           </View>

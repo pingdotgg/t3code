@@ -34,7 +34,7 @@ export function AttachmentDocumentBody(props: {
     | "retry"
     | "revision"
   > &
-    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
+    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents" | "progress">>;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly onCite?: ((text: string) => boolean) | undefined;
@@ -63,7 +63,7 @@ export function AttachmentDocumentBody(props: {
   }
   // ZIP text entries are read into memory and have no file URI.
   if (document.needsText ? !document.content : !document.uri) {
-    return <FilePreviewLoading message={gt`Loading file...`} />;
+    return <FilePreviewLoading message={gt`Loading file...`} progress={document.progress} />;
   }
   if (document.needsText && document.content) {
     const { content, table } = document;

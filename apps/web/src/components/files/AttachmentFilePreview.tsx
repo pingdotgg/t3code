@@ -1,3 +1,7 @@
+import { type FileDownload, downloadResponse } from "./downloadResponse";
+import { withDownloadToast } from "./fileDownloadToast";
+import { withPreviewProgress, type PreviewDownload } from "./previewDownload";
+import { isPreviewError } from "./previewFailure";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -264,6 +268,7 @@ export function AttachmentFilePreview(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
   }, [props.file, props.name, revision]);
   const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
+  const [progress, setProgress] = useState<PreviewDownload | null>(null);
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
@@ -293,27 +298,40 @@ export function AttachmentFilePreview(props: {
       const { signal } = controller;
       const result = file
         ? await readFilePreviewResponse({ ok: true, body: file.stream() }, signal)
-        : await downloadWithRetry(
-            async (_, isRetry) =>
-              readFilePreviewResponse(
-                await fetch(url, {
+        : await withPreviewProgress(signal, setProgress, (signal, update) =>
+            downloadWithRetry(
+              async (_, isRetry) =>
+                readFilePreviewResponse(
+                  await fetch(url, {
+                    signal,
+                    ...(props.sizeBytes > 0
+                      ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
+                      : {}),
+                    cache: revision === 0 && !isRetry ? "default" : "reload",
+                  }),
                   signal,
-                  ...(props.sizeBytes > 0
-                    ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
-                    : {}),
-                  cache: revision === 0 && !isRetry ? "default" : "reload",
-                }),
-                signal,
-              ),
-            { signal },
+                  0,
+                  (received, total) =>
+                    update(
+                      received,
+                      total ??
+                        (props.sizeBytes > 0
+                          ? Math.min(props.sizeBytes, FILE_TEXT_PREVIEW_MAX_BYTES + 1)
+                          : undefined),
+                    ),
+                ),
+              { signal },
+            ),
           );
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
         setContentError(
-          isFilePreviewDecodeError(cause)
-            ? cause
-            : (thrownErrorMessage(cause, readMessages()) ??
+          isPreviewError(cause) && cause.code === "download-cancelled"
+            ? readMessages()(msg("Download cancelled"))
+            : isFilePreviewDecodeError(cause)
+              ? cause
+              : (thrownErrorMessage(cause, readMessages()) ??
                 readMessages()(msg("Could not load this file."))),
         );
     });
@@ -378,28 +396,31 @@ export function AttachmentFilePreview(props: {
     !(delimiter && rendered) &&
     !((kind === "markdown" || kind === "mermaid") && rendered);
 
-  const readFile = async () => {
+  const readFile = async (download?: FileDownload) => {
     if (props.file) return props.file;
     const target = await prepareDownload();
     if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
-    const response = await fetch(target);
+    const response = await fetch(target, download ? { signal: download.signal } : {});
     if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
-    return response.blob();
+    return downloadResponse(response, download).blob();
   };
 
   const save = () => {
     setSaving(true);
-    void settlePromise(async () => {
-      const file = await readFile();
-      // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
-      const downloadUrl = URL.createObjectURL(file);
-      // Scheduled before the click so the URL is revoked even if the click throws.
-      setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
-      const anchor = document.createElement("a");
-      anchor.href = downloadUrl;
-      anchor.download = props.name;
-      anchor.click();
-    }).then((result) => {
+    void settlePromise(() =>
+      withDownloadToast(messages, messages(msg("Downloading file…")), async (download) => {
+        const file = await readFile(download);
+        download.signal.throwIfAborted();
+        // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
+        const downloadUrl = URL.createObjectURL(file);
+        // Scheduled before the click so the URL is revoked even if the click throws.
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
+        const anchor = document.createElement("a");
+        anchor.href = downloadUrl;
+        anchor.download = props.name;
+        anchor.click();
+      }),
+    ).then((result) => {
       if (!AsyncResult.isSuccess(result)) {
         const cause = Cause.squash(result.cause);
         toastManager.add({
@@ -448,7 +469,7 @@ export function AttachmentFilePreview(props: {
       wordWrap={wordWrap}
     />
   ) : !url || (needsText && !content && !unsupported) ? (
-    <FileSurfaceLoading />
+    <FileSurfaceLoading progress={progress} />
   ) : needsText && content ? (
     delimiter && rendered ? (
       <LargeTextPreview
@@ -484,6 +505,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "archive" || kind === "sqlite" ? (
     <BinaryFilePreview
       key={revision}
+      sizeBytes={props.sizeBytes}
       src={url}
       name={props.name}
       kind={kind}
@@ -495,6 +517,8 @@ export function AttachmentFilePreview(props: {
     <FontFilePreview src={url} name={props.name} onLoad={handleViewerLoad} />
   ) : officeKind ? (
     <OfficeFilePreview
+      key={revision}
+      onRetry={() => setRevision((value) => value + 1)}
       src={url}
       name={props.name}
       kind={officeKind}

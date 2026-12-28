@@ -111,9 +111,27 @@ export async function downloadWithRetry<T>(
 
 /** Consume only a bounded prefix, even when a host ignores the requested HTTP range. */
 export async function readFilePreviewResponse(
-  response: Pick<Response, "ok" | "body"> & Partial<Pick<Response, "status">>,
+  response: Pick<Response, "ok" | "body"> & Partial<Pick<Response, "status" | "headers">>,
   signal: AbortSignal,
   sizeBytes = 0,
+  onProgress?: (received: number, total?: number) => void,
+) {
+  const bytes = await readPreviewBytes(
+    response,
+    signal,
+    FILE_TEXT_PREVIEW_MAX_BYTES + 1,
+    sizeBytes,
+    onProgress,
+  );
+  return decodeFilePreviewText(bytes);
+}
+
+export async function readPreviewBytes(
+  response: Pick<Response, "ok" | "body"> & Partial<Pick<Response, "status" | "headers">>,
+  signal: AbortSignal,
+  limit: number,
+  sizeBytes: number,
+  onProgress?: (received: number, total?: number) => void,
 ) {
   if (!response.ok) {
     // A streamed error body holds the connection open until GC otherwise.
@@ -124,7 +142,16 @@ export async function readFilePreviewResponse(
     );
   }
   if (signal.aborted) throw translatableError(msg("Preview cancelled."));
-  const limit = FILE_TEXT_PREVIEW_MAX_BYTES + 1;
+  const size =
+    (response.headers && response.status !== undefined
+      ? filePreviewResponseSize({
+          ok: response.ok,
+          status: response.status,
+          headers: response.headers,
+        })
+      : undefined) ?? sizeBytes;
+  const total = size > 0 ? Math.min(limit, size) : undefined;
+  onProgress?.(0, total);
   const reader = response.body?.getReader();
   if (!reader)
     throw translatableError(msg("Streaming file previews are unavailable in this runtime."));
@@ -142,6 +169,7 @@ export async function readFilePreviewResponse(
       const chunk = next.value.subarray(0, limit - length);
       chunks.push(chunk);
       length += chunk.length;
+      onProgress?.(length, total);
     }
   } finally {
     signal.removeEventListener("abort", cancel);
@@ -157,5 +185,5 @@ export async function readFilePreviewResponse(
     bytes.set(chunk, offset);
     offset += chunk.length;
   }
-  return decodeFilePreviewText(bytes);
+  return bytes;
 }

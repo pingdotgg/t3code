@@ -1,3 +1,4 @@
+import type { DownloadProgress } from "@t3tools/client-runtime/download-progress";
 import { downloadAttachmentForPreview, FileResponseMismatchError } from "./attachmentDownload";
 import { getMessages, msg } from "gt-react-native";
 
@@ -24,7 +25,11 @@ export function pdfLinkUrl(href: string, sourceUri: string): string | null {
   }
 }
 
-export async function preparePdfPreview(uri: string, signal: AbortSignal) {
+export async function preparePdfPreview(
+  uri: string,
+  signal: AbortSignal,
+  onProgress?: (progress: DownloadProgress) => void,
+) {
   if (signal.aborted) return null;
   const source = uri.split("#", 1)[0]!;
   const cached = /^(file|content):/.test(source)
@@ -33,6 +38,7 @@ export async function preparePdfPreview(uri: string, signal: AbortSignal) {
         url: source,
         attachment: { name: "preview.pdf", mimeType: "application/pdf" },
         signal,
+        ...(onProgress ? { onProgress } : {}),
       });
   if (cached === null) return null;
   try {

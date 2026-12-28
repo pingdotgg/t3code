@@ -1,3 +1,4 @@
+import { type DownloadProgress, trackDownload } from "@t3tools/client-runtime/download-progress";
 import {
   downloadError,
   downloadWithRetry,
@@ -45,17 +46,7 @@ import * as Schema from "effect/Schema";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
-import {
-  type M,
-  getMessages,
-  msg,
-  T,
-  useGT,
-  useMessages,
-  Var,
-  plural,
-  part,
-} from "gt-react-native";
+import { type M, getMessages, msg, useGT, useMessages, plural, part } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
 
@@ -66,7 +57,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { Progress } from "../../components/ui/Progress";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
@@ -83,7 +73,7 @@ import {
 import { useNewSession } from "../../state/assets";
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
-import { FilePreviewLoading } from "./FilePreviewFeedback";
+import { FileDownloadStatus, FilePreviewLoading } from "./FilePreviewFeedback";
 import { zipDownloadTimeLeft } from "./zipFile";
 
 export function isZipFile(file: { readonly name: string; readonly mimeType: string }) {
@@ -222,7 +212,7 @@ async function openArchive(bytes: ArrayBuffer, signal: AbortSignal, password?: s
 }
 
 type ArchiveState =
-  | { readonly status: "loading"; readonly receivedBytes: number; readonly timeLeft: string | null }
+  | { readonly status: "loading"; readonly progress?: DownloadProgress }
   | Awaited<ReturnType<typeof openArchive>>
   | { readonly status: "failed"; readonly failure: ZipFailure };
 
@@ -234,8 +224,6 @@ function useZipArchive(input: {
 }) {
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
-    receivedBytes: 0,
-    timeLeft: null,
   });
   const [revision, setRevision] = useState(0);
   const [loadAnyway, setLoadAnyway] = useState(false);
@@ -251,10 +239,14 @@ function useZipArchive(input: {
     controller.current = abort;
     let downloadUrl = uri;
     // oxlint-disable-next-line react/set-state-in-effect -- A new archive load resets its progress.
-    setState({ status: "loading", receivedBytes: 0, timeLeft: null });
+    setState({ status: "loading" });
+    const meter = trackDownload(
+      abort.signal,
+      (progress) => setState({ status: "loading", progress }),
+      sizeBytes,
+    );
     const load = async (newUrl: string | null, isRetry: boolean) => {
-      const startedAt = Date.now();
-      const m = await getMessages();
+      meter.update(0);
       if (sizeBytes > limit) throw new ZipFailureError({ failure: { ...TOO_LARGE, sizeBytes } });
       if (isLocal) {
         const file = new File(uri);
@@ -275,29 +267,21 @@ function useZipArchive(input: {
       }
       if (!response.ok || !response.body)
         throw downloadError(response, new ZipFailureError({ failure: NETWORK }));
+      meter.update(0, headerSize ?? sizeBytes);
       const bytes = await readArchiveBody(response.body, limit, (receivedBytes) =>
-        setState({
-          status: "loading",
-          receivedBytes,
-          timeLeft: zipDownloadTimeLeft(
-            {
-              receivedBytes,
-              totalBytes: sizeBytes,
-              elapsedMs: Date.now() - startedAt,
-            },
-            m,
-          ),
-        }),
+        meter.update(receivedBytes, headerSize ?? sizeBytes),
       );
       abort.signal.throwIfAborted();
       // A cut body can end without an error. An attachment never changes, so its own size serves too.
       if (bytes.byteLength < (headerSize ?? sizeBytes))
         throw new ZipFailureError({ failure: NETWORK });
+      meter.stop();
       return openArchive(bytes, abort.signal);
     };
     const canRetry = (cause: unknown) =>
       !isLocal && (!isZipFailureError(cause) || cause.failure.retry);
     void downloadWithRetry(load, { signal: abort.signal, canRetry, refresh })
+      .finally(meter.stop)
       .then((result) => {
         if (!abort.signal.aborted) setState(result);
       })
@@ -320,7 +304,7 @@ function useZipArchive(input: {
     unlock: (password: string) => {
       const signal = controller.current?.signal;
       if (state.status !== "locked" || !signal || signal.aborted) return;
-      setState({ status: "loading", receivedBytes: 0, timeLeft: null });
+      setState({ status: "loading" });
       void openArchive(state.bytes, signal, password).then(
         (result) => {
           if (!signal.aborted) setState(result);
@@ -438,34 +422,18 @@ function ZipArchiveHeader(props: {
 }
 
 function ZipArchiveProgress(props: {
-  readonly receivedBytes: number;
-  readonly totalBytes: number;
-  readonly timeLeft: string | null;
+  readonly progress: DownloadProgress;
   readonly onCancel: () => void;
 }) {
-  const { timeLeft } = props;
   const gt = useGT();
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const timeLeft = zipDownloadTimeLeft(
+    { ...props.progress, totalBytes: props.progress.totalBytes ?? 0 },
+    messages,
+  );
   return (
     <View className="flex-1 justify-center gap-3 bg-sheet px-8">
-      <Text className="text-xl font-t3-semibold text-foreground">
-        {props.totalBytes > 0 ? (
-          <T>
-            <Var>{formatAttachmentSize(props.receivedBytes, messages, locale)}</Var>
-            <Text className="text-xl text-foreground-muted">
-              {" "}
-              of <Var>{formatAttachmentSize(props.totalBytes, messages, locale)}</Var>
-            </Text>
-          </T>
-        ) : (
-          formatAttachmentSize(props.receivedBytes, messages, locale)
-        )}
-      </Text>
-      <Progress
-        value={props.totalBytes > 0 ? props.receivedBytes / props.totalBytes : undefined}
-        label={gt`ZIP download progress`}
-      />
+      <FileDownloadStatus progress={props.progress} />
       <Text className="text-sm text-foreground-muted">
         {timeLeft
           ? gt`Downloading the ZIP so its files can be listed. ${{ timeLeft }} on this connection.`
@@ -687,15 +655,10 @@ export function ZipArchiveView(props: {
       ) : (
         <View className="flex-1" style={{ paddingTop: headerInset }}>
           {state.status === "loading" ? (
-            props.isLocal || state.receivedBytes === 0 ? (
+            props.isLocal || !state.progress ? (
               <FilePreviewLoading message={gt`Opening ZIP...`} />
             ) : (
-              <ZipArchiveProgress
-                receivedBytes={state.receivedBytes}
-                totalBytes={props.sizeBytes}
-                timeLeft={state.timeLeft}
-                onCancel={cancel}
-              />
+              <ZipArchiveProgress progress={state.progress} onCancel={cancel} />
             )
           ) : state.status === "locked" ? (
             <FilePasswordPrompt incorrect={state.incorrect} onSubmit={unlock} />

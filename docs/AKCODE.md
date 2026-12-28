@@ -167,6 +167,12 @@ Expand **Tasks** above the composer to see what’s in progress. Click the perce
 
 ![Live checklist](./screenshots/ak-dark-tasks.png)
 
+### Remote file transfers
+
+Open a file on a connected host to see bytes received and transfer speed. When the host provides a total, the preview also shows a percentage. Cancel an in-progress transfer or retry a failed one.
+
+![Remote file transfers](./screenshots/ak-dark-download.png)
+
 <p align="center">
   <img src="./screenshots/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
 </p>

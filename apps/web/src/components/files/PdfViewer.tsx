@@ -1,3 +1,4 @@
+import type { PreviewDownload } from "./previewDownload";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -291,6 +292,7 @@ export default function PdfViewer(props: {
   );
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<PreviewDownload | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
   const allowLargeFile = props.isLocalFile || loadAnyway;
@@ -409,14 +411,15 @@ export default function PdfViewer(props: {
         controller.abort();
         void task?.destroy();
       }, 30_000);
-    let timeout = allowLargeFile ? undefined : startTimeout();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     void readBoundedDocument(src, controller.signal, allowLargeFile ? Infinity : 50 * 1024 * 1024, {
+      onProgress: setProgress,
       cache: revision > 0 ? "reload" : "default",
     })
       .then(async (bytes) => {
         controller.signal.throwIfAborted();
         setRetrying(false);
-        if (timeout === undefined) timeout = startTimeout();
+        timeout = startTimeout();
         task = openPdf(bytes);
         task.onPassword = (updatePassword: (password: string) => void, reason: number) => {
           if (controller.signal.aborted) return;
@@ -922,7 +925,7 @@ export default function PdfViewer(props: {
               }}
             />
           ) : !pdf ? (
-            <FileSurfaceLoading />
+            <FileSurfaceLoading progress={progress} />
           ) : (
             <div
               className="relative"

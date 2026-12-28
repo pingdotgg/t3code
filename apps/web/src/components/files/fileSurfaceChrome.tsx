@@ -4,6 +4,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
+import { downloadDetails, type DownloadProgress } from "@t3tools/client-runtime/download-progress";
+import type { PreviewDownload } from "./previewDownload";
 import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
@@ -84,7 +86,44 @@ export function FileSurfaceNotice(props: { readonly children: ReactNode }) {
   );
 }
 
-export function FileSurfaceLoading(props: { readonly className?: string }) {
+export function FileTransferStatus(props: {
+  readonly progress: DownloadProgress;
+  readonly onCancel?: (() => void) | undefined;
+}) {
+  const m = useMessages();
+  const gt = useGT();
+  const { amount, percent, speed } = downloadDetails(props.progress, m);
+  return (
+    <div className="flex w-full min-w-0 items-center gap-3 text-xs text-muted-foreground tabular-nums">
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <span className="font-medium text-foreground">{amount}</span>
+          <span>{[speed, percent].filter(Boolean).join(" · ")}</span>
+        </div>
+        {percent ? (
+          <div
+            role="progressbar"
+            aria-label={gt`Downloading file…`}
+            aria-valuenow={parseInt(percent, 10)}
+            className="h-1 overflow-hidden rounded-full bg-muted"
+          >
+            <div className="h-full rounded-full bg-primary" style={{ width: percent }} />
+          </div>
+        ) : null}
+      </div>
+      {props.onCancel ? (
+        <Button size="xs" variant="outline" onClick={props.onCancel}>
+          <T>Cancel</T>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function FileSurfaceLoading(props: {
+  readonly className?: string;
+  readonly progress?: PreviewDownload | null;
+}) {
   const gt = useGT();
   return (
     <div
@@ -95,7 +134,14 @@ export function FileSurfaceLoading(props: { readonly className?: string }) {
         props.className,
       )}
     >
-      <Spinner size="lg" />
+      {props.progress ? (
+        <div className="w-full max-w-sm space-y-2 px-5">
+          <p className="text-xs">{gt`Downloading file…`}</p>
+          <FileTransferStatus progress={props.progress} onCancel={props.progress.cancel} />
+        </div>
+      ) : (
+        <Spinner size="lg" />
+      )}
     </div>
   );
 }

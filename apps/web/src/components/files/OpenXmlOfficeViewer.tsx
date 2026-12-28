@@ -1,3 +1,4 @@
+import type { PreviewDownload } from "./previewDownload";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { lazyPanel } from "~/lib/lazyPanel";
@@ -34,7 +35,9 @@ export default function OfficeViewer(
   const handleLoad = useEffectEvent(() => props.onLoad?.());
   const gt = useGT();
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
+  const [downloadFailed, setDownloadFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<PreviewDownload | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [prepared, setPrepared] = useState<Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>>();
   const submitPassword = useRef<((password: string) => void) | null>(null);
@@ -65,7 +68,7 @@ export default function OfficeViewer(
           ),
         30_000,
       );
-    let timer = props.allowLargeFile ? undefined : startTimeout();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     submitPassword.current = (password) => {
       timer = startTimeout();
       worker.postMessage({ type: "unlock", password }, []);
@@ -92,16 +95,17 @@ export default function OfficeViewer(
       props.src,
       controller.signal,
       props.allowLargeFile ? Infinity : officePreviewDownloadLimit(props.kind),
-      { sizeBytes: props.sizeBytes },
+      { sizeBytes: props.sizeBytes, onProgress: setProgress },
     )
       .then((bytes) => {
         if (!controller.signal.aborted) {
-          if (timer === undefined) timer = startTimeout();
+          timer = startTimeout();
           worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
         }
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
+        setDownloadFailed(true);
         setDownloadTooLarge(previewDownloadFailure(cause));
         failure(cause);
       });
@@ -120,6 +124,8 @@ export default function OfficeViewer(
         onLoadAnyway={props.allowLargeFile ? undefined : props.onLoadAnyway}
       />
     );
+  if (error && downloadFailed)
+    return <FileSurfaceFailure message={error} onRetry={props.onRetry} />;
   if (error)
     return (
       <div
@@ -144,7 +150,7 @@ export default function OfficeViewer(
         }}
       />
     );
-  if (!prepared) return <FileSurfaceLoading />;
+  if (!prepared) return <FileSurfaceLoading progress={progress} />;
   const Viewer = props.kind === "docx" ? WordDocument : Presentation;
   return (
     <div className="flex min-h-0 flex-1 flex-col">

@@ -1,3 +1,4 @@
+import type { DownloadProgress } from "@t3tools/client-runtime/download-progress";
 import type { PreviewFailure } from "./previewFailure";
 export const LARGE_TEXT_MAX_BYTES = 256 * 1024 * 1024;
 export const LARGE_TEXT_MAX_ROWS = 5_000_000;
@@ -22,6 +23,7 @@ export type TextPreviewRequest =
   | { type: "page"; index: number }
   | { type: "copy" };
 export type TextPreviewResult =
+  | { type: "progress"; progress: DownloadProgress }
   | {
       type: "meta";
       count: number;

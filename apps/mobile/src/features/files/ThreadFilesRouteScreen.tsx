@@ -43,7 +43,11 @@ import { EpubFilePreview } from "./EpubFilePreview";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
+import {
+  attachmentProgress,
+  attachmentTextAtom,
+  noAttachmentText,
+} from "../../lib/attachmentDocument";
 import { useShownValue } from "../../lib/useShownValue";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -66,7 +70,7 @@ import {
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { fileReturnToThread } from "../threads/thread-inspector-navigation";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
-import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
+import { TextDownloadStatus, FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
@@ -266,6 +270,7 @@ function FileContent(props: {
   readonly threadId: ThreadId | null;
   readonly initialLine: number | null;
   readonly truncated: boolean;
+  readonly progress: ReturnType<typeof useFullFileText>["progress"];
   /** Renders Markdown in lazily parsed chunks; set for files past the 1 MB preview. */
   readonly selectable: boolean;
   readonly selectedRowIds?: ReadonlyArray<string>;
@@ -370,11 +375,12 @@ function FileContent(props: {
   }
 
   if (props.fileContents === null) {
-    return <FilePreviewLoading message={gt`Loading file...`} />;
+    return <FilePreviewLoading message={gt`Loading file...`} progress={props.progress} />;
   }
 
   return (
     <View className="flex-1 bg-sheet" style={{ paddingTop: reservedHeaderInset }}>
+      {props.truncated && <TextDownloadStatus progress={props.progress} />}
       {props.truncated ? (
         <FilePreviewNotice title={gt`Partial file`}>
           {gt`Preview limited to the first 1 MB of a truncated file.`}
@@ -796,7 +802,7 @@ export function ThreadFileScreen(
   );
   const fileData = fileQuery.data as ProjectReadFileResult | null;
   const [fileRefreshCount, setFileRefreshCount] = useState(0);
-  const fullText = useFullFileText({
+  const { text: fullText, progress } = useFullFileText({
     environmentId,
     threadId,
     absolutePath:
@@ -1313,6 +1319,7 @@ export function ThreadFileScreen(
           relativePath={relativePath}
           threadId={threadId}
           truncated={fileTruncated}
+          progress={decodedTextPending ? attachmentProgress(decodedTextUrl?.url ?? null) : progress}
           selectable={selectingText}
           selectedRowIds={canQuoteLines ? commentSelection.selectedRowIds : undefined}
           onPressLine={

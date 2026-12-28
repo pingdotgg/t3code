@@ -1,3 +1,4 @@
+import type { PreviewDownload } from "./previewDownload";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 /* oxlint-disable react/no-array-index-key -- Read-only cells retain their database row and column positions. */
 import { decodeFilePreviewText, filePreviewKind } from "@t3tools/shared/filePreview";
@@ -117,6 +118,7 @@ export default function BinaryViewer(props: {
   readonly src: string;
   readonly name: string;
   readonly kind: "archive" | "sqlite";
+  readonly sizeBytes?: number;
   readonly onRetry?: () => void;
   readonly onLoad?: () => void;
   readonly allowLargeFile?: boolean;
@@ -139,6 +141,7 @@ export default function BinaryViewer(props: {
   const [busy, setBusy] = useState(true);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<PreviewDownload | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -183,7 +186,7 @@ export default function BinaryViewer(props: {
         30_000,
       );
     const diskImage = props.kind === "archive" && /\.dmg$/i.test(props.name);
-    if (!props.allowLargeFile || diskImage) timerRef.current = startTimeout();
+    if (diskImage) timerRef.current = startTimeout();
     worker.addEventListener("error", () =>
       fail(resolve(msg("Could not load the file viewer. Close it and try again."))),
     );
@@ -228,10 +231,13 @@ export default function BinaryViewer(props: {
         [],
       );
     } else
-      void readBoundedDocument(props.src, controller.signal, limit)
+      void readBoundedDocument(props.src, controller.signal, limit, {
+        sizeBytes: props.sizeBytes,
+        onProgress: setProgress,
+      })
         .then((bytes) => {
           if (!controller.signal.aborted) {
-            if (props.allowLargeFile) timerRef.current = startTimeout();
+            timerRef.current = startTimeout();
             setSizeBytes(bytes.byteLength);
             worker.postMessage({ type: "open", name: props.name, kind: props.kind, bytes }, [
               bytes,
@@ -251,7 +257,7 @@ export default function BinaryViewer(props: {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
-  }, [props.src, props.kind, props.name, props.allowLargeFile]);
+  }, [props.src, props.kind, props.name, props.sizeBytes, props.allowLargeFile]);
   const numberFormat = new Intl.NumberFormat(locale);
   const table = database?.tables.find((item) => item.name === selectedTable);
   const selectPage = (next: number, name = selectedTable) => {
@@ -389,7 +395,7 @@ export default function BinaryViewer(props: {
           onLoadAnyway={downloadTooLarge && !props.allowLargeFile ? props.onLoadAnyway : undefined}
         />
       ) : busy ? (
-        <FileSurfaceLoading />
+        <FileSurfaceLoading progress={progress} />
       ) : selectedPath ? (
         entry ? (
           <ArchiveFile key={entry.path} path={entry.path} bytes={entry.bytes} />

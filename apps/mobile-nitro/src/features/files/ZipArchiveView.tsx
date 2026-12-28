@@ -1,3 +1,4 @@
+import { type DownloadProgress, trackDownload } from "@t3tools/client-runtime/download-progress";
 import {
   downloadError,
   downloadWithRetry,
@@ -42,7 +43,7 @@ import { shareFile, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
-import { openElsewhereHint } from "./FilePreviews.tsx";
+import { FileDownloadStatus, openElsewhereHint } from "./FilePreviews.tsx";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
@@ -70,7 +71,7 @@ interface ZipArchive {
 }
 
 type ArchiveState =
-  | { readonly status: "loading"; readonly receivedBytes: number; readonly timeLeft: string | null }
+  | { readonly status: "loading"; readonly progress?: DownloadProgress }
   | { readonly status: "locked"; readonly bytes: ArrayBuffer; readonly incorrect: boolean }
   | { readonly status: "ready"; readonly archive: ZipArchive }
   | {
@@ -174,8 +175,6 @@ function ZipArchiveSession(props: {
   const sizeBytes = props.sizeBytes ?? 0;
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
-    receivedBytes: 0,
-    timeLeft: null,
   });
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -188,8 +187,13 @@ function ZipArchiveSession(props: {
     if (!url) return;
     const abort = new AbortController();
     controllerRef.current = abort;
+    const meter = trackDownload(
+      abort.signal,
+      (progress) => setState({ status: "loading", progress }),
+      sizeBytes,
+    );
     const load = async () => {
-      const startedAt = Date.now();
+      meter.update(0);
       const tooLarge = (sizeBytes?: number) => ({
         status: "failed" as const,
         title: mNow(msg("This file is too large to preview.")),
@@ -211,6 +215,7 @@ function ZipArchiveSession(props: {
           response,
           new Error(`The ZIP download failed with ${response.status}.`),
         );
+      meter.update(0, knownSize);
       let buffer: ArrayBuffer;
       if (response.body && typeof response.body.getReader === "function") {
         const reader = response.body.getReader();
@@ -223,18 +228,7 @@ function ZipArchiveSession(props: {
             received += value.byteLength;
             if (received > props.limit) return tooLarge();
             chunks.push(value);
-            setState({
-              status: "loading",
-              receivedBytes: received,
-              timeLeft: zipDownloadTimeLeft(
-                {
-                  receivedBytes: received,
-                  totalBytes: sizeBytes,
-                  elapsedMs: Date.now() - startedAt,
-                },
-                mNow,
-              ),
-            });
+            meter.update(received, knownSize);
           }
         } finally {
           void reader.cancel().catch(() => {});
@@ -252,9 +246,11 @@ function ZipArchiveSession(props: {
       }
       abort.signal.throwIfAborted();
       if (buffer.byteLength < (knownSize ?? 0)) throw new Error("The ZIP download was cut.");
+      meter.stop();
       return openArchive(buffer, abort.signal);
     };
     void downloadWithRetry(load, { signal: abort.signal })
+      .finally(meter.stop)
       .then((next) => {
         if (abort.signal.aborted) return;
         setState(next);
@@ -289,66 +285,27 @@ function ZipArchiveSession(props: {
   }
 
   if (state.status === "loading") {
-    const fraction = sizeBytes > 0 ? Math.min(1, state.receivedBytes / sizeBytes) : 0;
+    if (!state.progress)
+      return (
+        <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+          <ActivityIndicator />
+        </View>
+      );
+    const progress = state.progress;
     return (
-      <View
-        layout={{
-          flex: 1,
-          justifyContent: "center",
-          alignItems: "center",
-          gap: 14,
-          paddingLeft: 32,
-          paddingRight: 32,
+      <FileDownloadStatus
+        progress={progress}
+        detail={zipDownloadTimeLeft({ ...progress, totalBytes: progress.totalBytes ?? 0 }, m)}
+        onCancel={() => {
+          controllerRef.current?.abort();
+          setState({
+            status: "failed",
+            title: m(msg("Download cancelled")),
+            detail: m(msg("The ZIP wasn't downloaded. Try again to list its files.")),
+            retry: true,
+          });
         }}
-      >
-        <ActivityIndicator />
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
-          {state.receivedBytes > 0
-            ? sizeBytes > 0
-              ? `${formatAttachmentSize(state.receivedBytes, m, locale)} / ${formatAttachmentSize(sizeBytes, m, locale)}`
-              : formatAttachmentSize(state.receivedBytes, m, locale)
-            : m(msg("Opening ZIP..."))}
-        </Text>
-        {sizeBytes > 0 && state.receivedBytes > 0 ? (
-          <View
-            layout={{
-              width: "100%",
-              maxWidth: 260,
-              height: 4,
-              flexDirection: "row",
-              overflow: "hidden",
-            }}
-            style={{ background: theme.subtle, cornerRadius: 2 }}
-          >
-            <View
-              layout={{ flex: fraction }}
-              style={{ background: theme.primary, cornerRadius: 2 }}
-            />
-            <View layout={{ flex: 1 - fraction }} />
-          </View>
-        ) : null}
-        {state.timeLeft ? (
-          <Text fontSize={12} color={theme.muted} textAlign="center">
-            {state.timeLeft}
-          </Text>
-        ) : null}
-        {state.receivedBytes > 0 ? (
-          <Button
-            label={m(msg("Cancel"))}
-            tone="secondary"
-            compact
-            onPress={() => {
-              controllerRef.current?.abort();
-              setState({
-                status: "failed",
-                title: m(msg("Download cancelled")),
-                detail: m(msg("The ZIP wasn't downloaded. Try again to list its files.")),
-                retry: true,
-              });
-            }}
-          />
-        ) : null}
-      </View>
+      />
     );
   }
 
@@ -359,7 +316,7 @@ function ZipArchiveSession(props: {
         onSubmit={(password) => {
           const signal = controllerRef.current?.signal ?? new AbortController().signal;
           const bytes = state.bytes;
-          setState({ status: "loading", receivedBytes: 0, timeLeft: null });
+          setState({ status: "loading" });
           void openArchive(bytes, signal, password).then((next) => {
             if (!signal.aborted) setState(next);
           });

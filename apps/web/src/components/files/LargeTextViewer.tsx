@@ -16,7 +16,13 @@ import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
+import type { PreviewDownload } from "./previewDownload";
+import {
+  FileTransferStatus,
+  FileSurfaceFailure,
+  FileSurfaceLoading,
+  FileSurfaceNotice,
+} from "./fileSurfaceChrome";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_COLUMNS,
@@ -109,6 +115,7 @@ export default function LargeTextViewer(props: {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
     return cached ? firstScreenState(cached.text, props.delimiter, cached.complete) : null;
   });
+  const [progress, setProgress] = useState<PreviewDownload | null>(null);
   const [meta, setMeta] = useState<Meta | null>(initial?.meta ?? null);
   const [pages, setPages] = useState(initial?.pages ?? new Map<number, string[][]>());
   const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | null>(null);
@@ -130,6 +137,7 @@ export default function LargeTextViewer(props: {
     // oxlint-disable-next-line react/set-state-in-effect -- A replacement source must discard the previous worker's error and pages.
     setError(null);
     setMeta(null);
+    setProgress(null);
     setPages(new Map());
     const controller = new AbortController();
     let indexed = false;
@@ -152,10 +160,20 @@ export default function LargeTextViewer(props: {
         type: "module",
       });
       worker.current = engine;
+      const cancel = () => {
+        controller.abort();
+        engine.terminate();
+        const message = readMessages()(msg("Download cancelled"));
+        copyPending.current?.reject(new Error(message));
+        copyPending.current = null;
+        setError({ type: "error", operation: "open", message });
+      };
       engine.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
         if (controller.signal.aborted) return;
         const result = event.data;
-        if (result.type === "copy") {
+        if (result.type === "progress") {
+          setProgress({ ...result.progress, cancel });
+        } else if (result.type === "copy") {
           copyPending.current?.resolve(result.text);
           copyPending.current = null;
         } else if (result.type === "error") {
@@ -382,7 +400,8 @@ export default function LargeTextViewer(props: {
         }
       />
     );
-  if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
+  if (!meta || (meta.count > 0 && !pages.has(0)))
+    return <FileSurfaceLoading progress={meta?.complete ? null : progress} />;
   const header = props.delimiter ? pages.get(0)?.[0] : undefined;
   const rowCount = Math.max(0, meta.count - 1);
   const columnCount = meta.count ? meta.columns : 0;
@@ -394,7 +413,7 @@ export default function LargeTextViewer(props: {
       >
         {/* Counts appear once indexing ends; the prefix count alone would understate the file. */}
         {!meta.complete
-          ? null
+          ? progress && <FileTransferStatus progress={progress} onCancel={progress.cancel} />
           : props.delimiter
             ? `${gt`${plural(
                 { count: rowCount },
@@ -420,7 +439,7 @@ export default function LargeTextViewer(props: {
           ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
           : null}
       </div>
-      {!meta.complete ? (
+      {!meta.complete && !progress ? (
         <div className="pointer-events-none absolute right-4 bottom-3 z-20">
           <Spinner size="md" tone="muted" />
         </div>

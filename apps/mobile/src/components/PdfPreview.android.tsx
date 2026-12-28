@@ -1,3 +1,4 @@
+import type { DownloadProgress } from "@t3tools/client-runtime/download-progress";
 import { FilePasswordPrompt } from "../features/files/FilePasswordPrompt";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -10,22 +11,33 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { View } from "react-native";
 import Pdf from "react-native-pdf-jsi";
 
-import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
+import {
+  FileDownloadStatus,
+  FilePreviewLoading,
+  FilePreviewNotice,
+} from "../features/files/FilePreviewFeedback";
 import { isFileResponseMismatch } from "../lib/attachmentDownload";
 import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview";
 import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
 import type { PdfPreviewProps } from "./PdfPreview";
 
+const pdfProgress = Atom.family((_uri: string) => Atom.make<DownloadProgress | null>(null));
+
 const preparedPdfAtom = Atom.family((uri: string) =>
-  Atom.make(
+  Atom.make((get) =>
     // The downloaded copy lives as long as a viewer reads it; Retry refreshes the atom,
     // which closes the scope and discards the copy before downloading again. Acquisition
     // stays interruptible so closing the viewer aborts the download.
     Effect.acquireRelease(
       Effect.tryPromise({
         try: (signal) => {
-          const prepared = preparePdfPreview(uri, signal);
+          const progress = pdfProgress(uri);
+          const prepared = preparePdfPreview(uri, signal, (value) =>
+            get.set(progress, value),
+          ).finally(() => {
+            if (!signal.aborted) get.set(progress, null);
+          });
           // An interrupt can land after the copy exists but before acquireRelease owns it.
           signal.addEventListener("abort", () => {
             void prepared.then(
@@ -75,6 +87,7 @@ function PdfPreviewSession(props: {
   const m = useMessages();
   const atom = preparedPdfAtom(props.uri);
   const prepared = useAtomValue(atom);
+  const progress = useAtomValue(pdfProgress(props.uri));
   const refresh = useAtomRefresh(atom);
   const [retrying, setRetrying] = useState(false);
   const closed = useRef(false);
@@ -126,6 +139,12 @@ function PdfPreviewSession(props: {
       </View>
     );
   }
+  if (localUri === null && progress && !retrying)
+    return (
+      <View className="flex-1 justify-center bg-card px-6">
+        <FileDownloadStatus progress={progress} />
+      </View>
+    );
   if (localUri === null || retrying)
     return <FilePreviewLoading message={gt`Loading PDF...`} background="card" />;
 
