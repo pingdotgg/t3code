@@ -393,6 +393,39 @@ describe("CommandPalette open intents", () => {
     });
   });
 
+  it("does not stop a thread that disappears while restart confirmation is open", async () => {
+    const thread = makeThreadFixture({
+      id: ThreadId.make("restart-thread-disappears"),
+      environmentId: EnvironmentId.make("local"),
+    });
+    setup({ threads: [thread], activeThread: { ...thread, runtime: null } });
+    entities.liveThreadShell = {
+      ...thread,
+      runtime: makeRuntime("running", RunId.make("initial-run")),
+    };
+
+    let confirmRestart!: (confirmed: boolean) => void;
+    entities.confirm.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          confirmRestart = resolve;
+        }),
+    );
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    await page.getByRole("option", { name: "Restart agent session" }).click();
+    await vi.waitFor(() => expect(entities.confirm).toHaveBeenCalledOnce());
+
+    entities.liveThreadShell = null;
+    confirmRestart(true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(entities.stopSession).not.toHaveBeenCalled();
+    expect(entities.interruptTurn).not.toHaveBeenCalled();
+  });
+
   it.each([
     { name: "opens the typed thread", text: "alpha 7", opens: "/local/alpha-7" },
     {
