@@ -5893,8 +5893,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const selected = new Set(filePaths);
         const removals = new Map<string, string>();
         for (const [, objectId, file] of stdout.matchAll(/:\d+ 0+ (\w+) 0+ D\0([^\0]+)\0/g)) {
+          // Status lists a new folder as one path, "dir/", which also covers a file removed from it.
+          const isSelected =
+            selected.has(file!) ||
+            [...gitPathParents(file!)].some((dir) => selected.has(`${dir}/`));
           // Mode 0 removes the path; any full-length object id is accepted with it.
-          if (selected.has(file!)) removals.set(file!, `0 ${objectId}\t${file}\0`);
+          if (isSelected) removals.set(file!, `0 ${objectId}\t${file}\0`);
         }
         if (removals.size === 0) return removals;
         const top = ":(top)";
@@ -5929,11 +5933,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ["rev-parse", "--verify", "--quiet", "HEAD"],
           { allowNonZeroExit: true },
         );
-        // Even with GIT_INDEX_FILE, reset clears the repository's merge state.
+        // Even with GIT_INDEX_FILE, reset clears the repository's merge state. Like commit --only,
+        // --reset -i keeps stat data, so hooks and commit skip unchanged and hidden files.
+        const tree = head.exitCode === 0 ? ["--reset", "-i", "HEAD"] : ["--empty"];
         yield* runGit(
           "GitVcsDriver.prepareCommitContext.readTree",
           cwd,
-          [...config, "read-tree", ...(head.exitCode === 0 ? ["HEAD"] : ["--empty"])],
+          [...config, "read-tree", "--no-recurse-submodules", ...tree],
           { env },
         );
       } else {
