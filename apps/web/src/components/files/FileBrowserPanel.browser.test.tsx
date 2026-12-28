@@ -84,6 +84,8 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
       directory.entries = entries;
       directory.load = loadDirectory;
       directory.ready = true;
+      directory.isPending = false;
+      directory.loadingDirectories = loadingDirectories;
     },
   };
 }
@@ -376,6 +378,16 @@ describe("FileBrowserPanel", () => {
         "dist/",
       ),
     );
+    const modifier = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+    findTreeRow("dist/")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, composed: true, button: 0, ...modifier }),
+    );
+    await vi.waitFor(() =>
+      expect(findTreeRow("dist/")?.getAttribute("aria-expanded")).toBe("true"),
+    );
+    expect(storedExpansionPaths("env-files-ignored-folder:/repo-ignored-folder")).toContain(
+      "dist/",
+    );
     findTreeRow("dist/")!.click();
     await vi.waitFor(() =>
       expect(findTreeRow("dist/")?.getAttribute("aria-expanded")).toBe("false"),
@@ -394,19 +406,31 @@ describe("FileBrowserPanel", () => {
       { path: "src/nested", kind: "directory", ignored: true },
       { path: "src/nested/output.js", kind: "file", ignored: true },
     ]);
-    const load = vi.fn(async (path: string) => {
+    let resolveSrc!: () => void;
+    const srcPending = new Promise<void>((resolve) => {
+      resolveSrc = resolve;
+    });
+    const load = vi.fn((path: string) => {
       if (path === "src") {
-        directory.entries = [
-          { path: "src", kind: "directory" },
-          { path: "src/nested", kind: "directory", ignored: true },
-        ];
-      } else if (path === "src/nested") {
+        directory.isPending = true;
+        directory.loadingDirectories = new Set(["src"]);
+        return srcPending.then(() => {
+          directory.isPending = false;
+          directory.loadingDirectories = loadingDirectories;
+          directory.entries = [
+            { path: "src", kind: "directory" },
+            { path: "src/nested", kind: "directory", ignored: true },
+          ];
+        });
+      }
+      if (path === "src/nested") {
         directory.entries = [
           { path: "src", kind: "directory" },
           { path: "src/nested", kind: "directory", ignored: true },
           { path: "src/nested/output.js", kind: "file", ignored: true },
         ];
       }
+      return Promise.resolve();
     });
     directory.load = load;
     const renderPanel = () => (
@@ -425,25 +449,21 @@ describe("FileBrowserPanel", () => {
     await userEvent.fill(search, "nested");
     await vi.waitFor(() => expect(findTreeRow("src/nested/")).not.toBeNull());
 
-    if (findTreeRow("src/nested/")?.getAttribute("aria-expanded") !== "true") {
+    if (findTreeRow("src/nested/")?.getAttribute("aria-expanded") === "true") {
       findTreeRow("src/nested/")!.click();
-      await Promise.resolve();
-      await vi.waitFor(() => expect(load).toHaveBeenCalledWith("src/nested"));
       await vi.waitFor(() =>
-        expect(findTreeRow("src/nested/")?.getAttribute("aria-expanded")).toBe("true"),
+        expect(findTreeRow("src/nested/")?.getAttribute("aria-expanded")).toBe("false"),
       );
     }
-    findTreeRow("src/nested/")!.click();
-    await Promise.resolve();
-    await vi.waitFor(() =>
-      expect(findTreeRow("src/nested/")?.getAttribute("aria-expanded")).toBe("false"),
-    );
+    await vi.waitFor(() => expect(findTreeRow("src/nested/")).not.toBeNull());
     load.mockClear();
     findTreeRow("src/nested/")!.click();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("src"));
+    await screen.rerender(renderPanel());
+    resolveSrc();
+
     await vi.waitFor(() => expect(load).toHaveBeenCalledWith("src/nested"));
     await screen.rerender(renderPanel());
-
     await vi.waitFor(() => expect(findTreeRow("src/nested/output.js")).not.toBeNull());
     expect(load.mock.calls.map(([path]) => path)).toEqual(["", "src", "src/nested"]);
   });

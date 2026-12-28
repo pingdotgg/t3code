@@ -466,9 +466,11 @@ export default function FileBrowserPanel({
   // Pierre merges such a chain into one row that takes its open state from the last folder.
   const openingPathsRef = useRef(new Map<string, number>());
   const manuallyOpenedPathsRef = useRef(new Set<string>());
+  const [manualLoadController] = useState(() => new AbortController());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels manual directory loads when this panel unmounts
+  useEffect(() => () => manualLoadController.abort(), [manualLoadController]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
   useEffect(() => {
-    const controller = new AbortController();
     const currentPaths = new Set(directoryPaths);
     for (const path of expandedPathsRef.current) {
       if (!currentPaths.has(path)) expandedPathsRef.current.delete(path);
@@ -524,11 +526,11 @@ export default function FileBrowserPanel({
               openingPathsRef.current.set(path, MAX_FOLDERS_OPENED_WITH_PARENT);
             }
             if (searchOpen && directoryPath.includes("/")) {
-              void loadFileAncestors(directoryPath, load, { signal: controller.signal }).then(
-                () => {
-                  if (!controller.signal.aborted) void load(directoryPath);
-                },
-              );
+              void loadFileAncestors(directoryPath, load, {
+                signal: manualLoadController.signal,
+              }).then(() => {
+                if (!manualLoadController.signal.aborted) void load(directoryPath);
+              });
             } else {
               void load(directoryPath);
             }
@@ -549,12 +551,16 @@ export default function FileBrowserPanel({
       }
     });
     loadExpanded();
-    const unsubscribe = model.subscribe(loadExpanded);
-    return () => {
-      controller.abort();
-      unsubscribe();
-    };
-  }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
+    return model.subscribe(loadExpanded);
+  }, [
+    directoryEntries,
+    directoryPaths,
+    expansionRoot,
+    load,
+    manualLoadController,
+    model,
+    pendingExpandedPaths,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
   useEffect(() => {
     model.setGitStatus(
@@ -835,21 +841,22 @@ export default function FileBrowserPanel({
               clickedPath instanceof HTMLElement
                 ? clickedPath.getAttribute("data-item-path")
                 : null;
+            const togglesExpansion =
+              !event.defaultPrevented &&
+              event.button === 0 &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !dragMention.isDragInProgress();
             if (
               directoryPath &&
-              entryKindsRef.current.get(directoryPath.replace(/\/$/, "")) === "directory"
+              entryKindsRef.current.get(directoryPath.replace(/\/$/, "")) === "directory" &&
+              togglesExpansion
             ) {
               trackManuallyOpenedDirectory(directoryPath, true);
             }
-            if (
-              event.defaultPrevented ||
-              event.button !== 0 ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.shiftKey ||
-              event.altKey ||
-              dragMention.isDragInProgress()
-            ) {
+            if (!togglesExpansion) {
               return;
             }
             // Pierre emits no change for its sole selected row; read before the click to avoid double opens.
