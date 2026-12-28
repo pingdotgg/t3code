@@ -1393,7 +1393,7 @@ const BARE_ABSOLUTE_OR_DRIVE_PATH = absolutePath({ drives: true, inSource: false
 const SOURCE_ABSOLUTE_PATH = absolutePath({ drives: false, inSource: true });
 const SOURCE_ABSOLUTE_OR_DRIVE_PATH = absolutePath({ drives: true, inSource: true });
 // A `_` or `~` inside a name (`my_report.md`) is part of it. The lookbehind keeps long runs linear.
-const CLOSING_EMPHASIS = /(?<![_~])[_~]+(?=[,;:!?)\]]|[^\p{L}\p{N}_~]*$)/u;
+const CLOSING_EMPHASIS = /(?<![_~])[_~]+(?=[^\p{L}\p{N}_~./\\]|[^\p{L}\p{N}_~]*$)/u;
 
 // Bare prose paths need a filesystem root, a position or `file://`, so `/api/users.json` stays a
 // route, and a file-shaped last segment.
