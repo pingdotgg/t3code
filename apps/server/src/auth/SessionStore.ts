@@ -20,7 +20,6 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 
@@ -656,10 +655,6 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // One connection report at a time: a socket's "connected" report runs after its upgrade, so
-  // without this it could be published after the same socket's "disconnected" one.
-  const connectionReports = yield* Semaphore.make(1);
-
   const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
     Ref.modify(connectedSessionsRef, (current) => {
       const next = new Map(current);
@@ -683,7 +678,6 @@ const make = Effect.gen(function* () {
           Effect.flatMap((session) =>
             Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
           ),
-          connectionReports.withPermits(1),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.void
@@ -718,7 +712,6 @@ const make = Effect.gen(function* () {
           Effect.flatMap((session) =>
             Option.isSome(session) ? emitUpsert(session.value) : emitRemoved(sessionId),
           ),
-          connectionReports.withPermits(1),
         ),
       ),
       Effect.catchCause((cause) =>

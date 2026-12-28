@@ -57,8 +57,11 @@ const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 // Every client of a relay loses its session together when the relay restarts, so those
-// reconnects are spread out. A direct route has one user's devices behind it.
-const RELAY_SESSION_LOSS_RETRY_DELAY_MS = 250;
+// reconnects are spread over this long. A direct route has one user's devices behind it.
+const RELAY_SESSION_LOSS_SPREAD_MS = 125;
+// A path that drops a socket can refuse dials for a moment. The redial after a first loss
+// is retried once after this long, so a brief outage does not wait out a backoff step.
+const FAILED_REDIAL_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
@@ -1870,6 +1873,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // Approval waits count as attempts but not toward backoff, so a later outage starts low.
     let backoffFailures = 0;
     let retryAfterWake = false;
+    let redialedFirstLoss = false;
     let approvalWaits = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
@@ -1878,6 +1882,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       failureCount = 0;
       backoffFailures = 0;
       retryAfterWake = false;
+      redialedFirstLoss = false;
       approvalWaits = 0;
       pendingRetry = Option.none();
     };
@@ -1979,6 +1984,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
 
+      const failedFirstRedial = redialedFirstLoss && !outcome.established;
+      redialedFirstLoss = false;
       const attemptSpan: Option.Option<Tracer.Span> = outcome.failure.attemptSpan;
       const error: ConnectionAttemptError = outcome.failure.error;
       if (!outcome.established) {
@@ -2014,11 +2021,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // counts it, so a host that keeps dropping sessions backs off.
       const firstLoss = outcome.established && failureCount === 0;
       const lostOverRelay = Option.contains(yield* Ref.get(lastRouteId), RELAY_ROUTE_ID);
+      redialedFirstLoss = firstLoss;
       failureCount += 1;
       if (error.reason === "approval-pending") approvalWaits += 1;
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
-      if (!awaitingApproval) backoffFailures += 1;
+      if (!awaitingApproval && !failedFirstRedial) backoffFailures += 1;
       // Use the first jittered delay once without resetting the ladder. Even a wake during
       // every failed attempt must leave a full backoff between accelerated retries.
       retryAfterWake =
@@ -2032,14 +2040,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
           ? lostOverRelay
-            ? Math.round(RELAY_SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+            ? Math.ceil(RELAY_SESSION_LOSS_SPREAD_MS * (yield* Random.next))
             : 0
-          : error.reason === "approval-pending"
-            ? Math.max(
-                APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
-              )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+          : failedFirstRedial && error.reason !== "approval-pending"
+            ? Math.round(FAILED_REDIAL_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+            : error.reason === "approval-pending"
+              ? Math.max(
+                  APPROVAL_PENDING_RETRY_DELAY_MS,
+                  retryDelayMs(backoffFailures - 1, yield* Random.next),
+                )
+              : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
