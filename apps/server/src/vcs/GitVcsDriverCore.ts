@@ -5245,7 +5245,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     parsed: ParsedReviewNumstat,
     options: {
-      base?: string;
+      base?: string | null;
+      stagedDeletions?: ReadonlySet<string> | undefined;
       commit?: boolean;
       ignoreWhitespace?: boolean;
       includePatch?: boolean;
@@ -5280,7 +5281,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const converted = yield* Effect.gen(function* () {
         let after: string | null = "";
         const confirmed = options.confirmedContent?.(file);
-        if (file.changeType !== "deleted") {
+        if (file.changeType !== "deleted" && !options.stagedDeletions?.has(file.path)) {
           const oid =
             typeof confirmed === "string" ? confirmed : options.commit ? meta?.newOid : undefined;
           if (oid !== undefined) {
@@ -5721,6 +5722,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let aheadOfDefaultCount = 0;
     let hasWorkingTreeChanges = false;
     const changedFilesWithoutNumstat = new Set<string>();
+    // Status numstat has no change types. A staged deletion stays deleted even when
+    // an untracked file appears at the same path before the UTF-16 read.
+    const stagedDeletions = new Set<string>();
     const untrackedRoots: string[] = [];
 
     const statusRecords = statusStdout.split("\0");
@@ -5768,13 +5772,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const pathValue = parsePorcelainPath(line);
         if (pathValue) {
           changedFilesWithoutNumstat.add(pathValue);
+          if (line.startsWith("1 D")) stagedDeletions.add(pathValue);
           if (line.startsWith("? ")) untrackedRoots.push(pathValue);
         }
         // A rename record is followed by its original path as a separate record. Listing it
         // keeps the deletion selectable when committing only some files.
         if (line.startsWith("2 ")) {
           const originalPath = statusRecords[++index];
-          if (originalPath) changedFilesWithoutNumstat.add(originalPath);
+          if (originalPath) {
+            changedFilesWithoutNumstat.add(originalPath);
+            if (line.startsWith("2 R")) stagedDeletions.add(originalPath);
+          }
         }
       }
     }
@@ -5840,11 +5848,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? yield* withPrivateLfs((env) => readWorkingTree("HEAD", env))
         : yield* Effect.fromResult(numstatResult);
     if (numstatEntries.binaryPaths.size && repositoryPaths?.worktreeRoot) {
-      yield* convertUtf16Files(
-        repositoryPaths.worktreeRoot,
-        numstatEntries,
-        headOid ? { base: headOid } : {},
-      );
+      yield* convertUtf16Files(repositoryPaths.worktreeRoot, numstatEntries, {
+        base: headOid,
+        stagedDeletions,
+      });
     }
     const fileStatMap = new Map<string, { insertions: number; deletions: number }>();
     for (const entry of numstatEntries.files) {
@@ -5902,6 +5909,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? withPrivateLfs((env) =>
               readBranchChangeTotals(totalsCwd, refName, {
                 untrackedRoots,
+                stagedDeletions,
                 untrackedRootsGeneration: rootsGeneration.generation,
                 headOid,
                 ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
@@ -8202,6 +8210,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     branch: string | null,
     options?: {
       readonly untrackedRoots: ReadonlyArray<string>;
+      readonly stagedDeletions: ReadonlySet<string>;
       readonly untrackedRootsGeneration: number;
       readonly headOid: string | null;
       readonly workingTreeTotals?: { readonly insertions: number; readonly deletions: number };
@@ -8372,6 +8381,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (parsed.binaryPaths.size) {
       yield* convertUtf16Files(cwd, parsed, {
         base: base === "HEAD" ? (options?.headOid ?? "HEAD") : base,
+        stagedDeletions: options?.stagedDeletions,
       });
     }
     for (const file of parsed.files) {
