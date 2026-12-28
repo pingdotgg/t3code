@@ -5755,6 +5755,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // Untraced: the thread mutation's span covers it.
   /** Queued runs no person wrote, which settling or archiving may cancel. */
   const findAutomaticQueuedRuns = Effect.fnUntraced(function* (
     command: Extract<DispatchCommand, { readonly threadId: ThreadId }>,
