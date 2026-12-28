@@ -701,12 +701,8 @@ const seedBaseDir = Effect.fn("serverMetrics.seedBaseDir")(function* (
     );
     if (tables.has("projection_threads"))
       yield* sql`UPDATE projection_threads SET worktree_path = NULL`;
-    // Durable workflows postdate migrate-dev-db's list of pending work, so none may resume here.
-    for (const table of tables) {
-      if (table === "task_folders" || table.startsWith("workflow_")) {
-        yield* sql`DELETE FROM ${sql(table)}`;
-      }
-    }
+    // Task folders are the worktrees whose paths were cleared above.
+    if (tables.has("task_folders")) yield* sql`DELETE FROM task_folders`;
     const named: string[] = [];
     for (const { table, column } of columns) {
       for (const prefix of real) {

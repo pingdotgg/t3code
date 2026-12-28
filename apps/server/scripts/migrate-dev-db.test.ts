@@ -180,7 +180,22 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         VALUES ('delivery-1', 'task-1', 'key-1', 1900000000000, '{}', '{}', '[]')`;
       yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
         VALUES ('session-1', 'user', '[]', 'pairing', '2026-08-01', '2027-08-01')`;
-      if (toMigrationInclusive === undefined) yield* insertPeerLink(sql);
+      if (toMigrationInclusive === undefined) {
+        yield* insertPeerLink(sql);
+        yield* sql`INSERT INTO pending_settle_scripts (thread_id, settled_at)
+          VALUES ('settled-thread', '2026-08-01')`;
+        yield* sql`INSERT INTO launch_notices
+          (notice_key, caller_thread_id, thread_id, project_id, run_id, expires_at)
+          VALUES ('notice-1', 'stopped-thread', 'settled-thread', 'project-kept', 'run-1',
+            '2099-01-01')`;
+        yield* sql`INSERT INTO workflow_runs
+          (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at)
+          VALUES ('run-waiting', 'release', 1, 'release@1', 'key-1', 'Release', 'waiting',
+            '2026-08-01', '2026-08-01')`;
+        // The workflow engine creates its journal at its first start, not in a migration.
+        yield* sql`CREATE TABLE cluster_messages (id INTEGER PRIMARY KEY, payload TEXT)`;
+        yield* sql`INSERT INTO cluster_messages (payload) VALUES ('{}')`;
+      }
     }),
   );
   return databasePath;
@@ -224,6 +239,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             webhooks: number;
             transfers: number;
             links: number;
+            settleScripts: number;
+            launchNotices: number;
+            workflows: number;
+            journal: number;
           }>`
             SELECT
               (SELECT COUNT(*) FROM auth_sessions) AS auth,
@@ -231,7 +250,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
               (SELECT COUNT(*) FROM scheduled_task_webhook_replay_keys) +
                 (SELECT COUNT(*) FROM scheduled_task_webhook_pending) AS webhooks,
               (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
-              (SELECT COUNT(*) FROM peer_environment_links) AS links`;
+              (SELECT COUNT(*) FROM peer_environment_links) AS links,
+              (SELECT COUNT(*) FROM pending_settle_scripts) AS settleScripts,
+              (SELECT COUNT(*) FROM launch_notices) AS launchNotices,
+              (SELECT COUNT(*) FROM workflow_runs) AS workflows,
+              (SELECT COUNT(*) FROM cluster_messages) AS journal`;
           return { threads, events, sessions, pullRequest, project, leftovers };
         }),
       );
@@ -278,6 +301,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         webhooks: 0,
         transfers: 0,
         links: 0,
+        settleScripts: 0,
+        launchNotices: 0,
+        workflows: 0,
+        journal: 0,
       });
     }),
   );
