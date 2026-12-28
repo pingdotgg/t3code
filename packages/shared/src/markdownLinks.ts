@@ -1527,11 +1527,12 @@ export function absoluteFilePathMatches(
 
 // Whether prose may hold a path to link. Emphasis marks around a path (`**/tmp/a.md**`) are not
 // path boundaries in the source, but a `_` inside a name (`my_report.md`) is part of it.
+// Matching only from the start of a `_` run keeps a long run linear.
 export function mayHaveProseFilePath(markdown: string, windowsDrivePaths?: boolean): boolean {
   return (
     absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0 ||
     absoluteFilePathMatches(
-      markdown.replace(/[*~]+|_+(?!\.?[\p{L}\p{N}_])/gu, " "),
+      markdown.replace(/[*~]+|(?<!_)_+(?!\.?[\p{L}\p{N}_])/gu, " "),
       windowsDrivePaths,
     ).length > 0
   );
