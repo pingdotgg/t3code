@@ -1,5 +1,7 @@
 import * as NodeUtil from "node:util";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -22,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -41,11 +44,14 @@ import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
+import * as ServerConfig from "../config.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
@@ -1188,6 +1194,66 @@ it.effect("a one-time task is removed once its turn completes", () =>
       assert.lengthOf((yield* service.list()).tasks, 0);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a one-time run whose worktree fetch cannot reach the remote is tried again", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-sched-" }));
+    for (const args of [
+      ["init", "-b", "main"],
+      ["config", "user.email", "schedule@example.test"],
+      ["config", "user.name", "Schedule"],
+      ["commit", "--allow-empty", "-m", "initial"],
+      ["remote", "add", "origin", "https://example.invalid/x.git"],
+      ["update-ref", "refs/remotes/origin/main", "HEAD"],
+    ]) {
+      yield* git.execute({ operation: "schedule-test", cwd: repo, args });
+    }
+    yield* Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const project = yield* projects.create({
+        commandId: CommandId.make("command:project"),
+        projectId: ProjectId.make("project:unreachable-remote"),
+        title: "Unreachable remote",
+        workspaceRoot: repo,
+      });
+      const { task } = yield* service.upsert({
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId: project.id,
+        workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const failed = yield* service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.lastRunStatus === "failed"),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("2 minutes");
+      const current = Option.getOrThrow(yield* Fiber.join(failed));
+      assert.include(current?.lastRunError ?? "", "Git could not reach the remote");
+      assert.isNotNull(current?.nextRunAt);
+    }).pipe(Effect.provide(makeScheduledTaskServiceLayer({ sql })));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provideMerge(ServerConfig.layerTest("/repo", { prefix: "t3-sched-git-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.merge(SqlitePersistence.layerMemory),
+      ),
+    ),
+  ),
 );
 
 it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
