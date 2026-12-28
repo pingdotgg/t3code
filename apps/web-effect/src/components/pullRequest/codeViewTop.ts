@@ -103,16 +103,23 @@ const lineRow = (item: HTMLElement, { lineNumber, side }: CodeTopLine) => {
  * its saved line right under the header, or its offset when the line is not drawn. While a
  * restore waits, the list's own scrolling is not reported; the user's input ends the wait.
  */
-export const trackCodeTop = (
+export const trackCodeTop = <A extends { readonly restore: CodeTop | null }>(
   node: HTMLElement,
-  initial: { readonly restore: CodeTop | null },
-  changes: Stream.Stream<{ readonly restore: CodeTop | null }>,
-  /** A scroll not reported yet as the list unmounts: the message may not land, so save it here. */
-  onLeave?: (top: CodeTop) => void,
+  initial: A,
+  changes: Stream.Stream<A>,
+  /**
+   * A scroll not reported yet as the list unmounts, or as `moved` says it now shows another
+   * place, such as a scope change: the message may not land, so `save` keeps it for `at`.
+   */
+  leave?: {
+    readonly save: (top: CodeTop, at: A) => void;
+    readonly moved: (from: A, to: A) => boolean;
+  },
 ) =>
   Stream.callback<CodeTop>((queue) =>
     Effect.gen(function* () {
       if (typeof window === "undefined") return;
+      let args = initial;
       let restore = initial.restore;
       // The model clears its restore only once this reports, so a finished one can still arrive.
       let given = initial.restore;
@@ -137,7 +144,7 @@ export const trackCodeTop = (
       };
       // A list unmounts its rows before this is released, so the place is read as it scrolls.
       const measureLater = () => {
-        if (measureFrame !== undefined || onLeave === undefined) return;
+        if (measureFrame !== undefined || leave === undefined) return;
         measureFrame = requestAnimationFrame(() => {
           measureFrame = undefined;
           const current = scroller();
@@ -201,6 +208,15 @@ export const trackCodeTop = (
       const onInput = () => {
         if (restore !== null) finish();
       };
+      // apps/web's leave(): the place the user left, before the scroll settled.
+      const flushLeave = () => {
+        clearTimeout(settleTimer);
+        if (measureFrame !== undefined) cancelAnimationFrame(measureFrame);
+        measureFrame = undefined;
+        if (unreported !== null && !sameCodeTop(unreported, reported))
+          leave?.save(unreported, args);
+        unreported = null;
+      };
       const inputs = ["wheel", "touchstart", "keydown", "pointerdown"];
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -218,15 +234,19 @@ export const trackCodeTop = (
             observer.disconnect();
             node.removeEventListener("scroll", onScroll, { capture: true });
             for (const type of inputs) node.removeEventListener(type, onInput);
-            clearTimeout(settleTimer);
             if (frame !== undefined) cancelAnimationFrame(frame);
-            if (measureFrame !== undefined) cancelAnimationFrame(measureFrame);
-            // apps/web's leave(): the place the user left, before the scroll settled.
-            if (unreported !== null && !sameCodeTop(unreported, reported)) onLeave?.(unreported);
+            flushLeave();
           }),
       );
       yield* Stream.runForEach(changes, (next) =>
         Effect.sync(() => {
+          // The list stays mounted but now shows another place; the old one's report would
+          // land under the new one.
+          if (leave?.moved(args, next)) {
+            flushLeave();
+            reported = null;
+          }
+          args = next;
           // A place this reported coming back as the one to restore is where the list already is.
           const echoed = sameCodeTop(next.restore, reported);
           if (sameCodeTop(next.restore, given) || echoed) {

@@ -725,16 +725,14 @@ export const TrackDiffTop = Mount.makeStream(
   { args: { restore: Schema.NullOr(CodeTop), panelKey: Schema.String, scope: Schema.String } },
   (node: HTMLElement, initial, changes) =>
     Stream.unwrap(
-      Effect.map(AtomRegistry.AtomRegistry, (registry) => {
-        let latest = initial;
-        const leave = (top: CodeTop) =>
-          registry.set(DiffViewSession.atom, {
-            panelKey: latest.panelKey,
-            anchor: { scope: latest.scope, top },
-          });
-        const followed = changes.pipe(Stream.tap((next) => Effect.sync(() => (latest = next))));
-        return trackCodeTop(node, initial, followed, leave);
-      }),
+      Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+        trackCodeTop(node, initial, changes, {
+          save: (top, { panelKey, scope }) =>
+            registry.set(DiffViewSession.atom, { panelKey, anchor: { scope, top } }),
+          // A scope change keeps the list and replaces only its files.
+          moved: (from, to) => from.scope !== to.scope || from.panelKey !== to.panelKey,
+        }),
+      ),
     ),
 );
 
