@@ -49,7 +49,7 @@ function isEndShelf(items: readonly SidebarListItem[]) {
  * The row a dragged group is over. A heading and its member rows move as one block, which can be
  * taller than the room it has to travel. So its leading edge picks the slot: the top edge on the
  * way up, the bottom edge on the way down. Crossing the middle of a row moves the block past it.
- * The block stays in its section, and its own members are not targets.
+ * The block moves between Pinned and Active only, and its own members are not targets.
  */
 function groupDragOver(
   items: readonly SidebarListItem[],
@@ -72,11 +72,13 @@ function groupDragOver(
   const crossed: string[] = [];
   for (let index = up ? start - 1 : end; index >= 0 && index < items.length; index += up ? -1 : 1) {
     const item = items[index]!;
-    if (endsSection(item)) break;
+    const divider = item.kind === "marker" && item.marker === "pinned-divider";
+    if (endsSection(item) && !divider) break;
     const id = sidebarListItemId(item);
     const rect = rects.get(id);
     if (!rect) continue;
-    const middle = rect.top + rect.height / 2;
+    // The divider follows right under a group that is last in Pinned, so leaving takes all of it.
+    const middle = divider && !up ? rect.bottom : rect.top + rect.height / 2;
     if (up ? middle < edge : middle > edge) break;
     crossed.push(id);
   }
@@ -114,15 +116,72 @@ export function restrictCarriedRowsToScrollContent(
   return transform.y > maximumY ? { ...transform, y: maximumY } : transform;
 }
 
+type Rects = Parameters<CollisionDetection>[0]["droppableRects"];
+
+/** The list as a stack drag shows it: only the lifted row of the selection keeps a place. */
+const withoutStacked = (
+  items: readonly SidebarListItem[],
+  stacked: ReadonlySet<string>,
+  activeKey?: string,
+) =>
+  items.filter(
+    (item) => item.kind !== "thread" || item.key === activeKey || !stacked.has(item.key),
+  );
+
+/** Whether free space holds the bottom shelves in place when the rows above them shrink. */
+function shelfFloats(items: readonly SidebarListItem[], rects: Rects) {
+  const shelf = items.findIndex(isEndShelf(items));
+  const [header, above] = items
+    .slice(0, shelf + 1)
+    .toReversed()
+    .flatMap((item) => rects.get(sidebarListItemId(item)) ?? []);
+  return header !== undefined && above !== undefined && header.top > above.bottom + 1;
+}
+
+function closeStackedGaps(
+  items: readonly SidebarListItem[],
+  rects: Rects,
+  stacked: ReadonlySet<string>,
+  activeKey: string,
+): Rects {
+  const result: Rects = new Map(rects);
+  const endsList = isEndShelf(items);
+  const floats = shelfFloats(items, rects);
+  let shift = 0;
+  for (const item of items) {
+    if (floats && endsList(item)) break;
+    const id = sidebarListItemId(item);
+    const rect = rects.get(id);
+    if (!rect) continue;
+    if (item.kind === "thread" && item.key !== activeKey && stacked.has(item.key)) {
+      shift += rect.height + 1;
+      result.delete(id);
+    } else if (shift > 0) {
+      const { left, right, width, height } = rect;
+      result.set(id, {
+        left,
+        right,
+        width,
+        height,
+        top: rect.top - shift,
+        bottom: rect.bottom - shift,
+      });
+    }
+  }
+  return result;
+}
+
 export function createSidebarCollisionDetection(
   isValidTarget: (id: string) => boolean,
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
+    /** The dragged selection. Its other rows leave the list, so the rows under them move up. */
+    stacked?: ReadonlySet<string> | undefined;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
-  const { items, activationY } = options;
+  const { items, activationY, stacked } = options;
   const dividerId = sidebarMarkerId("pinned-divider");
   const divider = items?.findIndex((item) => sidebarListItemId(item) === dividerId) ?? -1;
   const shelf = items?.findIndex(isEndShelf(items)) ?? -1;
@@ -131,7 +190,30 @@ export function createSidebarCollisionDetection(
   let previousY = activationY;
   let previousTop: number | undefined;
   let section: "pinned" | "active" | undefined;
-  return (args) => {
+  let leftHome = false;
+  let measured: Rects | undefined;
+  let closed: Rects | undefined;
+  return (input) => {
+    let args = input;
+    const home = input.droppableRects.get(input.active.id);
+    if (stacked && items) {
+      const { pointerCoordinates: pointer } = input;
+      // Closing the gaps can put another row under a card that has not moved yet.
+      if (!leftHome && pointer && home && pointer.y >= home.top && pointer.y <= home.bottom)
+        return [{ id: input.active.id }];
+      leftHome = true;
+      if (!closed || measured !== input.droppableRects) {
+        measured = input.droppableRects;
+        closed = closeStackedGaps(items, measured, stacked, String(input.active.id));
+      }
+      args = {
+        ...input,
+        droppableRects: closed,
+        droppableContainers: input.droppableContainers.filter(
+          ({ id }) => id === input.active.id || !stacked.has(String(id)),
+        ),
+      };
+    }
     const { active, pointerCoordinates: pointer, droppableRects: rects, collisionRect } = args;
     const source = items?.find(
       (item): item is Row => item.kind !== "marker" && item.key === active.id,
@@ -190,7 +272,6 @@ export function createSidebarCollisionDetection(
     // Settled moves up into the row's own place while it is the target, so that place is left out.
     if (pointer && source && source.section !== "settled" && valid(settledId)) {
       const settledTop = liveTop(settledId);
-      const home = rects.get(active.id);
       const atHome = home !== undefined && pointer.y >= home.top && pointer.y <= home.bottom;
       if (settledTop !== undefined && pointer.y >= settledTop && !atHome)
         return [{ id: settledId }];
@@ -205,6 +286,8 @@ export const SIDEBAR_SECTION_HEADER_HEIGHT = 40;
 export function createSidebarSortingStrategy(input: {
   items: readonly SidebarListItem[];
   enabled?: boolean;
+  /** The dragged selection, which moves as one card. */
+  stacked?: ReadonlySet<string> | undefined;
   settledOrder: readonly string[];
   settledExpanded: boolean;
   settledVisibleCount?: number;
@@ -224,7 +307,13 @@ export function createSidebarSortingStrategy(input: {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
-    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
+    const { stacked } = input;
+    const target = resolveSidebarDropTarget(
+      stacked ? withoutStacked(items, stacked, active.key) : items,
+      active.key,
+      sidebarListItemId(over),
+      stacked !== undefined,
+    );
     if (!target) return [];
     // A heading drags its members with it.
     const block: Row[] = [active];
@@ -241,6 +330,7 @@ export function createSidebarSortingStrategy(input: {
       snoozed: [],
       settled: [],
     };
+    const leaves = (key: string) => key === active.key || stacked?.has(key) === true;
     let cardHeight = input.cardHeight;
     let slimHeight = input.slimHeight;
     let headerScale: number | undefined;
@@ -263,17 +353,16 @@ export function createSidebarSortingStrategy(input: {
       const emptied =
         item.kind === "group" &&
         active.kind === "thread" &&
-        active.group === item.group &&
-        active.section === item.section &&
         (target.section !== item.section || target.group !== item.group) &&
         !items.some(
           (other) =>
             other.kind === "thread" &&
-            other !== active &&
+            !leaves(other.key) &&
             other.group === item.group &&
             other.section === item.section,
         );
-      if (!block.includes(item) && !emptied) groups[item.section].push(item);
+      const inStack = item.kind === "thread" && leaves(item.key);
+      if (!block.includes(item) && !inStack && !emptied) groups[item.section].push(item);
     }
     const scale =
       slimHeight !== undefined ? slimHeight / 36 : (headerScale ?? (cardHeight ?? 82) / 82);
@@ -295,12 +384,25 @@ export function createSidebarSortingStrategy(input: {
       index < 0 ? group.length : index,
       0,
       ...block.flatMap((item) =>
-        item.kind === "thread" && item.hidden ? [] : [{ ...item, section: target.section }],
+        item.kind === "thread" && item.hidden
+          ? []
+          : active.kind === "thread"
+            ? [
+                {
+                  kind: "thread" as const,
+                  key: item.key,
+                  section: target.section,
+                  ...(target.group ? { group: target.group } : {}),
+                },
+              ]
+            : [{ ...item, section: target.section }],
       ),
     );
     const settledOrder = (
       input.settledOrder.length > 0 ? input.settledOrder : groups.settled.map((item) => item.key)
-    ).filter((key) => key !== active.key || target.section === "settled");
+    ).filter((key) =>
+      key === active.key ? target.section === "settled" : stacked?.has(key) !== true,
+    );
     const visible = input.settledExpanded
       ? settledOrder.slice(0, input.settledVisibleCount ?? settledOrder.length)
       : [];

@@ -1801,7 +1801,7 @@ describe("sidebar thread hover card", () => {
 });
 
 describe("sidebar thread group toggle", () => {
-  it("opens and closes a group instantly without animating the list", async () => {
+  it("folds a group's rows away and out again without leaving copies behind", async () => {
     await using _viewport = await useDesktopViewport();
     const proj = project("Project One");
     const members = ["First grouped thread", "Second grouped thread"].map((title, index) =>
@@ -1848,17 +1848,23 @@ describe("sidebar thread group toggle", () => {
     const list = heading.element().closest("ul")!;
     for (const animation of list.getAnimations({ subtree: true })) animation.finish();
 
-    using animateSpy = vi.spyOn(Element.prototype, "animate");
+    const copies = () => list.querySelectorAll(':scope > [aria-hidden="true"]').length;
+    const finish = () => {
+      for (const animation of list.getAnimations({ subtree: true })) animation.finish();
+    };
 
     await userEvent.click(heading);
     expect(heading.element().getAttribute("aria-expanded")).toBe("false");
-    expect(animateSpy).not.toHaveBeenCalled();
-    expect(list.querySelectorAll(':scope > [aria-hidden="true"]')).toHaveLength(0);
-
+    expect(copies()).toBe(1);
+    // Opening again midway takes the sheet over instead of adding one.
     await userEvent.click(heading);
     expect(heading.element().getAttribute("aria-expanded")).toBe("true");
-    expect(animateSpy).not.toHaveBeenCalled();
-    expect(list.querySelectorAll(':scope > [aria-hidden="true"]')).toHaveLength(0);
+    expect(copies()).toBe(1);
+
+    finish();
+    await userEvent.click(heading);
+    finish();
+    await expect.poll(copies).toBe(0);
   });
 });
 

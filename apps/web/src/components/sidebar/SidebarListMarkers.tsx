@@ -3,6 +3,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
+import { SIDEBAR_MOTION } from "../Sidebar.fold";
 import {
   animateSidebarLayoutChanges,
   sidebarMarkerId,
@@ -21,6 +22,7 @@ function SortableSidebarMarker(props: {
     id: sidebarMarkerId(props.marker),
     disabled: SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
+    transition: SIDEBAR_MOTION,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the projected drop box inside the scroll viewport as drag transforms move it
   useLayoutEffect(() => {
@@ -64,8 +66,9 @@ export function SidebarSectionPlaceholder(props: {
       {props.showHint ? (
         <div
           className={cn(
-            "absolute inset-x-0 top-0 flex h-9 items-center justify-center rounded-md border border-dashed border-sidebar-foreground/25 text-xs text-sidebar-foreground/80",
-            props.isDropTarget && "border-primary/40 bg-primary/5 text-primary",
+            "absolute inset-x-0 top-0 flex h-9 items-center justify-center rounded-md border border-dashed border-sidebar-foreground/20 text-xs text-sidebar-muted-foreground",
+            props.isDropTarget &&
+              "border-sidebar-foreground/50 bg-sidebar-row-hover text-sidebar-foreground",
           )}
         >
           {props.label}
@@ -92,7 +95,7 @@ export function SidebarDragBoundary(props: {
           <span
             className={cn(
               "shrink-0 text-xs font-medium",
-              props.isDropTarget ? "text-primary" : "text-sidebar-foreground/80",
+              props.isDropTarget ? "text-sidebar-foreground" : "text-sidebar-muted-foreground",
             )}
           >
             {props.label}
@@ -101,7 +104,7 @@ export function SidebarDragBoundary(props: {
             aria-hidden
             className={cn(
               "h-px flex-1",
-              props.isDropTarget ? "bg-primary/50" : "bg-sidebar-foreground/25",
+              props.isDropTarget ? "bg-sidebar-foreground/60" : "bg-sidebar-foreground/15",
             )}
           />
         </div>
@@ -141,7 +144,6 @@ export function SidebarSectionHeader(props: {
   /** A muted trailing count. */
   count: number;
   className?: string;
-  dragging?: boolean;
   isDropTarget?: boolean;
   /** Left out for a section that always shows its threads. */
   toggle?: { expanded: boolean; onToggle: () => void };
@@ -158,7 +160,7 @@ export function SidebarSectionHeader(props: {
         data-sidebar-row={toggle ? `shelf:${shelf}` : undefined}
         onClick={toggle?.onToggle}
         expanded={toggle?.expanded}
-        tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
+        tone={props.isDropTarget ? "accent" : "muted"}
         data-testid={toggle ? `sidebar-${shelf}-shelf-toggle` : undefined}
         aria-label={toggle ? `${props.label} ${props.count}` : undefined}
         variant="plain"

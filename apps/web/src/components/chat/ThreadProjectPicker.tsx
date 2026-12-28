@@ -11,7 +11,7 @@ import { useState } from "react";
 
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../../hooks/useProjectGroupUpdate";
-import { readProject, useProject } from "../../state/entities";
+import { readProject, readThreadShell, useProject } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
@@ -26,12 +26,14 @@ import { isProjectPinShortcut } from "../ProjectPinButton";
 import { CommandDialog, CommandDialogPopup } from "../ui/command";
 import { toastManager } from "../ui/toast";
 
-/** The command palette's project list, for moving one thread. */
+/** The command palette's project list, for moving threads. */
 export function ThreadProjectPicker(props: {
   readonly request: ThreadWorkspaceDialogRequest;
   readonly onClose: () => void;
 }) {
   const { thread, projectId: droppedOn } = props.request;
+  const targets = [thread, ...(props.request.additionalThreads ?? [])];
+  const bulk = targets.length > 1;
   const gt = useGT();
   const m = useMessages();
   const shell = useAtomValue(environmentThreadShells.threadWorkspaceAtom(thread));
@@ -45,20 +47,31 @@ export function ThreadProjectPicker(props: {
   const [highlighted, setHighlighted] = useState<string | null>(null);
 
   const moveTo = async (projectId: ProjectId | null) => {
-    const result = await move({
-      environmentId: thread.environmentId,
-      input: {
-        threadId: thread.threadId,
-        target: projectId === null ? { type: "scratch" } : { type: "project", projectId },
-      },
-    });
-    if (result._tag === "Failure") {
-      reportProjectFailure(gt`Could not change the workspace.`, result, m);
-      return;
+    for (const ref of targets) {
+      const currentShell = readThreadShell(ref);
+      if (
+        bulk &&
+        currentShell &&
+        (projectId === null
+          ? readProject(scopeProjectRef(ref.environmentId, currentShell.projectId))?.isScratch
+          : currentShell.projectId === projectId && currentShell.worktreePath === null)
+      )
+        continue;
+      const result = await move({
+        environmentId: ref.environmentId,
+        input: {
+          threadId: ref.threadId,
+          target: projectId === null ? { type: "scratch" } : { type: "project", projectId },
+        },
+      });
+      if (result._tag === "Failure") {
+        reportProjectFailure(gt`Could not change the workspace.`, result, m);
+        return;
+      }
     }
     toastManager.add({
       type: "success",
-      title: gt`Thread moved`,
+      title: bulk ? gt`Threads moved` : gt`Thread moved`,
       description:
         projectId === null
           ? gt`No project`
@@ -66,6 +79,7 @@ export function ThreadProjectPicker(props: {
     });
   };
 
+  const shells = bulk ? targets.map(readThreadShell) : [shell];
   const groups = pickableProjectGroups(useSortedProjectGroups(environmentLabelById));
   const projectGroupByTargetKey = new Map(
     groups.flatMap((group) =>
@@ -78,16 +92,18 @@ export function ThreadProjectPicker(props: {
     entries: groups
       .flatMap(({ memberProjects, pinned }) =>
         memberProjects
-          .filter((project) => isMoveThreadTarget(project, thread.environmentId, shell))
+          .filter((project) =>
+            shells.some((target) => isMoveThreadTarget(project, thread.environmentId, target)),
+          )
           .map((project) => ({
             group: { displayName: project.title, pinned },
             targetProject: project,
-            isPreferred: project.id === shell?.projectId,
+            isPreferred: !bulk && project.id === shell?.projectId,
           })),
       )
       .toSorted((left, right) => Number(right.isPreferred) - Number(left.isPreferred)),
     isScratch: (project) => project.isScratch === true,
-    currentProjectKey: shell ? `${thread.environmentId}:${shell.projectId}` : null,
+    currentProjectKey: !bulk && shell ? `${thread.environmentId}:${shell.projectId}` : null,
     projectGroupByTargetKey,
     locationByEnvironmentId: projectEnvironmentLocationById,
     pin: (project) => {
@@ -101,7 +117,10 @@ export function ThreadProjectPicker(props: {
         : null;
     },
     runProject: (project) => moveTo(project.id),
-    noProject: current?.isScratch ? null : { title: gt`No project`, run: () => moveTo(null) },
+    noProject:
+      current?.isScratch && shells.every((target) => target?.projectId === shell?.projectId)
+        ? null
+        : { title: gt`No project`, run: () => moveTo(null) },
   });
   // Enter confirms a drop, so the project it landed on leads.
   const droppedOnFirst = (item: CommandPaletteActionItem) =>
