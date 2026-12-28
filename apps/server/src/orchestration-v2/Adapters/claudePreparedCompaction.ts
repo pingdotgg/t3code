@@ -623,6 +623,94 @@ export function claudeCompactionCutIsThinkingOnly(
   );
 }
 
+const lastBoundaryBefore = (entries: ReadonlyArray<Entry>, cutPoint?: string) => {
+  const chain = activeChain(entries) ?? entries;
+  const end =
+    cutPoint === undefined
+      ? chain.length - 1
+      : chain.findIndex((entry) => uuidOf(entry) === cutPoint);
+  return end < 0 ? undefined : chain.slice(0, end + 1).findLast(isCompactBoundary);
+};
+
+/** Whether a prepared copy uses only the current Claude transcript shape. */
+export function claudePreparedCompactionShapeIsSafe(
+  source: Entries,
+  cutPoint?: string,
+  tail: Entries = source,
+  retainedEntries?: Entries,
+): boolean {
+  if (source === undefined || tail === undefined) return false;
+  const boundary = lastBoundaryBefore(source, cutPoint);
+  const metadata = field(boundary, "compactMetadata");
+  if (
+    field(metadata, "preservedSegment") !== undefined ||
+    field(metadata, "preserved_segment") !== undefined
+  ) {
+    return false;
+  }
+  const preserved = field(metadata, "preservedMessages") ?? field(metadata, "preserved_messages");
+  const ids = field(preserved, "allUuids") ?? field(preserved, "uuids");
+  const available = [...source, ...(retainedEntries ?? [])];
+  if (preserved !== undefined) {
+    if (!Array.isArray(ids)) return false;
+    if (
+      ids.some((id) => typeof id !== "string" || !available.some((entry) => uuidOf(entry) === id))
+    ) {
+      return false;
+    }
+  }
+  const selected = cutPoint === undefined ? tail : entriesLoadedThroughCut(source, cutPoint);
+  if (selected === undefined || selected === null) return false;
+  const retained = preservedUuids(source, boundary);
+  if (retained.unknown) return false;
+  const retainedOnly = available.filter((entry) => {
+    const uuid = uuidOf(entry);
+    return uuid !== undefined && retained.uuids.has(uuid);
+  });
+  const relevant = [...selected, ...tail, ...retainedOnly];
+  for (const entry of relevant) {
+    if (!isRootAssistant(entry)) continue;
+    const content = field(field(entry, "message"), "content");
+    if (!Array.isArray(content) || content.length === 0) return false;
+  }
+  const retainedGroups = new Map<string, Array<unknown>>();
+  for (const entry of retainedOnly) {
+    if (!isRootAssistant(entry)) continue;
+    const key = assistantReplyKey(entry);
+    if (key === undefined) continue;
+    const content = field(field(entry, "message"), "content");
+    const group = retainedGroups.get(key) ?? [];
+    if (Array.isArray(content)) group.push(...content);
+    retainedGroups.set(key, group);
+  }
+  if (
+    [...retainedGroups.values()].some(
+      (content) => content.length > 0 && content.every(isThinkingBlock),
+    )
+  ) {
+    return false;
+  }
+  if (cutPoint !== undefined) {
+    const cutIndex = source.findIndex((entry) => uuidOf(entry) === cutPoint);
+    const selectedKeys = new Set(
+      selected
+        .filter(isRootAssistant)
+        .map(assistantReplyKey)
+        .filter((key): key is string => key !== undefined),
+    );
+    if (
+      source.some((entry, index) => {
+        if (index <= cutIndex || !isRootAssistant(entry)) return false;
+        const key = assistantReplyKey(entry);
+        return key !== undefined && selectedKeys.has(key);
+      })
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Claude sizes a resumed session by its last recorded usage. The source's usage still counts what
 // the summary replaced, so Claude would compact the copy again. Its next response records the real size.
 function withoutTokenUsage(message: unknown) {

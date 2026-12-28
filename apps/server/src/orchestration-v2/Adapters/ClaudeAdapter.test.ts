@@ -3579,6 +3579,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: false,
       prepareDeclines: false,
       sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "thinking",
     },
     {
       name: "malformed unknown",
@@ -3587,6 +3589,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: false,
       prepareDeclines: false,
       sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "thinking",
     },
     {
       name: "malformed dev",
@@ -3595,6 +3599,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: false,
       prepareDeclines: false,
       sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "thinking",
     },
     {
       name: "older",
@@ -3603,6 +3609,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: false,
       prepareDeclines: false,
       sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "thinking",
     },
     {
       name: "current",
@@ -3611,6 +3619,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: false,
       prepareDeclines: false,
       sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "thinking",
     },
     {
       name: "segment-only",
@@ -3619,6 +3629,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: true,
       prepareDeclines: false,
       sourceSegmentOnly: false,
+      shapeRejects: true,
+      tailCase: "thinking",
     },
     {
       name: "source segment-only",
@@ -3627,6 +3639,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: false,
       prepareDeclines: true,
       sourceSegmentOnly: true,
+      shapeRejects: false,
+      tailCase: "thinking",
     },
     {
       name: "thinking-only cut",
@@ -3635,10 +3649,50 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: false,
       prepareDeclines: true,
       sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "thinking",
+    },
+    {
+      name: "current missing IDs",
+      version: "2.1.326",
+      resumesAtThinking: true,
+      segmentOnly: false,
+      prepareDeclines: false,
+      sourceSegmentOnly: false,
+      shapeRejects: true,
+      tailCase: "missing-ids",
+    },
+    {
+      name: "current empty tail",
+      version: "2.1.326",
+      resumesAtThinking: true,
+      segmentOnly: false,
+      prepareDeclines: false,
+      sourceSegmentOnly: false,
+      shapeRejects: true,
+      tailCase: "empty",
+    },
+    {
+      name: "current post-cut sibling",
+      version: "2.1.326",
+      resumesAtThinking: true,
+      segmentOnly: false,
+      prepareDeclines: false,
+      sourceSegmentOnly: false,
+      shapeRejects: true,
+      tailCase: "post-cut",
     },
   ] as const)(
     "does not retain obsolete thinking-only replies for $name Claude Code",
-    ({ version, resumesAtThinking, segmentOnly, prepareDeclines, sourceSegmentOnly }) =>
+    ({
+      version,
+      resumesAtThinking,
+      segmentOnly,
+      prepareDeclines,
+      sourceSegmentOnly,
+      shapeRejects,
+      tailCase,
+    }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const configDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -3770,15 +3824,18 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                       uuid: uuid(101),
                       parentUuid: null,
                       logicalParentUuid: uuid(100),
-                      compactMetadata: segmentOnly
-                        ? {
-                            preservedSegment: {
-                              headUuid: uuid(1),
-                              anchorUuid: uuid(2),
-                              tailUuid: uuid(3),
-                            },
-                          }
-                        : {},
+                      compactMetadata:
+                        tailCase === "missing-ids"
+                          ? { preservedMessages: { uuids: ["missing-id"] } }
+                          : segmentOnly
+                            ? {
+                                preservedSegment: {
+                                  headUuid: uuid(1),
+                                  anchorUuid: uuid(2),
+                                  tailUuid: uuid(3),
+                                },
+                              }
+                            : {},
                       sessionId: copyId,
                     },
                     {
@@ -3851,9 +3908,13 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           entry(
             8,
             "assistant",
-            [{ type: "thinking", thinking: "A thought after the prepared cut." }],
+            tailCase === "empty"
+              ? []
+              : tailCase === "post-cut"
+                ? [{ type: "text", text: "A sibling after the cut." }]
+                : [{ type: "thinking", thinking: "A thought after the prepared cut." }],
             "end_turn",
-            "msg-thinking-tail",
+            tailCase === "post-cut" ? "msg-cut" : "msg-thinking-tail",
           ),
         ];
         if (resumesAtThinking) {
@@ -3866,7 +3927,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             prepared,
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
           });
-          assert.isNotNull(applied);
+          assert.equal(applied === null, shapeRejects);
+          if (applied === null) yield* h.runtime.discardPreparedCompaction!(prepared);
         } else if (segmentOnly) {
           yield* fileSystem.writeFileString(sourcePath, transcript.join("\n") + "\n");
           const closesBeforeSegment = h.claude.closeCount();
