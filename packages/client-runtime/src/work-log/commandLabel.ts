@@ -496,18 +496,17 @@ function tokenizeShellCommand(command: string, syntax?: ShellSyntax): string[] |
     }
     if (character === "\\" && quote !== "'") {
       const nextCharacter = input[index + 1];
-      const isDriveOrDotPath = /^(?:[A-Za-z]:|\.{1,2})(?:\\[^\s]*)?$/u.test(current);
       const isWindowsPath =
         quote === null &&
         (payloadShell === "windows" ||
-          isDriveOrDotPath ||
+          /^(?:[A-Za-z]:|\.{1,2})(?:\\[^\s]*)?$/u.test(current) ||
           // A launcher's arguments are its payload, but `\ ` stays a POSIX escape.
           (!hasWordSeparator(nextCharacter ?? " ") &&
             WINDOWS_SHELL_PROGRAMS.has(tokens[0]?.split(/[\\/]/u).at(-1)?.toLowerCase() ?? "")));
       if (
         (quote === '"' || isWindowsPath) &&
-        // On Windows, the last `\` of `dir C:\` is part of the path, not an unfinished escape.
-        (nextCharacter !== undefined || (payloadShell === "windows" && isDriveOrDotPath)) &&
+        // On Windows, the last `\` of `dir src\` is part of the path, not an unfinished escape.
+        (nextCharacter !== undefined || payloadShell === "windows") &&
         nextCharacter !== '"' &&
         nextCharacter !== "\\" &&
         nextCharacter !== "$" &&
