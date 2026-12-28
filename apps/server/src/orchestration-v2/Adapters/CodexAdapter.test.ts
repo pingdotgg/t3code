@@ -3388,8 +3388,12 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #68019 Codex resends earlier recordings, so they count toward its 64 MiB budget
-  it.effect("counts earlier turns' native audio toward Codex's decoded budget", () =>
+  // regression: #68019 Codex resends earlier recordings, so they count toward its 64 MiB budget.
+  // Codex drops older audio itself, but only for a provider named "OpenAI".
+  it.effect.each([
+    { provider: "Hub", expected: [3, 0] },
+    { provider: "OpenAI", expected: [3, 1] },
+  ])("counts earlier turns' native audio toward Codex's decoded budget ($provider)", (row) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const attachmentsDir = yield* fs.makeTempDirectoryScoped();
@@ -3421,6 +3425,31 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       const { thread, controller } = yield* openCodexHarness({
         scenario: "codex-wav-thread-decoded-budget",
         attachmentsDir,
+        client: {
+          onRequest: (method, _params, controller, fallback) => {
+            if (method === "config/read") {
+              return Effect.succeed({
+                config: { model_provider: "hub", model_providers: { hub: { name: row.provider } } },
+                origins: {},
+              });
+            }
+            if (method === "thread/items/list") {
+              const sent = controller.requests().filter((entry) => entry.method === "turn/start");
+              return Effect.succeed({
+                data: sent.toReversed().map(({ params }, index) => ({
+                  turnId: `turn-${index}`,
+                  item: {
+                    type: "userMessage",
+                    id: `user-${index}`,
+                    content: (params as { readonly input: ReadonlyArray<unknown> }).input,
+                  },
+                })),
+                nextCursor: null,
+              });
+            }
+            return fallback();
+          },
+        },
         models: Effect.succeed([
           {
             slug: CODEX_TEST_MODEL_SELECTION.model,
@@ -3442,7 +3471,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
               request.params as { readonly input: ReadonlyArray<{ readonly type: string }> }
             ).input.filter((item) => item.type === "localAudio").length,
         );
-      assert.deepEqual(nativeClips, [3, 0]);
+      assert.deepEqual(nativeClips, row.expected);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
