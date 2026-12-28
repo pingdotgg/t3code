@@ -18,7 +18,7 @@ import {
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
-import { fileBasename } from "./path.ts";
+import { fileBasename, fileDisplayName } from "./path.ts";
 import { parseThreadLinkHref } from "./threadLinks.ts";
 
 // Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
@@ -297,7 +297,11 @@ interface SpokenFile {
   readonly lines: ReadonlyArray<string>;
 }
 
-function spokenFile(href: string): SpokenFile | undefined {
+/** `name` gives the file's name as its chip shows it: generated labels compose it to NFC. */
+function spokenFile(
+  href: string,
+  name: (path: string) => string = fileDisplayName,
+): SpokenFile | undefined {
   const file = parseMarkdownFileLink(href);
   if (!file) return undefined;
   const lines =
@@ -306,7 +310,13 @@ function spokenFile(href: string): SpokenFile | undefined {
       : file.endLine === undefined
         ? [file.line]
         : [file.line, file.endLine];
-  return { name: fileBasename(file.path).normalize("NFC"), lines: lines.map(String) };
+  return { name: name(file.path), lines: lines.map(String) };
+}
+
+/** Inline code shows its path as written, so a cue finds the name only as written. */
+function inlineCodeFile(code: string) {
+  const path = inlineCodeFilePathCandidate(code);
+  return path ? spokenFile(path, fileBasename) : undefined;
 }
 
 /** The file's words: its name and lines at even places, the words only said between them. */
@@ -334,8 +344,7 @@ function fileParts(path: string, file: SpokenFile) {
  * lines. Null for code read as written. Renderers search only these parts for a cue.
  */
 export function readAloudFileParts(code: string) {
-  const path = inlineCodeFilePathCandidate(code);
-  const file = path ? spokenFile(path) : undefined;
+  const file = inlineCodeFile(code);
   return file ? fileParts(code, file) : null;
 }
 
@@ -608,8 +617,7 @@ function speechOf(
     if (node.type === "inlineMath") return padded(spread(formula(node.value, node), node));
     // Files show as chips and bare addresses in full; both are read the way a person would say them.
     if (node.type === "inlineCode" && !linked) {
-      const path = inlineCodeFilePathCandidate(node.value);
-      const file = path ? spokenFile(path) : undefined;
+      const file = inlineCodeFile(node.value);
       if (file) return sayFile(file, node);
     }
     const url =

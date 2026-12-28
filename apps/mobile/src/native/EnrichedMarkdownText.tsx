@@ -21,11 +21,7 @@ import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { Menu } from "../components/ui/Menu";
 import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
-import {
-  extractInlineCodeSpans,
-  inlineCodeFileLinkRegexFor,
-  isInlineCodeFileLink,
-} from "@t3tools/shared/markdownLinks";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
@@ -272,7 +268,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { windowsDrivePaths, localFileLinks = true } = props;
-  const { markdown, fileHrefs } = useMemo(
+  const { markdown, fileHrefs, inlineCodeHrefs } = useMemo(
     () =>
       nativeMarkdown(props.markdown, {
         fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
@@ -306,17 +302,17 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const linkUrls = textLinkKey
     ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]
     : parsedLinkUrls;
-  const inlineCodeHrefs = useMemo(() => {
-    const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-    return new Set(
-      extractInlineCodeSpans(props.markdown).filter((span) => isInlineCodeFileLink(span, fileLink)),
-    );
-  }, [props.markdown, windowsDrivePaths]);
+  // A streaming reply makes a new set per update, so the variants follow its contents.
+  const inlineCodeKey = [...inlineCodeHrefs].join("\n");
+  const stableInlineCodeHrefs = useMemo(
+    () => new Set(inlineCodeKey ? inlineCodeKey.split("\n") : []),
+    [inlineCodeKey],
+  );
   const { linkVariants, linkPillContent } = useEnrichedLinkVariants(
     linkUrls,
     props,
     fileHrefs,
-    inlineCodeHrefs,
+    stableInlineCodeHrefs,
   );
   const linkRecognition = useMemo(() => ({ text: textLinkRegex ?? undefined }), [textLinkRegex]);
   const [activeMenu, setActiveMenu] = useState<{

@@ -2369,11 +2369,16 @@ code {
   display: inline;
 }
 
+/* A button chip otherwise centers wrapped lines. */
+.chat-markdown-file-link[data-wrap-label] {
+  text-align: start;
+}
+
 /* A path as written can be longer than the line, so it wraps rather than clip its file name. */
 .chat-markdown-file-link[data-wrap-label],
 .chat-markdown-file-link[data-wrap-label] > [data-slot="context-chip-label"] {
   display: inline;
-  white-space: normal;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

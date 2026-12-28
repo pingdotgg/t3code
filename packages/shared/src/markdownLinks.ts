@@ -1293,12 +1293,17 @@ export function blankMarkdownCode(text: string): string {
   return blanked + source.markdown.slice(cursor);
 }
 
-export function extractMarkdownLinkHrefs(text: string): string[] {
+/** The destinations of `text`'s links, and of its images unless `images` is false. */
+export function extractMarkdownLinkHrefs(
+  text: string,
+  { images = true }: { images?: boolean } = {},
+): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
-    if (image) {
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, isImage) => {
+    if (isImage) {
       while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
+      if (!images) return;
     }
     if (href) hrefs.push({ href, offset: from });
   });

@@ -381,7 +381,7 @@ it("reads from a clicked block or a selected point only while that reply is read
 
 it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {
   const markdown =
-    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
+    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\n`/tmp/cafe\u0301.ts`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
   await using screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd="/tmp/project" text={markdown} speechOffsets />
@@ -401,6 +401,7 @@ it("highlights the words of a block whose last word renders as a chip or with a 
     );
   };
   expect(await painted("tests")).toEqual(["tests"]);
+  expect(await painted("cafe\u0301.ts")).toEqual(["cafe\u0301.ts"]);
   expect(await painted("This")).toEqual(["This"]);
   // The mark is not said, so the spoken "1" is the reply's own.
   expect(await painted("1", spoken.indexOf(" 1 ") + 1)).toEqual(["1"]);
